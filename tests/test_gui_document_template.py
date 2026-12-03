@@ -1133,7 +1133,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         self.assertFalse(benzene_button.isChecked())
         self.assertEqual(
             self.window.statusBar().currentMessage(),
-            "Select: double-click arrows/lines for labels",
+            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
         )
         self.assertEqual(
             self.window.services.status_service.status_context_texts()["tool"],

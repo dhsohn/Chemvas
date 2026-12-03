@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, cast
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QFont, QTextOption
 
 from chemvas.domain.document import is_document_number, is_hex_color
@@ -218,59 +217,6 @@ class CanvasStyleController:
     def set_text_color(self, color: QColor) -> None:
         if color.isValid():
             self._change_text_settings({"text_color": color.name()}, restyle_text=True)
-
-    def apply_text_preset_acs(self) -> None:
-        self._change_text_settings(
-            {
-                "text_font_family": "Arial",
-                "text_font_size": self.canvas.renderer.style.font_size_pt,
-                "text_font_weight": QFont.Weight.Normal,
-                "text_italic": False,
-                "text_color": QColor(self.canvas.renderer.style.atom_color).name(),
-                "text_alignment": Qt.AlignmentFlag.AlignLeft,
-                "text_line_spacing": 1.0,
-                "note_box_enabled": False,
-                "note_border_enabled": False,
-            },
-            restyle_text=True,
-        )
-
-    def apply_text_preset_paper_thin(self) -> None:
-        self._change_text_settings(
-            {
-                "text_font_family": "Arial",
-                "text_font_size": max(9, self.canvas.renderer.style.font_size_pt - 1),
-                "text_font_weight": QFont.Weight.Normal,
-                "text_italic": False,
-                "text_color": "#222222",
-                "text_alignment": Qt.AlignmentFlag.AlignLeft,
-                "text_line_spacing": 1.05,
-                "note_box_enabled": False,
-                "note_border_enabled": False,
-            },
-            restyle_text=True,
-        )
-
-    def apply_text_preset_paper_bold(self) -> None:
-        self._change_text_settings(
-            {
-                "text_font_family": "Arial",
-                "text_font_size": self.canvas.renderer.style.font_size_pt + 2,
-                "text_font_weight": QFont.Weight.DemiBold,
-                "text_italic": False,
-                "text_color": "#111111",
-                "text_alignment": Qt.AlignmentFlag.AlignLeft,
-                "text_line_spacing": 1.1,
-                "note_box_enabled": True,
-                "note_box_color": "#ffffff",
-                "note_box_alpha": 1.0,
-                "note_border_enabled": True,
-                "note_border_color": "#111111",
-                "note_border_width": 1.2,
-                "note_padding": 8.0,
-            },
-            restyle_text=True,
-        )
 
     def set_note_box_color(self, color: QColor) -> None:
         if color.isValid():

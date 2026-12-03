@@ -434,14 +434,4 @@ class BondLineGeometryService:
         )
 
 
-def double_short_trim(
-    length: float,
-    *,
-    has_label: bool,
-) -> float:
-    if has_label:
-        return max(0.6, length * 0.08)
-    return max(1.0, length * 0.12)
-
-
 __all__ = ["BondLineGeometryService"]

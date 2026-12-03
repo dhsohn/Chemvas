@@ -87,9 +87,9 @@ chemvas --version     # package version without starting Qt
   - **원자가 검사**: **View ▸ Valence Checking**을 켜면 주요 원소(H, B, C, N, O, F)의 과도한 결합 차수에 붉은 밑줄을 표시해 줍니다.
 
 - **편집 및 변형 (Editing & Transformations)**
-  - **선택**: 개별 원자/결합을 클릭하거나 영역을 드래그해 선택합니다. `Ctrl+G` / `Ctrl+Shift+G`로 그룹화/해제할 수 있습니다.
+  - **선택**: 개별 원자나 결합을 클릭하거나 영역을 드래그해 선택합니다. `Ctrl+G` / `Ctrl+Shift+G`로 그룹화하거나 해제합니다.
+  - **삭제**: 선택한 항목은 `Backspace` 또는 `Delete`로 지웁니다. 선택 항목이 없으면 원자나 결합을 가리킨 채 같은 키를 누릅니다. 결합이 있는 원자에 라벨이 표시돼 있으면 첫 입력은 라벨을 지웁니다. 라벨 없는 탄소의 마지막 결합을 지우면 남은 탄소 원자도 정리됩니다.
   - **변형**: 좌우 반전(`Ctrl+Shift+H`), 상하 반전(`Ctrl+Shift+V`), 회전(`Alt+Up/Down` 15°, `Alt+Left/Right` 1°).
-  - **지우개**: 클릭 또는 드래그하여 요소를 삭제합니다. 결합이 모두 제거된 탄소 원자는 자동으로 정리됩니다.
   - **선택 상태**: 상태바에 분자·화살표 등 배치 객체 종류와 개수가 표시됩니다. 분자와 그룹은 각각 하나로 세며, 분자의 일부를 선택한 경우에도 정렬과 같은 단위를 사용합니다. 정렬은 2개 이상, 분배는 3개 이상에서 활성화되고 비활성 버튼에 필요한 개수를 안내합니다.
   - **정렬/분배**: **Edit ▸ Align** (좌, 우, 상, 하, 중앙) 및 **Edit ▸ Distribute**를 통해 구조들을 정렬하고 분배할 수 있습니다.
 
@@ -138,7 +138,7 @@ Chemvas의 작업 파일은 CDXML입니다. 지원하는 구조와 그래픽은 
 - **결합 편집 (결합 위에 마우스 올림)**: 단일선 `1`, 이중선 `2`, 삼중선 `3`, 굵은선 `b`, 쐐기 `w`, 해시 `h`, 점선 `d`, 굵은 이중선 `Shift+B`, 점선 이중선 `Shift+D`, 이중선 위치 `l`/`c`/`r`, 벤젠 융합 `a`, 고리 융합 `4`~`8`, 의자형 고리 융합 `9`, 반전 의자형 고리 융합 `0`
 - **변형 및 조작**: 좌우 반전 `Ctrl+Shift+H`, 상하 반전 `Ctrl+Shift+V`, 회전 `Alt+Up/Down`(15°) / `Alt+Left/Right`(1°), 미세 이동 `Shift+방향키`(10 pt)
 - **정렬 및 배치**: **Edit ▸ Align** (좌, 우, 상, 하, 중앙) 및 **Edit ▸ Distribute** (가로, 세로)
-- **일반**: 저장 `Ctrl+S`, 열기 `Ctrl+O`, 전체 선택 `Ctrl+A`, 그룹화 `Ctrl+G`, 그룹 해제 `Ctrl+Shift+G`, 실행 취소 `Ctrl+Z`, 다시 실행 (Edit ▸ Redo에 표시된 단축키 사용, 예: Linux `Ctrl+Shift+Z`), 삭제 `Delete`/`Backspace`
+- **일반**: 저장 `Ctrl+S`, 열기 `Ctrl+O`, 전체 선택 `Ctrl+A`, 그룹화 `Ctrl+G`, 그룹 해제 `Ctrl+Shift+G`, 실행 취소 `Ctrl+Z`, 다시 실행 (Edit ▸ Redo에 표시된 단축키 사용, 예: Linux `Ctrl+Shift+Z`), 선택 또는 가리킨 항목 삭제 `Backspace`/`Delete`
 
 ### 원자 라벨 단축키 표
 

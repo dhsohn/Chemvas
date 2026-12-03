@@ -155,7 +155,7 @@ def test_show_active_tool_hint_updates_status_bar_message(monkeypatch) -> None:
     service.show_active_tool_hint(window)
 
     bar.showMessage.assert_called_once_with(
-        "Select: double-click arrows/lines for labels"
+        "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
     )
 
 
@@ -256,21 +256,34 @@ def test_empty_status_tip_and_expired_feedback_restore_current_tool_hint(
     assert bar.currentMessage() == "Hover feedback"
     tool.return_value = "select"
     QCoreApplication.sendEvent(window, QStatusTipEvent(""))
-    assert bar.currentMessage() == "Select: double-click arrows/lines for labels"
+    assert (
+        bar.currentMessage()
+        == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
+    )
     bar.showMessage("Saved", 10)
     assert bar.currentMessage() == "Saved"
     _wait_until(
-        lambda: bar.currentMessage() == "Select: double-click arrows/lines for labels"
+        lambda: (
+            bar.currentMessage()
+            == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
+        )
     )
-    assert bar.currentMessage() == "Select: double-click arrows/lines for labels"
+    assert (
+        bar.currentMessage()
+        == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
+    )
     service.show_error_message(window, "Invalid molecule", timeout=10)
     assert bar.currentMessage() == "Invalid molecule"
     _wait_until(
         lambda: (
-            bar.currentMessage() == "Select: double-click arrows/lines for labels"
+            bar.currentMessage()
+            == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
             and bar.property("statusState") == ""
         )
     )
-    assert bar.currentMessage() == "Select: double-click arrows/lines for labels"
+    assert (
+        bar.currentMessage()
+        == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
+    )
     assert bar.property("statusState") == ""
     window.close()

@@ -41,10 +41,6 @@ class _HarnessWindow(QMainWindow):
             icon_color=self._blank_icon,
             icon_ring_fill=self._blank_icon,
             icon_orbital=self._blank_icon,
-            icon_bond_bold=self._blank_icon,
-            icon_bond_wedge=self._blank_icon,
-            icon_bond_hash=self._blank_icon,
-            icon_bond_dotted=self._blank_icon,
             icon_mark_plus=self._blank_icon,
             icon_mark_minus=self._blank_icon,
             icon_mark_radical=self._blank_icon,
@@ -121,7 +117,7 @@ class MainWindowToolActionServiceTest(unittest.TestCase):
             self.window, "ring_fill"
         )
 
-    def test_build_tool_actions_wires_tool_bond_and_mark_callbacks(self) -> None:
+    def test_build_tool_actions_wires_tool_callbacks_without_bond_styles(self) -> None:
         tool_group = QActionGroup(self.window)
         actions = self.service.build_tool_actions(self.window, tool_group)
         self.assertFalse(actions["ring_fill"].isCheckable())
@@ -130,13 +126,14 @@ class MainWindowToolActionServiceTest(unittest.TestCase):
         actions["select"].trigger()
         actions["color"].trigger()
         actions["ring_fill"].trigger()
-        actions["bond_hash"].trigger()
         actions["mark"].trigger()
 
         self.assertNotIn("template", actions)
         self.assertNotIn("mark_plus", actions)
         self.assertNotIn("mark_minus", actions)
         self.assertNotIn("mark_radical", actions)
+        for retired in ("bond_bold", "bond_wedge", "bond_hash", "bond_dotted"):
+            self.assertNotIn(retired, actions)
         self.tool_state_service.set_tool_with_status.assert_any_call(
             self.window, "select"
         )
@@ -150,6 +147,4 @@ class MainWindowToolActionServiceTest(unittest.TestCase):
             self.window, "ring_fill"
         )
         self.assertEqual(self.tool_state_service.show_context_page.call_count, 1)
-        self.tool_state_service.set_bond_style.assert_called_once_with(
-            self.window, "Hash"
-        )
+        self.tool_state_service.set_bond_style.assert_not_called()

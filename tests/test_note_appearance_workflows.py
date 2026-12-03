@@ -2,7 +2,7 @@
 
 import pytest
 from PyQt6.QtCore import QDeadlineTimer, QPoint, QPointF, Qt, QTimer
-from PyQt6.QtGui import QAction, QTextOption
+from PyQt6.QtGui import QAction, QColor, QTextOption
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox
 
@@ -26,7 +26,7 @@ def canvas(app):
 
 
 @pytest.mark.parametrize("failure", [None, "disabled", "undo"])
-def test_preset_preserves_qt_default_alignment_on_undo_and_failure(
+def test_restyle_text_preserves_qt_default_alignment_on_undo_and_failure(
     fresh_window, monkeypatch, failure
 ):
     _window, canvas = fresh_window
@@ -45,6 +45,8 @@ def test_preset_preserves_qt_default_alignment_on_undo_and_failure(
         option.setFlags(QTextOption.Flag.IncludeTrailingSpaces)
         note.document().setDefaultTextOption(option)
         original_options.append(QTextOption(option))
+    # A later restyle applies the new default to the existing right-aligned notes.
+    set_text_style_for(canvas, "text_alignment", Qt.AlignmentFlag.AlignLeft)
     before = canvas.services.canvas_document_session_service.snapshot_state()
     history = canvas.services.history_service
     stacks = history.capture_stack_snapshot()
@@ -52,10 +54,10 @@ def test_preset_preserves_qt_default_alignment_on_undo_and_failure(
         with monkeypatch.context() as patch:
             patch.setattr(history.state, "enabled", False)
             with pytest.raises(RuntimeError, match="History is disabled"):
-                _style(canvas).apply_text_preset_paper_bold()
+                _style(canvas).set_text_color(QColor("#114477"))
         history.verify_stack_snapshot(stacks)
     else:
-        _style(canvas).apply_text_preset_paper_bold()
+        _style(canvas).set_text_color(QColor("#114477"))
         if failure == "undo":
             after = canvas.services.canvas_document_session_service.snapshot_state()
             stacks = history.capture_stack_snapshot()
@@ -75,6 +77,7 @@ def test_preset_preserves_qt_default_alignment_on_undo_and_failure(
                 == after
             )
             history.verify_stack_snapshot(stacks)
+            assert all(note.defaultTextColor() == QColor("#114477") for note in notes)
             assert all(
                 note.document().defaultTextOption().alignment()
                 == Qt.AlignmentFlag.AlignLeft
@@ -82,6 +85,7 @@ def test_preset_preserves_qt_default_alignment_on_undo_and_failure(
             )
         history.undo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
+    assert all(note.defaultTextColor() == QColor("#222222") for note in notes)
     assert all(
         note.document().defaultTextOption().alignment() == Qt.AlignmentFlag.AlignRight
         for note in notes
@@ -226,14 +230,23 @@ def _style(canvas):
     return canvas.services.style_controller
 
 
-@pytest.mark.parametrize("preset", ["acs", "paper_thin", "paper_bold"])
-def test_existing_preset_updates_all_notes_with_one_exact_undo(
-    fresh_window, tmp_path, preset
+@pytest.mark.parametrize("change", ["appearance", "color"])
+def test_text_style_change_updates_all_notes_with_one_exact_undo(
+    fresh_window, tmp_path, change
 ):
     _window, canvas = fresh_window
     notes = _notes(canvas)
     before = canvas.services.canvas_document_session_service.snapshot_state()
-    getattr(_style(canvas), f"apply_text_preset_{preset}")()
+    if change == "appearance":
+        _style(canvas).set_note_appearance(
+            {
+                "note_box_enabled": True,
+                "note_border_enabled": True,
+                "text_line_spacing": 1.1,
+            }
+        )
+    else:
+        _style(canvas).set_text_color(QColor("#114477"))
     history = canvas.services.history_service
     assert len(history.state.history) == 1
     style = canvas.runtime_state.text_style_state
@@ -245,6 +258,7 @@ def test_existing_preset_updates_all_notes_with_one_exact_undo(
         assert item.document().firstBlock().blockFormat().lineHeight() == int(
             style.text_line_spacing * 100
         )
+        assert item.defaultTextColor() == style.text_color
     after = canvas.services.canvas_document_session_service.snapshot_state()
     history.undo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == before

@@ -319,13 +319,6 @@ RING_FILL_TOOL_ACTION_SPEC: tuple[str, str, str, str] = (
     "Ring Fill",
 )
 
-BOND_TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
-    ("bond_bold", "Bold Bond", "Bold", "icon_bond_bold", "Bold Bond (Bond Hotkey: B)"),
-    ("bond_wedge", "Wedge", "Wedge", "icon_bond_wedge", "Wedge Bond (Bond Hotkey: W)"),
-    ("bond_hash", "Hash", "Hash", "icon_bond_hash", "Hash Bond (Bond Hotkey: Shift+H)"),
-    ("bond_dotted", "Dotted Bond", "Dotted", "icon_bond_dotted", "Dotted Bond"),
-]
-
 MARK_TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
     ("mark_plus", "Charge +", "plus", "icon_mark_plus", "Charge + (Atom Hotkey: +)"),
     ("mark_minus", "Charge -", "minus", "icon_mark_minus", "Charge - (Atom Hotkey: -)"),
@@ -370,7 +363,7 @@ TEXT_FONT_FAMILY_CHOICES: tuple[str, ...] = (
 
 
 TOOL_HINTS: dict[str, str] = {
-    "select": "Select: double-click arrows/lines for labels",
+    "select": "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
     "bond": "Bond: click-drag to draw",
     "text": "Atom / Text: click to place label",
     "mark": "Mark: click atom or label",
@@ -489,7 +482,6 @@ __all__ = [
     "BOND_LENGTH_INPUT_SPEC",
     "BOND_MODIFIERS",
     "BOND_ORDER_SEGMENTS",
-    "BOND_TOOL_ACTION_SPECS",
     "BRACKET_MENU_SPECS",
     "CANVAS_TEMPLATE_TEXT_FIELDS",
     "CANVAS_TEMPLATE_TOOL_FIELDS",

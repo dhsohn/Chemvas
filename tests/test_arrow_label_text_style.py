@@ -88,15 +88,12 @@ def _change(canvas, change):
     elif change == "color":
         controller.set_text_color(QColor("#604090"))
     else:
-        getattr(controller, f"apply_text_preset_{change}")()
+        raise ValueError(f"Unsupported text change: {change}")
 
 
 @pytest.mark.parametrize(
     "change,expected",
     [
-        ("paper_bold", ("Arial", 14, 600, "#111111")),
-        ("paper_thin", ("Arial", 11, 400, "#222222")),
-        ("acs", ("Arial", 12, 400, "#000000")),
         ("family", ("DejaVu Serif", 12, 400, "#222222")),
         ("color", ("Arial", 12, 400, "#604090")),
     ],
@@ -106,8 +103,6 @@ def test_existing_labels_follow_document_text_settings_and_exact_history(
     canvases, change, expected, color
 ):
     canvas = canvases()
-    if change == "acs":
-        _style(canvas).apply_text_preset_paper_bold()
     item = _arrow(canvas, color=color)
     history = canvas.services.history_service
     history.clear()
@@ -159,7 +154,8 @@ def test_nudge_undo_and_saved_reopen_preserve_current_label_paint(
 ):
     canvas = canvases()
     item = _arrow(canvas, kind=kind, vertical=vertical)
-    _style(canvas).apply_text_preset_paper_bold()
+    _style(canvas).set_text_font_family_default("DejaVu Serif")
+    _style(canvas).set_text_color(QColor("#114477"))
     before = canvas.services.canvas_document_session_service.snapshot_state()
     appearance = _appearance(item)
     session = canvas.services.canvas_document_session_service
@@ -192,7 +188,7 @@ def test_nudge_undo_and_saved_reopen_preserve_current_label_paint(
     assert path.read_bytes() == saved_bytes
 
 
-def test_shown_window_text_preset_nudge_undo_and_reopen_agree(app, tmp_path):
+def test_shown_window_text_style_nudge_undo_and_reopen_agree(app, tmp_path):
     window = build_main_window()
     window.resize(1050, 720)
     window.show()
@@ -205,8 +201,8 @@ def test_shown_window_text_preset_nudge_undo_and_reopen_agree(app, tmp_path):
         history = canvas.services.history_service
         history.clear()
         original = _appearance(item)
-        services.text_style_service.set_text_preset(window, "Paper Bold")
-        assert all(child.font().pointSizeF() == 14 for child in _labels(item))
+        services.text_style_service.set_text_font_family_default(window, "DejaVu Serif")
+        assert all(child.font().family() == "DejaVu Serif" for child in _labels(item))
         appearance = _appearance(item)
         before = canvas.services.canvas_document_session_service.snapshot_state()
         QTest.keyClick(
@@ -256,7 +252,7 @@ def test_font_default_changes_labels_but_not_existing_note_character_runs(canvas
     assert all(child.font().family() == "DejaVu Serif" for child in _labels(item))
     assert note.toHtml() == old_html
     assert note.font() == old_font
-    _style(canvas).apply_text_preset_paper_bold()
+    _style(canvas).set_text_color(QColor("#114477"))
     fragment = note.document().begin().begin().fragment().charFormat()
     assert fragment.fontPointSize() == 20
     assert fragment.fontFamilies() == ["DejaVu Sans"]
@@ -291,7 +287,7 @@ def test_partial_label_rebuild_failure_restores_exact_scene_and_history(
     history = canvas.services.history_service
     history.clear()
     if phase in {"undo", "redo"}:
-        _style(canvas).apply_text_preset_paper_bold()
+        _style(canvas).set_text_color(QColor("#114477"))
         if phase == "redo":
             history.undo()
     before = canvas.services.canvas_document_session_service.snapshot_state()
@@ -317,7 +313,7 @@ def test_partial_label_rebuild_failure_restores_exact_scene_and_history(
             if phase in {"undo", "redo"}:
                 getattr(history, phase)()
             else:
-                _style(canvas).apply_text_preset_paper_bold()
+                _style(canvas).set_text_color(QColor("#114477"))
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
     assert [_appearance(item) for item in (first, second)] == appearances
     assert [_labels(item) for item in (first, second)] == children
@@ -325,4 +321,4 @@ def test_partial_label_rebuild_failure_restores_exact_scene_and_history(
     if phase in {"undo", "redo"}:
         getattr(history, phase)()
     else:
-        _style(canvas).apply_text_preset_paper_bold()
+        _style(canvas).set_text_color(QColor("#114477"))

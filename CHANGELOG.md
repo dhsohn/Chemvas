@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+- Show the Backspace and Delete keys in desktop deletion guidance. Remove the
+  unused ACS, Paper Thin and Paper Bold text presets.
+
 ## [0.31.0] - 2026-11-25
 
 ### Added
