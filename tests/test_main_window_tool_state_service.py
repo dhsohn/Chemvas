@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.ui.window import main_window_tool_state_service as module
+from chemvas.ui.window.main_window_config import TOOL_HINTS
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from chemvas.ui.window.main_window_tool_state_service import MainWindowToolStateService
 from chemvas.ui.window.main_window_ui_references import MainWindowUiReferences
@@ -110,10 +111,7 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
     def test_set_tool_with_status_refreshes_structured_tool_state(self) -> None:
         self.service.set_tool_with_status(self.window, "select")
 
-        self.assertEqual(
-            self.window.statusBar().currentMessage(),
-            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
-        )
+        self.assertEqual(self.window.statusBar().currentMessage(), TOOL_HINTS["select"])
         self.assertEqual(
             self.status_service.status_context_texts()["tool"], "Tool: Select"
         )
@@ -157,9 +155,7 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
             self.service.set_mark_kind(self.window, "radical")
 
         set_mark_kind.assert_called_once_with("radical")
-        self.assertEqual(
-            self.window.statusBar().currentMessage(), "Mark: click atom or label"
-        )
+        self.assertEqual(self.window.statusBar().currentMessage(), TOOL_HINTS["mark"])
         self.status_service.update_tool_status_label.assert_called_once_with(
             self.window
         )
@@ -177,7 +173,7 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
 
         set_bracket_type.assert_called_once_with("double_dagger")
         self.assertEqual(
-            self.window.statusBar().currentMessage(), "Brackets: drag around selection"
+            self.window.statusBar().currentMessage(), TOOL_HINTS["ts_bracket"]
         )
         self.status_service.update_tool_status_label.assert_called_once_with(
             self.window

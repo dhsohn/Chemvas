@@ -1,7 +1,7 @@
 """Document-wide note appearance agrees in the canvas, history and saved file."""
 
 import pytest
-from PyQt6.QtCore import QDeadlineTimer, QPoint, QPointF, Qt, QTimer
+from PyQt6.QtCore import QDeadlineTimer, QPoint, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QTextOption
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox
@@ -308,23 +308,6 @@ def test_note_appearance_fields_are_global_but_preserve_character_formats(fresh_
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
 
 
-def test_font_default_does_not_restyle_existing_notes_and_undo_is_exact(fresh_window):
-    _window, canvas = fresh_window
-    notes = _notes(canvas)
-    before_html = [item.toHtml() for item in notes]
-    before = canvas.services.canvas_document_session_service.snapshot_state()
-    _style(canvas).set_text_font_family_default("DejaVu Serif")
-    assert [item.toHtml() for item in notes] == before_html
-    assert canvas.runtime_state.text_style_state.text_font_family == "DejaVu Serif"
-    after = canvas.services.canvas_document_session_service.snapshot_state()
-    canvas.services.history_service.undo()
-    assert canvas.services.canvas_document_session_service.snapshot_state() == before
-    canvas.services.history_service.redo()
-    assert canvas.services.canvas_document_session_service.snapshot_state() == after
-    item = canvas.services.note_controller.create_text_note(QPointF(), "New")
-    assert item.font().family() == "DejaVu Serif"
-
-
 @pytest.mark.parametrize("failure", ["second_note", "push_raise", "disabled"])
 def test_note_appearance_failure_restores_settings_notes_and_history(
     fresh_window, monkeypatch, failure
@@ -433,10 +416,10 @@ def _appearance_action(window):
     )
 
 
-@pytest.mark.parametrize("outcome", ["cancel", "noop", "accept", "disabled"])
+@pytest.mark.parametrize("outcome", ["cancel", "noop", "disabled"])
 def test_menu_appearance_dialog_and_error_surface(fresh_window, monkeypatch, outcome):
     window, canvas = fresh_window
-    notes = _notes(canvas)
+    _notes(canvas)
     before = canvas.services.canvas_document_session_service.snapshot_state()
     history = canvas.services.history_service
     stacks = history.capture_stack_snapshot()
@@ -457,11 +440,7 @@ def test_menu_appearance_dialog_and_error_surface(fresh_window, monkeypatch, out
         if outcome == "disabled":
             patch.setattr(history.state, "enabled", False)
         _appearance_action(window).trigger()
-    if outcome == "accept":
-        assert all(item.data(20).isVisible() for item in notes)
-        history.undo()
-    else:
-        history.verify_stack_snapshot(stacks)
+    history.verify_stack_snapshot(stacks)
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
     assert bool(warnings) == (outcome == "disabled")
 

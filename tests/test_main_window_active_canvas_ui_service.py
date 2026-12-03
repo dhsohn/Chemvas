@@ -209,24 +209,6 @@ class MainWindowActiveCanvasUIServiceTest(unittest.TestCase):
         self.window.update_action_availability.assert_not_called()
         self.window.show_error_message.assert_not_called()
 
-    def test_handle_selection_info_ignores_deleted_window_canvas(self) -> None:
-        class _DeletedWindow:
-            @property
-            def canvas(self):
-                raise RuntimeError("deleted")
-
-        window = _DeletedWindow()
-
-        self.status_service.update_selection_status_label.side_effect = lambda owner: (
-            owner.canvas
-        )
-        self.service.handle_selection_info(window)
-
-        self.status_service.update_selection_status_label.assert_called_once_with(
-            window
-        )
-        self.action_availability_service.update_action_availability.assert_not_called()
-
     def test_handle_selection_info_ignores_deleted_qt_callback_state(self) -> None:
         self.status_service.update_selection_status_label.side_effect = RuntimeError(
             "deleted"

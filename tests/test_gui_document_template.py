@@ -26,7 +26,7 @@ from chemvas.ui.scene.scene_decoration_access import (
     add_mark_for_atom_for,
     add_ts_bracket_from_points_for,
 )
-from chemvas.ui.window.main_window_config import TEMPLATE_ENTRY_SPECS
+from chemvas.ui.window.main_window_config import TEMPLATE_ENTRY_SPECS, TOOL_HINTS
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from tests.document_file_helpers import read_document, write_payload_text
 
@@ -1117,7 +1117,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         self.assertTrue(benzene_button.isChecked())
         self.assertEqual(
             self.window.statusBar().currentMessage(),
-            "Ring: click to place template",
+            TOOL_HINTS["benzene"],
         )
         self.assertEqual(
             self.window.services.status_service.status_context_texts()["tool"],
@@ -1133,7 +1133,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         self.assertFalse(benzene_button.isChecked())
         self.assertEqual(
             self.window.statusBar().currentMessage(),
-            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
+            TOOL_HINTS["select"],
         )
         self.assertEqual(
             self.window.services.status_service.status_context_texts()["tool"],

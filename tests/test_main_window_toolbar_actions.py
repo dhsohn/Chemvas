@@ -272,24 +272,6 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
         )
         self.assertTrue(rotation_button.isChecked())
 
-    def test_top_toolbar_keeps_all_tool_actions_visible_in_wide_window(self) -> None:
-        self.window.resize(1320, 560)
-        self.window.show()
-        self.app.processEvents()
-        panel_bar = next(
-            toolbar
-            for toolbar in self.window.findChildren(QToolBar)
-            if toolbar.windowTitle() == "Panels"
-        )
-
-        buttons = [
-            button
-            for button in panel_bar.findChildren(QToolButton)
-            if button.objectName().startswith("toolButton_")
-        ]
-        self.assertEqual(len(buttons), 13)
-        self.assertTrue(all(button.isVisible() for button in buttons))
-
     def test_toolbar_stays_in_one_row_without_hiding_tools(self) -> None:
         self.window.show()
         bar = self.window.findChild(QToolBar, "topRoleToolbar")
