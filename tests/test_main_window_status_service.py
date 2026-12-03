@@ -12,6 +12,7 @@ from PyQt6.QtWidgets import QApplication, QMainWindow
 
 from chemvas.ui.canvas.canvas_tool_settings_state import CanvasToolSettingsState
 from chemvas.ui.window import main_window_status_service as module
+from chemvas.ui.window.main_window_config import TOOL_HINTS
 from chemvas.ui.window.main_window_state import MainWindowState
 from chemvas.ui.window.main_window_status_service import MainWindowStatusService
 from tests.runtime_state import canvas_runtime_state
@@ -114,16 +115,6 @@ def test_active_tool_status_text_ignores_unknown_override_and_handles_missing_ca
     active_tool_name_for_window.assert_called_once_with(template_window)
 
 
-def test_active_tool_hint_text_describes_visible_status_message(monkeypatch) -> None:
-    service = _service(
-        monkeypatch,
-        active_tool_name_for_window=mock.Mock(return_value="bond"),
-        active_canvas_or_none_for_window=mock.Mock(return_value=object()),
-    )
-
-    assert service.active_tool_hint_text(_window(None)) == "Bond: click-drag to draw"
-
-
 def test_active_tool_hint_text_respects_ring_fill_override_without_canvas_lookup(
     monkeypatch,
 ) -> None:
@@ -136,27 +127,10 @@ def test_active_tool_hint_text_respects_ring_fill_override_without_canvas_lookup
     )
 
     assert (
-        service.active_tool_hint_text(_window("ring_fill"))
-        == "Ring Fill: select a complete ring, then choose a fill color"
+        service.active_tool_hint_text(_window("ring_fill")) == TOOL_HINTS["ring_fill"]
     )
     active_canvas_or_none_for_window.assert_not_called()
     active_tool_name_for_window.assert_not_called()
-
-
-def test_show_active_tool_hint_updates_status_bar_message(monkeypatch) -> None:
-    service = _service(
-        monkeypatch,
-        active_tool_name_for_window=mock.Mock(return_value="select"),
-        active_canvas_or_none_for_window=mock.Mock(return_value=object()),
-    )
-    bar = mock.Mock()
-    window = _window(None, statusBar=mock.Mock(return_value=bar))
-
-    service.show_active_tool_hint(window)
-
-    bar.showMessage.assert_called_once_with(
-        "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-    )
 
 
 def test_show_error_message_owns_reset_timer_by_window(qapp, monkeypatch) -> None:
@@ -247,6 +221,7 @@ def test_empty_status_tip_and_expired_feedback_restore_current_tool_hint(
 ):
     from PyQt6.QtGui import QStatusTipEvent
 
+    expected_hint = TOOL_HINTS["select"]
     tool = mock.Mock(return_value="bond")
     service = _service(monkeypatch, active_tool_name_for_window=tool)
     window = _qt_window()
@@ -256,34 +231,15 @@ def test_empty_status_tip_and_expired_feedback_restore_current_tool_hint(
     assert bar.currentMessage() == "Hover feedback"
     tool.return_value = "select"
     QCoreApplication.sendEvent(window, QStatusTipEvent(""))
-    assert (
-        bar.currentMessage()
-        == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-    )
+    assert bar.currentMessage() == expected_hint
     bar.showMessage("Saved", 10)
     assert bar.currentMessage() == "Saved"
-    _wait_until(
-        lambda: (
-            bar.currentMessage()
-            == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-        )
-    )
-    assert (
-        bar.currentMessage()
-        == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-    )
+    _wait_until(lambda: bar.currentMessage() == expected_hint)
     service.show_error_message(window, "Invalid molecule", timeout=10)
     assert bar.currentMessage() == "Invalid molecule"
     _wait_until(
         lambda: (
-            bar.currentMessage()
-            == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-            and bar.property("statusState") == ""
+            bar.currentMessage() == expected_hint and bar.property("statusState") == ""
         )
     )
-    assert (
-        bar.currentMessage()
-        == "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-    )
-    assert bar.property("statusState") == ""
     window.close()

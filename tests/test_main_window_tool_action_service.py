@@ -41,9 +41,6 @@ class _HarnessWindow(QMainWindow):
             icon_color=self._blank_icon,
             icon_ring_fill=self._blank_icon,
             icon_orbital=self._blank_icon,
-            icon_mark_plus=self._blank_icon,
-            icon_mark_minus=self._blank_icon,
-            icon_mark_radical=self._blank_icon,
         )
         self.ui_references = SimpleNamespace(
             require_icon_factory=mock.Mock(return_value=self._icon_factory)
@@ -100,6 +97,7 @@ class MainWindowToolActionServiceTest(unittest.TestCase):
 
         icon_method.assert_called_once_with()
         self.require_icon_factory.assert_called_once_with()
+        self.assertIn(action, tool_group.actions())
         self.assertFalse(action.icon().isNull())
         self.assertEqual(action.toolTip(), "Pick atoms")
         self.assertEqual(action.statusTip(), "Pick atoms")
@@ -107,44 +105,31 @@ class MainWindowToolActionServiceTest(unittest.TestCase):
         action.trigger()
         callback.assert_called_once_with()
 
-    def test_activate_ring_fill_tool_shows_ring_fill_context(self) -> None:
-        self.service.activate_ring_fill_tool(self.window)
-
-        self.tool_state_service.set_tool_with_status.assert_called_once_with(
-            self.window, "select"
-        )
-        self.tool_state_service.show_context_page.assert_called_once_with(
-            self.window, "ring_fill"
-        )
-
-    def test_build_tool_actions_wires_tool_callbacks_without_bond_styles(self) -> None:
+    def test_build_tool_actions_wires_group_and_callbacks(self) -> None:
         tool_group = QActionGroup(self.window)
         actions = self.service.build_tool_actions(self.window, tool_group)
         self.assertFalse(actions["ring_fill"].isCheckable())
         self.assertNotIn(actions["ring_fill"], tool_group.actions())
+        for key, action in actions.items():
+            if key == "ring_fill":
+                continue
+            self.assertTrue(action.isCheckable())
+            self.assertIn(action, tool_group.actions())
 
         actions["select"].trigger()
         actions["color"].trigger()
         actions["ring_fill"].trigger()
         actions["mark"].trigger()
 
-        self.assertNotIn("template", actions)
-        self.assertNotIn("mark_plus", actions)
-        self.assertNotIn("mark_minus", actions)
-        self.assertNotIn("mark_radical", actions)
-        for retired in ("bond_bold", "bond_wedge", "bond_hash", "bond_dotted"):
-            self.assertNotIn(retired, actions)
-        self.tool_state_service.set_tool_with_status.assert_any_call(
-            self.window, "select"
+        self.assertEqual(
+            self.tool_state_service.set_tool_with_status.call_args_list,
+            [
+                mock.call(self.window, "select"),
+                mock.call(self.window, "color"),
+                mock.call(self.window, "select"),  # Ring Fill uses the selection.
+                mock.call(self.window, "mark"),
+            ],
         )
-        self.tool_state_service.set_tool_with_status.assert_any_call(
-            self.window, "color"
-        )
-        self.tool_state_service.set_tool_with_status.assert_any_call(
-            self.window, "mark"
-        )
-        self.tool_state_service.show_context_page.assert_any_call(
+        self.tool_state_service.show_context_page.assert_called_once_with(
             self.window, "ring_fill"
         )
-        self.assertEqual(self.tool_state_service.show_context_page.call_count, 1)
-        self.tool_state_service.set_bond_style.assert_not_called()

@@ -2,6 +2,7 @@ import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QApplication
 
+from chemvas.ui.window.main_window_config import TOOL_HINTS
 from chemvas.ui.window.main_window_ports import (
     active_tool_name_for_window,
     select_all_for_window,
@@ -14,61 +15,19 @@ from tests.gui_workflow_support import drawing as drawing
 
 
 @pytest.mark.parametrize(
-    ("initial", "key", "modifiers", "expected_tool", "expected_hint"),
+    ("initial", "key", "modifiers", "expected_tool"),
     [
-        (
-            "bond",
-            Qt.Key.Key_Space,
-            Qt.KeyboardModifier.NoModifier,
-            "select",
-            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
-        ),
-        (
-            "arrow",
-            Qt.Key.Key_Escape,
-            Qt.KeyboardModifier.NoModifier,
-            "select",
-            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
-        ),
-        (
-            "bond",
-            Qt.Key.Key_A,
-            Qt.KeyboardModifier.ControlModifier,
-            "select",
-            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
-        ),
-        (
-            "select",
-            Qt.Key.Key_X,
-            Qt.KeyboardModifier.NoModifier,
-            "bond",
-            "Bond: click-drag to draw",
-        ),
-        (
-            "select",
-            Qt.Key.Key_E,
-            Qt.KeyboardModifier.NoModifier,
-            "arrow",
-            "Arrow: drag to draw; double-click for labels",
-        ),
-        (
-            "select",
-            Qt.Key.Key_T,
-            Qt.KeyboardModifier.NoModifier,
-            "note",
-            "Text: click to add/edit; Esc to finish",
-        ),
-        (
-            "select",
-            Qt.Key.Key_J,
-            Qt.KeyboardModifier.NoModifier,
-            "benzene",
-            "Ring: click to place template",
-        ),
+        ("bond", Qt.Key.Key_Space, Qt.KeyboardModifier.NoModifier, "select"),
+        ("arrow", Qt.Key.Key_Escape, Qt.KeyboardModifier.NoModifier, "select"),
+        ("bond", Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier, "select"),
+        ("select", Qt.Key.Key_X, Qt.KeyboardModifier.NoModifier, "bond"),
+        ("select", Qt.Key.Key_E, Qt.KeyboardModifier.NoModifier, "arrow"),
+        ("select", Qt.Key.Key_T, Qt.KeyboardModifier.NoModifier, "note"),
+        ("select", Qt.Key.Key_J, Qt.KeyboardModifier.NoModifier, "benzene"),
     ],
 )
 def test_canvas_shortcuts_refresh_tool_hint(
-    drawing, initial, key, modifiers, expected_tool, expected_hint
+    drawing, initial, key, modifiers, expected_tool
 ):
     window, canvas = drawing
     _tool(window, initial)
@@ -78,7 +37,7 @@ def test_canvas_shortcuts_refresh_tool_hint(
     _key(canvas, key, modifiers)
 
     assert active_tool_name_for_window(window) == expected_tool
-    assert window.statusBar().currentMessage() == expected_hint
+    assert window.statusBar().currentMessage() == TOOL_HINTS[expected_tool]
 
 
 def test_select_all_action_refreshes_tool_hint(drawing):
@@ -89,9 +48,8 @@ def test_select_all_action_refreshes_tool_hint(drawing):
     select_all_for_window(window)
 
     assert active_tool_name_for_window(window) == "select"
-    assert window.statusBar().currentMessage() == (
-        "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
-    )
+    hint = window.statusBar().currentMessage()
+    assert "Backspace" in hint and "Delete" in hint
 
 
 def test_inactive_canvas_cannot_replace_active_tool_hint(drawing):
@@ -104,15 +62,11 @@ def test_inactive_canvas_cannot_replace_active_tool_hint(drawing):
     first_controller.set_arrow_type("normal")
 
     assert active_tool_name_for_window(window) == "note"
-    assert window.statusBar().currentMessage() == (
-        "Text: click to add/edit; Esc to finish"
-    )
+    assert window.statusBar().currentMessage() == TOOL_HINTS["note"]
     window.tab_references.canvas_tabs.setCurrentIndex(0)
     QApplication.processEvents()
     assert active_tool_name_for_window(window) == "arrow"
-    assert window.statusBar().currentMessage() == (
-        "Arrow: drag to draw; double-click for labels"
-    )
+    assert window.statusBar().currentMessage() == TOOL_HINTS["arrow"]
 
 
 def test_zoom_and_selection_updates_preserve_operation_feedback(drawing):

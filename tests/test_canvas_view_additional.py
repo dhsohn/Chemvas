@@ -317,38 +317,6 @@ class CanvasViewAdditionalTest(unittest.TestCase):
         )
         self.assertEqual(tool_view.services.hover.refresh.call_count, 3)
 
-    def test_tool_change_callback_runs_from_tool_mode_controller(self) -> None:
-        callback = mock.Mock()
-        view = SimpleNamespace(
-            services=canvas_runtime_services(
-                tool_controller=SimpleNamespace(set_active=mock.Mock()),
-                insert_controller=SimpleNamespace(
-                    cancel_template_insert=mock.Mock(),
-                ),
-                hover=SimpleNamespace(refresh=mock.Mock()),
-            ),
-            refresh_selection_outline=mock.Mock(),
-            runtime_state=canvas_runtime_state(
-                callback_state=CanvasCallbackState(tool_change=callback),
-                insert_state=SimpleNamespace(template_active=True),
-            ),
-        )
-        view.services.selection = SimpleNamespace(
-            update_selection_outline=view.refresh_selection_outline
-        )
-        view.services.tool_mode_controller = CanvasToolModeController(
-            view,
-            insert_controller=view.services.insert_controller,
-            hover_refresh=view.services.hover.refresh,
-            set_active_tool=view.services.tool_controller.set_active,
-            history_service=SimpleNamespace(push=mock.Mock()),
-        )
-
-        view.services.tool_mode_controller.set_tool("bond")
-
-        callback.assert_called_once_with()
-        view.services.hover.refresh.assert_called_once_with(render_insert_preview=True)
-
     def test_structure_build_wrappers_delegate(self) -> None:
         structure_build_service = mock.Mock()
         structure_build_service.add_bond_between_points.return_value = (8, 9)

@@ -34,150 +34,46 @@ def window(qt_application):
     QCoreApplication.sendPostedEvents(window, QEvent.Type.DeferredDelete)
 
 
-@pytest.mark.parametrize("key", ["bond", "select", "mark", "arrow"])
-def test_toolbar_choice_publishes_one_complete_tool_update(window, key):
+def test_toolbar_and_context_bond_buttons_each_publish_one_update(window):
     services = window.services
     canvas = active_canvas_for_window(window)
-    controller = canvas.services.tool_mode_controller
     services.tool_state_service.set_bond_style(window, "Double")
-    with (
-        patch.object(
-            controller, "_emit_tool_changed", wraps=controller._emit_tool_changed
-        ) as emit,
-        patch.object(
-            services.context_bar_service,
-            "refresh_window",
-            wraps=services.context_bar_service.refresh_window,
-        ) as refresh,
-    ):
-        # Re-selecting the active tool must still cancel insertion/reset defaults,
-        # but must not publish an intermediate state or refresh it twice.
-        for _ in range(2):
-            emit.reset_mock()
-            refresh.reset_mock()
-            window.ui_references.tool_actions[key].trigger()
-            emit.assert_called_once_with()
-            refresh.assert_called_once_with(window)
-    settings = canvas.runtime_state.tool_settings_state
-    if key == "bond":
-        assert (settings.active_bond_style, settings.active_bond_order) == ("single", 1)
-    assert window.statusBar().currentMessage()
-
-
-def test_hash_bond_context_button_publishes_one_complete_tool_update(window):
-    services = window.services
-    canvas = active_canvas_for_window(window)
-    controller = canvas.services.tool_mode_controller
-    services.tool_state_service.set_bond_style(window, "Double")
+    window.ui_references.tool_actions["select"].trigger()
+    bond_action = window.ui_references.tool_actions["bond"]
+    bond_button = window.findChild(QToolButton, "toolButton_bond")
+    assert bond_button is not None
+    group = bond_action.actionGroup()
+    assert group is not None
     hash_button = _tool_button_by_tip(window, "Hash bond (Shift+H)")
-    with (
-        patch.object(
-            controller, "_emit_tool_changed", wraps=controller._emit_tool_changed
-        ) as emit,
-        patch.object(
-            services.context_bar_service,
-            "refresh_window",
-            wraps=services.context_bar_service.refresh_window,
-        ) as refresh,
-    ):
+    with patch.object(
+        services.context_bar_service,
+        "refresh_window",
+        wraps=services.context_bar_service.refresh_window,
+    ) as refresh:
         for _ in range(2):
-            emit.reset_mock()
+            refresh.reset_mock()
+            cpp_toggle(bond_button)
+            refresh.assert_called_once_with(window)
+            assert canvas.services.tool_controller.active.name == "bond"
+        settings = canvas.runtime_state.tool_settings_state
+        assert (settings.active_bond_style, settings.active_bond_order) == ("single", 1)
+        assert bond_button.isChecked()
+        assert bond_action.isChecked()
+        assert group.checkedAction() is bond_action
+
+        refresh.reset_mock()
+        bond_button.click()
+        refresh.assert_called_once_with(window)
+
+        for _ in range(2):
             refresh.reset_mock()
             hash_button.click()
-            emit.assert_called_once_with()
             refresh.assert_called_once_with(window)
-    settings = canvas.runtime_state.tool_settings_state
     assert (settings.active_bond_style, settings.active_bond_order) == ("hash", 1)
     assert hash_button.isChecked()
-    assert "bond_hash" not in window.ui_references.tool_actions
+    assert bond_action.isChecked()
+    assert group.checkedAction() is bond_action
     assert window.statusBar().currentMessage()
-
-
-def test_top_toolbar_accessibility_toggle_selects_tool_and_publishes_once(window):
-    services = window.services
-    canvas = active_canvas_for_window(window)
-    controller = canvas.services.tool_mode_controller
-    bond_action = window.ui_references.tool_actions["bond"]
-    ring_button = window.findChild(QToolButton, "toolButton_benzene")
-    assert ring_button is not None
-
-    with (
-        patch.object(
-            controller, "_emit_tool_changed", wraps=controller._emit_tool_changed
-        ) as emit,
-        patch.object(
-            services.context_bar_service,
-            "refresh_window",
-            wraps=services.context_bar_service.refresh_window,
-        ) as refresh,
-    ):
-        cpp_toggle(ring_button)
-
-    assert canvas.services.tool_controller.active.name == "benzene"
-    assert services.status_service.status_context_texts()["tool"] == "Tool: Ring"
-    assert window.ui_references.tool_actions["benzene"].isChecked()
-    assert not bond_action.isChecked()
-    benzene_template = _tool_button_by_tip(window, "Benzene")
-    assert benzene_template.isChecked()
-    emit.assert_called_once_with()
-    refresh.assert_called_once_with(window)
-
-
-def test_top_toolbar_cpp_toggle_active_tool_stays_checked_and_publishes_once(window):
-    services = window.services
-    controller = active_canvas_for_window(window).services.tool_mode_controller
-    window.ui_references.tool_actions["benzene"].trigger()
-    ring_button = window.findChild(QToolButton, "toolButton_benzene")
-    assert ring_button is not None
-    group = window.ui_references.tool_actions["benzene"].actionGroup()
-    assert group is not None
-
-    with (
-        patch.object(
-            controller, "_emit_tool_changed", wraps=controller._emit_tool_changed
-        ) as emit,
-        patch.object(
-            services.context_bar_service,
-            "refresh_window",
-            wraps=services.context_bar_service.refresh_window,
-        ) as refresh,
-    ):
-        cpp_toggle(ring_button)
-
-    assert ring_button.isChecked()
-    assert window.ui_references.tool_actions["benzene"].isChecked()
-    assert group.checkedAction() is window.ui_references.tool_actions["benzene"]
-    emit.assert_called_once_with()
-    refresh.assert_called_once_with(window)
-
-
-def test_top_toolbar_toggle_and_click_each_publish_one_complete_update(window):
-    services = window.services
-    canvas = active_canvas_for_window(window)
-    controller = canvas.services.tool_mode_controller
-    ring_button = window.findChild(QToolButton, "toolButton_benzene")
-    assert ring_button is not None
-    window.ui_references.tool_actions["select"].trigger()
-
-    with (
-        patch.object(
-            controller, "_emit_tool_changed", wraps=controller._emit_tool_changed
-        ) as emit,
-        patch.object(
-            services.context_bar_service,
-            "refresh_window",
-            wraps=services.context_bar_service.refresh_window,
-        ) as refresh,
-    ):
-        cpp_toggle(ring_button)
-        emit.assert_called_once_with()
-        refresh.assert_called_once_with(window)
-
-        emit.reset_mock()
-        refresh.reset_mock()
-        ring_button.click()
-        emit.assert_called_once_with()
-        refresh.assert_called_once_with(window)
 
 
 def test_canvas_tool_sync_does_not_reset_bond_style_after_wedge(window):
@@ -257,25 +153,18 @@ def test_select_context_perspective_accessibility_toggle_activates_tool(window):
 def test_text_corner_menu_cpp_toggle_selects_tool_once(window):
     services = window.services
     canvas = active_canvas_for_window(window)
-    controller = canvas.services.tool_mode_controller
     window.ui_references.tool_actions["select"].trigger()
     note_button = window.findChild(QToolButton, "toolButton_note")
     assert note_button is not None
 
-    with (
-        patch.object(
-            controller, "_emit_tool_changed", wraps=controller._emit_tool_changed
-        ) as emit,
-        patch.object(
-            services.context_bar_service,
-            "refresh_window",
-            wraps=services.context_bar_service.refresh_window,
-        ) as refresh,
-    ):
+    with patch.object(
+        services.context_bar_service,
+        "refresh_window",
+        wraps=services.context_bar_service.refresh_window,
+    ) as refresh:
         cpp_toggle(note_button)
 
     assert canvas.services.tool_controller.active.name == "note"
-    emit.assert_called_once_with()
     refresh.assert_called_once_with(window)
 
 

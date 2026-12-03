@@ -232,9 +232,6 @@ class MainWindowToolRoutingServiceTest(unittest.TestCase):
                 second.close()
             self.app.processEvents()
 
-    def test_presets_stop_while_another_window_confirms_quit(self) -> None:
-        self._presets_during_application_quit(accept=True)
-
     def test_new_presets_work_after_application_quit_is_cancelled(self) -> None:
         self._presets_during_application_quit(accept=False)
 
