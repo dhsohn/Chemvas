@@ -21,21 +21,21 @@ from tests.gui_workflow_support import drawing as drawing
             Qt.Key.Key_Space,
             Qt.KeyboardModifier.NoModifier,
             "select",
-            "Select: double-click arrows/lines for labels",
+            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
         ),
         (
             "arrow",
             Qt.Key.Key_Escape,
             Qt.KeyboardModifier.NoModifier,
             "select",
-            "Select: double-click arrows/lines for labels",
+            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
         ),
         (
             "bond",
             Qt.Key.Key_A,
             Qt.KeyboardModifier.ControlModifier,
             "select",
-            "Select: double-click arrows/lines for labels",
+            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
         ),
         (
             "select",
@@ -90,7 +90,7 @@ def test_select_all_action_refreshes_tool_hint(drawing):
 
     assert active_tool_name_for_window(window) == "select"
     assert window.statusBar().currentMessage() == (
-        "Select: double-click arrows/lines for labels"
+        "Backspace or Delete removes the selection. Double-click arrows/lines for labels."
     )
 
 

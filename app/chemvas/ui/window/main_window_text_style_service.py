@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, ClassVar
+from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QColorDialog, QDialog, QMessageBox
 
@@ -11,18 +11,10 @@ from chemvas.ui.window.main_window_ports import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
-
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 
 class MainWindowTextStyleService:
-    _TEXT_PRESET_APPLIERS: ClassVar[dict[str, Callable[[Any], None]]] = {
-        "ACS": lambda controller: controller.apply_text_preset_acs(),
-        "Paper Thin": lambda controller: controller.apply_text_preset_paper_thin(),
-        "Paper Bold": lambda controller: controller.apply_text_preset_paper_bold(),
-    }
-
     def _style_controller(self, window: MainWindowLike):
         return style_controller_for_window(window)
 
@@ -68,12 +60,6 @@ class MainWindowTextStyleService:
             setter=lambda controller, color: controller.set_note_border_color(color),
             get_color=get_color,
         )
-
-    def set_text_preset(self, window: MainWindowLike, value: str) -> None:
-        apply_preset = self._TEXT_PRESET_APPLIERS.get(value)
-        if apply_preset is None:
-            return
-        apply_preset(self._style_controller(window))
 
     def edit_note_appearance(self, window: MainWindowLike) -> None:
         controller = self._style_controller(window)

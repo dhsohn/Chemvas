@@ -112,7 +112,7 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
 
         self.assertEqual(
             self.window.statusBar().currentMessage(),
-            "Select: double-click arrows/lines for labels",
+            "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
         )
         self.assertEqual(
             self.status_service.status_context_texts()["tool"], "Tool: Select"

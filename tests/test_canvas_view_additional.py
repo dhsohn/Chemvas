@@ -622,7 +622,7 @@ class CanvasViewAdditionalTest(unittest.TestCase):
                 renderer=SimpleNamespace()
             ).renderer.style.bond_length_px * 0.528
 
-    def test_style_and_text_setting_helpers_guard_inputs_and_apply_presets(
+    def test_style_and_text_setting_helpers_guard_inputs_and_update_notes(
         self,
     ) -> None:
         from chemvas.adapters.qt.renderer import Renderer
@@ -642,28 +642,11 @@ class CanvasViewAdditionalTest(unittest.TestCase):
         style_controller.set_text_color(QColor())
         self.assertEqual(text_style.text_color.name(), "#ff00aa")
 
-        style_controller.apply_text_preset_acs()
-        self.assertEqual(text_style.text_font_family, "Arial")
-        self.assertEqual(text_style.text_font_size, 12)
-        self.assertEqual(text_style.text_color.name(), "#123456")
-        self.assertFalse(text_style.note_box_enabled)
-        self.assertFalse(text_style.note_border_enabled)
-
-        style_controller.apply_text_preset_paper_thin()
-        self.assertEqual(text_style.text_font_size, 11)
-        self.assertAlmostEqual(text_style.text_line_spacing, 1.05)
-        self.assertEqual(text_style.text_color.name(), "#222222")
-
-        style_controller.apply_text_preset_paper_bold()
-        self.assertEqual(text_style.text_font_size, 14)
-        self.assertTrue(text_style.note_box_enabled)
-        self.assertTrue(text_style.note_border_enabled)
-        self.assertEqual(text_style.note_box_color.name(), "#ffffff")
-        self.assertEqual(text_style.note_border_color.name(), "#111111")
-        self.assertEqual(text_style.note_padding, 8.0)
-
         tool_mode_controller.set_atom_symbol(" N ")
         self.assertEqual(tool_mode_controller.get_atom_symbol(), "N")
+        style_controller.set_note_appearance(
+            {"note_box_enabled": True, "note_border_enabled": True}
+        )
         style_controller.set_note_box_color(QColor("#00ff00"))
         self.assertEqual(text_style.note_box_color.name(), "#00ff00")
         style_controller.set_note_box_color(QColor())
