@@ -27,6 +27,8 @@ pyinstaller packaging/chemvas.spec
 
 Output is placed in `dist/Chemvas.app` (macOS) or `dist/chemvas/` (Windows/Linux).
 
+To update an existing Apple Silicon installation from published PyPI releases and bundle its Python runtime, see [macOS installation and updates](macos/README.md).
+
 ## Windows Installer
 
 See the [Windows build guide](windows/README.md) for building the standalone Inno Setup installer.

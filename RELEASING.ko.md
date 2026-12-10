@@ -8,6 +8,8 @@ Chemvas는 GitHub Actions의 Trusted Publishing (OIDC)을 통해 [PyPI](https://
 
 버전 정보는 [`app/chemvas/__init__.py`](app/chemvas/__init__.py)의 `chemvas.__version__`에서 관리됩니다. 아직 발행하지 않은 후보는 `0.25.0.dev0`일 수 있습니다. Windows 번들과 `v*` 태그는 숫자 `major.minor.patch`가 필요하며, Windows에서 `packaging/chemvas.spec`은 그 외 형식을 거부합니다. 그 번호를 정하고 changelog 절을 옮기는 것은 릴리스 준비입니다. 태그와 발행은 그다음 단계입니다.
 
+자동 업데이트에 등록한 Apple Silicon Mac은 PyPI에 게시된 새 안정판 wheel을 확인합니다. 각 Mac에서 Python을 포함한 앱을 빌드하고 검증한 뒤 설치본을 교체합니다. [macOS 설치 및 업데이트](packaging/macos/README.md)를 참고하세요.
+
 ## 데스크톱 안정판 출시 조건
 
 첫 데스크톱 안정판 번들을 게시하기 전에 [데스크톱 출시 검증](docs/RELEASE_ACCEPTANCE.ko.md)의

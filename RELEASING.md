@@ -8,6 +8,8 @@ Built distribution artifacts (wheels and sdist) contain the desktop Qt applicati
 
 Version number is sourced from `chemvas.__version__` in [`app/chemvas/__init__.py`](app/chemvas/__init__.py). The unpublished candidate may be `0.25.0.dev0`. A Windows bundle and a `v*` tag require a numeric `major.minor.patch` value; `packaging/chemvas.spec` rejects any other form on Windows. Setting that number and moving the changelog section prepares a release. Tagging and publishing are a later step.
 
+On enrolled Apple Silicon Macs, publishing the stable wheel to PyPI also makes it available to the local app updater. The updater builds and verifies an app with its own Python before replacing the installed copy. See [macOS installation and updates](packaging/macos/README.md).
+
 ## Stable desktop release gate
 
 Before publishing the first stable desktop bundles, complete every target in
