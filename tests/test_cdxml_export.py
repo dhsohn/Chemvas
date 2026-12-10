@@ -3213,6 +3213,16 @@ class _StrSubclass(str):
             CdxmlLabelBinding("generic_aryl", fragment=""),
             "'generic_aryl' takes no fragment field",
         ),
+        (
+            "Ar",
+            CdxmlLabelBinding("aryl_label", author_note="note", element="Ar"),
+            "'aryl_label' takes no element field",
+        ),
+        (
+            "Ar",
+            CdxmlLabelBinding("aryl_label", author_note="note", fragment="Ph"),
+            "'aryl_label' takes no fragment field",
+        ),
         # Missing required field.
         (
             "Ar",
@@ -3223,6 +3233,16 @@ class _StrSubclass(str):
             "Ar",
             CdxmlLabelBinding("aryl_fragment"),
             "'aryl_fragment' needs its fragment field as a str",
+        ),
+        (
+            "Ar",
+            CdxmlLabelBinding("aryl_label"),
+            "'aryl_label' needs its author_note field as a str",
+        ),
+        (
+            "Ar",
+            CdxmlLabelBinding("aryl_label", author_note=""),
+            "'aryl_label' needs a non-empty author_note string",
         ),
         # Required field that is not exactly a str.
         (
@@ -3256,6 +3276,16 @@ class _StrSubclass(str):
             CdxmlLabelBinding.aryl_fragment(_StrSubclass("Ph")),
             "needs its fragment field as a str",
         ),
+        (
+            "Ar",
+            CdxmlLabelBinding.aryl_label(123),
+            "needs its author_note field as a str",
+        ),
+        (
+            "Ar",
+            CdxmlLabelBinding.aryl_label(_StrSubclass("note")),
+            "needs its author_note field as a str",
+        ),
         # Unknown or mistyped meaning.
         ("Ar", CdxmlLabelBinding("isotope"), "unknown label binding meaning"),
         ("Ar", CdxmlLabelBinding(""), "unknown label binding meaning"),
@@ -3285,6 +3315,151 @@ def test_label_binding_field_contract_is_enforced_by_serialize_alone():
         items, plan = _resolved_export(context)
         with pytest.raises(CdxmlUnsupportedObjectError, match="takes no fragment"):
             serialize_cdxml(context, items, plan, label_bindings={1: binding})
+
+
+def _two_component_binding_state(*, out_bond=None, out_label="Ar"):
+    return _simple_state(
+        atoms={
+            0: Atom("C", 0.0, 0.0),
+            1: Atom("O", 25.0, 0.0, explicit_label=True),
+            2: Atom("C", 0.0, 70.0),
+            3: Atom(out_label, 25.0, 70.0, explicit_label=True),
+        },
+        bonds=[Bond(0, 1), out_bond or Bond(2, 3)],
+    )
+
+
+def _select_first_component(context):
+    selection = [
+        item
+        for item in context.scene.items()
+        if (item.data(0) == "atom" and item.data(1) in {0, 1})
+        or (item.data(0) == "bond" and item.data(1) == 0)
+    ]
+    return FigureExportService(context)._resolve_figure_export(
+        scope="selection",
+        selection=selection,
+        sizing="custom",
+        target_width_mm=170.0,
+    )
+
+
+@pytest.mark.parametrize("operation", [preflight_cdxml, serialize_cdxml])
+@pytest.mark.parametrize(
+    ("label_bindings", "match"),
+    [
+        ({1: "argon"}, "must be a CdxmlLabelBinding"),
+        ({1: 123}, "must be a CdxmlLabelBinding"),
+        ({9: CdxmlLabelBinding.generic_aryl()}, "not in the document"),
+        ({9: CdxmlLabelBinding.aryl_label("note")}, "not in the document"),
+        (
+            {1: CdxmlLabelBinding("aryl_label", author_note="note", element="Ar")},
+            "'aryl_label' takes no element field",
+        ),
+        (
+            {1: CdxmlLabelBinding("aryl_label", author_note="note", fragment="Ph")},
+            "'aryl_label' takes no fragment field",
+        ),
+        (
+            {1: CdxmlLabelBinding("aryl_label")},
+            "'aryl_label' needs its author_note field as a str",
+        ),
+        (
+            {1: CdxmlLabelBinding("aryl_label", author_note="")},
+            "'aryl_label' needs a non-empty author_note string",
+        ),
+        ({1: CdxmlLabelBinding("isotope")}, "unknown label binding meaning"),
+    ],
+)
+def test_direct_binding_validation_parity_for_isolated_ar(
+    operation, label_bindings, match
+):
+    state = _simple_state(
+        atoms={1: Atom("Ar", 0.0, 0.0, explicit_label=True)}, bonds=[]
+    )
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        items, plan = _resolved_export(context)
+        with pytest.raises(CdxmlUnsupportedObjectError, match=match):
+            operation(context, items, plan, label_bindings=label_bindings)
+
+
+@pytest.mark.parametrize("operation", [preflight_cdxml, serialize_cdxml])
+@pytest.mark.parametrize(
+    ("bad_binding", "match"),
+    [
+        ("argon", "must be a CdxmlLabelBinding"),
+        (None, "must be a CdxmlLabelBinding"),
+        (
+            CdxmlLabelBinding("aryl_label", author_note="note", element="Ar"),
+            "'aryl_label' takes no element field",
+        ),
+        (
+            CdxmlLabelBinding("element", element="Ar", fragment="Ph"),
+            "'element' takes no fragment field",
+        ),
+        (CdxmlLabelBinding("aryl_label", author_note=""), "non-empty author_note"),
+        (CdxmlLabelBinding("isotope"), "unknown label binding meaning"),
+    ],
+)
+def test_malformed_binding_outside_selection_refuses_without_attribute_error(
+    operation, bad_binding, match
+):
+    state = _two_component_binding_state()
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        items, plan = _select_first_component(context)
+        with pytest.raises(CdxmlUnsupportedObjectError, match=match):
+            operation(context, items, plan, label_bindings={3: bad_binding})
+
+
+@pytest.mark.parametrize(
+    "out_binding",
+    [
+        CdxmlLabelBinding.aryl_label("outside note"),
+        CdxmlLabelBinding.generic_aryl(),
+        CdxmlLabelBinding.aryl_fragment("Ph"),
+        CdxmlLabelBinding.element_identity("Ar"),
+    ],
+)
+def test_valid_out_of_selection_binding_is_respected_with_identical_bytes(out_binding):
+    # Even when the unselected Ar carries a double bond that would fail in-selection
+    # generic_aryl/aryl_label degree checks, exporting the selected component succeeds.
+    state = _two_component_binding_state(out_bond=Bond(2, 3, order=2, style="double"))
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        items, plan = _select_first_component(context)
+        preflight_cdxml(context, items, plan, label_bindings=None)
+        baseline = serialize_cdxml(context, items, plan, label_bindings=None)
+
+        preflight_cdxml(context, items, plan, label_bindings={3: out_binding})
+        with_out_binding = serialize_cdxml(
+            context, items, plan, label_bindings={3: out_binding}
+        )
+    assert with_out_binding == baseline
+
+
+def test_hidden_atom_binding_rejects_malformed_and_respects_valid():
+    state = _two_component_binding_state()
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        for item in context.scene.items():
+            if (item.data(0) == "atom" and item.data(1) in {2, 3}) or (
+                item.data(0) == "bond" and item.data(1) == 1
+            ):
+                item.setVisible(False)
+        items, plan = _resolved_export(context)
+        preflight_cdxml(context, items, plan)
+        baseline = serialize_cdxml(context, items, plan)
+
+        valid_hidden = {3: CdxmlLabelBinding.aryl_label("hidden note")}
+        preflight_cdxml(context, items, plan, label_bindings=valid_hidden)
+        assert (
+            serialize_cdxml(context, items, plan, label_bindings=valid_hidden)
+            == baseline
+        )
+
+        for operation in (preflight_cdxml, serialize_cdxml):
+            with pytest.raises(
+                CdxmlUnsupportedObjectError, match="must be a CdxmlLabelBinding"
+            ):
+                operation(context, items, plan, label_bindings={3: "argon"})
 
 
 @pytest.mark.parametrize(

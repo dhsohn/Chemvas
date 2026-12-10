@@ -55,7 +55,7 @@ from chemvas.ui.export.export_scope import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from PyQt6.QtCore import QPointF, QRectF
     from PyQt6.QtGui import (
@@ -1005,61 +1005,32 @@ def _group_label_attachment(
             "conflicts with the fixed electron count of the group",
         )
 
-    if label == "Ph" and bond.style in _STEREO_DISPLAY and bond.order == 1:
-        if atom_id != bond.b:
-            raise _refuse_atom(
-                atom_id,
-                f"group label 'Ph' on bond {bond_id} must sit at the wide end "
-                f"(bond.b); the narrow stereocentre stays at bond.a",
-            )
-        atom, neighbor = model.atoms[atom_id], model.atoms.get(bond.a)
-        if (
-            neighbor is None
-            or math.hypot(atom.x - neighbor.x, atom.y - neighbor.y) <= 1e-9
-        ):
-            raise _refuse_atom(
-                atom_id,
-                f"group label '{label}' has no drawable attachment direction",
-            )
-        _require_supported_element_neighbor(
-            model, bond.a, atom_id, label, label_bindings
-        )
-        return bond.a
-
-    if (
-        label == "Ar"
-        and bond.style in _STEREO_DISPLAY
+    is_wide_stereo_group = (
+        bond.style in _STEREO_DISPLAY
         and bond.order == 1
-        and _is_bound_para_fluorophenyl_aryl(atom_id, label, label_bindings)
-    ):
+        and (
+            label == "Ph"
+            or _is_bound_para_fluorophenyl_aryl(atom_id, label, label_bindings)
+        )
+    )
+    if is_wide_stereo_group:
         if atom_id != bond.b:
             raise _refuse_atom(
                 atom_id,
-                f"group label 'Ar' on bond {bond_id} must sit at the wide end "
-                f"(bond.b); the narrow stereocentre stays at bond.a",
+                f"group label '{label}' on bond {bond_id} must sit at the wide end "
+                "(bond.b); the narrow stereocentre stays at bond.a",
             )
-        atom, neighbor = model.atoms[atom_id], model.atoms.get(bond.a)
-        if (
-            neighbor is None
-            or math.hypot(atom.x - neighbor.x, atom.y - neighbor.y) <= 1e-9
-        ):
-            raise _refuse_atom(
-                atom_id,
-                f"group label '{label}' has no drawable attachment direction",
-            )
-        _require_supported_element_neighbor(
-            model, bond.a, atom_id, label, label_bindings
-        )
-        return bond.a
-
-    if bond.order != 1 or bond.style != "single":
+        neighbor_id = bond.a
+    elif bond.order != 1 or bond.style != "single":
         raise _refuse_atom(
             atom_id,
             f"group label '{label}' is attached by bond {bond_id} with order "
             f"{bond.order} and style '{bond.style}'; only an ordinary single "
             "attachment bond is supported (no double, triple, wedge or hash)",
         )
-    neighbor_id = bond.b if bond.a == atom_id else bond.a
+    else:
+        neighbor_id = bond.b if bond.a == atom_id else bond.a
+
     atom, neighbor = model.atoms[atom_id], model.atoms.get(neighbor_id)
     if (
         neighbor is None
@@ -1070,6 +1041,10 @@ def _group_label_attachment(
             atom_id,
             f"group label '{label}' has no drawable attachment direction",
         )
+    if is_wide_stereo_group:
+        _require_supported_element_neighbor(
+            model, neighbor_id, atom_id, label, label_bindings
+        )
     return neighbor_id
 
 
@@ -1077,12 +1052,35 @@ def _check_label_bindings(
     model: MoleculeModel,
     label_bindings: LabelBindings | None,
 ) -> None:
-    for atom_id in label_bindings or {}:
-        if atom_id not in model.atoms:
+    if label_bindings is None:
+        return
+    if not isinstance(label_bindings, Mapping):
+        raise CdxmlUnsupportedObjectError(
+            "label_bindings",
+            "sidecar",
+            "label_bindings must be a mapping from atom id to CdxmlLabelBinding",
+        )
+    for atom_id, binding in label_bindings.items():
+        if type(atom_id) is not int or atom_id not in model.atoms:
             raise _refuse_atom(
                 atom_id,
                 "label binding refers to an atom that is not in the document",
             )
+        if not isinstance(binding, CdxmlLabelBinding):
+            raise _refuse_atom(atom_id, "label binding must be a CdxmlLabelBinding")
+        _check_binding_fields(atom_id, binding)
+
+
+def _export_label_plans(
+    model: MoleculeModel,
+    atom_ids_in_export: set[int],
+    label_bindings: LabelBindings | None,
+) -> Iterator[tuple[int, _LabelPlan]]:
+    """Validate direct bindings and resolve label plans for exported atoms."""
+    _check_label_bindings(model, label_bindings)
+    for atom_id in model.atoms:
+        if atom_id in atom_ids_in_export:
+            yield atom_id, _resolve_label_plan(model, atom_id, label_bindings)
 
 
 def _check_atom_label_glyphs(
@@ -1120,15 +1118,13 @@ def _check_atoms(
     label_bindings: LabelBindings | None,
 ) -> None:
     """Preflight every exported atom's label meaning, annotation and glyphs."""
-    _check_label_bindings(model, label_bindings)
-    for atom_id, atom in model.atoms.items():
-        if atom_id not in atom_ids_in_export:
-            continue
-        label_plan = _resolve_label_plan(model, atom_id, label_bindings)
+    for atom_id, label_plan in _export_label_plans(
+        model, atom_ids_in_export, label_bindings
+    ):
         annotation = model.atom_annotation_for(atom_id)
         _check_atom_annotation(atom_id, annotation)
         if label_plan.check_glyphs:
-            _check_atom_label_glyphs(context, atom_id, atom.element)
+            _check_atom_label_glyphs(context, atom_id, model.atoms[atom_id].element)
 
 
 def _check_arrow(record: Arrow, index: int) -> None:
@@ -2157,7 +2153,7 @@ def _cdxml_caption_export_layout(
 def _collect_aryl_label_caption_z_elements(
     context: SceneRenderContext,
     caption_aryl_ids: frozenset[int],
-    label_bindings: LabelBindings,
+    label_plans: Mapping[int, _LabelPlan],
     scene_rank: dict[int, int],
     ids: _IdAllocator,
     fonts: _FontTable,
@@ -2168,16 +2164,9 @@ def _collect_aryl_label_caption_z_elements(
 ) -> list[tuple[int, ET.Element]]:
     z_elements: list[tuple[int, ET.Element]] = []
     for atom_id in sorted(caption_aryl_ids):
-        binding = label_bindings.get(atom_id)
-        if binding is None or binding.meaning != "aryl_label":
+        note = label_plans[atom_id].documentary_aryl_note
+        if note is None:
             continue
-        note = binding.author_note
-        if type(note) is not str or not note:
-            raise CdxmlUnsupportedObjectError(
-                "atom",
-                str(atom_id),
-                "aryl_label binding needs a non-empty author_note string",
-            )
         caption_el = _emit_documentary_aryl_caption(
             context,
             atom_id,
@@ -2655,7 +2644,7 @@ def _serialize_fragments(
     oy: float,
     context: SceneRenderContext,
     scene_rank: dict[int, int],
-    label_bindings: LabelBindings | None = None,
+    label_plans: Mapping[int, _LabelPlan],
     paint_ranges: dict[int, tuple[int, int]] | None = None,
     documentary_bond_ids: frozenset[int] = frozenset(),
     documentary_caption_aryl_ids: frozenset[int] = frozenset(),
@@ -2692,7 +2681,7 @@ def _serialize_fragments(
             n.set("p", _pt_attr(ax, ay))
             paint_ranges[id(n)] = _paint_range(item_ranks, "atom", atom_id)
 
-            label_plan = _resolve_label_plan(model, atom_id, label_bindings)
+            label_plan = label_plans[atom_id]
             z = label_plan.atomic_number
             if z is None:
                 n.set(
@@ -2934,6 +2923,7 @@ def serialize_cdxml(
             if isinstance(aid, int):
                 atom_ids_in_export.add(aid)
 
+    label_plans = dict(_export_label_plans(model, atom_ids_in_export, label_bindings))
     export_layout = _cdxml_caption_export_layout(
         model,
         atom_ids_in_export,
@@ -3006,7 +2996,7 @@ def serialize_cdxml(
         oy,
         context,
         scene_rank,
-        label_bindings,
+        label_plans,
         paint_ranges,
         documentary_bond_ids,
         documentary_caption_aryl_ids=export_layout.caption_aryl_ids,
@@ -3019,7 +3009,7 @@ def serialize_cdxml(
             _collect_aryl_label_caption_z_elements(
                 context,
                 export_layout.caption_aryl_ids,
-                label_bindings,
+                label_plans,
                 scene_rank,
                 ids,
                 fonts,
@@ -3334,16 +3324,18 @@ def _font_size_attr(points: float) -> str:
     return f"{twentieths / 20:.12g}"
 
 
-def _emit_documentary_aryl_caption(
-    context: SceneRenderContext,
-    atom_id: int,
-    author_note: str,
+def _build_atom_label_element(
     ids: _IdAllocator,
     fonts: _FontTable,
     colors: _ColorTable,
     scale: float,
     ox: float,
     oy: float,
+    context: SceneRenderContext,
+    atom_id: int,
+    *,
+    interpret_chemically: bool = False,
+    node_label: bool = False,
 ) -> ET.Element:
     from PyQt6.QtGui import QFontInfo
 
@@ -3380,11 +3372,22 @@ def _emit_documentary_aryl_caption(
     ax = _scale_coord(scene_label_x, ox, scale)
     ay = _scale_coord(scene_baseline_y, oy, scale)
 
+    alignment = "Left"
+    if node_label:
+        from chemvas.ui.canvas.graphics_items import AtomLabelItem
+
+        item = context.state.atom_graphics_state.atom_items.get(atom_id)
+        if isinstance(item, AtomLabelItem) and item.anchor_at_end:
+            alignment = "Right"
+            ax += item.label_advance() * item_scale * scale
+
     t = ET.Element("t")
     t.set("id", str(ids.next()))
     t.set("p", _pt_attr(ax, ay))
-    t.set("Justification", "Left")
-    t.set("InterpretChemically", "no")
+    t.set("Justification", alignment)
+    if node_label:
+        t.set("LabelJustification", alignment)
+    t.set("InterpretChemically", "yes" if interpret_chemically else "no")
     t.set("CaptionLineHeight", "1")
 
     s_el = ET.SubElement(t, "s")
@@ -3398,7 +3401,32 @@ def _emit_documentary_aryl_caption(
         "atom",
         str(atom_id),
     )
+    return t
 
+
+def _emit_documentary_aryl_caption(
+    context: SceneRenderContext,
+    atom_id: int,
+    author_note: str,
+    ids: _IdAllocator,
+    fonts: _FontTable,
+    colors: _ColorTable,
+    scale: float,
+    ox: float,
+    oy: float,
+) -> ET.Element:
+    t = _build_atom_label_element(
+        ids,
+        fonts,
+        colors,
+        scale,
+        ox,
+        oy,
+        context,
+        atom_id,
+        interpret_chemically=False,
+        node_label=False,
+    )
     _add_chemvas_string_objecttag(t, "ArylLabelAuthorNote", author_note)
     _add_chemvas_string_objecttag(
         t,
@@ -3421,68 +3449,19 @@ def _add_atom_label(
     *,
     interpret_chemically: bool = False,
 ) -> None:
-    from PyQt6.QtGui import QFontInfo
-
-    from chemvas.ui.canvas.graphics_items import AtomLabelItem
-
-    renderer = context.renderer
-    atom_font = renderer.atom_font()
-    item_scale, scene_baseline_y, scene_label_x = _find_atom_item_info(
+    t = _build_atom_label_element(
+        ids,
+        fonts,
+        colors,
+        scale,
+        ox,
+        oy,
         context,
         atom_id,
+        interpret_chemically=interpret_chemically,
+        node_label=True,
     )
-    pixel_size = _font_pixel_size(atom_font)
-    label_size = pixel_size * item_scale * scale
-
-    family = QFontInfo(atom_font).family()
-    font_id = fonts.id_for(family)
-
-    color_ref = "3"
-    atom_obj = context.model.atoms.get(atom_id)
-    if atom_obj is None:
-        raise CdxmlUnsupportedObjectError(
-            "atom", str(atom_id), "atom not found in model"
-        )
-    if atom_obj.color != "#000000":
-        color_ref = str(colors.reference(atom_obj.color))
-
-    face = _FACE_BOLD if atom_font.bold() else 0
-
-    if scene_label_x is None or scene_baseline_y is None:
-        raise CdxmlUnsupportedObjectError(
-            "atom",
-            str(atom_id),
-            "atom label baseline could not be determined from scene item; "
-            "the label owner or layout record is missing",
-        )
-    ax = _scale_coord(scene_label_x, ox, scale)
-    ay = _scale_coord(scene_baseline_y, oy, scale)
-
-    t = ET.SubElement(n, "t")
-    t.set("id", str(ids.next()))
-    t.set("p", _pt_attr(ax, ay))
-    item = context.state.atom_graphics_state.atom_items.get(atom_id)
-    alignment = "Left"
-    if isinstance(item, AtomLabelItem) and item.anchor_at_end:
-        alignment = "Right"
-        ax += item.label_advance() * item_scale * scale
-        t.set("p", _pt_attr(ax, ay))
-    t.set("Justification", alignment)
-    t.set("LabelJustification", alignment)
-    t.set("InterpretChemically", "yes" if interpret_chemically else "no")
-    t.set("CaptionLineHeight", "1")
-
-    s_el = ET.SubElement(t, "s")
-    s_el.set("font", str(font_id))
-    s_el.set("size", _font_size_attr(label_size))
-    s_el.set("color", color_ref)
-    if face:
-        s_el.set("face", str(face))
-    s_el.text = _validate_xml_text(
-        atom_obj.element,
-        "atom",
-        str(atom_id),
-    )
+    n.append(t)
 
 
 def _find_atom_item_info(

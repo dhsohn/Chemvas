@@ -13,12 +13,10 @@ from chemvas.core.history import (
     HistoryCommand,
     HistoryGeometryOperations,
     HistoryPositionOperations,
+    _history_command_transaction,
     _restore_atom_states,
     _restore_atom_states_best_effort,
-    capture_history_transaction_for_command,
     history_command_transaction,
-    release_history_transaction_for_command,
-    restore_history_transaction_for_command,
 )
 from chemvas.domain.transactions import (
     run_rollback_step,
@@ -140,8 +138,17 @@ class SetAtomPositionsCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryPositionOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(
+                self._compensate,
+                operations,
+                self.after_positions,
+                self.after_coords_3d,
+                self.after_projection_center_3d,
+                self.after_projection_anchor_2d,
+            ),
+        ):
             self._apply(
                 operations,
                 self.before_positions,
@@ -149,25 +156,20 @@ class SetAtomPositionsCommand(HistoryCommand):
                 self.before_projection_center_3d,
                 self.before_projection_anchor_2d,
             )
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._compensate(
-                    operations,
-                    self.after_positions,
-                    self.after_coords_3d,
-                    self.after_projection_center_3d,
-                    self.after_projection_anchor_2d,
-                    exc,
-                )
-            raise
 
     @override
     def redo(self, operations: HistoryPositionOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(
+                self._compensate,
+                operations,
+                self.before_positions,
+                self.before_coords_3d,
+                self.before_projection_center_3d,
+                self.before_projection_anchor_2d,
+            ),
+        ):
             self._apply(
                 operations,
                 self.after_positions,
@@ -175,20 +177,6 @@ class SetAtomPositionsCommand(HistoryCommand):
                 self.after_projection_center_3d,
                 self.after_projection_anchor_2d,
             )
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._compensate(
-                    operations,
-                    self.before_positions,
-                    self.before_coords_3d,
-                    self.before_projection_center_3d,
-                    self.before_projection_anchor_2d,
-                    exc,
-                )
-            raise
 
 
 @dataclass
@@ -223,35 +211,25 @@ class SetRingPolygonsCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryGeometryOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._compensate, operations, self.after_polygons),
+        ):
             operations.set_ring_polygons_for_history(
                 self.ring_ids,
                 self.before_polygons,
             )
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._compensate(operations, self.after_polygons, exc)
-            raise
 
     @override
     def redo(self, operations: HistoryGeometryOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._compensate, operations, self.before_polygons),
+        ):
             operations.set_ring_polygons_for_history(
                 self.ring_ids,
                 self.after_polygons,
             )
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._compensate(operations, self.before_polygons, exc)
-            raise
 
 
 @dataclass
@@ -341,32 +319,22 @@ class AddAtomsCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryAtomOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_atoms_best_effort, operations),
+        ):
             for atom_id in self.atom_states:
                 operations.remove_atom_for_history(atom_id)
             operations.set_next_atom_id_for_history(self.before_next_atom_id)
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_atoms_best_effort(operations, exc)
-            raise
 
     @override
     def redo(self, operations: HistoryAtomOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_absent_state_best_effort, operations),
+        ):
             _restore_atom_states(operations, self.atom_states, self.atom_coords_3d)
             operations.set_next_atom_id_for_history(self.after_next_atom_id)
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_absent_state_best_effort(operations, exc)
-            raise
 
 
 @dataclass(kw_only=True)
@@ -464,8 +432,10 @@ class DeleteAtomsCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryAtomOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_absent_state_best_effort, operations),
+        ):
             if self.restore_projection_state:
                 operations.restore_projection_state_for_history(
                     self.before_projection_center_3d,
@@ -476,18 +446,13 @@ class DeleteAtomsCommand(HistoryCommand):
                 for mark_state in self.mark_states:
                     operations.restore_mark_from_state_for_history(mark_state)
             operations.set_next_atom_id_for_history(self.before_next_atom_id)
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_absent_state_best_effort(operations, exc)
-            raise
 
     @override
     def redo(self, operations: HistoryAtomOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_deleted_state_best_effort, operations),
+        ):
             for atom_id in self.atom_states:
                 operations.remove_atom_for_history(
                     atom_id,
@@ -499,13 +464,6 @@ class DeleteAtomsCommand(HistoryCommand):
                     self.after_projection_anchor_2d,
                 )
             operations.set_next_atom_id_for_history(self.after_next_atom_id)
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_deleted_state_best_effort(operations, exc)
-            raise
 
 
 @dataclass
@@ -598,33 +556,23 @@ class AddBondCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryBondOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_added_state_best_effort, operations),
+        ):
             operations.remove_bond_for_history(self.bond_id)
             operations.trim_bonds_for_history(self.previous_bond_count)
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_added_state_best_effort(operations, exc)
-            raise
 
     @override
     def redo(self, operations: HistoryBondOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_absent_state_best_effort, operations),
+        ):
             operations.restore_bond_from_state_for_history(
                 self.bond_id,
                 self.bond_state,
             )
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_absent_state_best_effort(operations, exc)
-            raise
 
 
 @dataclass
@@ -663,32 +611,22 @@ class DeleteBondCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryBondOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_absent_state_best_effort, operations),
+        ):
             operations.restore_bond_from_state_for_history(
                 self.bond_id,
                 self.bond_state,
             )
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_absent_state_best_effort(operations, exc)
-            raise
 
     @override
     def redo(self, operations: HistoryBondOperations) -> None:
-        transaction = capture_history_transaction_for_command(operations)
-        try:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._restore_present_state_best_effort, operations),
+        ):
             operations.remove_bond_for_history(self.bond_id)
-            release_history_transaction_for_command(transaction)
-        except Exception as exc:
-            if restore_history_transaction_for_command(
-                transaction, exc
-            ).fallback_to_inverse:
-                self._restore_present_state_best_effort(operations, exc)
-            raise
 
 
 @dataclass

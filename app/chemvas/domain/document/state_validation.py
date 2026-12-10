@@ -311,6 +311,39 @@ def _validate_mark_text(text: object, *, error: str) -> None:
     _validate_utf8(text, error=f"{error} mark text")
 
 
+def _validate_mark_fields(
+    mark_state: Mapping[str, object],
+    atom_ids: set[int],
+    *,
+    kind_key: str,
+    error: str,
+    atom_id_error: str | None = None,
+) -> None:
+    required_keys = {"kind", kind_key, "text", "atom_id", "dx", "dy", "x", "y"}
+    keys = set(mark_state)
+    if not required_keys <= keys or keys - required_keys - {"color"}:
+        raise ValueError(error)
+    if "color" in keys and not _is_hex_color(mark_state["color"]):
+        raise ValueError(f"{error} Mark color must be a hex color.")
+    if not _is_valid_choice(mark_state.get(kind_key), VALID_MARK_KINDS):
+        raise ValueError(error)
+    _validate_mark_text(mark_state.get("text"), error=error)
+    if not _is_number(mark_state.get("x")) or not _is_number(mark_state.get("y")):
+        raise ValueError(error)
+    atom_id = mark_state.get("atom_id")
+    if atom_id is None:
+        if mark_state.get("dx") is not None or mark_state.get("dy") is not None:
+            raise ValueError(error)
+        return
+    if not _is_int(atom_id) or atom_id < 0 or atom_id not in atom_ids:
+        raise ValueError(atom_id_error or error)
+    dx = mark_state.get("dx")
+    dy = mark_state.get("dy")
+    if (dx is None and dy is None) or (_is_number(dx) and _is_number(dy)):
+        return
+    raise ValueError(error)
+
+
 def validate_arrow_fields(arrow_state: Mapping[str, object], *, error: str) -> None:
     keys = set(arrow_state)
     required_keys = {"kind", "start", "end"}
@@ -509,33 +542,16 @@ def _validate_note_states(states: object) -> None:
 
 def _validate_mark_states(states: object, atom_ids: set[int]) -> None:
     for index, mark_state in enumerate(_validated_scene_state_list(states)):
-        keys = set(mark_state)
-        required = {"kind", "text", "atom_id", "dx", "dy", "x", "y"}
-        if not required <= keys or keys - required - {"color"}:
-            raise ValueError("Invalid Chemvas file.")
-        if "color" in keys and not _is_hex_color(mark_state["color"]):
-            raise ValueError("Invalid Chemvas file. Mark color must be a hex color.")
-        if not _is_valid_choice(mark_state.get("kind"), VALID_MARK_KINDS):
-            raise ValueError("Invalid Chemvas file.")
-        text = mark_state.get("text")
-        _validate_mark_text(text, error="Invalid Chemvas file.")
-        if not _is_number(mark_state.get("x")) or not _is_number(mark_state.get("y")):
-            raise ValueError("Invalid Chemvas file.")
-        atom_id = mark_state.get("atom_id")
-        if atom_id is None:
-            if mark_state.get("dx") is not None or mark_state.get("dy") is not None:
-                raise ValueError("Invalid Chemvas file.")
-            continue
-        if not _is_int(atom_id) or atom_id < 0 or atom_id not in atom_ids:
-            raise ValueError(
+        _validate_mark_fields(
+            mark_state,
+            atom_ids,
+            kind_key="kind",
+            error="Invalid Chemvas file.",
+            atom_id_error=(
                 f"Invalid Chemvas file. state.marks[{index}].atom_id must be "
                 "an existing non-negative integer atom ID or null."
-            )
-        dx = mark_state.get("dx")
-        dy = mark_state.get("dy")
-        if (dx is None and dy is None) or (_is_number(dx) and _is_number(dy)):
-            continue
-        raise ValueError("Invalid Chemvas file.")
+            ),
+        )
 
 
 def _validate_arrow_states(states: object) -> None:

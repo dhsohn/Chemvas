@@ -127,3 +127,31 @@ print(json.dumps({'cases': 5, 'source': namespace['CanvasHistoryService'].__modu
         "cases": 5,
         "source": "chemvas.ui.canvas.canvas_history_service",
     }
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_relative_stack_failure_clears_redo_notifies_and_resets_guard(direction):
+    primary = RuntimeError(f"relative {direction} failed")
+    notifications = []
+    other = UpdateAtomColorCommand(2, "green", "yellow")
+    failing = UpdateAtomColorCommand(1, "red", "blue")
+
+    def fail_color(_atom_id, _color):
+        raise primary
+
+    operations = SimpleNamespace(apply_atom_color_for_history=fail_color)
+    state = CanvasHistoryState(
+        history=[other, failing] if direction == "undo" else [other],
+        redo_stack=[other] if direction == "undo" else [other, failing],
+        change_callback=lambda: notifications.append("changed"),
+    )
+    service = CanvasHistoryService(operations, state, replay_context=nullcontext)
+
+    with pytest.raises(RuntimeError) as caught:
+        getattr(service, direction)()
+
+    assert caught.value is primary
+    assert state.history == [other]
+    assert state.redo_stack == []
+    assert notifications == ["changed"]
+    assert not service._history_mutation_active

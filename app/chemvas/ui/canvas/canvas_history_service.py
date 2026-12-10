@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Literal, cast
 
 from chemvas.core.history import (
     HistoryCommand,
@@ -325,75 +325,61 @@ class CanvasHistoryService:
         finally:
             self._finish_mutation()
 
-    def undo(self) -> None:
+    def _replay(self, *, direction: Literal["undo", "redo"]) -> None:
         self._begin_mutation()
         try:
             snapshot = self.capture_stack_snapshot()
-            if not snapshot.history:
-                return
-            command = cast("HistoryCommand", snapshot.history[-1])
+            if direction == "undo":
+                if not snapshot.history:
+                    return
+                command = cast("HistoryCommand", snapshot.history[-1])
+                next_history = snapshot.history[:-1]
+                next_redo = (*snapshot.redo_stack, command)
+            else:
+                if not snapshot.redo_stack:
+                    return
+                command = cast("HistoryCommand", snapshot.redo_stack[-1])
+                next_history = (*snapshot.history, command)
+                next_redo = snapshot.redo_stack[:-1]
+
             if command_requires_exact_history_transaction(command):
-                self._apply_exact_command(snapshot, command, direction="undo")
+                self._apply_exact_command(snapshot, command, direction=direction)
                 self._commit_stack_delta(
                     snapshot,
-                    history=snapshot.history[:-1],
-                    redo_stack=(*snapshot.redo_stack, command),
-                    operation="exact history undo",
+                    history=next_history,
+                    redo_stack=next_redo,
+                    operation=f"exact history {direction}",
                 )
                 return
 
-            inflight_history = snapshot.history[:-1]
-            self.state.history[:] = inflight_history
+            if direction == "undo":
+                self.state.history[:] = next_history
+            else:
+                self.state.redo_stack[:] = next_redo
             try:
                 with self._replay_context():
-                    command.undo(self.operations)
+                    if direction == "undo":
+                        command.undo(self.operations)
+                    else:
+                        command.redo(self.operations)
             except Exception as original_error:
                 self.state.redo_stack.clear()
                 self._notify_failed_operation(original_error)
                 raise
             self._commit_stack_delta(
                 snapshot,
-                history=inflight_history,
-                redo_stack=(*snapshot.redo_stack, command),
-                operation="relative history undo",
+                history=next_history,
+                redo_stack=next_redo,
+                operation=f"relative history {direction}",
             )
         finally:
             self._finish_mutation()
+
+    def undo(self) -> None:
+        self._replay(direction="undo")
 
     def redo(self) -> None:
-        self._begin_mutation()
-        try:
-            snapshot = self.capture_stack_snapshot()
-            if not snapshot.redo_stack:
-                return
-            command = cast("HistoryCommand", snapshot.redo_stack[-1])
-            if command_requires_exact_history_transaction(command):
-                self._apply_exact_command(snapshot, command, direction="redo")
-                self._commit_stack_delta(
-                    snapshot,
-                    history=(*snapshot.history, command),
-                    redo_stack=snapshot.redo_stack[:-1],
-                    operation="exact history redo",
-                )
-                return
-
-            inflight_redo = snapshot.redo_stack[:-1]
-            self.state.redo_stack[:] = inflight_redo
-            try:
-                with self._replay_context():
-                    command.redo(self.operations)
-            except Exception as original_error:
-                self.state.redo_stack.clear()
-                self._notify_failed_operation(original_error)
-                raise
-            self._commit_stack_delta(
-                snapshot,
-                history=(*snapshot.history, command),
-                redo_stack=inflight_redo,
-                operation="relative history redo",
-            )
-        finally:
-            self._finish_mutation()
+        self._replay(direction="redo")
 
     def set_change_callback(self, callback) -> None:
         self.state.change_callback = callback
