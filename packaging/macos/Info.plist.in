@@ -1,0 +1,24 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+    <key>CFBundleIdentifier</key><string>com.dhsohn.chemvas</string>
+    <key>CFBundleName</key><string>Chemvas</string>
+    <key>CFBundleDisplayName</key><string>Chemvas</string>
+    <key>CFBundleExecutable</key><string>Chemvas</string>
+    <key>CFBundleIconFile</key><string>chemvas.icns</string>
+    <key>CFBundleInfoDictionaryVersion</key><string>6.0</string>
+    <key>CFBundlePackageType</key><string>APPL</string>
+    <key>CFBundleShortVersionString</key><string>@VERSION@</string>
+    <key>CFBundleVersion</key><string>@VERSION@</string>
+    <key>LSApplicationCategoryType</key><string>public.app-category.education</string>
+    <key>NSHighResolutionCapable</key><true/>
+    <key>CFBundleDocumentTypes</key>
+    <array><dict>
+        <key>CFBundleTypeExtensions</key><array><string>cdxml</string></array>
+        <key>CFBundleTypeName</key><string>ChemDraw XML</string>
+        <key>CFBundleTypeRole</key><string>Editor</string>
+        <key>LSHandlerRank</key><string>Alternate</string>
+    </dict></array>
+</dict>
+</plist>

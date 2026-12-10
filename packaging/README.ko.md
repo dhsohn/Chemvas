@@ -27,6 +27,8 @@ pyinstaller packaging/chemvas.spec
 
 출력 파일은 `dist/Chemvas.app`(macOS) 또는 `dist/chemvas/`(Windows/Linux)에 생성됩니다.
 
+Apple Silicon Mac의 기존 설치본에 Python 런타임을 포함하고 PyPI 안정판으로 자동 업데이트하려면 [macOS 설치 및 업데이트](macos/README.md)를 참고하세요.
+
 ## Windows 설치 프로그램
 
 독립 실행형 Inno Setup 설치 프로그램 빌드 방법은 [Windows 빌드 안내](windows/README.ko.md)를 참고하세요.
