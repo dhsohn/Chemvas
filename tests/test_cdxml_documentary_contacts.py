@@ -1179,6 +1179,246 @@ def test_caption_aryl_refuses_bond_when_neighbor_outside_export_selection() -> N
             serialize_cdxml(context, items, plan, label_bindings=bindings)
 
 
+@pytest.mark.parametrize("operation", [preflight_cdxml, serialize_cdxml])
+@pytest.mark.parametrize(
+    ("label", "match"),
+    [
+        ("C", "only to the label 'Ar'"),
+        ("Ph", "alias"),
+        ("Me", "alias"),
+    ],
+)
+def test_direct_isolated_aryl_label_non_ar_refused_by_preflight_and_serialize(
+    operation,
+    label: str,
+    match: str,
+) -> None:
+    atom_id = 820
+    state = _state_from_model(
+        MoleculeModel(
+            atoms={atom_id: Atom(label, 0.0, 0.0, explicit_label=True)},
+            bonds=[],
+        )
+    )
+    bindings = {atom_id: CdxmlLabelBinding.aryl_label(_AUTHOR_NOTE)}
+    with offscreen_document_scene(state, command="test-cdxml-documentary") as context:
+        items, plan = FigureExportService(context)._resolve_figure_export(
+            scope="sheet",
+            selection=None,
+            sizing="custom",
+            target_width_mm=170.0,
+        )
+        with pytest.raises(CdxmlUnsupportedObjectError, match=match):
+            operation(context, items, plan, label_bindings=bindings)
+
+
+@pytest.mark.parametrize("operation", [preflight_cdxml, serialize_cdxml])
+@pytest.mark.parametrize("with_contact", [False, True])
+def test_direct_bonded_aryl_label_non_ar_orders_label_error_first(
+    operation,
+    with_contact: bool,
+) -> None:
+    p_id, bad_id = 821, 822
+    model = MoleculeModel(
+        atoms={
+            p_id: Atom("P", 0.0, 0.0, explicit_label=True),
+            bad_id: Atom("C", 40.0, 0.0),
+        },
+        bonds=[Bond(p_id, bad_id, style="dotted")],
+    )
+    contacts = (
+        (CdxmlDocumentaryContact(0, p_id, bad_id, 1, "dotted", _TS_CLASS),)
+        if with_contact
+        else None
+    )
+    with offscreen_document_scene(
+        _state_from_model(model), command="test-cdxml-documentary"
+    ) as context:
+        items, plan = FigureExportService(context)._resolve_figure_export(
+            scope="sheet",
+            selection=None,
+            sizing="custom",
+            target_width_mm=170.0,
+        )
+        with pytest.raises(
+            CdxmlUnsupportedObjectError, match="only to the label 'Ar', not 'C'"
+        ):
+            operation(
+                context,
+                items,
+                plan,
+                label_bindings={bad_id: CdxmlLabelBinding.aryl_label(_AUTHOR_NOTE)},
+                documentary_contacts=contacts,
+            )
+
+
+@pytest.mark.parametrize("operation", [preflight_cdxml, serialize_cdxml])
+@pytest.mark.parametrize(
+    ("annotation", "match"),
+    [
+        ({"formal_charge": 1}, "formal charge"),
+        ({"radical_electrons": 1}, "radical"),
+    ],
+)
+@pytest.mark.parametrize("bonded_mode", ["isolated", "single", "documentary"])
+def test_direct_aryl_label_charged_and_radical_ar_refused_by_preflight_and_serialize(
+    operation,
+    annotation: dict[str, int],
+    match: str,
+    bonded_mode: str,
+) -> None:
+    p_id, ar_id = 823, 824
+    atoms = {ar_id: Atom("Ar", 40.0, 0.0, explicit_label=True)}
+    bonds: list[Bond] = []
+    contacts = None
+    if bonded_mode != "isolated":
+        atoms[p_id] = Atom("P", 0.0, 0.0, explicit_label=True)
+        style = "single" if bonded_mode == "single" else "dotted"
+        bonds.append(Bond(p_id, ar_id, style=style))
+        if bonded_mode == "documentary":
+            contacts = (
+                CdxmlDocumentaryContact(0, p_id, ar_id, 1, "dotted", _TS_CLASS),
+            )
+    model = MoleculeModel(atoms=atoms, bonds=bonds)
+    model.set_atom_annotation(ar_id, annotation)
+    with offscreen_document_scene(
+        _state_from_model(model), command="test-cdxml-documentary"
+    ) as context:
+        items, plan = FigureExportService(context)._resolve_figure_export(
+            scope="sheet",
+            selection=None,
+            sizing="custom",
+            target_width_mm=170.0,
+        )
+        with pytest.raises(CdxmlUnsupportedObjectError, match=match):
+            operation(
+                context,
+                items,
+                plan,
+                label_bindings={ar_id: CdxmlLabelBinding.aryl_label(_AUTHOR_NOTE)},
+                documentary_contacts=contacts,
+            )
+
+
+@pytest.mark.parametrize("operation", [preflight_cdxml, serialize_cdxml])
+@pytest.mark.parametrize(
+    ("binding", "match"),
+    [
+        (
+            CdxmlLabelBinding("aryl_label", author_note=_AUTHOR_NOTE, element="Ar"),
+            "'aryl_label' takes no element field",
+        ),
+        (
+            CdxmlLabelBinding("aryl_label", author_note=_AUTHOR_NOTE, fragment="Ph"),
+            "'aryl_label' takes no fragment field",
+        ),
+    ],
+)
+def test_direct_aryl_label_conflicting_fields_refused_by_preflight_and_serialize(
+    operation,
+    binding: CdxmlLabelBinding,
+    match: str,
+) -> None:
+    ar_id = 825
+    state = _state_from_model(
+        MoleculeModel(
+            atoms={ar_id: Atom("Ar", 0.0, 0.0, explicit_label=True)},
+            bonds=[],
+        )
+    )
+    with offscreen_document_scene(state, command="test-cdxml-documentary") as context:
+        items, plan = FigureExportService(context)._resolve_figure_export(
+            scope="sheet",
+            selection=None,
+            sizing="custom",
+            target_width_mm=170.0,
+        )
+        with pytest.raises(CdxmlUnsupportedObjectError, match=match):
+            operation(context, items, plan, label_bindings={ar_id: binding})
+
+
+def test_direct_documentary_export_respects_valid_out_of_selection_aryl_label() -> None:
+    p_id, ar_id, out_c, out_ar = 830, 831, 832, 833
+    model = MoleculeModel(
+        atoms={
+            p_id: Atom("P", 0.0, 0.0, explicit_label=True),
+            ar_id: Atom("Ar", 40.0, 0.0, explicit_label=True),
+            out_c: Atom("C", 0.0, 80.0),
+            out_ar: Atom("Ar", 40.0, 80.0, explicit_label=True),
+        },
+        bonds=[Bond(p_id, ar_id, style="dotted"), Bond(out_c, out_ar, style="single")],
+    )
+    contacts = (CdxmlDocumentaryContact(0, p_id, ar_id, 1, "dotted", _TS_CLASS),)
+    with offscreen_document_scene(
+        _state_from_model(model), command="test-cdxml-documentary"
+    ) as context:
+        selection = [
+            item
+            for item in context.scene.items()
+            if (item.data(0) == "atom" and item.data(1) in {p_id, ar_id})
+            or (item.data(0) == "bond" and item.data(1) == 0)
+        ]
+        items, plan = FigureExportService(context)._resolve_figure_export(
+            scope="selection",
+            selection=selection,
+            sizing="custom",
+            target_width_mm=170.0,
+        )
+        in_only = {ar_id: CdxmlLabelBinding.aryl_label(_AUTHOR_NOTE)}
+        preflight_cdxml(
+            context,
+            items,
+            plan,
+            label_bindings=in_only,
+            documentary_contacts=contacts,
+        )
+        baseline = serialize_cdxml(
+            context,
+            items,
+            plan,
+            label_bindings=in_only,
+            documentary_contacts=contacts,
+        )
+
+        with_out = {
+            ar_id: CdxmlLabelBinding.aryl_label(_AUTHOR_NOTE),
+            out_ar: CdxmlLabelBinding.aryl_label("outside aryl"),
+        }
+        preflight_cdxml(
+            context,
+            items,
+            plan,
+            label_bindings=with_out,
+            documentary_contacts=contacts,
+        )
+        actual = serialize_cdxml(
+            context,
+            items,
+            plan,
+            label_bindings=with_out,
+            documentary_contacts=contacts,
+        )
+        assert actual == baseline
+        assert len(_page_text_elements(ET.fromstring(actual))) == 1
+
+        for operation in (preflight_cdxml, serialize_cdxml):
+            for bad_out in (
+                "argon",
+                CdxmlLabelBinding("aryl_label", author_note="bad", element="Ar"),
+            ):
+                with pytest.raises(CdxmlUnsupportedObjectError):
+                    operation(
+                        context,
+                        items,
+                        plan,
+                        label_bindings={
+                            ar_id: CdxmlLabelBinding.aryl_label(_AUTHOR_NOTE),
+                            out_ar: bad_out,
+                        },
+                        documentary_contacts=contacts,
+                    )
+
+
 # ── Export refuses without explicit permission ───────────────────────
 
 

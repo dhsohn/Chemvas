@@ -347,3 +347,370 @@ def test_mixed_composite_compensates_external_state_before_exact_restore():
         "restore",
     ]
     assert not getattr(primary, "__notes__", [])
+
+
+class _Journal:
+    """Net applications per leaf: +1 forward, -1 inverse, whatever the direction."""
+
+    def __init__(self, direction, *, restore_outcome=None):
+        self.direction = direction
+        self.events = []
+        self.net = {}
+        self.restore_error = RuntimeError("exact restore never ran")
+        outcome = restore_outcome or RestoreOutcome(
+            authoritative=False,
+            fallback_to_inverse=True,
+            errors=(self.restore_error,),
+        )
+
+        def restore(_snapshot):
+            self.events.append("restore")
+            return outcome
+
+        self.operations = SimpleNamespace(
+            capture_history_transaction_for_history=object,
+            restore_history_transaction_for_history=restore,
+        )
+
+    def apply(self, name, direction):
+        forward = direction == self.direction
+        self.events.append(name if forward else "~" + name)
+        self.net[name] = self.net.get(name, 0) + (1 if forward else -1)
+
+    def composite(self, *in_execution_order, cls=history.CompositeCommand):
+        commands = list(in_execution_order)
+        if self.direction == "undo":
+            commands.reverse()
+        return cls(commands)
+
+    def run(self, command):
+        getattr(command, self.direction)(self.operations)
+
+
+class _Leaf(history.HistoryCommand):
+    def __init__(self, journal, name, *, exact=True, fail_on=None, inverse_error=None):
+        self.journal = journal
+        self.name = name
+        self.history_transaction_owns_exact_state = exact
+        self.history_transaction_snapshot_covers_state = exact
+        # 1-based forward invocation that raises after mutating.
+        self.fail_on = fail_on
+        self.inverse_error = inverse_error
+        self.error = RuntimeError(f"{name} failed after mutation")
+
+    def _run(self, direction):
+        self.journal.apply(self.name, direction)
+        if direction != self.journal.direction:
+            if self.inverse_error is not None:
+                raise self.inverse_error
+        elif self.journal.events.count(self.name) == self.fail_on:
+            raise self.error
+
+    def undo(self, _operations):
+        self._run("undo")
+
+    def redo(self, _operations):
+        self._run("redo")
+
+
+def _three_level_failure(journal, *, inverse_error=None):
+    exact = partial(_Leaf, journal)
+    external = partial(_Leaf, journal, exact=False)
+    failing = exact("fail", fail_on=1, inverse_error=inverse_error)
+    level3 = journal.composite(
+        exact("e3"), external("n3"), failing, exact("never3"), external("never-n3")
+    )
+    level2 = journal.composite(exact("e2"), external("n2"), level3, external("never2"))
+    level1 = journal.composite(external("n1"), exact("e1"), level2, exact("never1"))
+    outer = journal.composite(exact("e0"), external("n0"), level1, exact("never0"))
+    return outer, failing.error
+
+
+_THREE_LEVEL_FORWARD = ["e0", "n0", "n1", "e1", "e2", "n2", "e3", "n3", "fail"]
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_nested_inverse_fallback_reverts_each_executed_leaf_exactly_once(direction):
+    journal = _Journal(direction)
+    outer, primary = _three_level_failure(journal)
+    with pytest.raises(RuntimeError) as caught:
+        journal.run(outer)
+    assert caught.value is primary
+    assert journal.events == [
+        *_THREE_LEVEL_FORWARD,
+        # Non-exact leaves are compensated innermost-first, before the restore.
+        "~n3",
+        "~n2",
+        "~n1",
+        "~n0",
+        "restore",
+        "~fail",
+        "~e3",
+        "~e2",
+        "~e1",
+        "~e0",
+    ]
+    assert journal.net == dict.fromkeys(_THREE_LEVEL_FORWARD, 0)
+    [note] = primary.__notes__
+    assert "exact restore never ran" in note
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_nested_authoritative_restore_runs_no_inverse_fallback(direction):
+    journal = _Journal(direction, restore_outcome=RestoreOutcome(authoritative=True))
+    outer, primary = _three_level_failure(journal)
+    with pytest.raises(RuntimeError) as caught:
+        journal.run(outer)
+    assert caught.value is primary
+    assert journal.events == [
+        *_THREE_LEVEL_FORWARD,
+        "~n3",
+        "~n2",
+        "~n1",
+        "~n0",
+        "restore",
+    ]
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_nested_inverse_failure_is_noted_and_does_not_stop_recovery(direction):
+    journal = _Journal(direction)
+    outer, primary = _three_level_failure(
+        journal, inverse_error=ValueError("cannot invert the failed leaf")
+    )
+    with pytest.raises(RuntimeError) as caught:
+        journal.run(outer)
+    assert caught.value is primary
+    assert journal.net == dict.fromkeys(_THREE_LEVEL_FORWARD, 0)
+    assert journal.events[-5:] == ["~fail", "~e3", "~e2", "~e1", "~e0"]
+    assert any("cannot invert the failed leaf" in note for note in primary.__notes__)
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_reused_composite_instance_keeps_progress_per_invocation(direction):
+    journal = _Journal(direction)
+    shared = journal.composite(
+        _Leaf(journal, "a"),
+        _Leaf(journal, "flaky", fail_on=2),
+        _Leaf(journal, "b"),
+    )
+    nested = journal.composite(shared, shared)
+    outer = journal.composite(nested)
+    before = dict(vars(shared))
+    with pytest.raises(RuntimeError, match="flaky failed"):
+        journal.run(outer)
+    assert journal.events == [
+        *["a", "flaky", "b", "a", "flaky", "restore"],
+        # The partial second invocation, then the complete first one.
+        *["~flaky", "~a", "~b", "~flaky", "~a"],
+    ]
+    assert journal.net == {"a": 0, "flaky": 0, "b": 0}
+    assert vars(shared) == before
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+@pytest.mark.parametrize("failure", ["before", "inside", "after"])
+def test_nested_fallback_dispatches_through_composite_overrides(direction, failure):
+    journal = _Journal(direction)
+    primary = RuntimeError("override failed")
+
+    class Override(history.CompositeCommand):
+        def _run(self, called, operations):
+            forward = called == direction
+            journal.events.append("enter" if forward else "~enter")
+            if forward and failure == "before":
+                raise primary
+            getattr(super(), called)(operations)
+            if forward and failure == "after":
+                raise primary
+            journal.events.append("exit" if forward else "~exit")
+
+        def undo(self, operations):
+            self._run("undo", operations)
+
+        def redo(self, operations):
+            self._run("redo", operations)
+
+    last = _Leaf(journal, "b", fail_on=1 if failure == "inside" else None)
+    if failure == "inside":
+        primary = last.error
+    override = journal.composite(_Leaf(journal, "a"), last, cls=Override)
+    outer = journal.composite(journal.composite(override, _Leaf(journal, "never")))
+    with pytest.raises(RuntimeError) as caught:
+        journal.run(outer)
+    assert caught.value is primary
+    forward, inverse = {
+        "before": ([], []),
+        "inside": (["a", "b"], ["~b", "~a"]),
+        "after": (["a", "b"], ["~b", "~a"]),
+    }[failure]
+    assert journal.events == [
+        "enter",
+        *forward,
+        "restore",
+        "~enter",
+        *inverse,
+        "~exit",
+    ]
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_composite_preserves_live_iterator_semantics(direction):
+    seen = []
+
+    class _RecordingChild(history.HistoryCommand):
+        def __init__(self, name: str) -> None:
+            self.name = name
+
+        def undo(self, _operations) -> None:
+            seen.append(self.name)
+
+        def redo(self, _operations) -> None:
+            seen.append(self.name)
+
+    composite = history.CompositeCommand()
+
+    class _MutatingChild(history.HistoryCommand):
+        def undo(self, _operations) -> None:
+            seen.append("mutator")
+            composite.commands[0] = _RecordingChild("replacement")
+
+        def redo(self, _operations) -> None:
+            seen.append("mutator")
+            composite.commands.append(_RecordingChild("appended"))
+
+    if direction == "undo":
+        composite.commands = [_RecordingChild("original"), _MutatingChild()]
+        composite.undo(SimpleNamespace())
+        assert seen == ["mutator", "replacement"]
+    else:
+        composite.commands = [_MutatingChild(), _RecordingChild("second")]
+        composite.redo(SimpleNamespace())
+        assert seen == ["mutator", "second", "appended"]
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+@pytest.mark.parametrize("authoritative", [False, True])
+def test_completed_composite_rollback_uses_its_recorded_invocation(
+    direction, authoritative
+):
+    """A finished child keeps the progress from that call.
+
+    A later failure may append commands that call never ran. Rollback inverts
+    the record at every nested level. A mixed child is precompensated before
+    restore; an authoritative restore does not invert covered exact calls.
+    """
+
+    journal = _Journal(
+        direction,
+        restore_outcome=RestoreOutcome(authoritative=True) if authoritative else None,
+    )
+
+    class _Mark(history.CompositeCommand):
+        def _run(self, called, operations):
+            journal.apply("mark", called)
+            getattr(super(), called)(operations)
+
+        def undo(self, operations):
+            self._run("undo", operations)
+
+        def redo(self, operations):
+            self._run("redo", operations)
+
+    inner_exact = journal.composite(_Leaf(journal, "did"), cls=_Mark)
+    outer_exact = journal.composite(inner_exact)
+    inner_mixed = journal.composite(
+        _Leaf(journal, "ex"),
+        _Leaf(journal, "nx", exact=False),
+    )
+    outer_mixed = journal.composite(inner_mixed)
+    never_exact = _Leaf(journal, "never-exact")
+    never_open = _Leaf(journal, "never-open", exact=False)
+    never_mixed = _Leaf(journal, "never-mixed")
+
+    class _AppendNever(_Leaf):
+        def _run(self, called):
+            if called == direction:
+                inner_exact.commands.append(never_exact)
+                inner_exact.commands.append(never_open)
+                inner_mixed.commands.append(never_mixed)
+            super()._run(called)
+
+    failing = _AppendNever(journal, "fails", fail_on=1)
+    outer = journal.composite(outer_exact, outer_mixed, failing)
+    with pytest.raises(RuntimeError) as caught:
+        journal.run(outer)
+    assert caught.value is failing.error
+    assert never_exact in inner_exact.commands
+    assert never_open in inner_exact.commands
+    assert never_mixed in inner_mixed.commands
+    assert not any("never" in event for event in journal.events)
+    fallback = [] if authoritative else ["~fails", "~mark", "~did"]
+    assert journal.events == [
+        "mark",
+        "did",
+        "ex",
+        "nx",
+        "fails",
+        "~nx",
+        "~ex",
+        "restore",
+        *fallback,
+    ]
+    kept = 1 if authoritative else 0
+    assert journal.net == {
+        "mark": kept,
+        "did": kept,
+        "ex": 0,
+        "nx": 0,
+        "fails": kept,
+    }
+    for command in (inner_exact, outer_exact, inner_mixed, outer_mixed):
+        assert set(vars(command)) == {"commands"}
+
+
+@pytest.mark.parametrize("direction", ["undo", "redo"])
+def test_composite_invocation_context_is_scoped_to_its_receiver(direction):
+    home = _Journal(direction)
+    away = _Journal(direction)
+
+    class _ReceiverLeaf(history.HistoryCommand):
+        def __init__(self, name):
+            self.name = name
+            self.history_transaction_owns_exact_state = True
+            self.history_transaction_snapshot_covers_state = True
+
+        def _apply(self, operations, called):
+            journal = home if operations is home.operations else away
+            assert operations is journal.operations
+            journal.apply(self.name, called)
+
+        def undo(self, operations):
+            self._apply(operations, "undo")
+
+        def redo(self, operations):
+            self._apply(operations, "redo")
+
+    class _Bridge(history.CompositeCommand):
+        def _run(self, called, operations):
+            getattr(super(), called)(operations)
+            if called == direction and operations is home.operations:
+                getattr(super(), called)(away.operations)
+
+        def undo(self, operations):
+            self._run("undo", operations)
+
+        def redo(self, operations):
+            self._run("redo", operations)
+
+    bridge = home.composite(_ReceiverLeaf("item"), cls=_Bridge)
+    failing = _Leaf(home, "fails", fail_on=1)
+    outer = home.composite(bridge, failing)
+    with pytest.raises(RuntimeError) as caught:
+        home.run(outer)
+    assert caught.value is failing.error
+    assert home.events == ["item", "fails", "restore", "~fails", "~item"]
+    assert away.events == ["item"]
+    assert home.net == {"item": 0, "fails": 0}
+    assert away.net == {"item": 1}
+    assert set(vars(bridge)) == {"commands"}

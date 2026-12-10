@@ -7,8 +7,20 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.1] - 2026-12-11
+
+### Changed
+
 - Show the Backspace and Delete keys in desktop deletion guidance. Remove the
   unused ACS, Paper Thin and Paper Bold text presets.
+
+### Fixed
+
+- Undo and redo now recover only the commands that actually ran when a nested
+  edit fails and the history backend requests inverse recovery.
+- Direct CDXML serialization validates atom-label bindings before writing.
+  Invalid bindings raise the same export error as preflight, including for
+  documentary aryl captions.
 
 ## [0.31.0] - 2026-11-25
 
@@ -3419,7 +3431,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.0...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.1...HEAD
+[0.31.1]: https://github.com/dhsohn/Chemvas/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/dhsohn/Chemvas/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/dhsohn/Chemvas/compare/v0.30.0...v0.30.1
 [0.30.0]: https://github.com/dhsohn/Chemvas/compare/v0.29.1...v0.30.0

@@ -10,15 +10,13 @@ from chemvas.domain.document.schema import (
     CLIPBOARD_SELECTION_REQUIRED_KEYS,
     SUPPORTED_CLIPBOARD_VERSIONS,
     VALID_ARROW_KINDS,
-    VALID_MARK_KINDS,
 )
 from chemvas.domain.document.state_validation import (
-    _is_valid_choice,
     _validate_atom_annotation,
     _validate_atom_fields,
     _validate_bond_fields,
     _validate_group_states,
-    _validate_mark_text,
+    _validate_mark_fields,
     _validate_note_fields,
     _validate_optional_point_2d,
     _validate_optional_point_3d,
@@ -30,8 +28,6 @@ from chemvas.domain.document.state_validation import (
     validate_ts_bracket_fields,
 )
 from chemvas.domain.document.state_values import (
-    _is_hex_color,
-    _is_number,
     _is_point_3d,
     _validated_clipboard_id,
 )
@@ -197,40 +193,12 @@ def _validate_clipboard_mark(
 ) -> None:
     if mark_state.get("kind") != "mark":
         raise ValueError("Invalid clipboard payload.")
-    required = {
-        "kind",
-        "mark_kind",
-        "text",
-        "atom_id",
-        "dx",
-        "dy",
-        "x",
-        "y",
-    }
-    keys = set(mark_state)
-    if not required <= keys or keys - required - {"color"}:
-        raise ValueError("Invalid clipboard payload.")
-    if "color" in keys and not _is_hex_color(mark_state["color"]):
-        raise ValueError("Invalid clipboard payload. Mark color must be a hex color.")
-    mark_kind = mark_state.get("mark_kind")
-    if not _is_valid_choice(mark_kind, VALID_MARK_KINDS):
-        raise ValueError("Invalid clipboard payload.")
-    text = mark_state.get("text")
-    _validate_mark_text(text, error="Invalid clipboard payload.")
-    if not _is_number(mark_state.get("x")) or not _is_number(mark_state.get("y")):
-        raise ValueError("Invalid clipboard payload.")
-    atom_id = mark_state.get("atom_id")
-    dx = mark_state.get("dx")
-    dy = mark_state.get("dy")
-    if atom_id is None:
-        if dx is not None or dy is not None:
-            raise ValueError("Invalid clipboard payload.")
-        return
-    if type(atom_id) is not int or atom_id not in atom_ids:
-        raise ValueError("Invalid clipboard payload.")
-    if (dx is None and dy is None) or (_is_number(dx) and _is_number(dy)):
-        return
-    raise ValueError("Invalid clipboard payload.")
+    _validate_mark_fields(
+        mark_state,
+        atom_ids,
+        kind_key="mark_kind",
+        error="Invalid clipboard payload.",
+    )
 
 
 def _validate_clipboard_scene_item(item_state: Mapping[str, object]) -> None:

@@ -218,67 +218,38 @@ def parse_cdxml_label_bindings(
     if type(sidecar_format) is not str or sidecar_format != _FORMAT:
         raise ValueError(f"label bindings: format must be {_FORMAT!r}")
     version = payload.get("version")
-    if type(version) is not int:
+    if type(version) is not int or version not in (
+        _VERSION,
+        CDXML_LABEL_BINDINGS_VERSION_V2,
+    ):
         raise ValueError(f"label bindings: version must be the integer {_VERSION}")
-    if version == _VERSION:
-        _check_keys(payload, required=_TOP_LEVEL_KEYS_V1, where="the sidecar")
-        return _parse_v1(
-            payload, sidecar_sha256=sidecar_sha256, source_sha256=source_sha256
-        )
-    if version == CDXML_LABEL_BINDINGS_VERSION_V2:
-        _check_keys(payload, required=_TOP_LEVEL_KEYS_V2, where="the sidecar")
-        return _parse_v2(
-            payload, sidecar_sha256=sidecar_sha256, source_sha256=source_sha256
-        )
-    raise ValueError(f"label bindings: version must be the integer {_VERSION}")
-
-
-def _parse_v1(
-    payload: dict[str, object],
-    *,
-    sidecar_sha256: str,
-    source_sha256: str,
-) -> CdxmlLabelBindings:
-    bound_sha256 = payload["source_sha256"]
-    if type(bound_sha256) is not str or not _is_sha256_hex(bound_sha256):
-        raise ValueError(
-            "label bindings: source_sha256 must be 64 lowercase hexadecimal digits"
-        )
-    if bound_sha256 != source_sha256:
-        raise ValueError(
-            "label bindings: source_sha256 does not match the exact bytes of the "
-            "input document; the sidecar was written for a different document"
-        )
-    raw_entries = payload["bindings"]
-    if type(raw_entries) is not list or not raw_entries:
-        raise ValueError("label bindings: bindings must be a non-empty JSON array")
-    if len(raw_entries) > MAX_CDXML_LABEL_BINDINGS:
-        raise ValueError(
-            f"label bindings: more than {MAX_CDXML_LABEL_BINDINGS} bindings"
-        )
-    entries: list[CdxmlLabelBindingEntry] = []
-    seen: set[int] = set()
-    for index, raw_entry in enumerate(raw_entries):
-        entry = _parse_entry(raw_entry, index, meanings=CDXML_LABEL_BINDING_MEANINGS)
-        if entry.atom_id in seen:
-            raise ValueError(
-                f"label bindings: bindings[{index}] repeats atom_id {entry.atom_id}"
-            )
-        seen.add(entry.atom_id)
-        entries.append(entry)
+    is_v2 = version == CDXML_LABEL_BINDINGS_VERSION_V2
+    _check_keys(
+        payload,
+        required=_TOP_LEVEL_KEYS_V2 if is_v2 else _TOP_LEVEL_KEYS_V1,
+        where="the sidecar",
+    )
+    entries = _parse_bindings_prefix(
+        payload,
+        source_sha256=source_sha256,
+        meanings=_V2_BINDING_MEANINGS if is_v2 else CDXML_LABEL_BINDING_MEANINGS,
+    )
+    contacts = _parse_documentary_contacts(payload) if is_v2 else ()
     return CdxmlLabelBindings(
         source_sha256=source_sha256,
         sidecar_sha256=sidecar_sha256,
-        entries=tuple(entries),
+        entries=entries,
+        version=version,
+        documentary_contacts=contacts,
     )
 
 
-def _parse_v2(
+def _parse_bindings_prefix(
     payload: dict[str, object],
     *,
-    sidecar_sha256: str,
     source_sha256: str,
-) -> CdxmlLabelBindings:
+    meanings: Mapping[str, tuple[str, ...]],
+) -> tuple[CdxmlLabelBindingEntry, ...]:
     bound_sha256 = payload["source_sha256"]
     if type(bound_sha256) is not str or not _is_sha256_hex(bound_sha256):
         raise ValueError(
@@ -299,7 +270,7 @@ def _parse_v2(
     entries: list[CdxmlLabelBindingEntry] = []
     seen_atoms: set[int] = set()
     for index, raw_entry in enumerate(raw_entries):
-        entry = _parse_entry(raw_entry, index, meanings=_V2_BINDING_MEANINGS)
+        entry = _parse_entry(raw_entry, index, meanings=meanings)
         if entry.meaning == "aryl_label" and entry.expected_label != "Ar":
             raise ValueError(
                 f"label bindings: bindings[{index}].expected_label must be 'Ar' "
@@ -311,6 +282,12 @@ def _parse_v2(
             )
         seen_atoms.add(entry.atom_id)
         entries.append(entry)
+    return tuple(entries)
+
+
+def _parse_documentary_contacts(
+    payload: dict[str, object],
+) -> tuple[CdxmlDocumentaryContact, ...]:
     raw_contacts = payload["documentary_contacts"]
     if type(raw_contacts) is not list or not raw_contacts:
         raise ValueError(
@@ -332,13 +309,7 @@ def _parse_v2(
             )
         seen_bonds.add(contact.bond_id)
         contacts.append(contact)
-    return CdxmlLabelBindings(
-        source_sha256=source_sha256,
-        sidecar_sha256=sidecar_sha256,
-        entries=tuple(entries),
-        version=CDXML_LABEL_BINDINGS_VERSION_V2,
-        documentary_contacts=tuple(contacts),
-    )
+    return tuple(contacts)
 
 
 def _parse_entry(
