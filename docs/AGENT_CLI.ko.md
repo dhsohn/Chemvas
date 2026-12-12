@@ -201,6 +201,13 @@ chemvas apply-patch ring-added.cdxml patch.json --output revised.cdxml
 
 지원 연산: `add_atom`, `update_atom`, `move_atom`, `set_terminal_angle`, `add_bond`, `update_bond`, `remove_bond`, `add_note`, `move_note`, `update_note`.
 
+결합 차수와 표시 스타일을 함께 확인하세요. 예를 들어 `hash_plain`, `wavy`,
+`dotted`는 단일 결합에 사용합니다. 이중 결합에서 입체화학이 미정이면
+`double_either`를, 점선 위치를 지정하려면 `dotted_double` 또는
+`dotted_double_outer`를 사용하세요. 차수를 바꿀 때 기존 스타일과 호환되지
+않는다면 같은 연산에 두 필드를 함께 지정하세요. 파일을 쓰기 전에
+`--dry-run`으로 패치를 검증할 수 있습니다.
+
 가져온 CDXML에서 `move_atom`을 실행하면 원자를 `represent`로 참조하는 전하
 기호도 함께 이동합니다. 가까이 있는 그래픽을 거리만으로 연결하지는 않습니다.
 새 노트의 회전 각도는 CDXML 텍스트 객체에 기록하며 첫 줄의 빈 줄도 보존합니다.

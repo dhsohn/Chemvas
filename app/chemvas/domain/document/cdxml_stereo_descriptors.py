@@ -27,7 +27,12 @@ BOND_STEREO_DESCRIPTORS = ("BS", "CIP")
 _ATOM_PRESENTATION_FIELDS = frozenset({"color", "explicit_label"})
 _BOND_PRESENTATION_FIELDS = frozenset({"color"})
 # Native ``DoublePosition`` only chooses the side the second line is drawn on.
-DOUBLE_POSITION_STYLES = frozenset({"double", "double_center", "double_outer"})
+# Each family shares one Display, so a side change stays presentation.
+_DOUBLE_POSITION_FAMILIES = (
+    frozenset({"double", "double_center", "double_outer"}),
+    frozenset({"bold_in", "bold_center", "bold_out"}),
+    frozenset({"dotted_double", "dotted_double_outer"}),
+)
 
 
 def _changed_fields(before: Mapping[str, Any], after: Mapping[str, Any]) -> set[str]:
@@ -41,15 +46,25 @@ def atom_edit_keeps_stereo(before: Mapping[str, Any], after: Mapping[str, Any]) 
     return _changed_fields(before, after) <= _ATOM_PRESENTATION_FIELDS
 
 
+def _same_double_position_family(before: object, after: object) -> bool:
+    styles = {before, after}
+    return any(styles <= family for family in _DOUBLE_POSITION_FAMILIES)
+
+
 def bond_edit_keeps_stereo(before: Mapping[str, Any], after: Mapping[str, Any]) -> bool:
     """True when a bond record changed only in presentation fields.
 
     A style change between double-bond line positions is presentation as long
-    as the order and the ``a``/``b`` direction stay the same.
+    as the order and the ``a``/``b`` direction stay the same. Bold and dotted
+    doubles use the same rule inside their own family, so the native order
+    text — including an external fraction — is left untouched.
     """
     changed = _changed_fields(before, after) - _BOND_PRESENTATION_FIELDS
-    if "style" in changed and {before.get("style"), after.get("style")} <= (
-        DOUBLE_POSITION_STYLES
+    if (
+        "style" in changed
+        and before.get("order") == 2
+        and after.get("order") == 2
+        and _same_double_position_family(before.get("style"), after.get("style"))
     ):
         changed.discard("style")
     return not changed

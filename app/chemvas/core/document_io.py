@@ -183,8 +183,44 @@ def absolute_document_path(path: PathType) -> str:
 
 
 def resolved_output_path(path: PathType) -> Path:
-    """Resolve the actual write destination, including a symlinked leaf."""
+    """Non-strict lookup, including a symlinked leaf that does not exist yet.
+
+    ``os.path.realpath(..., strict=False)`` collapses ``missing/..`` and
+    ``file/..`` onto an existing file. Writers use
+    :func:`strict_write_destination` instead of this lookup.
+    """
     return Path(os.path.realpath(absolute_document_path(path)))
+
+
+def strict_write_destination(path: PathType) -> Path:
+    """Resolve the file to create or replace.
+
+    ``..`` applies only after an existing directory, so a directory symlink is
+    followed and a missing or non-directory component cannot select another
+    file. A missing final component is a new file. A final symlink is followed
+    to its target. A symlink loop raises.
+    """
+    candidate = Path(absolute_document_path(path))
+    while True:
+        try:
+            # Ask the OS to traverse the uncollapsed path. This also catches
+            # symlink loops and invalid non-directory components.
+            candidate.stat()
+        except FileNotFoundError:
+            # Only the final filename may be missing. A dangling leaf link
+            # may in turn point to a new file through a relative path.
+            parent = candidate.parent
+            parent.stat()
+            parent = Path(os.path.realpath(parent, strict=True))
+            try:
+                mode = candidate.lstat().st_mode
+            except FileNotFoundError:
+                return parent / candidate.name
+            if not stat.S_ISLNK(mode):
+                raise
+            candidate = parent / os.readlink(candidate)
+        else:
+            return Path(os.path.realpath(candidate, strict=True))
 
 
 def _output_mode(target: Path) -> int | None:
@@ -251,7 +287,7 @@ def atomic_write_via_temp(
     other programs.
     """
     with _output_errors(path):
-        target = resolved_output_path(path)
+        target = strict_write_destination(path)
         target_mode = _output_mode(target)
         # A short ASCII basename avoids both NAME_MAX truncation and Qt's
         # replacement of surrogate-escaped bytes in a user-chosen basename.

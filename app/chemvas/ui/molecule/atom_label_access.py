@@ -50,7 +50,7 @@ def add_or_update_atom_label(
     canvas.services.atom_label_service.add_or_update_atom_label(atom_id, text, **kwargs)
 
 
-def add_labelled_atom_for(canvas, text: str, x: float, y: float) -> int:
+def add_labelled_atom_for(canvas, text: str, x: float, y: float) -> int | None:
     return canvas.services.atom_label_service.add_labelled_atom(text, x, y)
 
 

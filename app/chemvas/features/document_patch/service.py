@@ -32,6 +32,7 @@ from chemvas.domain.document.inspection import (
 from chemvas.domain.document.perspective import translate_projected_point_3d
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
 from chemvas.features.document_composition import compose_document_state
+from chemvas.features.rendering import incompatible_bond_style_reason
 
 DOCUMENT_PATCH_FORMAT = "chemvas-graph-patch"
 DOCUMENT_PATCH_VERSION = 1
@@ -758,8 +759,7 @@ def _bond_values(
         raise ValueError("bond order must be 1, 2, or 3")
     if not isinstance(style_value, str) or style_value not in VALID_BOND_STYLES:
         raise ValueError("bond style is not supported")
-    if style_value in {"wedge", "hash"} and order_value != 1:
-        raise ValueError("wedge/hash bonds must have order 1")
-    if style_value == "double_either" and order_value != 2:
-        raise ValueError("double_either bonds must have order 2")
+    reason = incompatible_bond_style_reason(style_value, order_value)
+    if reason is not None:
+        raise ValueError(f"bond {reason}")
     return cast("int", order_value), style_value, _color(color_value)

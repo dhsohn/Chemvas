@@ -22,9 +22,12 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.rendering import (
+    incompatible_bond_style_reason,
+    native_double_position,
+)
 
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
-_DOUBLE_POSITIONS = {"double_center": "Center", "double_outer": "Right"}
 
 
 def _graphics_by_superseding_id(
@@ -39,13 +42,19 @@ def _graphics_by_superseding_id(
     return fallbacks
 
 
-def _is_native_pure_element_label(symbol: str) -> bool:
+def is_native_pure_element_label(symbol: str) -> bool:
     """True when ``symbol`` may be written as a native ``Element`` atomic number."""
     return (
         symbol in ATOMIC_NUMBERS
         and symbol not in ATOM_ALIAS_DEFINITIONS
         and symbol not in AMBIGUOUS_ELEMENT_LABELS
     )
+
+
+def _require_exportable_bond(bond: dict[str, Any]) -> None:
+    reason = incompatible_bond_style_reason(bond.get("style"), bond.get("order"))
+    if reason is not None:
+        raise ValueError(f"Cannot save bond: {reason}")
 
 
 def _label_shown(atom: dict[str, Any]) -> bool:
@@ -197,7 +206,7 @@ class _NativeWriter:
                 transform_native(e, tx=dx, ty=dy)
             if after["element"] != before["element"]:
                 symbol = after["element"]
-                if not _is_native_pure_element_label(
+                if not is_native_pure_element_label(
                     symbol
                 ) and not _GENERIC_NICKNAME.fullmatch(symbol):
                     raise ValueError(
@@ -224,7 +233,7 @@ class _NativeWriter:
                     "Geometry",
                 ):
                     e.attrib.pop(prop, None)
-                if _is_native_pure_element_label(symbol):
+                if is_native_pure_element_label(symbol):
                     e.set("Element", str(ATOMIC_NUMBERS[symbol]))
                 else:
                     e.attrib.pop("Element", None)
@@ -321,7 +330,7 @@ class _NativeWriter:
                     fragment = ET.SubElement(self.page, "fragment", id=self.fresh())
                     fresh_fragments[component] = fragment
             symbol = after["element"]
-            if not _is_native_pure_element_label(
+            if not is_native_pure_element_label(
                 symbol
             ) and not _GENERIC_NICKNAME.fullmatch(symbol):
                 raise ValueError(
@@ -334,12 +343,12 @@ class _NativeWriter:
                 p=f"{after['x'] + self.offset[0]:.12g} {after['y'] + self.offset[1]:.12g}",
                 Element=(
                     str(ATOMIC_NUMBERS[symbol])
-                    if _is_native_pure_element_label(symbol)
+                    if is_native_pure_element_label(symbol)
                     else "6"
                 ),
                 color=self.color_index(after["color"]),
             )
-            if not _is_native_pure_element_label(symbol):
+            if not is_native_pure_element_label(symbol):
                 node.attrib.pop("Element", None)
                 node.set("NodeType", "GenericNickname")
                 node.set("GenericNickname", "R" if symbol.startswith("R") else symbol)
@@ -409,9 +418,11 @@ class _NativeWriter:
                     e.set("color", self.color_index(bond["color"]))
                 if bond["style"] != before["style"]:
                     e.set(
-                        "DoublePosition", _DOUBLE_POSITIONS.get(bond["style"], "Left")
+                        "DoublePosition",
+                        native_double_position(bond["style"], bond["order"]),
                     )
                 continue
+            _require_exportable_bond(bond)
             begin, end = (
                 self.atom_native[str(bond["a"])],
                 self.atom_native[str(bond["b"])],
@@ -473,7 +484,10 @@ class _NativeWriter:
                 ):
                     e.set(prop, attachment)
             if bond["order"] == 2:
-                e.set("DoublePosition", _DOUBLE_POSITIONS.get(bond["style"], "Left"))
+                e.set(
+                    "DoublePosition",
+                    native_double_position(bond["style"], bond["order"]),
+                )
             else:
                 e.attrib.pop("DoublePosition", None)
             for identity in (begin, end):

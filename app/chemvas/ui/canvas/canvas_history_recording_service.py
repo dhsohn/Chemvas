@@ -9,6 +9,7 @@ from chemvas.core.history import (
 from chemvas.core.model_commands import (
     AddAtomsCommand,
     AddBondCommand,
+    AddBondsCommand,
     UpdateBondCommand,
 )
 from chemvas.ui.annotations.state import (
@@ -85,6 +86,7 @@ class CanvasHistoryRecordingService:
         before_bond_count: int,
         added_scene_items: list | None = None,
         added_groups: list[GroupSceneItemsCommand] | None = None,
+        source_command: HistoryCommand | None = None,
     ) -> None:
         commands: list[HistoryCommand] = []
         after_next_atom_id = int(self.canvas.model.next_atom_id)
@@ -111,17 +113,21 @@ class CanvasHistoryRecordingService:
                         atom_coords_3d=atom_coords_3d or None,
                     )
                 )
-        for bond_id in range(before_bond_count, len(self.canvas.model.bonds)):
-            bond = self.canvas.model.bond_for_id(bond_id)
-            if bond is None:
-                continue
-            bond_state = bond_state_dict(bond)
-            commands.append(
+        bond_states = {
+            bond_id: bond_state_dict(bond)
+            for bond_id in range(before_bond_count, len(self.canvas.model.bonds))
+            if (bond := self.canvas.model.bond_for_id(bond_id)) is not None
+        }
+        if len(bond_states) > 1:
+            commands.append(AddBondsCommand(bond_states, before_bond_count))
+        else:
+            commands.extend(
                 AddBondCommand(
                     bond_id=bond_id,
-                    bond_state=bond_state,
+                    bond_state=state,
                     previous_bond_count=bond_id,
                 )
+                for bond_id, state in bond_states.items()
             )
         if added_scene_items:
             states = [
@@ -137,6 +143,8 @@ class CanvasHistoryRecordingService:
                 )
         if added_groups:
             commands.extend(added_groups)
+        if source_command is not None:
+            commands.append(source_command)
         if not commands:
             return
         command = commands[0] if len(commands) == 1 else CompositeCommand(commands)

@@ -1,0 +1,149 @@
+"""Connect live selection and image identities to the native transfer policies."""
+
+from __future__ import annotations
+
+from collections.abc import Mapping
+from typing import Any, NoReturn
+
+from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.clipboard_validation import (
+    validate_clipboard_selection_payload,
+)
+from chemvas.domain.document.inspection import document_annotations, document_model
+from chemvas.features.cdxml_clipboard import retain_structure
+from chemvas.features.cdxml_clipboard_charges import transfer_charges
+from chemvas.ui.canvas.canvas_document_state import snapshot_canvas_document_state
+
+_SUFFIX = "Nothing was copied, so Cut will not delete the selection."
+
+
+def preserve_native_clipboard_selection(
+    canvas, payload: dict | None, image_records: list[int]
+) -> dict | None:
+    if not payload or not payload.get("atoms"):
+        return payload
+    metadata = getattr(
+        getattr(canvas, "runtime_state", None), "document_metadata_state", None
+    )
+    if metadata is None:
+        return payload
+    live_source = metadata.cdxml_source
+    if not live_source or not any(
+        _native_for(live_source, atom["id"]) for atom in payload["atoms"]
+    ):
+        return payload
+    state = snapshot_canvas_document_state(canvas)
+    source = state.get("cdxml_source")
+    if not isinstance(source, dict):
+        return payload
+    try:
+        root = parse_native_xml(source["xml"])
+        annotations = document_annotations(state, document_model(state))
+    except ValueError as exc:
+        _refuse_selection(str(exc))
+    by_id = {
+        element.attrib["id"]: element
+        for element in root.iter()
+        if "id" in element.attrib and element.tag not in {"font", "objecttag"}
+    }
+    images = _images_by_native(source, state.get("images") or [])
+    retain_structure(payload, source, by_id)
+    replacements = transfer_charges(payload, source, by_id, annotations, images)
+    if replacements:
+        bindings = metadata.cdxml_item_bindings.get("images", {})
+        _remap_charge_items(
+            payload, replacements, [bindings.get(record) for record in image_records]
+        )
+    if not validate_clipboard_selection_payload(payload):
+        _refuse_selection(
+            "the native charge could not be stored in a valid clipboard payload."
+        )
+    return payload
+
+
+def _native_for(source: Mapping[str, Any], atom_id: object) -> str | None:
+    if type(atom_id) is not int:
+        return None
+    atoms = source.get("atoms") or {}
+    native = atoms.get(str(atom_id), atoms.get(atom_id))
+    return native if isinstance(native, str) else None
+
+
+def _images_by_native(
+    source: Mapping[str, Any], images: list
+) -> dict[str, Mapping[str, Any]]:
+    bindings = (source.get("items") or {}).get("images") or []
+    if len(bindings) != len(images):
+        _refuse_selection("native image bindings do not match the drawing.")
+    return {
+        native: image
+        for native, image in zip(bindings, images, strict=True)
+        if isinstance(native, str) and isinstance(image, Mapping)
+    }
+
+
+def _remap_charge_items(
+    payload: dict, key_to_mark: dict[str, int], image_ids: list[str | None]
+) -> None:
+    scene_items = list(payload.get("scene_items") or [])
+    image_indices = [
+        i for i, item in enumerate(scene_items) if item.get("kind") == "image"
+    ]
+    drop_to_mark = {
+        index: ("marks", key_to_mark[native])
+        for index, native in zip(image_indices, image_ids, strict=True)
+        if native is not None and native in key_to_mark
+    }
+    if not drop_to_mark:
+        return
+    kept: dict[int, int] = {}
+    rewritten_items: list[dict] = []
+    for index, item in enumerate(scene_items):
+        if index in drop_to_mark:
+            continue
+        kept[index] = len(rewritten_items)
+        rewritten_items.append(item)
+    payload["scene_items"] = rewritten_items
+    if not payload.get("groups"):
+        return
+    payload["groups"] = _rewrite_groups(payload["groups"], drop_to_mark, kept)
+    if not payload["groups"]:
+        del payload["groups"]
+
+
+def _rewrite_groups(groups, drop_to_mark, kept) -> list[dict]:
+    rewritten = []
+    seen: set[tuple[str, int]] = set()
+    for group in groups:
+        items = []
+        local: set[tuple[str, int]] = set()
+        for ref in group.get("items") or []:
+            section, index = ref[0], ref[1]
+            if section == "scene_items" and index in drop_to_mark:
+                mapped = drop_to_mark[index]
+            elif section == "scene_items":
+                if index not in kept:
+                    _refuse_selection(
+                        "a grouped drawing object was not in the copied selection."
+                    )
+                mapped = ("scene_items", kept[index])
+            else:
+                mapped = (section, index)
+            if mapped in local:
+                continue
+            if mapped in seen:
+                _refuse_selection("a native charge glyph is grouped more than once.")
+            local.add(mapped)
+            seen.add(mapped)
+            items.append(mapped)
+        atoms = list(group.get("atoms") or [])
+        if atoms or items:
+            rewritten.append({"atoms": atoms, "items": items})
+    return rewritten
+
+
+def _refuse_selection(detail: str) -> NoReturn:
+    raise ValueError(f"Cannot copy this selection: {detail} {_SUFFIX}")
+
+
+__all__ = ["preserve_native_clipboard_selection"]

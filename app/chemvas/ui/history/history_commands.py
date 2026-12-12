@@ -578,6 +578,11 @@ class GroupSceneItemsCommand(HistoryCommand):
     absorbed: list[tuple[int, SceneGroup]] = field(default_factory=list)
     group_id: int | None = None
 
+    def __post_init__(self) -> None:
+        # Pasted groups already have an ID. Their replay only changes canvas
+        # state, so an authoritative rollback also makes the step retryable.
+        self.history_transaction_snapshot_covers_state = self.group_id is not None
+
     @override
     def redo(self, operations: HistoryGroupOperations) -> None:
         previous_group_id = self.group_id

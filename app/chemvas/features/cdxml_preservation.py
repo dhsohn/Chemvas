@@ -18,6 +18,7 @@ from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
 from chemvas.features.document_composition import compose_document_state
+from chemvas.features.rendering import style_for_recorded_double_position
 
 
 def _css_string_literal(value: str) -> str:
@@ -235,7 +236,7 @@ class PreservingImporter:
             "Hash": {1: "hash_plain"},
             "Wavy": {1: "wavy", 2: "double_either"},
             "Dash": {1: "dotted", 2: "dotted_double"},
-            "Bold": {1: "bold_in", 2: "bold_center"},
+            "Bold": {1: "bold_in", 2: "bold_center", 3: "bold_in"},
         }
         if native_order in {"1.5", "2.5"} and display in {
             "WedgeBegin",
@@ -256,13 +257,19 @@ class PreservingImporter:
         a, b = self.node_ids[e.get("B")], self.node_ids[e.get("E")]
         if display.endswith("End"):
             a, b = b, a
-        if order == 2 and display == "Solid" and native_order == "2":
-            style = {
-                "Center": "double_center",
-                "Right": "double_outer",
-                "Left": "double",
-                "Auto": "double",
-            }.get(e.get("DoublePosition", "Auto"), "double")
+        # Resolve the family after fractional-order normalization. A solid
+        # native 1.5 also uses dotted double placement in the editor.
+        if order == 2:
+            family = {
+                "bold_center": "bold",
+                "dotted_double": "dotted",
+                "double": "plain",
+            }.get(style)
+            if family:
+                style = (
+                    style_for_recorded_double_position(family, e.get("DoublePosition"))
+                    or style
+                )
         return dict(a=a, b=b, order=order, style=style, color=self.color(e))
 
     def caption(self, e: ET.Element) -> dict[str, Any]:

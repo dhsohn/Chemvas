@@ -219,6 +219,13 @@ class DocumentSavepoint:
             state = runtime_state_object_for(canvas, name)
             runtime_states[name] = state
             append(state)
+        # Native paste swaps the source as one immutable reference. In particular,
+        # it must roll back if recording the edit or publishing history fails.
+        metadata = runtime_state_object_for(canvas, "document_metadata_state")
+        if metadata is not None and hasattr(metadata, "cdxml_source"):
+            objects.append(
+                _ObjectStateSnapshot(metadata, {"cdxml_source": metadata.cdxml_source})
+            )
         groups = getattr(runtime_states["group_state"], "groups", None)
         if isinstance(groups, dict):
             for group in groups.values():

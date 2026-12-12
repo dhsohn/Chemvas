@@ -8,6 +8,7 @@ from chemvas.core.model_commands import (
     AddAtomsCommand,
     DeleteAtomsCommand,
     DeleteBondCommand,
+    SetRingAtomIdsCommand,
     UpdateBondCommand,
 )
 from chemvas.ui.annotations.state import atom_state_dict_for, bond_state_dict
@@ -36,13 +37,29 @@ class AtomLabelHistoryRecorder:
             command, merged_atom_id=merged_atom_id, merged_atom_ids=merged_atom_ids
         )
 
-    def record_added_atom(self, atom_id: int, *, before_next_atom_id: int) -> None:
-        self._push_history(
+    def record_added_atom(
+        self,
+        atom_id: int,
+        *,
+        before_next_atom_id: int,
+        merge_ids: list[int] | None = None,
+        merge_info: dict | None = None,
+    ) -> None:
+        commands: list[HistoryCommand] = [
             AddAtomsCommand(
                 atom_states={atom_id: atom_state_dict_for(self.canvas, atom_id)},
                 before_next_atom_id=before_next_atom_id,
                 after_next_atom_id=int(self.canvas.model.next_atom_id),
             )
+        ]
+        merged = list(merge_ids or ())
+        if merged:
+            commands.extend(self._merge_history_commands(merge_info=merge_info or {}))
+        command = commands[0] if len(commands) == 1 else CompositeCommand(commands)
+        self._push_history(
+            command,
+            merged_atom_id=atom_id if merged else None,
+            merged_atom_ids=merged,
         )
 
     def record_label_change(
@@ -114,6 +131,15 @@ class AtomLabelHistoryRecorder:
                         after_state=after_state,
                     )
                 )
+        for record_id, before_ids, after_ids in merge_info.get("ring_membership", ()):
+            commands.append(
+                SetRingAtomIdsCommand(
+                    record_id=record_id,
+                    before_atom_ids=tuple(before_ids),
+                    after_atom_ids=tuple(after_ids),
+                )
+            )
+        commands.extend(merge_info.get("ring_deletions", ()))
         atom_states = merge_info.get("atom_states", {})
         if atom_states:
             commands.append(

@@ -7,6 +7,27 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.3] - 2026-12-13
+
+### Changed
+
+- Batch bond updates during paste, undo and redo to keep large drawings
+  responsive. Simplify the temporary selection outline for large structures.
+
+### Fixed
+
+- Preserve fractional bond orders and supported single-port contracted
+  structures when copying between documents. Refuse unsupported structures
+  and conflicting charge symbols before Cut can delete the selection.
+- Keep a single charge sign for plain charged element labels. Preserve
+  bold and dotted double-bond placement in native CDXML and reject
+  incompatible bond styles during editing, patching and paste.
+- Preserve directional bonds, group membership and ring fills during atom
+  merges. Undo now restores the original endpoints. Refused merges leave
+  the document and its history unchanged.
+- Reject invalid save paths, protect existing session files during recovery,
+  and preserve fractional caption rotations in CDXML.
+
 ## [0.31.2] - 2026-12-13
 
 ### Changed
@@ -3453,7 +3474,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.2...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.3...HEAD
+[0.31.3]: https://github.com/dhsohn/Chemvas/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/dhsohn/Chemvas/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/dhsohn/Chemvas/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/dhsohn/Chemvas/compare/v0.30.1...v0.31.0

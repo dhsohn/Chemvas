@@ -5,6 +5,9 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import TYPE_CHECKING, cast
 
+from chemvas.domain.document.bond_compatibility import (
+    incompatible_bond_style_reason,
+)
 from chemvas.domain.document.schema import (
     CLIPBOARD_SELECTION_PAYLOAD_KEYS,
     CLIPBOARD_SELECTION_REQUIRED_KEYS,
@@ -75,6 +78,10 @@ def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
                     kind in {"image", "shape"} and "z" in item_state
                 ):
                     raise ValueError("Clipboard transforms require version 3.")
+        if "native_structure" in payload:
+            from .clipboard_structure import validate_clipboard_structure
+
+            validate_clipboard_structure(payload)
         _validate_clipboard_perspective(payload, atom_ids)
         _validate_group_states(
             payload, atom_ids, item_keys=frozenset(("marks", "scene_items"))
@@ -163,6 +170,13 @@ def _validate_clipboard_bonds(
             id_validator=_validated_clipboard_id,
             error="Invalid clipboard payload.",
         )
+        if (
+            incompatible_bond_style_reason(
+                bond_state.get("style"), bond_state.get("order")
+            )
+            is not None
+        ):
+            raise ValueError("Invalid clipboard payload.")
         if bond_pair in bond_pairs:
             raise ValueError("Invalid clipboard payload.")
         bond_pairs.add(bond_pair)

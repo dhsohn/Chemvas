@@ -1354,4 +1354,4 @@ class AtomLabelServiceTest(unittest.TestCase):
             [type(command) for command in composite.commands],
             [ChangeAtomLabelCommand, DeleteBondCommand],
         )
-        service.merge_overlapping_atoms.assert_called_once_with(1)
+        service.merge_overlapping_atoms.assert_called_once_with(1, [])

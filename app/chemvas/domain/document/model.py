@@ -42,6 +42,29 @@ class MoleculeModel:
         return atom_id
 
     def add_bond(self, a: int, b: int, order: int = 1) -> int:
+        self._validate_bond(a, b, order)
+        for bond in self.bonds:
+            if bond is not None and {bond.a, bond.b} == {a, b}:
+                raise ValueError("Bond endpoints are already bonded.")
+        bond_id = len(self.bonds)
+        self.bonds.append(Bond(a=a, b=b, order=order))
+        return bond_id
+
+    def add_bonds(self, bonds: list[Bond]) -> range:
+        """Validate the entire batch before allocating any bond slots."""
+        pairs = {(min(b.a, b.b), max(b.a, b.b)) for b in self.bonds if b is not None}
+        for bond in bonds:
+            a, b = bond.a, bond.b
+            self._validate_bond(a, b, bond.order)
+            key = (min(a, b), max(a, b))
+            if key in pairs:
+                raise ValueError("Bond endpoints are already bonded.")
+            pairs.add(key)
+        start = len(self.bonds)
+        self.bonds.extend(bonds)
+        return self.bond_ids_from(start)
+
+    def _validate_bond(self, a: int, b: int, order: int) -> None:
         if type(a) is not int or type(b) is not int:
             raise ValueError("Bond endpoints must be atom ids.")
         if a not in self.atoms or b not in self.atoms:
@@ -50,15 +73,6 @@ class MoleculeModel:
             raise ValueError("Bond endpoints must be distinct.")
         if type(order) is not int or order not in (1, 2, 3):
             raise ValueError("Bond order must be 1, 2, or 3.")
-        # Last line of defense: callers deduplicate through the graph index,
-        # but a duplicate pair reaching the model would make every later save
-        # fail document validation, so reject it loudly here instead.
-        for bond in self.bonds:
-            if bond is not None and {bond.a, bond.b} == {a, b}:
-                raise ValueError("Bond endpoints are already bonded.")
-        bond_id = len(self.bonds)
-        self.bonds.append(Bond(a=a, b=b, order=order))
-        return bond_id
 
     def atom_for_id(self, atom_id: int | None) -> Atom | None:
         if atom_id is None:

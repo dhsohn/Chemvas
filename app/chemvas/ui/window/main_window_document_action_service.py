@@ -12,6 +12,7 @@ from chemvas.core.document_io import (
     DiskBaseline,
     DocumentChangedOnDiskError,
     absolute_document_path,
+    strict_write_destination,
 )
 from chemvas.core.molfile import fit_molfile_model, read_molfile
 from chemvas.domain.document import MoleculeModel, serialize_model_state
@@ -52,7 +53,6 @@ from chemvas.ui.session.open_document_lookup import (
     document_path_has_multiple_links,
     find_open_document,
     paths_refer_to_same_document,
-    resolved_document_path,
 )
 from chemvas.ui.window.main_window_document_dialogs import (
     prompt_export_options,
@@ -227,11 +227,12 @@ class MainWindowDocumentActionService:
                 "Use Save As with a new path to preserve atomic saves.",
             )
             return False
-        # Atomic replacement of a symlink path would replace the link itself and
-        # leave its target unchanged. Write to the resolved destination instead;
-        # keep ``path`` as the user-facing document path and recent-file entry.
-        write_path = path if protected else resolved_document_path(path)
+        # Write through the strict destination so a final symlink is updated
+        # rather than replaced, while ``missing/..`` and ``file/..`` cannot
+        # collapse onto another file. A symlink loop raises here and is shown
+        # as a save error. ``path`` stays the user-facing document path.
         try:
+            write_path = path if protected else str(strict_write_destination(path))
             target.services.tool_controller.prepare_for_document_edit()
             # Refuse before the overwrite prompt: this save cannot succeed.
             require_preserved_calculation_plan_for(target)

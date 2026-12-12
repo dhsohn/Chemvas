@@ -9,6 +9,7 @@ from chemvas.features.rendering import (
     DOTTED_DOUBLE_STYLE_OUTER,
     DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_OUTER,
+    incompatible_bond_style_reason,
     style_for_existing_bond_overlay,
 )
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
@@ -35,6 +36,13 @@ class StructureBondBuildService:
         self.move_controller = move_controller
         self.graph_service = graph_service
         self.connection_allowed = connection_allowed
+
+    def _accept_bond_style(self, style: str, order: int) -> bool:
+        reason = incompatible_bond_style_reason(style, order)
+        if reason is None:
+            return True
+        notify_error_for(self.canvas, f"Cannot apply this bond: {reason}.")
+        return False
 
     def add_bond_between_points(
         self,
@@ -83,6 +91,8 @@ class StructureBondBuildService:
                 "This appearance change would erase unknown double-bond stereo. "
                 "Choose Double (2) first to clear it explicitly.",
             )
+            return None
+        if existing_bond_id is None and not self._accept_bond_style(style, order):
             return None
         anchors = {atom_id for atom_id in (start_id, end_id) if atom_id is not None}
         if existing_bond_id is None and anchors:
@@ -148,6 +158,8 @@ class StructureBondBuildService:
             style,
             order,
         )
+        if not self._accept_bond_style(next_style, next_order):
+            return None
         bond.style = next_style
         bond.order = next_order
         self.move_controller.redraw_bond(bond_id)

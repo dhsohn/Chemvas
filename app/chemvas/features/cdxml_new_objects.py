@@ -29,7 +29,9 @@ def _append_caption(
         alignment, intrinsic = None, 0.0
     else:
         dx, dy, alignment, intrinsic = placement
-    rotation = item.get("rotation", 0)
+    # Reduce each angle before adding them so even very large rotations
+    # retain the fractional part of the other angle.
+    rotation = math.fmod(item.get("rotation", 0), 360)
     angle = math.radians(rotation)
     x = item["x"] + dx * math.cos(angle) - dy * math.sin(angle)
     y = item["y"] + dx * math.sin(angle) + dy * math.cos(angle)
@@ -40,7 +42,8 @@ def _append_caption(
     if alignment is not None:
         node.set("Justification", alignment)
     if placement is not None or rotation:
-        node.set("RotationAngle", str(round((intrinsic + rotation) * 65536)))
+        degrees = math.fmod(math.fmod(intrinsic, 360) + rotation, 360)
+        node.set("RotationAngle", str(round(degrees * 65536)))
     return node
 
 

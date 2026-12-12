@@ -369,6 +369,8 @@ def test_legacy_v1_dirty_snapshot_is_recovered_without_an_owner_sidecar(
     assert result.docs[0].display_name == "Legacy Canvas"
     assert result.docs[0].state is not None
     assert result.docs[0].state["notes"][0]["text"] == "legacy-dirty"
+    _store(root, "cur").release_sessions(result.release)
+    assert not (previous / "doc-legacy.json").exists()
 
 
 def test_clean_exit_retires_saved_references_without_reopening(tmp_path, monkeypatch):
@@ -1790,7 +1792,8 @@ def test_completed_cleanup_retains_every_recovery_or_uncertain_case(
     if case != "crash":
         previous.mark_clean_exit()
     if case == "orphan":
-        (previous.session_dir / "doc-orphan.json").write_text("unique work")
+        # An interrupted generation leaves an unreferenced numbered snapshot.
+        (previous.session_dir / "doc-8-0.json").write_text("unique work")
     if case == "staging":
         (previous.session_dir / ".chemvas-abc123.tmp").write_text("{partial")
     if case == "unknown":
@@ -1840,3 +1843,85 @@ def test_completed_cleanup_preserves_nested_or_symlinked_metadata(
         assert previous.session_dir.exists()
         assert payload.read_text() == "unique work"
         assert owner.exists()
+
+
+@pytest.mark.parametrize(
+    "initial,final",
+    [(None, "source.cdxml"), ("a.cdxml", "b.cdxml"), ("source.cdxml", None)],
+)
+def test_recovery_tracks_protected_source_without_content_change(
+    tmp_path, monkeypatch, initial, final
+):
+    store = _store(tmp_path, "writer")
+    store.begin()
+    for source in (initial, final):
+        store.save_documents(
+            [
+                DocDescriptor(
+                    _valid_state("unchanged"),
+                    None,
+                    "Copy",
+                    True,
+                    key="canvas",
+                    protected_import_source_path=str(tmp_path / source)
+                    if source
+                    else None,
+                )
+            ]
+        )
+    monkeypatch.setattr(session_snapshot_store, "_pid_alive", lambda pid: False)
+    restored = _store(tmp_path, "reader").consume_previous_sessions()
+    assert len(restored.docs) == 1
+    expected = str(tmp_path / final) if final else None
+    assert restored.docs[0].protected_import_source_path == expected
+
+
+def test_active_pruning_leaves_non_snapshot_entries(tmp_path):
+    store = _store(tmp_path, "writer")
+    store.begin()
+    foreign = store.session_dir / "doc-notes.json"
+    foreign.write_text("keep")
+    directory = store.session_dir / "doc-4-0.json"
+    directory.mkdir()
+    store.save_documents([DocDescriptor(_valid_state(), None, "Draft", True)])
+    store.mark_clean_exit()
+    assert foreign.read_text() == "keep"
+    assert directory.is_dir()
+
+
+@pytest.mark.parametrize("clean", [True, False])
+def test_cleanup_keeps_unrecognized_json_next_to_snapshots(
+    tmp_path, monkeypatch, clean
+):
+    _dead_pids(monkeypatch)
+    store = _store(tmp_path, "previous")
+    store.begin()
+    store.save_documents([DocDescriptor(_valid_state(), None, "Draft", True)])
+    if clean:
+        store.mark_clean_exit()
+    other = store.session_dir / "doc-orphan.json"
+    other.write_bytes(b"keep")
+    reader = _store(tmp_path, "reader")
+    reader.prune_completed_sessions()
+    reader.release_sessions(reader.consume_previous_sessions().release)
+    assert other.read_bytes() == b"keep"
+    assert not list(store.session_dir.glob("doc-1-*.json"))
+
+
+def test_active_snapshot_never_writes_through_or_prunes_a_link(tmp_path):
+    store = _store(tmp_path, "writer")
+    store.begin()
+    other = tmp_path / "other.json"
+    other.write_bytes(b"keep")
+    alias = store.session_dir / "doc-1-0.json"
+    try:
+        alias.symlink_to(other)
+    except OSError as exc:
+        pytest.skip(str(exc))
+    doc = DocDescriptor(_valid_state(), None, "Draft", True)
+    with pytest.raises(OSError):
+        store.save_documents([doc])
+    assert other.read_bytes() == b"keep"
+    store.save_documents([doc])
+    store.mark_clean_exit()
+    assert alias.is_symlink()
