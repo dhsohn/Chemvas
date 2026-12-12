@@ -170,6 +170,12 @@ class _FakeCanvas:
         self.services.canvas_bond_mutation_service.remove_bond_by_id = (
             self.remove_bond_by_id
         )
+        self.services.canvas_bond_mutation_service.restore_appended_bonds = (
+            self.restore_appended_bonds
+        )
+        self.services.canvas_bond_mutation_service.remove_appended_bonds = (
+            self.trim_bonds_to_length
+        )
         self.services.canvas_bond_mutation_service.restore_bond_from_state = (
             self.restore_bond_from_state
         )
@@ -297,6 +303,10 @@ class _FakeCanvas:
             style=bond_state.get("style", "single"),
             color=bond_state.get("color", "#000000"),
         )
+
+    def restore_appended_bonds(self, states: dict[int, dict]) -> None:
+        for index, state in states.items():
+            self.restore_bond_from_state(index, state)
 
     def trim_bonds_to_length(self, length: int) -> None:
         del self.model.bonds[length:]

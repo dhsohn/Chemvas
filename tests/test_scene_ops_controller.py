@@ -673,23 +673,7 @@ class SceneOpsControllerTest(unittest.TestCase):
         self.assertEqual(canvas.model.atoms[0].color, "#ff0000")
         self.assertTrue(canvas.model.atoms[0].explicit_label)
         self.assertEqual(canvas.model.atoms[1].color, "#00ff00")
-        self.assertEqual(len(canvas.model.bonds), 1)
-        self.assertEqual((canvas.model.bonds[0].a, canvas.model.bonds[0].b), (0, 1))
-        self.assertEqual(
-            canvas.restore_bond_calls,
-            [
-                (
-                    0,
-                    {
-                        "a": 0,
-                        "b": 1,
-                        "order": 2,
-                        "style": "double",
-                        "color": "#123456",
-                    },
-                )
-            ],
-        )
+        self.assertEqual(canvas.model.bonds, [Bond(0, 1, 2, "double", "#123456")])
         self.assertEqual(
             canvas.created_scene_item_states,
             [

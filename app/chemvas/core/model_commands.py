@@ -233,6 +233,53 @@ class SetRingPolygonsCommand(HistoryCommand):
 
 
 @dataclass
+class SetRingAtomIdsCommand(HistoryCommand):
+    """Remap one ring fill's atom ids; points follow the live atoms."""
+
+    history_transaction_snapshot_covers_state = True
+    history_transaction_owns_exact_state = True
+    record_id: int
+    before_atom_ids: tuple[int, ...]
+    after_atom_ids: tuple[int, ...]
+
+    def _compensate(
+        self,
+        operations: HistoryGeometryOperations,
+        atom_ids: tuple[int, ...],
+        original_error: BaseException,
+    ) -> None:
+        run_rollback_step(
+            original_error,
+            "restoring ring atom ids",
+            partial(
+                operations.set_ring_atom_ids_for_history,
+                self.record_id,
+                atom_ids,
+            ),
+        )
+
+    @override
+    def undo(self, operations: HistoryGeometryOperations) -> None:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._compensate, operations, self.after_atom_ids),
+        ):
+            operations.set_ring_atom_ids_for_history(
+                self.record_id, self.before_atom_ids
+            )
+
+    @override
+    def redo(self, operations: HistoryGeometryOperations) -> None:
+        with _history_command_transaction(
+            operations,
+            compensate=partial(self._compensate, operations, self.before_atom_ids),
+        ):
+            operations.set_ring_atom_ids_for_history(
+                self.record_id, self.after_atom_ids
+            )
+
+
+@dataclass
 class UpdateBondLengthCommand(HistoryCommand):
     history_transaction_snapshot_covers_state = True
     history_transaction_owns_exact_state = True
@@ -576,6 +623,38 @@ class AddBondCommand(HistoryCommand):
 
 
 @dataclass
+class AddBondsCommand(HistoryCommand):
+    """Bonds appended together; replay changes topology once, not per bond."""
+
+    history_transaction_snapshot_covers_state = True
+    history_transaction_owns_exact_state = True
+    bond_states: dict[int, dict]
+    previous_bond_count: int
+
+    @override
+    def undo(self, operations: HistoryBondOperations) -> None:
+        with history_command_transaction(
+            operations,
+            inverse=lambda: operations.restore_added_bonds_for_history(
+                self.bond_states
+            ),
+            inverse_phase="restoring the added bonds",
+        ):
+            operations.remove_added_bonds_for_history(self.previous_bond_count)
+
+    @override
+    def redo(self, operations: HistoryBondOperations) -> None:
+        with history_command_transaction(
+            operations,
+            inverse=lambda: operations.remove_added_bonds_for_history(
+                self.previous_bond_count
+            ),
+            inverse_phase="removing the added bonds",
+        ):
+            operations.restore_added_bonds_for_history(self.bond_states)
+
+
+@dataclass
 class DeleteBondCommand(HistoryCommand):
     history_transaction_snapshot_covers_state = True
     history_transaction_owns_exact_state = True
@@ -661,10 +740,12 @@ class UpdateBondCommand(HistoryCommand):
 __all__ = [
     "AddAtomsCommand",
     "AddBondCommand",
+    "AddBondsCommand",
     "DeleteAtomsCommand",
     "DeleteBondCommand",
     "MoveAtomsCommand",
     "SetAtomPositionsCommand",
+    "SetRingAtomIdsCommand",
     "SetRingPolygonsCommand",
     "UpdateAtomColorCommand",
     "UpdateBondCommand",

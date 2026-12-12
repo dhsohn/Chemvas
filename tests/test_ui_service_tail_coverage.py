@@ -395,8 +395,7 @@ class UIServiceTailCoverageTest(unittest.TestCase):
             apply_atom_color=mock.Mock(),
             set_atom_annotation=mock.Mock(),
             add_or_update_atom_label=mock.Mock(),
-            add_bond=mock.Mock(),
-            restore_bond_from_state=mock.Mock(),
+            add_bonds=mock.Mock(),
             translated_scene_item_state=mock.Mock(return_value={"kind": "ring"}),
             create_scene_item_from_state=mock.Mock(return_value=None),
         )
@@ -421,8 +420,7 @@ class UIServiceTailCoverageTest(unittest.TestCase):
             apply_atom_color=apply_atom_color,
             set_atom_annotation=mock.Mock(),
             add_or_update_atom_label=add_or_update_atom_label,
-            add_bond=mock.Mock(),
-            restore_bond_from_state=mock.Mock(),
+            add_bonds=mock.Mock(),
             translated_scene_item_state=mock.Mock(),
             create_scene_item_from_state=mock.Mock(),
         )

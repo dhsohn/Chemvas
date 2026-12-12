@@ -269,3 +269,33 @@ def test_raster_encoder_failure_does_not_expose_staging_name(tmp_path, monkeypat
     assert ".tmp" not in str(failure.value)
     assert target.read_bytes() == b"original"
     assert list(tmp_path.iterdir()) == [target]
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink traversal")
+@pytest.mark.parametrize("component", ["missing", "file"])
+def test_write_rejects_unresolvable_parent_inside_symlink(tmp_path, component):
+    (tmp_path / "file").write_bytes(b"not a directory")
+    victim = tmp_path / "actual.txt"
+    victim.write_bytes(b"original")
+    alias = tmp_path / "alias.txt"
+    alias.symlink_to(f"{component}/../actual.txt")
+    assert not alias.exists()
+    with pytest.raises(OSError):
+        atomic_write_text(alias, "changed")
+    assert alias.is_symlink()
+    assert victim.read_bytes() == b"original"
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX symlink traversal")
+def test_write_follows_valid_relative_link_chain_to_new_leaf(tmp_path):
+    sub = tmp_path / "physical" / "sub"
+    sub.mkdir(parents=True)
+    (tmp_path / "directory").symlink_to(sub, target_is_directory=True)
+    link = tmp_path / "first.txt"
+    link.symlink_to("second.txt")
+    second = tmp_path / "second.txt"
+    second.symlink_to("directory/../new.txt")
+    atomic_write_text(link, "created")
+    assert link.is_symlink() and second.is_symlink()
+    assert (sub.parent / "new.txt").read_text() == "created"
+    assert not (tmp_path / "new.txt").exists()

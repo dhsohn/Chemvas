@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from chemvas.domain.document.bond_compatibility import incompatible_bond_style_reason
+
 DOUBLE_STYLE_DEFAULT = "double"
 DOUBLE_STYLE_CENTER = "double_center"
 DOUBLE_STYLE_OUTER = "double_outer"
@@ -149,6 +151,39 @@ def cycle_plain_bond_style(
     return "single", 1
 
 
+_NATIVE_DOUBLE_SIDE = {
+    DOUBLE_STYLE_DEFAULT: "Left",
+    DOUBLE_STYLE_CENTER: "Center",
+    DOUBLE_STYLE_OUTER: "Right",
+}
+_RECORDED_DOUBLE_SIDE = {value: key for key, value in _NATIVE_DOUBLE_SIDE.items()}
+
+
+def native_double_position(style: str, order: int) -> str:
+    """CDXML DoublePosition for an order-2 bond, using each family's side token."""
+    if is_dotted_double_bond_style(style, order):
+        plain = base_plain_double_style_for_dotted_variant(style, order)
+    elif is_positionable_double_bond_style(style, order):
+        plain = double_position_for_style(style, order)
+    else:
+        plain = DOUBLE_STYLE_DEFAULT
+    return _NATIVE_DOUBLE_SIDE[plain]
+
+
+def style_for_recorded_double_position(family: str, position: str | None) -> str | None:
+    """Map an explicit DoublePosition, or None so a legacy default can stand."""
+    plain = _RECORDED_DOUBLE_SIDE.get(position or "")
+    if plain is None:
+        return None
+    if family == "plain":
+        return plain
+    if family == "bold":
+        return bold_double_style_for_position(plain)
+    if family == "dotted":
+        return dotted_double_variant_for_style(plain, 2)
+    return None
+
+
 def style_for_existing_bond_overlay(
     existing_style: str,
     existing_order: int,
@@ -204,12 +239,15 @@ __all__ = [
     "cycle_plain_bond_style",
     "dotted_double_variant_for_style",
     "double_position_for_style",
+    "incompatible_bond_style_reason",
     "is_bold_double_bond_style",
     "is_dotted_double_bond_style",
     "is_plain_double_bond_style",
     "is_positionable_double_bond_style",
+    "native_double_position",
     "normalized_bold_double_style",
     "normalized_plain_double_style",
     "style_for_double_position",
     "style_for_existing_bond_overlay",
+    "style_for_recorded_double_position",
 ]

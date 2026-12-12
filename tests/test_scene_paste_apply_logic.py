@@ -5,6 +5,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtWidgets import QApplication
 
+from chemvas.domain.document import Bond
 from chemvas.ui.scene.scene_paste_apply_logic import apply_paste_payload
 from tests.scene_operation_support import _RecordingFakeCanvas
 
@@ -13,7 +14,7 @@ class _RecordingPasteCanvas(_RecordingFakeCanvas):
     def __init__(self) -> None:
         super().__init__()
         self.add_atom_calls: list[tuple[str, float, float]] = []
-        self.add_bond_calls: list[tuple[int, int, int]] = []
+        self.batches: list[list[Bond]] = []
         self.atom_annotation_calls: list[tuple[int, dict[str, int] | None]] = []
         self.translate_none_kinds: set[str] = set()
         self.translate_empty_kinds: set[str] = set()
@@ -23,9 +24,8 @@ class _RecordingPasteCanvas(_RecordingFakeCanvas):
         self.add_atom_calls.append((element, x, y))
         return super().add_atom(element, x, y)
 
-    def add_bond(self, atom_a: int, atom_b: int, order: int) -> int:
-        self.add_bond_calls.append((atom_a, atom_b, order))
-        return super().add_bond(atom_a, atom_b, order)
+    def add_bonds(self, bonds: list[Bond]) -> None:
+        self.batches.append(bonds)
 
     def set_atom_annotation(
         self, atom_id: int, annotation: dict[str, int] | None
@@ -136,8 +136,7 @@ class ScenePasteApplyLogicTest(unittest.TestCase):
             apply_atom_color=canvas.apply_atom_color,
             set_atom_annotation=canvas.set_atom_annotation,
             add_or_update_atom_label=canvas.add_or_update_atom_label,
-            add_bond=canvas.add_bond,
-            restore_bond_from_state=canvas._restore_bond_from_state,
+            add_bonds=canvas.add_bonds,
             translated_scene_item_state=canvas._translated_scene_item_state,
             create_scene_item_from_state=canvas.create_scene_item_from_state,
         )
@@ -182,22 +181,7 @@ class ScenePasteApplyLogicTest(unittest.TestCase):
                 },
             ],
         )
-        self.assertEqual(canvas.add_bond_calls, [(0, 1, 2)])
-        self.assertEqual(
-            canvas.restore_bond_calls,
-            [
-                (
-                    0,
-                    {
-                        "a": 0,
-                        "b": 1,
-                        "order": 2,
-                        "style": "double",
-                        "color": "#999999",
-                    },
-                )
-            ],
-        )
+        self.assertEqual(canvas.batches, [[Bond(0, 1, 2, "double", "#999999")]])
         self.assertEqual(result.atom_id_map, {10: 0, 11: 1, 12: 2})
         self.assertEqual(result.new_atom_ids, {0, 1, 2})
         self.assertEqual(len(result.added_scene_items), 3)
@@ -269,8 +253,7 @@ class ScenePasteApplyLogicTest(unittest.TestCase):
             apply_atom_color=canvas.apply_atom_color,
             set_atom_annotation=canvas.set_atom_annotation,
             add_or_update_atom_label=canvas.add_or_update_atom_label,
-            add_bond=canvas.add_bond,
-            restore_bond_from_state=canvas._restore_bond_from_state,
+            add_bonds=canvas.add_bonds,
             translated_scene_item_state=canvas._translated_scene_item_state,
             create_scene_item_from_state=canvas.create_scene_item_from_state,
         )
@@ -282,6 +265,5 @@ class ScenePasteApplyLogicTest(unittest.TestCase):
         self.assertEqual(canvas.add_atom_calls, [])
         self.assertEqual(canvas.atom_color_calls, [])
         self.assertEqual(canvas.atom_label_calls, [])
-        self.assertEqual(canvas.add_bond_calls, [])
-        self.assertEqual(canvas.restore_bond_calls, [])
+        self.assertEqual(canvas.batches, [])
         self.assertEqual(canvas.created_scene_item_states, [])

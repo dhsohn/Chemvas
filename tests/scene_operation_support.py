@@ -209,7 +209,6 @@ class _FakeCanvas:
         set_bond_items_for(self, {})
         self.created_scene_item_states: list[dict] = []
         self.created_items: list[QGraphicsItem] = []
-        self.restore_bond_calls: list[tuple[int, dict]] = []
         self.selected_notes: list[QGraphicsTextItem] = []
         self.clear_note_selection_calls = 0
         self.update_selection_outline_calls = 0
@@ -255,6 +254,7 @@ class _FakeCanvas:
             ),
             canvas_bond_mutation_service=SimpleNamespace(
                 add_bond=self.add_bond,
+                add_pasted_bonds=lambda bonds: self.model.add_bonds(bonds),
                 restore_bond_from_state=self._restore_bond_from_state,
                 remove_bond_by_id=self._remove_bond_by_id,
                 trim_bonds_to_length=self._trim_bonds_to_length,
@@ -589,7 +589,6 @@ class _FakeCanvas:
         return len(self.model.bonds) - 1
 
     def _restore_bond_from_state(self, bond_id: int, state: dict) -> None:
-        self.restore_bond_calls.append((bond_id, dict(state)))
         self.model.bonds[bond_id] = Bond(
             state["a"],
             state["b"],
@@ -664,6 +663,7 @@ class _FakeCanvas:
         before_bond_count: int,
         added_scene_items: list | None = None,
         added_groups=None,
+        source_command=None,
     ) -> None:
         self.record_additions_calls.append(
             (

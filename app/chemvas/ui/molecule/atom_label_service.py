@@ -5,7 +5,10 @@ from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
 
 from chemvas.core.history import history_transaction_scope
-from chemvas.ui.molecule.atom_label_merge_service import AtomLabelMergeService
+from chemvas.ui.molecule.atom_label_merge_service import (
+    STEREO_CONFLICT_MESSAGE,
+    AtomLabelMergeService,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -182,8 +185,10 @@ class AtomLabelService:
             merge_info=merge_info,
         )
 
-    def merge_overlapping_atoms(self, atom_id: int) -> tuple[list[int], dict]:
-        return self.merge_service.merge_overlapping_atoms(atom_id)
+    def merge_overlapping_atoms(
+        self, atom_id: int, candidates: list[int] | None = None
+    ) -> tuple[list[int], dict]:
+        return self.merge_service.merge_overlapping_atoms(atom_id, candidates)
 
     def add_or_update_atom_label(
         self,
@@ -198,15 +203,22 @@ class AtomLabelService:
 
         The model changes before the merge, redraw and history record that
         follow it, so a failure in any of them restores the whole edit.
+        Group and stereo conflicts are refused before that transaction.
         Unrecorded calls come from history replay, insertion and paste, whose
         command or build transaction owns the rollback.
         """
+        label = text.strip()
+        candidates = None
+        if allow_merge and label and (label.upper() != "C" or show_carbon):
+            candidates = self.merge_service._overlapping_atom_ids(atom_id)
+            if self._merge_refused(atom_id, candidates):
+                return
         if not record:
             self._apply_atom_label(
                 atom_id,
                 text,
                 record=False,
-                allow_merge=allow_merge,
+                candidates=candidates,
                 show_carbon=show_carbon,
                 literal_label=literal_label,
             )
@@ -221,18 +233,33 @@ class AtomLabelService:
                 atom_id,
                 text,
                 record=True,
-                allow_merge=allow_merge,
+                candidates=candidates,
                 show_carbon=show_carbon,
                 literal_label=literal_label,
             )
 
     def add_labelled_atom(
         self, text: str, x: float, y: float, *, record: bool = True
-    ) -> int:
-        """Add a labelled atom; an unrecorded caller owns the candidate transaction."""
+    ) -> int | None:
+        """Add a labelled atom; an unrecorded caller owns the candidate transaction.
+
+        A merge is recorded with the new atom, including group membership.
+        An add that does not merge keeps the existing single-atom command.
+        Group or stereo rejection allocates no id and leaves undo untouched.
+        """
+        candidates = self.merge_service._atom_ids_near(x, y) if text.strip() else []
+        if self._merge_refused(self.ports.model().next_atom_id, candidates):
+            return None
         if not record:
             atom_id = self.ports.add_atom(text, x, y)
-            self.add_or_update_atom_label(atom_id, text, record=False, show_carbon=True)
+            self._apply_atom_label(
+                atom_id,
+                text,
+                record=False,
+                candidates=candidates,
+                show_carbon=True,
+                literal_label=None,
+            )
             return atom_id
         from chemvas.ui.transactions.document import document_transaction
 
@@ -241,9 +268,20 @@ class AtomLabelService:
             history_transaction_scope(self.history.operations),
         ):
             before_next_atom_id = int(self.ports.model().next_atom_id)
-            atom_id = self.add_labelled_atom(text, x, y, record=False)
+            atom_id = self.ports.add_atom(text, x, y)
+            merge_ids, merge_info = self._apply_atom_label(
+                atom_id,
+                text,
+                record=False,
+                candidates=candidates,
+                show_carbon=True,
+                literal_label=None,
+            )
             self._history_recorder.record_added_atom(
-                atom_id, before_next_atom_id=before_next_atom_id
+                atom_id,
+                before_next_atom_id=before_next_atom_id,
+                merge_ids=merge_ids,
+                merge_info=merge_info,
             )
         return atom_id
 
@@ -253,17 +291,13 @@ class AtomLabelService:
         text: str,
         *,
         record: bool,
-        allow_merge: bool,
+        candidates: list[int] | None,
         show_carbon: bool,
         literal_label: bool | None,
-    ) -> None:
+    ) -> tuple[list[int], dict]:
         text = text.strip()
         show_carbon = bool(show_carbon)
         atom = self.ports.model().atoms[atom_id]
-        if allow_merge and text and (text.upper() != "C" or show_carbon):
-            merge_ids = self.merge_service._overlapping_atom_ids(atom_id)
-            if merge_ids and not self.connection_allowed({atom_id, *merge_ids}):
-                return
         before_element = atom.element
         before_explicit_label = atom.explicit_label
         previous_atom_item = self.atom_item_for_id(atom_id)
@@ -310,11 +344,13 @@ class AtomLabelService:
                     [],
                     {},
                 )
-            return
+            return [], {}
 
         self.drawing.draw_atom(atom_id, visible=True)
         merge_ids, merge_info = (
-            self.merge_overlapping_atoms(atom_id) if allow_merge else ([], {})
+            self.merge_overlapping_atoms(atom_id, candidates)
+            if candidates is not None
+            else ([], {})
         )
         if merge_ids:
             # Merging can retarget or remove the last incident bond. Re-derive
@@ -337,6 +373,25 @@ class AtomLabelService:
                 merge_ids,
                 merge_info,
             )
+        return merge_ids, merge_info
+
+    def _merge_refused(self, survivor: int, merge_ids: list[int]) -> bool:
+        """Whether collapsing these atoms is forbidden. Group notice wins."""
+        if not merge_ids:
+            return False
+        if not self.connection_allowed({survivor, *merge_ids}):
+            return True
+        if self.merge_service.stereo_conflict(survivor, merge_ids):
+            self._notify_stereo_conflict()
+            return True
+        return False
+
+    def _notify_stereo_conflict(self) -> None:
+        if self._canvas is None:
+            return
+        from chemvas.ui.canvas.canvas_window_access import notify_error_for
+
+        notify_error_for(self.canvas, STEREO_CONFLICT_MESSAGE)
 
     def atom_label_prompt_initial(self, atom_id: int) -> str | None:
         atom = self.ports.model().atom_for_id(atom_id)

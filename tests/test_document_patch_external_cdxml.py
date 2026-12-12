@@ -216,8 +216,12 @@ def test_apply_patch_refuses_ambiguous_native_element_labels(
 
 
 @pytest.mark.usefixtures("qt_application")
+@pytest.mark.parametrize(("rotation", "native_degrees"), [(-32.7, -32.7), (360090, 90)])
 def test_external_patch_survives_without_embedded_snapshot(
-    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+    tmp_path: Path,
+    capsys: pytest.CaptureFixture[str],
+    rotation: float,
+    native_degrees: float,
 ) -> None:
     from chemvas.ui.canvas.native_document_layout import native_caption_layouts
     from tests.test_cdxml_charge_annotations import charge_document
@@ -238,7 +242,7 @@ def test_external_patch_survives_without_embedded_snapshot(
         {
             "op": "add_note",
             "note_index": 1,
-            "note": {"x": 10, "y": 20, "text": "\nRotate", "rotation": -32.7},
+            "note": {"x": 10, "y": 20, "text": "\nRotate", "rotation": rotation},
         },
     ]
     patch.write_text(_sha_patch(raw, operations))
@@ -257,7 +261,7 @@ def test_external_patch_survives_without_embedded_snapshot(
         [99.39, 78.5, 91.89, 78.5]
     )
     assert int(root.findall("./page/t")[-1].attrib["RotationAngle"]) == round(
-        -32.7 * 65536
+        native_degrees * 65536
     )
     native = parse_cdxml_document(ET.tostring(root)).state
     embedded = parse_cdxml_document(saved).state
@@ -267,6 +271,7 @@ def test_external_patch_survives_without_embedded_snapshot(
             "\nRotate",
         ]
         assert inspect_document_graph(state)["components"][0]["formal_charge"] == 1
+    assert embedded["notes"][1]["rotation"] == rotation
     assert native_caption_layouts(native)[1][3] == pytest.approx(
-        embedded["notes"][1]["rotation"], abs=1 / 65536
+        native_degrees, abs=1 / 65536
     )

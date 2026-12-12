@@ -424,3 +424,4 @@ ADR을 언제 쓰는지, 작성 규칙과 템플릿은 [ADR 안내](adr/README.m
 - [ADR 0077: Retire the unused text presets](adr/0077-retire-unused-text-presets.md)
 - [ADR 0078: Bundle the macOS runtime and update from stable wheels](adr/0078-standalone-macos-runtime.md)
 - [ADR 0079: Publish staged files with an exclusive atomic rename when hardlinks fail](adr/0079-exclusive-publication.md)
+- [ADR 0080: Preserve native chemistry across clipboard edits](adr/0080-native-clipboard.md)

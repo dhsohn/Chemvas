@@ -6,9 +6,11 @@ from PyQt6.QtCore import QRectF
 from PyQt6.QtGui import QFont, QTextDocument
 
 from chemvas.domain.document import CLIPBOARD_SELECTION_VERSION, Bond
+from chemvas.domain.document.bond_compatibility import incompatible_bond_style_reason
 from chemvas.domain.document.marks import mark_to_state
 from chemvas.features.annotations import sanitize_note_html
 from chemvas.ui.canvas.canvas_document_state import snapshot_ring_fills
+from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.export.export_render_service import (
     render_scene_to_pdf_bytes,
     render_scene_to_svg_bytes,
@@ -17,6 +19,7 @@ from chemvas.ui.molecule.atom_coords_access import (
     stored_atom_coords_3d_matches_projection_for,
 )
 from chemvas.ui.scene.scene_clipboard_logic import build_selection_clipboard_payload
+from chemvas.ui.scene.scene_clipboard_native import preserve_native_clipboard_selection
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -36,8 +39,12 @@ def build_selection_clipboard_payload_for_canvas(
     scene_item_state_getter: Callable[[QGraphicsItem], dict],
     version: int,
 ) -> dict | None:
+    image_records: list[int] = []
+
     def copied_item_state(item):
         state = scene_item_state_getter(item)
+        if state.get("kind") == "image":
+            image_records.append(require_scene_record_id(item))
         if state.get("kind") != "note":
             return state
         placement = canvas.runtime_state.native_caption_placements.get(item.data(3))
@@ -69,7 +76,7 @@ def build_selection_clipboard_payload_for_canvas(
             )
         return state
 
-    return build_selection_clipboard_payload(
+    payload = build_selection_clipboard_payload(
         selected_items=selected_items,
         explicit_atom_ids=explicit_atom_ids,
         selected_bond_ids=selected_bond_ids,
@@ -100,6 +107,22 @@ def build_selection_clipboard_payload_for_canvas(
             for group in canvas.runtime_state.group_state.groups.values()
         ],
     )
+    if payload is None:
+        return None
+    for bond in payload["bonds"]:
+        reason = incompatible_bond_style_reason(bond["style"], bond["order"])
+        if reason:
+            raise ValueError(
+                f"Cannot copy this bond. {reason}. Correct its style first."
+            )
+    preserve_native_clipboard_selection(canvas, payload, image_records)
+    if "native_structure" in payload and any(
+        item.get("kind") == "image" for item in payload["scene_items"]
+    ):
+        raise ValueError(
+            "Cannot transfer the native structure with image projections. Select the molecule separately."
+        )
+    return payload
 
 
 def _selection_perspective_state_for_canvas(canvas, atom_ids: set[int]) -> dict | None:

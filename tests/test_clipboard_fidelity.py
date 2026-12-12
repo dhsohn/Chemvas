@@ -1,11 +1,13 @@
 from __future__ import annotations
 
+import json
 import math
 import os
 from unittest.mock import Mock, patch
 
 import pytest
 
+from chemvas.domain.document.schema import CLIPBOARD_SELECTION_VERSION
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -319,3 +321,81 @@ def test_qt_atom_click_copy_paste_and_undo_keep_images_and_payload_consistent(
         target.deleteLater()
         app.clipboard().clear()
         app.processEvents()
+
+
+def test_batch_paste_rolls_back_partial_index_then_retries(canvas):
+    _ring(canvas)
+    canvas.services.selection.select_all()
+    controller = canvas.services.scene_clipboard_controller
+    payload = controller.selection_payload_for_clipboard()
+    raw = json.dumps(payload)
+    original = snapshot_canvas_document_state(canvas)
+    graph = canvas.services.canvas_bond_mutation_service.graph_service
+    index = graph.add_bond_index
+
+    def interrupt(bond_id, a, b):
+        if bond_id == 7:
+            raise RuntimeError("interrupted index update")
+        index(bond_id, a, b)
+
+    def paste():
+        return controller.paste_selection_from_clipboard(
+            payload_provider=lambda: (payload, raw)
+        )
+
+    with patch.object(graph, "add_bond_index", side_effect=interrupt):
+        with pytest.raises(RuntimeError, match="interrupted index update"):
+            paste()
+    assert snapshot_canvas_document_state(canvas) == original
+    assert graph.bond_id_between(0, 1) == 0
+    assert graph.bond_id_between(6, 7) is None
+    assert canvas.runtime_state.scene_clipboard_state.paste_count == 0
+    assert paste()
+    assert graph.bond_id_between(6, 7) == 6
+    assert graph.bond_in_cycle(6)
+    pasted = snapshot_canvas_document_state(canvas)
+    canvas.services.history_service.undo()
+    assert snapshot_canvas_document_state(canvas) == original
+    canvas.services.history_service.redo()
+    assert snapshot_canvas_document_state(canvas) == pasted
+    assert graph.bond_in_cycle(6)
+
+
+def _linear_chain_payload(n_atoms: int) -> dict:
+    atoms = [
+        {"id": i, "element": "C", "x": float(i * 10), "y": 0.0} for i in range(n_atoms)
+    ]
+    bonds = [
+        {"a": i, "b": i + 1, "order": 1, "style": "single", "color": "#000000"}
+        for i in range(n_atoms - 1)
+    ]
+    return {
+        "format": "chemvas-selection",
+        "version": CLIPBOARD_SELECTION_VERSION,
+        "atoms": atoms,
+        "bonds": bonds,
+        "rings": [],
+        "marks": [],
+        "scene_items": [],
+    }
+
+
+def test_paste_batch_avoids_repeated_full_bond_scans(canvas):
+    class CountingBonds(list):
+        visits = 0
+
+        def __iter__(self):
+            for entry in super().__iter__():
+                self.visits += 1
+                yield entry
+
+    bonds = CountingBonds()
+    canvas.model.bonds = bonds
+    payload = _linear_chain_payload(40)
+    assert canvas.services.scene_clipboard_controller.paste_selection_from_clipboard(
+        payload_provider=lambda: (payload, json.dumps(payload))
+    )
+    assert len(bonds) == 39
+    # Allow several linear passes for history, graphics and selection. Just
+    # one growing scan per insertion already visits 741 entries.
+    assert bonds.visits < 10 * len(bonds)

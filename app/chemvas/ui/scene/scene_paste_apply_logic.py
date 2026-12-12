@@ -3,6 +3,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
+from chemvas.domain.document import Bond
+
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
@@ -36,8 +38,7 @@ def apply_paste_payload[Item](
     apply_atom_color: Callable[[int, str], None],
     set_atom_annotation: Callable[[int, dict[str, int] | None], None],
     add_or_update_atom_label: Callable[..., None],
-    add_bond: Callable[[int, int, int], int],
-    restore_bond_from_state: Callable[[int, dict], None],
+    add_bonds: Callable[[list[Bond]], None],
     translated_scene_item_state: Callable[..., dict | None],
     create_scene_item_from_state: Callable[[dict], Item | None],
     perspective: object | None = None,
@@ -88,6 +89,7 @@ def apply_paste_payload[Item](
                 literal_label=True,
             )
 
+    pending: list[Bond] = []
     for bond_state in bonds:
         if not isinstance(bond_state, dict):
             continue
@@ -111,17 +113,17 @@ def apply_paste_payload[Item](
             continue
         if order not in (1, 2, 3):
             continue
-        new_bond_id = add_bond(new_a, new_b, order)
-        restore_bond_from_state(
-            new_bond_id,
-            {
-                "a": new_a,
-                "b": new_b,
-                "order": order,
-                "style": bond_state.get("style", "single"),
-                "color": bond_state.get("color", "#000000"),
-            },
+        pending.append(
+            Bond(
+                a=new_a,
+                b=new_b,
+                order=order,
+                style=bond_state.get("style", "single"),
+                color=bond_state.get("color", "#000000"),
+            )
         )
+    if pending:
+        add_bonds(pending)
 
     for section, state_group in (
         ("rings", rings),

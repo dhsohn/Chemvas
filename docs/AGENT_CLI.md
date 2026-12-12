@@ -202,6 +202,13 @@ Example patch reducing a double bond and adding a carbonyl group:
 
 Supported operations: `add_atom`, `update_atom`, `move_atom`, `set_terminal_angle`, `add_bond`, `update_bond`, `remove_bond`, `add_note`, `move_note`, `update_note`.
 
+Choose the bond order and display style together. For example, use
+`hash_plain`, `wavy` or `dotted` with order 1. For order 2, use
+`double_either` for unspecified stereochemistry or `dotted_double` and
+`dotted_double_outer` for the two dashed placements. If an order change
+would leave an incompatible style, supply both fields in the same operation.
+Use `--dry-run` to check the proposed patch before writing a file.
+
 When patching imported CDXML, `move_atom` also moves a charge symbol linked
 to the atom by a native `represent` reference. Proximity alone does not link a
 graphic to an atom. New notes carry their rotation in the native caption, and

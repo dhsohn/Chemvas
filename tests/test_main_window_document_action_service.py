@@ -454,6 +454,31 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                 str(alias),
             )
 
+    @unittest.skipUnless(os.name == "posix", "POSIX directory traversal")
+    def test_save_rejects_invalid_parent_traversal_without_rebinding(self):
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            (root / "file").write_text("regular file")
+            victim = root / "drawing.cdxml"
+            victim.write_bytes(b"original")
+            canvas = active_canvas_for_window(self.window)
+            add_bond_between_points_for(canvas, QPointF(0, 0), QPointF(20, 0))
+            for component in ("missing", "file"):
+                with self.subTest(component=component):
+                    path = root / component / ".." / victim.name
+                    dialog = mock.Mock()
+                    self.assertFalse(
+                        self.service.save_canvas_to_path(
+                            self.window, str(path), message_box=dialog
+                        )
+                    )
+                    dialog.warning.assert_called_once()
+                    self.assertEqual(victim.read_bytes(), b"original")
+                    self.assertIsNone(self.service.current_file_path(self.window))
+                    self.assertTrue(
+                        self.window.services.canvas_document_service.is_dirty(canvas)
+                    )
+
     def test_directory_symlink_dotdot_opens_and_saves_the_target_parent(
         self,
     ) -> None:

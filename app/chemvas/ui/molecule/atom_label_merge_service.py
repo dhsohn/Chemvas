@@ -13,6 +13,11 @@ from chemvas.ui.molecule.atom_coords_access import pop_atom_coords_3d_for
 if TYPE_CHECKING:
     from chemvas.domain.document import Bond
 
+_STEREO_BOND_STYLES = frozenset({"wedge", "hash"})
+STEREO_CONFLICT_MESSAGE = (
+    "These overlapping atoms have conflicting wedge or hash bonds."
+)
+
 
 class AtomLabelMergeService:
     def __init__(self, canvas, *, graph_service, capture_history: bool = True) -> None:
@@ -20,13 +25,18 @@ class AtomLabelMergeService:
         self.canvas = canvas
         self.graph_service = graph_service
 
-    def merge_overlapping_atoms(self, atom_id: int) -> tuple[list[int], dict]:
-        atom = self.canvas.model.atom_for_id(atom_id)
-        if atom is None:
+    def merge_overlapping_atoms(
+        self, atom_id: int, candidates: list[int] | None = None
+    ) -> tuple[list[int], dict]:
+        if self.canvas.model.atom_for_id(atom_id) is None:
             return [], {}
-        merge_ids = self._overlapping_atom_ids(atom_id)
-        if not merge_ids:
+        if candidates is None:
+            candidates = self._overlapping_atom_ids(atom_id)
+            if candidates and self.stereo_conflict(atom_id, candidates):
+                return [], {}
+        if not candidates:
             return [], {}
+        merge_ids = candidates
         atom_states = {}
         if self.capture_history:
             from chemvas.ui.annotations.state import atom_state_dict_for
@@ -53,6 +63,11 @@ class AtomLabelMergeService:
         self._retarget_bonds(merge_ids, atom_id)
         self._delete_self_loop_bonds(merge_info)
         self._delete_duplicate_bonds(merge_info)
+        # Ring removal looks bonds up in the graph. Refresh that index before
+        # the lookup, then again after the merged atoms are gone.
+        if self._has_ring_fills():
+            self.graph_service.rebuild_bond_adjacency()
+        self._reconcile_ring_fills(merge_ids, atom_id, merge_info)
         for other_id in merge_ids:
             self.canvas.model.pop_atom(other_id)
             pop_atom_coords_3d_for(self.canvas, other_id)
@@ -63,17 +78,37 @@ class AtomLabelMergeService:
         atom = self.canvas.model.atom_for_id(atom_id)
         if atom is None:
             return []
+        return [
+            other for other in self._atom_ids_near(atom.x, atom.y) if other != atom_id
+        ]
+
+    def stereo_conflict(self, survivor: int, merge_ids: list[int]) -> bool:
+        """True when collapsing these atoms would disagree on wedge/hash direction."""
+        merged = set(merge_ids)
+        grouped: dict[tuple[int, int], tuple[int, int, str]] = {}
+        for bond in self.canvas.model.bonds:
+            if bond is None or bond.style not in _STEREO_BOND_STYLES:
+                continue
+            a = survivor if bond.a in merged else bond.a
+            b = survivor if bond.b in merged else bond.b
+            if a == b:
+                continue
+            key = (a, b) if a <= b else (b, a)
+            entry = (a, b, bond.style)
+            if grouped.setdefault(key, entry) != entry:
+                return True
+        return False
+
+    def _atom_ids_near(self, x: float, y: float) -> list[int]:
         tol = max(0.5, self.canvas.renderer.style.bond_length_px * 0.05)
         tol_sq = tol * tol
-        merge_ids = []
-        for other_id, other in self.canvas.model.atoms.items():
-            if other_id == atom_id:
-                continue
-            dx = other.x - atom.x
-            dy = other.y - atom.y
+        near = []
+        for atom_id, other in self.canvas.model.atoms.items():
+            dx = other.x - x
+            dy = other.y - y
             if dx * dx + dy * dy <= tol_sq:
-                merge_ids.append(other_id)
-        return merge_ids
+                near.append(atom_id)
+        return near
 
     def _capture_bond_states_touching_merged_atoms(
         self, merge_ids: list[int], merge_info: dict
@@ -158,15 +193,88 @@ class AtomLabelMergeService:
         self.canvas.model.clear_bond(bond_id)
         merge_info["deleted_bond_ids"].append(bond_id)
 
+    def _has_ring_fills(self) -> bool:
+        runtime = getattr(self.canvas, "runtime_state", None)
+        document = getattr(runtime, "ring_state", None) if runtime is not None else None
+        return bool(document is not None and document.order)
+
+    def _reconcile_ring_fills(
+        self, merge_ids: list[int], survivor_id: int, merge_info: dict
+    ) -> None:
+        runtime = getattr(self.canvas, "runtime_state", None)
+        if runtime is None:
+            return
+        document = getattr(runtime, "ring_state", None)
+        if document is None or not document.order:
+            return
+        from chemvas.domain.document import model_bond_pairs, ring_fill_is_intact
+        from chemvas.domain.document.ring_fills import RingFill
+
+        removed = set(merge_ids)
+        live = set(self.canvas.model.atoms) - removed
+        bond_pairs = model_bond_pairs(self.canvas.model)
+        views = runtime.scene_items_state.ring_items
+        broken: list = []
+        for record_id in list(document.order):
+            ring = document.records[record_id]
+            if not any(atom_id in removed for atom_id in ring.atom_ids):
+                continue
+            remapped = tuple(
+                survivor_id if atom_id in removed else atom_id
+                for atom_id in ring.atom_ids
+            )
+            intact = ring_fill_is_intact(
+                list(remapped), atom_ids=live, bond_pairs=bond_pairs
+            )
+            if intact:
+                if remapped == ring.atom_ids:
+                    continue
+                document.records[record_id] = RingFill(remapped, ring.color, ring.alpha)
+                item = views.get(record_id)
+                if item is not None:
+                    item.render_geometry()
+                if self.capture_history:
+                    merge_info.setdefault("ring_membership", []).append(
+                        (record_id, ring.atom_ids, remapped)
+                    )
+                continue
+            item = views.get(record_id)
+            if item is None:
+                document.remove(record_id)
+            else:
+                broken.append(item)
+        if not broken:
+            return
+        if self.capture_history:
+            from chemvas.ui.annotations.state import ring_state_dict_for
+            from chemvas.ui.history.history_commands import DeleteSceneItemsCommand
+
+            merge_info.setdefault("ring_deletions", []).append(
+                DeleteSceneItemsCommand.capture(
+                    self.canvas.services.history_service.operations,
+                    [ring_state_dict_for(self.canvas, item) for item in broken],
+                    broken,
+                )
+            )
+        from chemvas.ui.scene.scene_item_access import remove_scene_item
+
+        for item in broken:
+            remove_scene_item(self.canvas, item)
+
     @staticmethod
     def _bond_rank(bond: Bond, bond_id: int) -> tuple[int, int, int]:
         order = int(bond.order or 1)
-        special_style = 1 if bond.style not in STANDARD_BOND_STYLES else 0
-        if bond.style == "double_either":
-            # For equal orders, retain explicit unknown stereo before a purely
-            # visual style; bond-list order must not erase the chemical marker.
-            special_style = 2
-        return (order, special_style, -bond_id)
+        if bond.style in _STEREO_BOND_STYLES:
+            # Wedge/hash outrank bold. The kept bond object is not reversed,
+            # so its endpoint order (stereo direction) survives the merge.
+            style_rank = 3
+        elif bond.style == "double_either":
+            style_rank = 2
+        elif bond.style not in STANDARD_BOND_STYLES:
+            style_rank = 1
+        else:
+            style_rank = 0
+        return (order, style_rank, -bond_id)
 
 
 __all__ = ["AtomLabelMergeService"]

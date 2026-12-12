@@ -13,6 +13,7 @@ import contextlib
 import ctypes
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -129,6 +130,11 @@ def _is_old_orphan(child: Path) -> bool:
         return False
 
 
+def _is_snapshot_name(name: str) -> bool:
+    # The original format used a single index, later versions add a generation.
+    return re.fullmatch(r"doc-[0-9]+(?:-[0-9]+)?\.json", name) is not None
+
+
 def _is_session_file(path: Path, *, allow_snapshots: bool) -> bool:
     """Whether cleanup may delete ``path`` as one of the session's own files.
 
@@ -143,11 +149,7 @@ def _is_session_file(path: Path, *, allow_snapshots: bool) -> bool:
                 path.name.startswith(ATOMIC_STAGING_PREFIX)
                 and path.name.endswith(ATOMIC_STAGING_SUFFIX)
             )
-            or (
-                allow_snapshots
-                and path.name.startswith("doc-")
-                and path.suffix == ".json"
-            )
+            or (allow_snapshots and _is_snapshot_name(path.name))
         )
     )
 
@@ -513,6 +515,7 @@ class SessionSnapshotStore:
                 doc.file_path,
                 doc.display_name,
                 doc.dirty,
+                doc.protected_import_source_path,
                 # Clean documents reopen from their paths; no payload is stored.
                 # Collection already checked the full live state for dirtiness.
                 (
@@ -727,6 +730,7 @@ class SessionSnapshotStore:
             for snapshot in path.glob("doc-*.json"):
                 if (
                     snapshot.name not in referenced
+                    and (snapshot.name in recovered or _is_snapshot_name(snapshot.name))
                     and not snapshot.is_symlink()
                     and snapshot.is_file()
                 ):
@@ -942,11 +946,16 @@ class SessionSnapshotStore:
         )
 
     def _write_snapshot(self, name: str, state: dict) -> None:
-        write_snapshot(self._dir / name, state, CANVAS_FILE_VERSION)
+        path = self._dir / name
+        # A new generation never owns a pre-existing entry. In particular,
+        # the document writer would otherwise follow a symlink here.
+        if os.path.lexists(path):
+            raise FileExistsError(f"Snapshot destination already exists: {path}")
+        write_snapshot(path, state, CANVAS_FILE_VERSION)
 
     def _prune_snapshots(self, keep: set[str]) -> None:
         for child in self._dir.glob("doc-*.json"):
-            if child.name not in keep:
+            if child.name not in keep and _is_session_file(child, allow_snapshots=True):
                 child.unlink(missing_ok=True)
 
 

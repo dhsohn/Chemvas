@@ -45,18 +45,23 @@ class CanvasBondMutationService:
         self.hit_testing_service.mark_spatial_index_dirty()
         return bond_id
 
+    def add_pasted_bonds(self, bonds: list[Bond]) -> None:
+        """Index the new component before layout. Paste draws after depth is set."""
+        bond_ids = self.context.model.add_bonds(bonds)
+        atom_ids: set[int] = set()
+        for bond_id, bond in zip(bond_ids, bonds, strict=True):
+            self.graph_service.add_bond_neighbors(bond.a, bond.b)
+            self.graph_service.add_bond_index(bond_id, bond.a, bond.b)
+            atom_ids.update((bond.a, bond.b))
+        self._atom_label_relayout(atom_ids, set(bond_ids))
+        self.hit_testing_service.mark_spatial_index_dirty()
+
     def restore_bond_from_state(self, bond_id: int, bond_state: dict) -> None:
         if not bond_state:
             return
         graph_service = self.graph_service
         existing_bond = self.context.model.bond_for_id(bond_id)
-        bond = Bond(
-            a=bond_state.get("a", 0),
-            b=bond_state.get("b", 0),
-            order=bond_state.get("order", 1),
-            style=bond_state.get("style", "single"),
-            color=bond_state.get("color", "#000000"),
-        )
+        bond = self._bond_from_state(bond_state)
         old_atom_ids = (
             {existing_bond.a, existing_bond.b} if existing_bond is not None else set()
         )
@@ -87,6 +92,46 @@ class CanvasBondMutationService:
         self._relayout_atom_labels(
             old_atom_ids | {bond.a, bond.b}, refresh_ring_bonds=refresh_rings
         )
+        self.hit_testing_service.mark_spatial_index_dirty()
+
+    @staticmethod
+    def _bond_from_state(bond_state: dict) -> Bond:
+        return Bond(
+            a=bond_state.get("a", 0),
+            b=bond_state.get("b", 0),
+            order=bond_state.get("order", 1),
+            style=bond_state.get("style", "single"),
+            color=bond_state.get("color", "#000000"),
+        )
+
+    def restore_appended_bonds(self, bond_states: dict[int, dict]) -> None:
+        """Restore every slot and the whole topology before drawing any bond."""
+        atom_ids: set[int] = set()
+        for bond_id, bond_state in bond_states.items():
+            bond = self._bond_from_state(bond_state)
+            self.context.model.set_bond(bond_id, bond)
+            atom_ids.update((bond.a, bond.b))
+        # One rebuild also repairs whatever a failed removal left in the indexes.
+        self.graph_service.rebuild_bond_adjacency()
+        # Refreshes labels and surviving neighbours; undrawn bonds are skipped.
+        self._relayout_atom_labels(atom_ids, refresh_ring_bonds=True)
+        for bond_id in bond_states:
+            self.context.bonds.redraw_bond(bond_id)
+        self.hit_testing_service.mark_spatial_index_dirty()
+
+    def remove_appended_bonds(self, start: int) -> None:
+        """Drop the tail slots from ``start`` without a lookup per removed bond."""
+        model = self.context.model
+        atom_ids: set[int] = set()
+        for bond_id in model.bond_ids_from(start):
+            bond = model.bond_for_id(bond_id)
+            if bond is not None:
+                atom_ids.update((bond.a, bond.b))
+            self._clear_bond_graphics(bond_id)
+        model.trim_bonds(start)
+        # Derived from the survivors, so parallel bonds keep their adjacency.
+        self.graph_service.rebuild_bond_adjacency()
+        self._relayout_atom_labels(atom_ids, refresh_ring_bonds=True)
         self.hit_testing_service.mark_spatial_index_dirty()
 
     def remove_bond_by_id(self, bond_id: int) -> None:

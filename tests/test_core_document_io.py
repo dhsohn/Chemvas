@@ -23,6 +23,7 @@ from chemvas.core.document_io import (
     parse_document,
     read_exact_snapshot,
     read_snapshot,
+    strict_write_destination,
     write_snapshot,
 )
 from chemvas.domain.document import (
@@ -148,6 +149,100 @@ class DocumentIOTest(unittest.TestCase):
             self.assertTrue(staged.parent.samefile(destination.parent))
             self.assertEqual((sub.parent / output.name).read_bytes(), b"content")
             self.assertFalse((root / output.name).exists())
+
+    @unittest.skipUnless(os.name == "posix", "POSIX directory traversal")
+    def test_atomic_write_does_not_collapse_invalid_dotdot_onto_an_existing_file(
+        self,
+    ) -> None:
+        # realpath(strict=False) lexically removes a missing component and a
+        # non-directory, so missing/../victim and file/../victim both become
+        # the existing victim. The write must fail and leave that file alone.
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            victim = root / "victim.cdxml"
+            victim.write_text("original", encoding="utf-8")
+            blocker = root / "file"
+            blocker.write_text("not-a-directory", encoding="utf-8")
+            traversals = {
+                "missing": os.path.join(directory, "missing", "..", "victim.cdxml"),
+                "file": os.path.join(directory, "file", "..", "victim.cdxml"),
+            }
+            for label, path in traversals.items():
+                with self.subTest(label=label):
+                    with self.assertRaises(OSError):
+                        atomic_write_text(path, "replacement")
+                    self.assertEqual(victim.read_text(encoding="utf-8"), "original")
+            self.assertFalse((root / "missing").exists())
+            self.assertEqual(blocker.read_text(encoding="utf-8"), "not-a-directory")
+            self.assertEqual(list(root.glob(".chemvas-*")), [])
+
+    def test_atomic_write_follows_dotdot_only_through_a_real_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sub = root / "sub"
+            sub.mkdir()
+            path = sub / ".." / "saved.cdxml"
+            self.assertTrue(
+                os.path.samefile(strict_write_destination(path).parent, root)
+            )
+            atomic_write_text(path, "ok")
+            self.assertEqual((root / "saved.cdxml").read_text(encoding="utf-8"), "ok")
+            self.assertFalse((sub / "saved.cdxml").exists())
+
+    def test_atomic_write_follows_directory_symlink_dotdot_and_a_final_symlink(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            real = root / "real"
+            sub = real / "sub"
+            sub.mkdir(parents=True)
+            link = root / "link"
+            target = real / "target.cdxml"
+            alias = real / "alias.cdxml"
+            target.write_text("old", encoding="utf-8")
+            try:
+                link.symlink_to(sub, target_is_directory=True)
+                alias.symlink_to(target.name)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            if not (link / "..").samefile(real):
+                self.skipTest("OS collapses parent components before resolving links")
+
+            saved = link / ".." / "saved.cdxml"
+            decoy = root / "saved.cdxml"
+            decoy.write_text("do-not-touch", encoding="utf-8")
+            self.assertTrue(
+                os.path.samefile(strict_write_destination(saved).parent, real)
+            )
+            atomic_write_text(saved, "saved")
+            self.assertEqual(
+                (real / "saved.cdxml").read_text(encoding="utf-8"), "saved"
+            )
+            self.assertEqual(decoy.read_text(encoding="utf-8"), "do-not-touch")
+
+            atomic_write_text(link / ".." / "alias.cdxml", "new")
+            self.assertTrue(alias.is_symlink())
+            self.assertEqual(os.readlink(alias), target.name)
+            self.assertEqual(target.read_text(encoding="utf-8"), "new")
+
+    def test_atomic_write_does_not_replace_a_symlink_loop(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            left = root / "left.cdxml"
+            right = root / "right.cdxml"
+            try:
+                left.symlink_to(right.name)
+                right.symlink_to(left.name)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            with self.assertRaises(OSError):
+                atomic_write_text(left, "replacement")
+            self.assertTrue(left.is_symlink())
+            self.assertTrue(right.is_symlink())
+            self.assertEqual(os.readlink(left), right.name)
+            self.assertEqual(os.readlink(right), left.name)
+            self.assertEqual(list(root.glob(".chemvas-*")), [])
 
     def test_atomic_create_bytes_never_replaces_an_existing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:

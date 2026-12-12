@@ -316,6 +316,7 @@ class GroupedNoteSelectionIntegrationTest(unittest.TestCase):
             if item.data(0) == "note"
         )
         history = canvas.services.history_service
+        pasted_document = snapshot_canvas_document_state(canvas)
         history.undo()
         before_document = snapshot_canvas_document_state(canvas)
         before_groups = dict(canvas.runtime_state.group_state.groups)
@@ -323,6 +324,7 @@ class GroupedNoteSelectionIntegrationTest(unittest.TestCase):
         before_notes = set(canvas.runtime_state.selection_state.selected_notes)
         before_undo = list(history.state.history)
         self.assertTrue(history.state.redo_stack)
+        before_redo = list(history.state.redo_stack)
         failure = RuntimeError("selection expansion failed after changing selection")
         injected = False
 
@@ -356,13 +358,12 @@ class GroupedNoteSelectionIntegrationTest(unittest.TestCase):
             set(canvas.runtime_state.selection_state.selected_notes), before_notes
         )
         self.assertEqual(history.state.history, before_undo)
-        # Mixed scene/group history keeps its existing conservative policy:
-        # a failed redo is discarded, while the document and prior undo survive.
+        # This paste already owns its group ID. An authoritative restore
+        # leaves the same step ready to replay, with no second paste.
+        self.assertEqual(history.state.redo_stack, before_redo)
+        history.redo()
         self.assertEqual(history.state.redo_stack, [])
-        self.assertTrue(
-            clipboard.paste_selection_from_clipboard(
-                payload_provider=lambda: (payload, json.dumps(payload))
-            )
-        )
+        self.assertEqual(snapshot_canvas_document_state(canvas), pasted_document)
+        self.assertIn(copied_note, selection_snapshot_for(canvas).selection_items)
         self.assertEqual(len(canvas.runtime_state.group_state.groups), 2)
         self.assertEqual(selection_snapshot_for(canvas).selected_atom_ids, copied_ids)

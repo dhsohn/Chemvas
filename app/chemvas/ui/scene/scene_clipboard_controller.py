@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtWidgets import QApplication, QGraphicsItem, QMessageBox
 
 from chemvas.domain.document import (
+    Bond,
     validate_image_collection_budget,
     validate_image_states,
 )
@@ -21,7 +22,6 @@ from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.history.history_commands import GroupSceneItemsCommand
 from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
-from chemvas.ui.molecule.structure_mutation_access import add_bond_for
 from chemvas.ui.scene.image_actions import image_bytes_from_mime, insert_image_bytes
 from chemvas.ui.scene.scene_clipboard_access import (
     build_selection_clipboard_payload_for_canvas,
@@ -72,12 +72,12 @@ class SceneClipboardController:
         self.bond_mutation_service = bond_mutation_service
         self.marks = mark_registry_for(canvas)
 
-    def _restore_bond(self, bond_id: int, bond_state: dict) -> None:
+    def _add_pasted_bonds(self, bonds: list[Bond]) -> None:
         if self.bond_mutation_service is None:
             raise RuntimeError(
                 "SceneClipboardController requires bond_mutation_service"
             )
-        self.bond_mutation_service.restore_bond_from_state(bond_id, bond_state)
+        self.bond_mutation_service.add_pasted_bonds(bonds)
 
     def _clear_note_selection(self) -> None:
         if self.selection_controller is not None:
@@ -229,8 +229,7 @@ class SceneClipboardController:
                 apply_atom_color=canvas.services.history_service.operations.apply_atom_color_for_history,
                 set_atom_annotation=canvas.model.set_atom_annotation,
                 add_or_update_atom_label=partial(add_or_update_atom_label, canvas),
-                add_bond=partial(add_bond_for, canvas),
-                restore_bond_from_state=self._restore_bond,
+                add_bonds=self._add_pasted_bonds,
                 translated_scene_item_state=translated_scene_item_state,
                 create_scene_item_from_state=partial(
                     create_scene_item_from_state_helper, canvas
@@ -264,11 +263,19 @@ class SceneClipboardController:
             # Finalize their geometry only after all pasted state is installed.
             canvas.services.move_controller.redraw_bonds_for_atoms(result.new_atom_ids)
             self.select_pasted_content(result.new_atom_ids, added_scene_items)
+            source_command = None
+            if payload is not None and "native_structure" in payload:
+                from chemvas.ui.scene.scene_native_paste import install_pasted_structure
+
+                source_command = install_pasted_structure(
+                    canvas, payload, result.atom_id_map
+                )
             canvas.services.canvas_history_recording_service.record_additions(
                 plan.before_next_atom_id,
                 plan.before_bond_count,
                 added_scene_items=added_scene_items,
                 added_groups=added_groups,
+                source_command=source_command,
             )
             canvas.runtime_state.scene_clipboard_state.record_paste_source(
                 plan.paste_source_json, plan.paste_count

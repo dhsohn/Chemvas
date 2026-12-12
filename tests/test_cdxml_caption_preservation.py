@@ -106,3 +106,32 @@ def test_native_caption_placement_still_adds_rotation():
     assert py == pytest.approx(4 + 2 + 10)
     assert text.get("Justification") == "Center"
     assert float(text.get("RotationAngle", "0")) == pytest.approx(105 * 65536)
+
+
+@pytest.mark.parametrize(
+    "rotation", [450, -630, 360090, -(2**53 - 1), 2**53 - 1, 360 * 2**31]
+)
+def test_multiple_turns_preserve_caption_direction(rotation):
+    note = {"text": "Hi", "x": 3, "y": 4}
+    wrapped = _append_note({**note, "rotation": rotation})
+    plain = _append_note({**note, "rotation": rotation % 360})
+    actual = int(wrapped.get("RotationAngle", "0"))
+    assert abs(actual) < 360 * 65536
+    assert actual % (360 * 65536) == (rotation % 360) * 65536
+    assert list(map(float, wrapped.get("p").split())) == pytest.approx(
+        list(map(float, plain.get("p").split()))
+    )
+
+
+def test_native_caption_retains_fractional_rotation_with_large_anchor():
+    intrinsic = 2**53 - 1
+    text = _append_note(
+        {
+            "text": "Hi",
+            "x": 3,
+            "y": 4,
+            "rotation": 0.25,
+            "native_caption": [10, 0, "Center", intrinsic],
+        }
+    )
+    assert int(text.get("RotationAngle")) == round((intrinsic % 360 + 0.25) * 65536)

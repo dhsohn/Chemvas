@@ -38,6 +38,7 @@ from chemvas.features.insertion import (
     annotation_mark_direction,
     annotation_mark_kinds,
 )
+from chemvas.features.rendering import incompatible_bond_style_reason
 
 COMPOSITION_FORMAT = "chemvas-document-composition"
 COMPOSITION_VERSION = 2
@@ -273,10 +274,9 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
         style = bond.get("style", _DEFAULT_BOND_STYLE[normalized_order])
         if not isinstance(style, str) or style not in VALID_BOND_STYLES:
             raise ValueError(f"bond {index} style is not supported")
-        if style in {"wedge", "hash"} and normalized_order != 1:
-            raise ValueError(f"bond {index} wedge/hash style requires order 1")
-        if style == "double_either" and normalized_order != 2:
-            raise ValueError(f"bond {index} double_either style requires order 2")
+        reason = incompatible_bond_style_reason(style, normalized_order)
+        if reason is not None:
+            raise ValueError(f"bond {index} {reason}")
         bonds.append(
             Bond(
                 a=a,

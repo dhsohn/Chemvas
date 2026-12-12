@@ -452,3 +452,4 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0077: Retire the unused text presets](adr/0077-retire-unused-text-presets.md)
 - [ADR 0078: Bundle the macOS runtime and update from stable wheels](adr/0078-standalone-macos-runtime.md)
 - [ADR 0079: Publish staged files with an exclusive atomic rename when hardlinks fail](adr/0079-exclusive-publication.md)
+- [ADR 0080: Preserve native chemistry across clipboard edits](adr/0080-native-clipboard.md)

@@ -411,7 +411,13 @@ class SelectionOutlineService:
                 component_path.addPath(bond_path)
         if component_path.isEmpty():
             return
-        component_path = simplified_outline_path(component_path)
+        # Qt flattens every cap before computing intersections. For very large
+        # components, trade subpixel precision in this temporary overlay for a
+        # smaller union. The scene geometry and exported paths are unchanged.
+        if len(bond_ids) >= 500:
+            component_path = simplified_outline_path(component_path, scale=2.0)
+        else:
+            component_path = simplified_outline_path(component_path)
         outline = selection_component_outline_item(
             component_path, color=color, atom_ids=atom_ids
         )

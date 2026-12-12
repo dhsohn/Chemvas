@@ -209,6 +209,26 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             ring = restore_active_projection(self.__canvas, record_id)
             ring.setPolygon(QPolygonF([QPointF(x, y) for x, y in points]))
 
+    def set_ring_atom_ids_for_history(
+        self, record_id: int, atom_ids: tuple[int, ...]
+    ) -> None:
+        from PyQt6 import sip
+
+        from chemvas.domain.document.ring_fills import RingFill
+
+        document = self.__canvas.runtime_state.ring_state
+        current = document.records[record_id]
+        document.records[record_id] = RingFill(
+            tuple(atom_ids), current.color, current.alpha
+        )
+        item = self.__canvas.runtime_state.scene_items_state.ring_items.get(record_id)
+        if item is None or sip.isdeleted(item):
+            return
+        item.render_geometry()
+
+    def set_native_source_for_history(self, source: dict | None) -> None:
+        self.__canvas.runtime_state.document_metadata_state.cdxml_source = source
+
     def set_next_atom_id_for_history(self, atom_id: int) -> None:
         self.__canvas.model.next_atom_id = atom_id
 
@@ -253,6 +273,14 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
 
     def trim_bonds_for_history(self, length: int) -> None:
         self.__canvas.services.canvas_bond_mutation_service.trim_bonds_to_length(length)
+
+    def restore_added_bonds_for_history(self, bond_states: dict[int, dict]) -> None:
+        self.__canvas.services.canvas_bond_mutation_service.restore_appended_bonds(
+            bond_states
+        )
+
+    def remove_added_bonds_for_history(self, start: int) -> None:
+        self.__canvas.services.canvas_bond_mutation_service.remove_appended_bonds(start)
 
     def apply_scene_item_state(self, item_id: int, state: dict) -> None:
         item = restore_active_projection(self.__canvas, item_id, state)

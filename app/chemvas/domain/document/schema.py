@@ -248,6 +248,7 @@ CLIPBOARD_SELECTION_REQUIRED_KEYS = frozenset(
 
 
 CLIPBOARD_SELECTION_PAYLOAD_KEYS = CLIPBOARD_SELECTION_REQUIRED_KEYS | {
+    "native_structure",
     "perspective",
     "groups",
 }

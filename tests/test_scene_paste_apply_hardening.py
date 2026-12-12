@@ -27,6 +27,10 @@ class _ModelLikeBondAdder:
         self.added_atoms.append((element, x, y))
         return atom_id
 
+    def add_bonds(self, bonds) -> None:
+        for bond in bonds:
+            self.add_bond(bond.a, bond.b, bond.order)
+
     def add_bond(self, a: int, b: int, order: int) -> int:
         if type(a) is not int or type(b) is not int:
             raise ValueError("Bond endpoints must be atom ids.")
@@ -56,8 +60,7 @@ def _run(model: _ModelLikeBondAdder, *, atoms, bonds):
         apply_atom_color=_noop,
         set_atom_annotation=_noop,
         add_or_update_atom_label=_noop,
-        add_bond=model.add_bond,
-        restore_bond_from_state=_noop,
+        add_bonds=model.add_bonds,
         translated_scene_item_state=lambda state, **_kwargs: None,
         create_scene_item_from_state=lambda state: None,
     )
@@ -103,8 +106,7 @@ class ApplyPastePayloadHardeningTest(unittest.TestCase):
             apply_atom_color=_noop,
             set_atom_annotation=_noop,
             add_or_update_atom_label=_noop,
-            add_bond=model.add_bond,
-            restore_bond_from_state=_noop,
+            add_bonds=model.add_bonds,
             translated_scene_item_state=lambda state, **_kwargs: None,
             create_scene_item_from_state=lambda state: None,
             perspective={

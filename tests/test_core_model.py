@@ -4,6 +4,21 @@ from chemvas.domain.document import Atom, Bond, MoleculeModel
 
 
 class MoleculeModelTest(unittest.TestCase):
+    def test_batch_validation_is_atomic_and_ignores_empty_slots(self) -> None:
+        model = MoleculeModel()
+        for x in range(4):
+            model.add_atom("C", x, 0)
+        model.add_bond(0, 1)
+        model.clear_bond(0)
+        model.add_bond(1, 2)
+        for invalid in (Bond(2, 1), Bond(1, 0), Bond(2, 4), Bond(3, 3), Bond(2, 3, 4)):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                model.add_bonds([Bond(0, 1), invalid])
+            self.assertEqual(model.bonds, [None, Bond(1, 2)])
+        batch = [Bond(0, 1), Bond(2, 3, 2, "double", "#112233")]
+        self.assertEqual(list(model.add_bonds(batch)), [2, 3])
+        self.assertEqual(model.bonds[2:], batch)
+
     def test_post_init_sets_next_atom_id_from_existing_atoms(self) -> None:
         model = MoleculeModel(atoms={2: Atom("C", 0.0, 0.0), 7: Atom("O", 1.0, 1.0)})
         self.assertEqual(model.next_atom_id, 8)

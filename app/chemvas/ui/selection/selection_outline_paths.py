@@ -33,10 +33,12 @@ def _default_width_for_pen(pen: QPen) -> float:
 _SIMPLIFY_SCALE = 32.0
 
 
-def simplified_outline_path(path: QPainterPath) -> QPainterPath:
+def simplified_outline_path(
+    path: QPainterPath, *, scale: float = _SIMPLIFY_SCALE
+) -> QPainterPath:
     """The union of ``path``'s overlapping subpaths, with its curves kept smooth."""
-    enlarged = QTransform().scale(_SIMPLIFY_SCALE, _SIMPLIFY_SCALE).map(path)
-    reduced = QTransform().scale(1.0 / _SIMPLIFY_SCALE, 1.0 / _SIMPLIFY_SCALE)
+    enlarged = QTransform().scale(scale, scale).map(path)
+    reduced = QTransform().scale(1.0 / scale, 1.0 / scale)
     simplified = reduced.map(enlarged.simplified())
     simplified.setFillRule(Qt.FillRule.WindingFill)
     return simplified

@@ -11,6 +11,7 @@ from chemvas.features.rendering import (
     DOUBLE_STYLE_DEFAULT,
     DOUBLE_STYLE_OUTER,
     bold_double_style_for_style,
+    incompatible_bond_style_reason,
     is_dotted_double_bond_style,
     style_for_double_position,
     style_for_existing_bond_overlay,
@@ -136,6 +137,19 @@ def resolve_bond_endpoint_target(
     )
 
 
+def _apply_compatible_style(
+    style: str,
+    order: int,
+    apply_style: Callable[[str, int], None],
+    notify_error: Callable[[str], object],
+) -> None:
+    reason = incompatible_bond_style_reason(style, order)
+    if reason is None:
+        apply_style(style, order)
+        return
+    notify_error(f"Cannot apply this bond: {reason}.")
+
+
 def apply_active_bond_style(
     bond: Bond | None,
     active_bond_style: str,
@@ -157,13 +171,13 @@ def apply_active_bond_style(
         )
         return True
     if active_bond_style in {"wedge", "hash"}:
-        apply_style(active_bond_style, 1)
+        _apply_compatible_style(active_bond_style, 1, apply_style, notify_error)
         return True
     if active_bond_style in BOLD_BOND_STYLES:
         next_style, next_order = style_for_existing_bond_overlay(
             bond.style, bond.order, active_bond_style, active_bond_order
         )
-        apply_style(next_style, next_order)
+        _apply_compatible_style(next_style, next_order, apply_style, notify_error)
         return True
     if active_bond_style == "dotted":
         next_style, next_order = style_for_existing_bond_overlay(
@@ -178,14 +192,16 @@ def apply_active_bond_style(
                 "Choose Double, then its position, and try Dotted again.",
             )
             return True
-        apply_style(next_style, next_order)
+        _apply_compatible_style(next_style, next_order, apply_style, notify_error)
         return True
     if active_bond_style in {"single", "double", "triple"}:
         if (bond.style, bond.order) != (
             active_bond_style,
             active_bond_order,
         ):
-            apply_style(active_bond_style, active_bond_order)
+            _apply_compatible_style(
+                active_bond_style, active_bond_order, apply_style, notify_error
+            )
         return True
     cycle_style()
     return True
