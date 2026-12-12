@@ -451,3 +451,4 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0076: Assemble one-step reaction CDXML](adr/0076-assemble-reaction-cli.md)
 - [ADR 0077: Retire the unused text presets](adr/0077-retire-unused-text-presets.md)
 - [ADR 0078: Bundle the macOS runtime and update from stable wheels](adr/0078-standalone-macos-runtime.md)
+- [ADR 0079: Publish staged files with an exclusive atomic rename when hardlinks fail](adr/0079-exclusive-publication.md)

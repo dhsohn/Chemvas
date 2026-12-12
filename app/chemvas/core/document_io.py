@@ -12,6 +12,7 @@ from os import PathLike
 from pathlib import Path
 from typing import TYPE_CHECKING, Any, cast
 
+from chemvas.core.exclusive_rename import exclusive_rename
 from chemvas.domain.document import (
     MAX_DOCUMENT_BYTES,
     build_normalized_document_payload,
@@ -24,6 +25,63 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
 PathType = str | PathLike[str]
+
+# Filesystems without hardlinks or an exclusive rename fail with one of these;
+# the exclusive-rename fallback (ADR 0079) publishes the staged file instead.
+# EOPNOTSUPP is the Linux alias of ENOTSUP and does not exist everywhere.
+_UNSUPPORTED_ERRORS = frozenset(
+    {
+        errno.ENOTSUP,
+        getattr(errno, "EOPNOTSUPP", errno.ENOTSUP),
+        errno.ENOSYS,
+    }
+)
+# Windows: ERROR_INVALID_FUNCTION and ERROR_NOT_SUPPORTED.
+_UNSUPPORTED_WINERRORS = frozenset({1, 50})
+
+
+def _unsupported(error: OSError) -> bool:
+    return (
+        error.errno in _UNSUPPORTED_ERRORS
+        or getattr(error, "winerror", None) in _UNSUPPORTED_WINERRORS
+    )
+
+
+def _no_exclusive_create_error(error: OSError, output: Path) -> OSError:
+    """Explain a volume that has neither hardlinks nor an exclusive rename."""
+    return OSError(
+        error.errno,
+        "This filesystem cannot safely create a file without overwriting "
+        "(no hard links and no exclusive rename). Choose a destination on "
+        "another volume, then copy the file here afterward.",
+        os.fspath(output),
+    )
+
+
+def _publish_new_file(staging: Path, output: Path) -> None:
+    """Publish ``staging`` as ``output`` without replacing an existing path."""
+    try:
+        os.link(staging, output)
+    except OSError as exc:
+        # EPERM is a hardlink-only signal; from a rename it is a real error.
+        if exc.errno != errno.EPERM and not _unsupported(exc):
+            raise
+    else:
+        # Publication is committed; a best-effort cleanup must not turn it
+        # into a failure.
+        with contextlib.suppress(OSError):
+            staging.unlink()
+        return
+    # No hardlinks here: publish by exclusive rename (ADR 0079). After a
+    # rename the staging name is the output (or reused by someone else), so
+    # it is never unlinked.
+    try:
+        exclusive_rename(staging, output)
+    except OSError as exc:
+        # A collision (EEXIST) and any other failure pass through.
+        if not _unsupported(exc):
+            raise
+        raise _no_exclusive_create_error(exc, output) from exc
 
 
 @dataclass(frozen=True)
@@ -115,9 +173,18 @@ def _output_errors(path: PathType) -> Iterator[None]:
         raise output_error_for(exc, path) from exc
 
 
+def absolute_document_path(path: PathType) -> str:
+    """Keep the chosen leaf name and let the OS interpret directory symlinks.
+
+    Path.absolute preserves parent components. Collapsing them lexically
+    before opening link/../file can select a different file on POSIX.
+    """
+    return str(Path(path).absolute())
+
+
 def resolved_output_path(path: PathType) -> Path:
-    """Use the same resolved-leaf/parent policy as document Save."""
-    return Path(os.path.realpath(os.path.abspath(path)))
+    """Resolve the actual write destination, including a symlinked leaf."""
+    return Path(os.path.realpath(absolute_document_path(path)))
 
 
 def _output_mode(target: Path) -> int | None:
@@ -249,6 +316,10 @@ def atomic_create_bytes(path: PathType, content: bytes) -> None:
 
 def _create_bytes(path: PathType, content: bytes) -> None:
     output = Path(path)
+    # mkstemp normalizes its directory lexically. Resolve the parent first
+    # to stage on the destination volume, without following the final leaf.
+    if ".." in output.parent.parts:
+        output = output.parent.resolve(strict=True) / output.name
     fd, raw_staging = tempfile.mkstemp(
         prefix=".chemvas-create-",
         dir=output.parent,
@@ -273,14 +344,10 @@ def _create_bytes(path: PathType, content: bytes) -> None:
             handle.flush()
             os.fsync(handle.fileno())
         try:
-            os.link(staging, output)
+            _publish_new_file(staging, output)
         except FileExistsError as exc:
             raise ValueError(f"output path already exists: {output}") from exc
         published = True
-        # Once link() succeeds the requested file is committed. A best-effort
-        # staging cleanup must not invert that success into a false failure.
-        with contextlib.suppress(OSError):
-            staging.unlink()
         _fsync_directory(output.parent)
     except BaseException:
         if not published:

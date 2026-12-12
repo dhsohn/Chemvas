@@ -1,6 +1,7 @@
 import os
 import tempfile
 import unittest
+from functools import partial
 from json import dumps
 from pathlib import Path
 from unittest.mock import patch
@@ -17,6 +18,7 @@ from chemvas.core.document_io import DiskBaseline
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_text_style_state import set_text_style_for
 from chemvas.ui.canvas.canvas_tool_settings_state import set_tool_setting_for
+from chemvas.ui.export.cdxml_document_writer import serialize_cdxml_document
 from chemvas.ui.molecule.structure_mutation_access import (
     add_bond_between_points_for,
     add_bond_for,
@@ -109,6 +111,34 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
 
     def _document_actions(self):
         return self.window.services.document_action_service
+
+    def _save_canvas_as_at(self, path: Path, *, during_serialize=None):
+        """Save As to ``path``, optionally mutating it inside CDXML serialization."""
+
+        def serialize(canvas, state):
+            if during_serialize is not None:
+                during_serialize()
+            return serialize_cdxml_document(canvas, state)
+
+        with (
+            patch(
+                "chemvas.ui.window.main_window_document_action_service.QFileDialog.getSaveFileName",
+                return_value=(str(path), ""),
+            ),
+            patch(
+                "chemvas.ui.export.cdxml_document_writer.serialize_cdxml_document",
+                side_effect=serialize,
+            ),
+            patch(
+                "chemvas.ui.window.main_window_document_action_service.QMessageBox.warning"
+            ) as warning,
+            patch(
+                "chemvas.ui.window.main_window_document_action_service.QMessageBox.question",
+                return_value=QMessageBox.StandardButton.No,
+            ) as question,
+        ):
+            saved = self._document_actions().save_canvas_as(self.window)
+        return saved, warning, question
 
     @staticmethod
     def _canvas_note_text(canvas) -> str:
@@ -579,29 +609,32 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
     def test_save_canvas_as_failure_warns_and_preserves_current_path(self) -> None:
         self._set_current_file_path("/tmp/original.cdxml")
         self.window.statusBar().showMessage("Before save as")
-        attempted_path = os.path.realpath("/tmp/renamed.cdxml")
         doc_service = active_canvas_for_window(
             self.window
         ).services.canvas_document_session_service
 
-        with (
-            patch(
-                "chemvas.ui.window.main_window_document_action_service.QFileDialog.getSaveFileName",
-                return_value=("/tmp/renamed.cdxml", ""),
-            ),
-            patch.object(
-                doc_service, "save_to_file", side_effect=OSError("disk full")
-            ) as save_mock,
-            patch(
-                "chemvas.ui.window.main_window_document_action_service.QMessageBox.warning"
-            ) as warning,
-        ):
-            self.assertFalse(
-                hasattr(active_canvas_for_window(self.window), "save_to_file")
-            )
-            self._document_actions().save_canvas_as(self.window)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            dialog_path = str(Path(temp_dir) / "renamed.cdxml")
+            # Absent Save As targets are baselined before serialization.
+            attempted_path = os.path.realpath(os.path.abspath(dialog_path))
+            with (
+                patch(
+                    "chemvas.ui.window.main_window_document_action_service.QFileDialog.getSaveFileName",
+                    return_value=(dialog_path, ""),
+                ),
+                patch.object(
+                    doc_service, "save_to_file", side_effect=OSError("disk full")
+                ) as save_mock,
+                patch(
+                    "chemvas.ui.window.main_window_document_action_service.QMessageBox.warning"
+                ) as warning,
+            ):
+                self.assertFalse(
+                    hasattr(active_canvas_for_window(self.window), "save_to_file")
+                )
+                self._document_actions().save_canvas_as(self.window)
 
-        save_mock.assert_called_once_with(attempted_path, baseline=None)
+        save_mock.assert_called_once_with(attempted_path, baseline=DiskBaseline(None))
         warning.assert_called_once_with(
             self.window,
             "Save Error",
@@ -609,6 +642,74 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         )
         self.assertEqual(self._current_file_path(), "/tmp/original.cdxml")
         self.assertEqual(self.window.statusBar().currentMessage(), "Before save as")
+
+    def test_save_canvas_as_refuses_a_target_written_during_serialization(
+        self,
+    ) -> None:
+        changed = (
+            "This file changed outside Chemvas while it was being saved.\n"
+            "Chemvas did not replace it, and your drawing is unchanged.\n"
+            "Choose Save As and use a new name to keep both versions."
+        )
+
+        for name, original, external in (
+            ("new.cdxml", None, b"created while Chemvas was serializing"),
+            ("existing.cdxml", b"ORIGINAL", b"replaced while Chemvas was serializing"),
+        ):
+            with self.subTest(name=name):
+                self._set_current_file_path("/tmp/original.cdxml")
+                self.window.statusBar().showMessage("Before save as")
+                canvas = active_canvas_for_window(self.window)
+                session = canvas.services.canvas_document_session_service
+                before = session.snapshot_state()
+
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    saved_path = Path(temp_dir) / name
+                    if original is not None:
+                        saved_path.write_bytes(original)
+                    saved, warning, question = self._save_canvas_as_at(
+                        saved_path,
+                        during_serialize=partial(saved_path.write_bytes, external),
+                    )
+
+                    self.assertFalse(saved)
+                    self.assertEqual(saved_path.read_bytes(), external)
+                    self.assertEqual(os.listdir(temp_dir), [name])
+
+                question.assert_not_called()
+                warning.assert_called_once_with(self.window, "File Changed", changed)
+                self.assertEqual(self._current_file_path(), "/tmp/original.cdxml")
+                self.assertEqual(
+                    self.window.statusBar().currentMessage(), "Before save as"
+                )
+                self.assertEqual(session.snapshot_state(), before)
+
+    def test_save_canvas_as_writes_a_stable_absent_or_existing_target(self) -> None:
+        for kind in ("absent", "existing"):
+            with self.subTest(kind=kind):
+                self._set_current_file_path("/tmp/original.cdxml")
+                self.window.statusBar().showMessage("Before save as")
+                with tempfile.TemporaryDirectory() as temp_dir:
+                    saved_path = Path(temp_dir) / "stable.cdxml"
+                    original = b"ORIGINAL"
+                    if kind == "existing":
+                        saved_path.write_bytes(original)
+                    saved, warning, question = self._save_canvas_as_at(saved_path)
+
+                    self.assertTrue(saved)
+                    self.assertTrue(saved_path.is_file())
+                    if kind == "existing":
+                        self.assertNotEqual(saved_path.read_bytes(), original)
+                    document = read_document(saved_path)
+                    self.assertIn("model", document.state)
+                    self.assertEqual(os.listdir(temp_dir), ["stable.cdxml"])
+                    self.assertEqual(self._current_file_path(), str(saved_path))
+                    self.assertEqual(
+                        self.window.statusBar().currentMessage(),
+                        f"Saved: {saved_path}",
+                    )
+                question.assert_not_called()
+                warning.assert_not_called()
 
     def test_load_canvas_cancel_keeps_current_path_and_status_message(self) -> None:
         self._set_current_file_path("/tmp/original.cdxml")

@@ -45,11 +45,44 @@ def write_native_caption(
         ET.SubElement(fonts, "font", id=identity, name=name, charset="utf-8")
         return identity
 
+    def append_run(font: QFont, fmt: QTextCharFormat, text: str) -> ET.Element:
+        size = font.pointSizeF()
+        if font.pixelSize() > 0:
+            # Imported native captions use scene units, equal to CDXML points.
+            size = float(font.pixelSize())
+        if size <= 0:
+            size = float(root.get("CaptionSize", "12"))
+        face = (
+            (1 if font.weight() >= QFont.Weight.Bold else 0)
+            | (2 if font.italic() else 0)
+            | (4 if font.underline() else 0)
+        )
+        if fmt.verticalAlignment() == QTextCharFormat.VerticalAlignment.AlignSubScript:
+            face |= 32
+        elif (
+            fmt.verticalAlignment()
+            == QTextCharFormat.VerticalAlignment.AlignSuperScript
+        ):
+            face |= 64
+        run = ET.SubElement(
+            node,
+            "s",
+            font=font_id(font.family()),
+            size=f"{size:.12g}",
+            face=str(face),
+            color=allocate_native_color_index(root, fmt.foreground().color().name()),
+        )
+        run.text = text
+        return run
+
+    # objecttag and other non-text children stay. Only styled runs are rewritten.
     for child in list(node):
         if child.tag == "s":
             node.remove(child)
     block = document.begin()
     first = True
+    pending = 0
+    previous: ET.Element | None = None
     while block.isValid():
         alignment = block.blockFormat().alignment()
         if first:
@@ -61,8 +94,9 @@ def write_native_caption(
                 if alignment & Qt.AlignmentFlag.AlignRight
                 else "Left",
             )
-        elif len(node):
-            previous = node.findall("s")[-1]
+        elif previous is None:
+            pending += 1
+        else:
             previous.text = (previous.text or "") + "\n"
         it = block.begin()
         while not it.atEnd():
@@ -70,40 +104,15 @@ def write_native_caption(
             if fragment.isValid():
                 fmt = fragment.charFormat()
                 font = fmt.font().resolve(document.defaultFont())
-                size = font.pointSizeF()
-                if font.pixelSize() > 0:
-                    # Imported native captions use scene units, equal to CDXML points.
-                    size = float(font.pixelSize())
-                if size <= 0:
-                    size = float(root.get("CaptionSize", "12"))
-                face = (
-                    (1 if font.weight() >= QFont.Weight.Bold else 0)
-                    | (2 if font.italic() else 0)
-                    | (4 if font.underline() else 0)
-                )
-                if (
-                    fmt.verticalAlignment()
-                    == QTextCharFormat.VerticalAlignment.AlignSubScript
-                ):
-                    face |= 32
-                elif (
-                    fmt.verticalAlignment()
-                    == QTextCharFormat.VerticalAlignment.AlignSuperScript
-                ):
-                    face |= 64
-                ET.SubElement(
-                    node,
-                    "s",
-                    font=font_id(font.family()),
-                    size=f"{size:.12g}",
-                    face=str(face),
-                    color=allocate_native_color_index(
-                        root, fmt.foreground().color().name()
-                    ),
-                ).text = fragment.text()
+                # Qt stores an HTML line break as a Unicode line separator.
+                text = fragment.text().replace("\u2028", "\n")
+                previous = append_run(font, fmt, "\n" * pending + text)
+                pending = 0
             it += 1
         first = False
         block = block.next()
+    if pending:
+        append_run(document.defaultFont(), QTextCharFormat(), "\n" * pending)
     # Bounds and wrap metrics are derived by the native consumer after an edit.
     for key in ("BoundingBox", "LineStarts", "WordWrapWidth"):
         node.attrib.pop(key, None)

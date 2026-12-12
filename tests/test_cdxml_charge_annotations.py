@@ -15,6 +15,7 @@ from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
+from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.features.cdxml_document import (
     embed_document,
@@ -22,6 +23,7 @@ from chemvas.features.cdxml_document import (
     read_cdxml_document,
 )
 from chemvas.features.cdxml_native_writer import update_native_document
+from chemvas.features.document_patch import apply_document_patch
 from chemvas.ui.canvas.input_view_access import set_zoom_for
 from chemvas.ui.export.cdxml_native_text import write_native_caption
 from chemvas.ui.scene.scene_decoration_access import add_mark_for_atom_for
@@ -926,3 +928,173 @@ def test_delete_native_atom_and_glyph_removes_atom_and_dangling_represent(
     saved = ET.fromstring(path.read_bytes().split(b"\n<!-- ChemvasDocument:")[0])
     assert saved.find('.//n[@id="27"]') is None
     assert not list(saved.findall('.//represent[@object="27"]'))
+
+
+_PATCH_HASH = "a" * 64
+_MOVE_DX = 12.5
+_MOVE_DY = -3.25
+_OTHER_ATOM = (
+    b'<n id="28" p="80 90" Element="6"/>'
+    b'<graphic id="40" GraphicType="Symbol" SymbolType="Plus" '
+    b'BoundingBox="120 40 112 40">'
+    b'<represent attribute="Charge" object="28"/></graphic>'
+)
+
+
+def apply_move(state, atom_id: int, x: float, y: float):
+    return apply_document_patch(
+        state,
+        {
+            "format": "chemvas-graph-patch",
+            "version": 1,
+            "source_sha256": _PATCH_HASH,
+            "operations": [{"op": "move_atom", "atom_id": atom_id, "x": x, "y": y}],
+        },
+        source_sha256=_PATCH_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+
+
+def assert_coord_delta(before: str, after: str, dx: float, dy: float) -> None:
+    old = [float(part) for part in before.split()]
+    new = [float(part) for part in after.split()]
+    deltas = [right - left for left, right in zip(old, new, strict=True)]
+    expected = [dx if index % 2 == 0 else dy for index in range(len(old))]
+    assert deltas == pytest.approx(expected)
+
+
+def assert_image_delta(before, after, dx: float, dy: float) -> None:
+    assert after["x"] - before["x"] == pytest.approx(dx)
+    assert after["y"] - before["y"] == pytest.approx(dy)
+    assert after["width"] == before["width"]
+    assert after["height"] == before["height"]
+    assert after["data_base64"] == before["data_base64"]
+
+
+def native_attr(root, path: str, attr: str) -> str:
+    element = root.find(path)
+    assert element is not None
+    value = element.get(attr)
+    assert value is not None
+    return value
+
+
+@pytest.mark.parametrize("represent_repeat", [1, 2])
+def test_move_atom_translates_linked_charge_image_once(represent_repeat):
+    represent = b'<represent attribute="Charge" object="27"/>'
+    raw = charge_document().replace(represent, represent * represent_repeat, 1)
+    state = imported(raw)
+    before = copy.deepcopy(state)
+    atom = state["model"]["atoms"][0]
+    patched = apply_move(state, 0, atom["x"] + _MOVE_DX, atom["y"] + _MOVE_DY).payload[
+        "state"
+    ]
+    assert state == before
+    index = image_binding_index(patched, "36")
+    assert_image_delta(
+        before["images"][index], patched["images"][index], _MOVE_DX, _MOVE_DY
+    )
+    assert (
+        patched["cdxml_source"]["baseline"]["images"]
+        == before["cdxml_source"]["baseline"]["images"]
+    )
+    assert patched["cdxml_source"]["items"]["images"] == ["36"]
+    assert patched.get("marks", []) == []
+    source = ET.fromstring(before["cdxml_source"]["xml"])
+    written = native_xml(patched)
+    assert_coord_delta(
+        native_attr(source, './/n[@id="27"]', "p"),
+        native_attr(written, './/n[@id="27"]', "p"),
+        _MOVE_DX,
+        _MOVE_DY,
+    )
+    assert_coord_delta(
+        native_attr(source, './/graphic[@id="36"]', "BoundingBox"),
+        native_attr(written, './/graphic[@id="36"]', "BoundingBox"),
+        _MOVE_DX,
+        _MOVE_DY,
+    )
+    charge_graphic = written.find('.//graphic[@id="36"]')
+    assert charge_graphic is not None
+    assert (
+        len(charge_graphic.findall('represent[@attribute="Charge"][@object="27"]'))
+        == represent_repeat
+    )
+    assert native_attr(written, './/n[@id="27"]', "Charge") == "1"
+
+
+def test_move_atom_translates_only_the_named_charge_image():
+    state = imported(charge_document(extra_fragment=_OTHER_ATOM))
+    atom = state["model"]["atoms"][1]
+    before_images = copy.deepcopy(state["images"])
+    patched = apply_move(state, 1, atom["x"] + _MOVE_DX, atom["y"] + _MOVE_DY).payload[
+        "state"
+    ]
+    charge_index = image_binding_index(state, "36")
+    other_index = image_binding_index(state, "40")
+    assert_image_delta(
+        before_images[charge_index], patched["images"][charge_index], 0.0, 0.0
+    )
+    assert_image_delta(
+        before_images[other_index],
+        patched["images"][other_index],
+        _MOVE_DX,
+        _MOVE_DY,
+    )
+    source = ET.fromstring(state["cdxml_source"]["xml"])
+    written = native_xml(patched)
+    assert_coord_delta(
+        native_attr(source, './/graphic[@id="36"]', "BoundingBox"),
+        native_attr(written, './/graphic[@id="36"]', "BoundingBox"),
+        0.0,
+        0.0,
+    )
+    assert_coord_delta(
+        native_attr(source, './/graphic[@id="40"]', "BoundingBox"),
+        native_attr(written, './/graphic[@id="40"]', "BoundingBox"),
+        _MOVE_DX,
+        _MOVE_DY,
+    )
+
+
+def test_move_atom_refuses_ambiguous_charge_represent():
+    represent = b'<represent attribute="Charge" object="27"/>'
+    raw = charge_document().replace(
+        represent,
+        represent + b'<represent attribute="Radical" object="27"/>',
+        1,
+    )
+    state = imported(raw)
+    before = copy.deepcopy(state)
+    atom = state["model"]["atoms"][0]
+    with pytest.raises(ValueError, match="ambiguous native Charge graphic"):
+        apply_move(state, 0, atom["x"] + _MOVE_DX, atom["y"] + _MOVE_DY)
+    assert state == before
+
+
+def test_move_atom_translates_each_dual_charge_image_once():
+    state = imported(dual_charge_document())
+    before_images = copy.deepcopy(state["images"])
+    before_baseline = copy.deepcopy(state["cdxml_source"]["baseline"]["images"])
+    atom = state["model"]["atoms"][0]
+    patched = apply_move(state, 0, atom["x"] + _MOVE_DX, atom["y"] + _MOVE_DY).payload[
+        "state"
+    ]
+    assert len(patched["images"]) == 2
+    for index in (0, 1):
+        assert_image_delta(
+            before_images[index], patched["images"][index], _MOVE_DX, _MOVE_DY
+        )
+    assert patched["cdxml_source"]["baseline"]["images"] == before_baseline
+    source = ET.fromstring(state["cdxml_source"]["xml"])
+    written = native_xml(patched)
+    for graphic_id in ("36", "37"):
+        assert_coord_delta(
+            native_attr(source, f'.//graphic[@id="{graphic_id}"]', "BoundingBox"),
+            native_attr(written, f'.//graphic[@id="{graphic_id}"]', "BoundingBox"),
+            _MOVE_DX,
+            _MOVE_DY,
+        )
+        graphic = written.find(f'.//graphic[@id="{graphic_id}"]')
+        assert graphic is not None
+        assert len(graphic.findall('represent[@attribute="Charge"][@object="27"]')) == 1

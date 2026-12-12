@@ -515,6 +515,20 @@ def test_snapshot_error_publication_does_not_hide_wiring_errors():
         service._set_snapshot_error("Autosave paused: disk full")
 
 
+def test_cleanup_retry_warns_without_pausing_autosave():
+    from chemvas.ui.session.session_snapshot_store import SnapshotCleanupError
+
+    store = _FakeStore(RestoreResult())
+    store.save_documents = mock.Mock(
+        side_effect=[SnapshotCleanupError(PermissionError("locked"), set()), set()]
+    )
+    service, _ = _service(store, current_documents=list)
+    assert service.snapshot_now()
+    assert "Cleanup" in service._snapshot_error
+    assert service.snapshot_now()
+    assert service._snapshot_error is None
+
+
 def test_successful_retry_clears_the_persistent_snapshot_error():
     store = _FakeStore(RestoreResult())
     window = _FakeWindow("first")

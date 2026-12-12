@@ -1114,6 +1114,50 @@ def test_snapshot_names_are_generation_unique_and_pruned_after_commit(tmp_path):
     assert [entry["snapshot"] for entry in manifest["docs"]] == ["doc-2-0.json"]
 
 
+@pytest.mark.parametrize("clean_b", [False, True])
+@pytest.mark.parametrize("undo", [False, True])
+def test_prune_failure_retries_against_latest_manifest(
+    tmp_path, monkeypatch, clean_b, undo
+):
+    store = _store(tmp_path, "cur")
+    store.begin()
+    session = store.session_dir
+    path = str(tmp_path / "drawing.cdxml")
+    a = DocDescriptor(_valid_state("A"), path, "Draft", True, key="canvas")
+    b = DocDescriptor(_valid_state("B"), path, "Draft", not clean_b, key="canvas")
+    store.save_documents([a])
+    old = next(session.glob("doc-*.json"))
+    unlink = type(old).unlink
+
+    def locked(file, **kwargs):
+        if file == old:
+            raise PermissionError("snapshot locked")
+        return unlink(file, **kwargs)
+
+    with monkeypatch.context() as lock:
+        lock.setattr(type(old), "unlink", locked)
+        with pytest.raises(session_snapshot_store.SnapshotCleanupError):
+            store.save_documents([b])
+        assert old.exists()
+        committed = (session / "session.json").read_bytes()
+        with pytest.raises(session_snapshot_store.SnapshotCleanupError):
+            store.save_documents([b])  # Still locked on the first idle tick.
+        assert (session / "session.json").read_bytes() == committed
+
+    store.save_documents([a if undo else b])
+    assert not old.exists()
+    if not undo:
+        assert (session / "session.json").read_bytes() == committed
+        if clean_b:
+            assert not list(session.glob("doc-*.json"))
+            return
+    monkeypatch.setattr(session_snapshot_store, "_pid_alive", lambda pid: False)
+    result = _store(tmp_path, "reader").consume_previous_sessions()
+    assert [doc.state["notes"][0]["text"] for doc in result.docs] == [
+        "A" if undo else "B"
+    ]
+
+
 def test_unchanged_tick_is_a_no_op(tmp_path, monkeypatch):
     root = tmp_path / "sessions"
     store = _store(root, "cur")

@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.2] - 2026-12-13
+
+### Changed
+
+- The Apple Silicon installer now bundles Python. Enrolled Macs can update
+  Chemvas from stable PyPI releases while the app is closed.
+- Split CDXML graphics, note layout and shared writing utilities into
+  separate modules.
+
+### Fixed
+
+- Keep the latest recovery state after undo even when an old snapshot is
+  locked. Retry cleanup separately and show a notice while it is pending.
+- Open and save the intended file when a path crosses a directory symlink
+  followed by `..`. Check Save As destinations for changes during writing.
+- Create new files on volumes that support exclusive rename but lack hard
+  links, while still refusing to overwrite existing files.
+- Reopen small CDXML pages exported at bond scale without changing the
+  drawing scale.
+- Move linked charge symbols with patched atoms. Preserve new note rotation,
+  leading line breaks and existing caption metadata in native CDXML.
+
 ## [0.31.1] - 2026-12-11
 
 ### Changed
@@ -3431,7 +3453,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.1...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.2...HEAD
+[0.31.2]: https://github.com/dhsohn/Chemvas/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/dhsohn/Chemvas/compare/v0.31.0...v0.31.1
 [0.31.0]: https://github.com/dhsohn/Chemvas/compare/v0.30.1...v0.31.0
 [0.30.1]: https://github.com/dhsohn/Chemvas/compare/v0.30.0...v0.30.1

@@ -454,6 +454,102 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                 str(alias),
             )
 
+    def test_directory_symlink_dotdot_opens_and_saves_the_target_parent(
+        self,
+    ) -> None:
+        """``link/../file`` is the symlink target's sibling, not the link's.
+
+        A final file symlink keeps its own name in the stored document path.
+        """
+        add_bond_between_points_for(
+            active_canvas_for_window(self.window),
+            QPointF(-20.0, 0.0),
+            QPointF(20.0, 0.0),
+        )
+        state = active_canvas_for_window(
+            self.window
+        ).services.canvas_document_session_service.snapshot_state()
+
+        with tempfile.TemporaryDirectory() as temp_dir:
+            root = Path(temp_dir)
+            real = root / "real"
+            sub = real / "sub"
+            sub.mkdir(parents=True)
+            link = root / "link"
+            target = real / "target.cdxml"
+            alias = real / "alias.cdxml"
+            write_document(target, state, CANVAS_FILE_VERSION)
+            try:
+                link.symlink_to(sub, target_is_directory=True)
+                alias.symlink_to(target)
+            except OSError as exc:
+                self.skipTest(f"symlinks are unavailable: {exc}")
+
+            if not (link / "..").samefile(real):
+                self.skipTest("OS collapses parent components before resolving links")
+
+            decoy_saved = root / "saved.cdxml"
+            decoy_saved.write_bytes(b"do-not-touch")
+            saved = self.service.save_canvas_to_path(
+                self.window, os.path.join(temp_dir, "link", "..", "saved.cdxml")
+            )
+            self.assertTrue(saved)
+            correct_saved = real / "saved.cdxml"
+            self.assertTrue(correct_saved.is_file())
+            self.assertEqual(decoy_saved.read_bytes(), b"do-not-touch")
+            stored = self._stored_file_path()
+            self.assertEqual(Path(stored).name, "saved.cdxml")
+            self.assertTrue(os.path.samefile(stored, correct_saved))
+            self.assertTrue(os.path.samefile(Path(stored).parent, real))
+
+            wrong_open = root / "opened.cdxml"
+            right_open = real / "opened.cdxml"
+            write_document(wrong_open, state, CANVAS_FILE_VERSION)
+            write_document(right_open, state, CANVAS_FILE_VERSION)
+            opened = self.service.load_canvas_from_path(
+                self.window, os.path.join(temp_dir, "link", "..", "opened.cdxml")
+            )
+            self.assertTrue(opened)
+            stored = self._stored_file_path()
+            self.assertTrue(os.path.samefile(stored, right_open))
+            self.assertTrue(os.path.samefile(Path(stored).parent, real))
+            self.assertFalse(os.path.samefile(stored, wrong_open))
+
+            wrong_alias = root / "alias.cdxml"
+            write_document(wrong_alias, state, CANVAS_FILE_VERSION)
+            wrong_alias_bytes = wrong_alias.read_bytes()
+            opened_alias = self.service.load_canvas_from_path(
+                self.window, os.path.join(temp_dir, "link", "..", "alias.cdxml")
+            )
+            self.assertTrue(opened_alias)
+            stored = self._stored_file_path()
+            self.assertEqual(Path(stored).name, "alias.cdxml")
+            self.assertTrue(os.path.samefile(Path(stored).parent, real))
+            self.assertTrue(alias.is_symlink())
+
+            add_bond_between_points_for(
+                active_canvas_for_window(self.window),
+                QPointF(40.0, 0.0),
+                QPointF(80.0, 0.0),
+            )
+            target_before = target.read_bytes()
+            saved_alias = self.service.save_canvas_to_path(
+                self.window, os.path.join(temp_dir, "link", "..", "alias.cdxml")
+            )
+            self.assertTrue(saved_alias)
+            self.assertTrue(alias.is_symlink())
+            self.assertNotEqual(target.read_bytes(), target_before)
+            self.assertEqual(wrong_alias.read_bytes(), wrong_alias_bytes)
+            self.assertEqual(Path(self._stored_file_path()).name, "alias.cdxml")
+
+    def _stored_file_path(self) -> str:
+        path = active_canvas_for_window(
+            self.window
+        ).runtime_state.document_metadata_state.file_path
+        self.assertIsNotNone(path)
+        assert path is not None
+        return path
+
     def test_save_canvas_to_path_refuses_to_split_a_hard_link(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
             target = Path(temp_dir) / "target.cdxml"

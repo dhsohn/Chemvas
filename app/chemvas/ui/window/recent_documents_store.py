@@ -12,7 +12,7 @@ import json
 import os
 from typing import TYPE_CHECKING
 
-from chemvas.core.document_io import atomic_write_text
+from chemvas.core.document_io import absolute_document_path, atomic_write_text
 from chemvas.ui.session.app_data_paths import recent_documents_file
 from chemvas.ui.session.open_document_lookup import normalized_path_key
 from chemvas.ui.window.main_window_path_logic import is_recent_document_path
@@ -54,7 +54,7 @@ def record_recent(new_path: str, *, path: Path | None = None) -> list[str]:
         return load_recent(path=target)
     updated = add_recent(
         load_recent(path=target),
-        os.path.abspath(new_path),
+        absolute_document_path(new_path),
         path_key=normalized_path_key,
     )
     save_recent(updated, path=target)
