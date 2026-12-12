@@ -213,3 +213,60 @@ def test_apply_patch_refuses_ambiguous_native_element_labels(
     assert "elemental label" in capsys.readouterr().err
     assert not output.exists()
     assert source.read_bytes() == _CO_NATIVE
+
+
+@pytest.mark.usefixtures("qt_application")
+def test_external_patch_survives_without_embedded_snapshot(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    from chemvas.ui.canvas.native_document_layout import native_caption_layouts
+    from tests.test_cdxml_charge_annotations import charge_document
+
+    raw = charge_document().replace(
+        b"</page>",
+        b'<t id="41" p="20 100"><s>Title</s>'
+        b'<objecttag id="42" Name="caption" Value="v"/></t></page>',
+    )
+    source = tmp_path / "external.cdxml"
+    source.write_bytes(raw)
+    patch = tmp_path / "patch.json"
+    output = tmp_path / "patched.cdxml"
+    operations = [
+        {"op": "move_atom", "atom_id": 0, "x": -125.59, "y": -60.89},
+        {"op": "move_atom", "atom_id": 0, "x": -100.59, "y": -80.89},
+        {"op": "update_note", "note_index": 0, "content": {"text": "\n\nTitle 2\n"}},
+        {
+            "op": "add_note",
+            "note_index": 1,
+            "note": {"x": 10, "y": 20, "text": "\nRotate", "rotation": -32.7},
+        },
+    ]
+    patch.write_text(_sha_patch(raw, operations))
+    args = ["apply-patch", str(source), str(patch)]
+    assert cli.run([*args, "--dry-run"]) == 0
+    dry = json.loads(capsys.readouterr().out)
+    assert cli.run([*args, "--output", str(output)]) == 0
+    saved = output.read_bytes()
+    assert hashlib.sha256(saved).hexdigest() == dry["candidate_sha256"]
+    assert source.read_bytes() == raw
+    root = ET.fromstring(saved)
+    assert root.find('.//t[@id="41"]/objecttag[@Value="v"]') is not None
+    graphic = root.find('.//graphic[@id="36"]')
+    assert graphic.find('represent[@object="27"]') is not None
+    assert list(map(float, graphic.attrib["BoundingBox"].split())) == pytest.approx(
+        [99.39, 78.5, 91.89, 78.5]
+    )
+    assert int(root.findall("./page/t")[-1].attrib["RotationAngle"]) == round(
+        -32.7 * 65536
+    )
+    native = parse_cdxml_document(ET.tostring(root)).state
+    embedded = parse_cdxml_document(saved).state
+    for state in (native, embedded):
+        assert [note["text"] for note in state["notes"]] == [
+            "\n\nTitle 2\n",
+            "\nRotate",
+        ]
+        assert inspect_document_graph(state)["components"][0]["formal_charge"] == 1
+    assert native_caption_layouts(native)[1][3] == pytest.approx(
+        embedded["notes"][1]["rotation"], abs=1 / 65536
+    )

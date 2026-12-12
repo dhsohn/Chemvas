@@ -1,7 +1,9 @@
+import errno
 import hashlib
 import json
 import os
 import stat
+import sys
 import tempfile
 import unittest
 from copy import deepcopy
@@ -124,6 +126,29 @@ class DocumentIOTest(unittest.TestCase):
                     with self.assertRaisesRegex(ValueError, "Invalid Chemvas file"):
                         read_snapshot(path)
 
+    def test_atomic_create_stages_beside_physical_parent(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            sub = root / "real" / "sub"
+            sub.mkdir(parents=True)
+            link = root / "link"
+            try:
+                link.symlink_to(sub, target_is_directory=True)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            if not (link / "..").samefile(sub.parent):
+                self.skipTest("OS collapses parent components before resolving links")
+
+            output = link / ".." / "new.cdxml"
+            with mock.patch.object(
+                document_io, "_publish_new_file", wraps=document_io._publish_new_file
+            ) as publish:
+                atomic_create_bytes(output, b"content")
+            staged, destination = publish.call_args.args
+            self.assertTrue(staged.parent.samefile(destination.parent))
+            self.assertEqual((sub.parent / output.name).read_bytes(), b"content")
+            self.assertFalse((root / output.name).exists())
+
     def test_atomic_create_bytes_never_replaces_an_existing_path(self) -> None:
         with tempfile.TemporaryDirectory() as tmp:
             path = Path(tmp) / "new.bin"
@@ -234,6 +259,106 @@ class DocumentIOTest(unittest.TestCase):
                 atomic_create_bytes(path, b"payload")
 
             self.assertEqual(len(closed_while_valid), 1)
+            self.assertFalse(path.exists())
+            self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
+
+    @staticmethod
+    def _no_hardlinks(source, target) -> None:
+        raise OSError(errno.ENOTSUP, "Operation not supported")
+
+    def test_publishes_via_real_exclusive_rename_when_link_unsupported(self) -> None:
+        # Only os.link is faked; the host's real rename primitive publishes.
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "new.bin"
+            with mock.patch("os.link", self._no_hardlinks):
+                atomic_create_bytes(path, b"payload")
+
+            self.assertEqual(path.read_bytes(), b"payload")
+            self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
+
+    def test_real_exclusive_rename_collision_keeps_existing_contents(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "existing.bin"
+            path.write_bytes(b"original")
+            with (
+                mock.patch("os.link", self._no_hardlinks),
+                self.assertRaisesRegex(ValueError, "already exists"),
+            ):
+                atomic_create_bytes(path, b"replacement")
+
+            self.assertEqual(path.read_bytes(), b"original")
+            self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
+
+    def test_link_and_exclusive_rename_both_unsupported_explains_and_cleans_up(
+        self,
+    ) -> None:
+        # Seen on a real ExFAT volume (macOS): link and renamex_np both ENOTSUP.
+        def unsupported_rename(source, target) -> None:
+            raise OSError(errno.ENOTSUP, "Operation not supported", os.fspath(source))
+
+        for destination_exists in (False, True):
+            with (
+                self.subTest(destination_exists=destination_exists),
+                tempfile.TemporaryDirectory() as tmp,
+            ):
+                path = Path(tmp) / "out.bin"
+                if destination_exists:
+                    path.write_bytes(b"original")
+                with (
+                    mock.patch("os.link", self._no_hardlinks),
+                    mock.patch.object(
+                        document_io, "exclusive_rename", unsupported_rename
+                    ),
+                    self.assertRaises(OSError) as caught,
+                ):
+                    atomic_create_bytes(path, b"replacement")
+
+                error = caught.exception
+                self.assertNotIsInstance(error, FileExistsError)
+                self.assertEqual(error.errno, errno.ENOTSUP)
+                self.assertEqual(error.filename, str(path))
+                self.assertIn("without overwriting", str(error))
+                self.assertIn("another volume", str(error))
+                self.assertIn(str(path), str(error))
+                self.assertNotIn(".chemvas-create-", str(error))
+                self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
+                if destination_exists:
+                    self.assertEqual(path.read_bytes(), b"original")
+                else:
+                    self.assertFalse(path.exists())
+
+    def test_exclusive_rename_other_errors_are_not_masked(self) -> None:
+        def denied_rename(source, target) -> None:
+            raise PermissionError(errno.EACCES, "Permission denied")
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "out.bin"
+            with (
+                mock.patch("os.link", self._no_hardlinks),
+                mock.patch.object(document_io, "exclusive_rename", denied_rename),
+                self.assertRaises(OSError) as caught,
+            ):
+                atomic_create_bytes(path, b"payload")
+
+            self.assertEqual(caught.exception.errno, errno.EACCES)
+            self.assertNotIn("without overwriting", str(caught.exception))
+            self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
+
+    @unittest.skipIf(sys.platform == "win32", "ctypes primitives are POSIX-only")
+    def test_missing_libc_symbol_fails_closed_with_enotsup(self) -> None:
+        class NoSymbols:
+            pass
+
+        with tempfile.TemporaryDirectory() as tmp:
+            path = Path(tmp) / "new.bin"
+            with (
+                mock.patch("os.link", self._no_hardlinks),
+                mock.patch("ctypes.CDLL", return_value=NoSymbols()),
+                self.assertRaises(OSError) as caught,
+            ):
+                atomic_create_bytes(path, b"payload")
+
+            self.assertEqual(caught.exception.errno, errno.ENOTSUP)
             self.assertFalse(path.exists())
             self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
 

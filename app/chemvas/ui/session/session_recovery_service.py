@@ -32,7 +32,10 @@ from chemvas.shell.window_registry import (
 from chemvas.shell.window_registry import open_windows as default_open_windows
 from chemvas.ui.canvas.canvas_document_metadata_state import document_dirty_status_for
 from chemvas.ui.session.app_data_paths import existing_session_roots, sessions_dir
-from chemvas.ui.session.session_snapshot_store import new_session_store
+from chemvas.ui.session.session_snapshot_store import (
+    SnapshotCleanupError,
+    new_session_store,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -411,24 +414,29 @@ class SessionRecoveryService:
             return False
         if is_quitting():
             return True
+        cleanup_pending = False
         try:
             if documents is None:
                 documents = self._current_documents()
-            recoverable = self._store.save_documents(documents)
+            try:
+                recoverable = self._store.save_documents(documents)
+            except SnapshotCleanupError as exc:
+                recoverable = exc.recoverable
+                cleanup_pending = True
         except Exception as exc:
             detail = str(exc).strip() or type(exc).__name__
             self._set_snapshot_error(f"Autosave paused: {detail}")
             return False
         withheld = [doc for doc in documents if isinstance(doc, WithheldDoc)]
-        self._set_snapshot_error(
-            " ".join(
-                _withheld_notice(doc, kept=doc.key in recoverable) for doc in withheld
-            )
-            or None
-        )
+        notices = [
+            _withheld_notice(doc, kept=doc.key in recoverable) for doc in withheld
+        ]
+        if cleanup_pending:
+            notices.append("Cleanup of old snapshots will be retried automatically.")
+        self._set_snapshot_error(" ".join(notices) or None)
         # A withheld document may be a recovered copy, whose original is then
         # its only complete snapshot.
-        if self._pending_release and not withheld:
+        if self._pending_release and not withheld and not cleanup_pending:
             self._release_recovered_sources()
         return True
 

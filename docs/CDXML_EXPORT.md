@@ -278,6 +278,12 @@ accept the same subset as CLI native export:
   files with standalone headless legacy arcs open as unsaved copies that save
   only to a new `.cdxml` path ([ADR 0070](adr/0070-partial-external-cdxml-open.md)).
 
+Bond-sized CLI export can write a page smaller than the 10 mm editable sheet,
+such as a single horizontal bond. Import keeps that page, its coordinates and
+`BondLength` scale, and centers the drawing on a custom sheet of at least
+10 mm on each axis. A page with a non-positive width or height is rejected.
+A sheet chosen by the user still has to be from 10 mm to 3000 mm.
+
 ## Limitations
 
 - Double bond side and spacing come from the drawn centerlines. The saved native

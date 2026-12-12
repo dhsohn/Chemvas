@@ -14,16 +14,18 @@ import os
 import sys
 from pathlib import Path
 
+from chemvas.core.document_io import resolved_output_path
 from chemvas.shell.window_registry import open_windows
 
 
 def resolved_document_path(path: str) -> str:
-    """Return an absolute path with symlinked parents and leafs resolved.
+    """Return an absolute path with symlinked parents and leaves resolved.
 
-    ``realpath`` also gives a stable destination for a not-yet-created Save As
-    file whose parent directory is reached through a symlink.
+    ``..`` is applied after directory symlinks, so ``link/../file`` is the
+    target's sibling. A not-yet-created Save As file keeps that destination
+    when its parent directory is reached through a symlink.
     """
-    return os.path.realpath(os.path.abspath(path))
+    return str(resolved_output_path(path))
 
 
 def normalized_path_key(path: str) -> str:

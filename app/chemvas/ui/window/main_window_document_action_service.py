@@ -2,12 +2,17 @@ from __future__ import annotations
 
 import hashlib
 import os
+import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
-from chemvas.core.document_io import DiskBaseline, DocumentChangedOnDiskError
+from chemvas.core.document_io import (
+    DiskBaseline,
+    DocumentChangedOnDiskError,
+    absolute_document_path,
+)
 from chemvas.core.molfile import fit_molfile_model, read_molfile
 from chemvas.domain.document import MoleculeModel, serialize_model_state
 from chemvas.features.document_files import (
@@ -130,6 +135,21 @@ def _drop_status(message: str) -> None:
     return None
 
 
+def _disk_baseline(path: str) -> DiskBaseline:
+    """Record a save destination's bytes before serialization.
+
+    An absent path yields ``DiskBaseline(None)``. A directory, device, or other
+    non-regular target is rejected without being opened.
+    """
+    try:
+        if not stat.S_ISREG(os.stat(path).st_mode):
+            raise OSError(f"Not a regular file: {path}")
+        with open(path, "rb") as source:
+            return DiskBaseline(hashlib.file_digest(source, "sha256").hexdigest())
+    except FileNotFoundError:
+        return DiskBaseline(None)
+
+
 class MainWindowDocumentActionService:
     def current_file_path(
         self, window: MainWindowLike, *, canvas: CanvasView | None = None
@@ -182,9 +202,10 @@ class MainWindowDocumentActionService:
                 "Chemvas documents must use the .cdxml filename extension.",
             )
             return False
-        # Store an absolute path so the session/recent entries resolve regardless
-        # of the working directory at restore time.
-        path = os.path.abspath(path)
+        # Store an absolute path so session and recent entries survive a later
+        # working-directory change. ``..`` follows directory symlinks, while a
+        # final symlink component keeps the name the user saved.
+        path = absolute_document_path(path)
         target = active_canvas_for_window(window) if canvas is None else canvas
         protected = (
             target.runtime_state.document_metadata_state.protected_import_source_path
@@ -215,34 +236,37 @@ class MainWindowDocumentActionService:
             # Refuse before the overwrite prompt: this save cannot succeed.
             require_preserved_calculation_plan_for(target)
             current_path = self.current_file_path(window, canvas=target)
+            same_file = bool(
+                current_path and paths_refer_to_same_document(current_path, write_path)
+            )
             baseline: DiskBaseline | None = None
-            if current_path and paths_refer_to_same_document(current_path, write_path):
-                expected = target.runtime_state.document_metadata_state.source_sha256
-                try:
-                    with open(write_path, "rb") as source:
-                        observed = hashlib.file_digest(source, "sha256").hexdigest()
-                except FileNotFoundError:
-                    observed = None
-                if expected is None or observed != expected:
-                    reason = (
-                        "This recovered document has no verified saved-file baseline."
-                        if expected is None
-                        else "This file changed or was removed outside Chemvas."
+            # A protected import's new destination is create-only. Otherwise,
+            # building the CDXML can take a while; the writer re-hashes the
+            # file just before replacing it so an external write that lands in
+            # the meantime is refused instead of overwritten.
+            if same_file or not protected:
+                baseline = _disk_baseline(write_path)
+                if same_file:
+                    expected = (
+                        target.runtime_state.document_metadata_state.source_sha256
                     )
-                    answer = message_box.question(
-                        window,
-                        "File Changed",
-                        reason + "\nReplace the file with this drawing?\n"
-                        "Choose No to keep both versions, then use Save As to save elsewhere.",
-                        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-                        QMessageBox.StandardButton.No,
-                    )
-                    if answer != QMessageBox.StandardButton.Yes:
-                        return False
-                # Building the CDXML can take a while; the writer re-hashes the
-                # file just before replacing it so an external save that lands
-                # in the meantime is refused instead of overwritten.
-                baseline = DiskBaseline(observed)
+                    if expected is None or baseline.sha256 != expected:
+                        reason = (
+                            "This recovered document has no verified saved-file baseline."
+                            if expected is None
+                            else "This file changed or was removed outside Chemvas."
+                        )
+                        answer = message_box.question(
+                            window,
+                            "File Changed",
+                            reason + "\nReplace the file with this drawing?\n"
+                            "Choose No to keep both versions, then use Save As to save elsewhere.",
+                            QMessageBox.StandardButton.Yes
+                            | QMessageBox.StandardButton.No,
+                            QMessageBox.StandardButton.No,
+                        )
+                        if answer != QMessageBox.StandardButton.Yes:
+                            return False
             warnings = target.services.canvas_document_session_service.save_to_file(
                 write_path, baseline=baseline
             )
@@ -252,7 +276,7 @@ class MainWindowDocumentActionService:
                 "File Changed",
                 "This file changed outside Chemvas while it was being saved.\n"
                 "Chemvas did not replace it, and your drawing is unchanged.\n"
-                "Use Save As to keep both versions, or save again to replace it.",
+                "Choose Save As and use a new name to keep both versions.",
             )
             return False
         except Exception as exc:
@@ -584,8 +608,9 @@ class MainWindowDocumentActionService:
         # Bind the document to an absolute path up front: a relative path (e.g. a
         # CLI "chemvas ./file.cdxml") would otherwise be stored as the file
         # path and autosaved into the session, then fail to resolve on restore
-        # from a different working directory.
-        path = os.path.abspath(path)
+        # from a different working directory. ``..`` follows directory symlinks;
+        # a final symlink component keeps the name the user opened.
+        path = absolute_document_path(path)
         # If this exact file is already open, switch to that window instead of
         # spawning a second, independently-editable copy.
         already_open = find_open_document(path)

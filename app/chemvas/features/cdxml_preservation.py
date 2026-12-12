@@ -15,6 +15,7 @@ from typing import Any, NoReturn
 
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
 from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
 from chemvas.features.document_composition import compose_document_state
 
@@ -103,7 +104,12 @@ class PreservingImporter:
         if width <= 0 or height <= 0:
             raise ValueError("Invalid CDXML page size.")
         self.offset = (left + width / 2, top + height / 2)
-        self.sheet_mm = [width * 25.4 / 72, height * 25.4 / 72]
+        # The native page stays as exported. The editable sheet is centered on
+        # that page and cannot be smaller than the user-sheet minimum.
+        self.sheet_mm = [
+            max(MIN_SHEET_MM, width * 25.4 / 72),
+            max(MIN_SHEET_MM, height * 25.4 / 72),
+        ]
         # Reserved 0/1 are absolute black/white. Table entries start at 2;
         # only an absent table supplies the implicit white/black 2/3 pair.
         self.colors = ["#000000", "#ffffff"]

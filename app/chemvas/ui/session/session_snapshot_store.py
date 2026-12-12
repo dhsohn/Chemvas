@@ -428,6 +428,14 @@ def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
     return f"windows:{created_at}"
 
 
+class SnapshotCleanupError(OSError):
+    """The manifest committed, but obsolete snapshots still need cleanup."""
+
+    def __init__(self, error: OSError, recoverable: set[Hashable]) -> None:
+        super().__init__(str(error))
+        self.recoverable = recoverable
+
+
 class SessionSnapshotStore:
     def __init__(
         self,
@@ -450,6 +458,7 @@ class SessionSnapshotStore:
         self._last_signature: object = None
         self._committed_entries: dict[Hashable, DocEntry] = {}
         self._generation = 0
+        self._pending_prune: set[str] | None = None
 
     @property
     def session_dir(self) -> Path:
@@ -517,6 +526,7 @@ class SessionSnapshotStore:
             for key, doc in persisted
         )
         if signature == self._last_signature:
+            self._retry_prune(recoverable)
             return recoverable
 
         # Each generation writes payloads under fresh, unique names and only
@@ -558,11 +568,24 @@ class SessionSnapshotStore:
             for (key, _doc), entry in zip(persisted, entries, strict=True)
             if key is not None
         }
-        self._prune_snapshots(
-            {entry.snapshot for entry in entries if entry.snapshot is not None}
-        )
         self._last_signature = signature
+        # Only the latest committed manifest defines the live snapshots.
+        self._pending_prune = {
+            entry.snapshot for entry in entries if entry.snapshot is not None
+        }
+        self._retry_prune(recoverable)
         return recoverable
+
+    def _retry_prune(self, recoverable: set[Hashable]) -> None:
+        if self._pending_prune is None:
+            return
+        # Deletion can fail while another process holds an old file open.
+        # Keep the retry set without reporting a failed document write.
+        try:
+            self._prune_snapshots(self._pending_prune)
+        except OSError as exc:
+            raise SnapshotCleanupError(exc, recoverable) from exc
+        self._pending_prune = None
 
     def mark_clean_exit(self) -> None:
         manifest = self._read_manifest(self._dir)

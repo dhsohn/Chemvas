@@ -21,7 +21,9 @@ flowchart LR
 ```
 
 All CLI operations enforce explicit validation contracts:
-- **Non-destructive**: Commands taking an `--output` path write atomically to a new destination without modifying input files.
+- **Non-destructive output** — Commands with `--output` create a new file atomically and never overwrite an existing path.
+  If the volume supports neither hard links nor exclusive rename, the error identifies the destination.
+  Create the file on another volume and copy it afterward. See [ADR 0079](adr/0079-exclusive-publication.md).
 - **Pure Inspection**: `inspect-document` and `check-layout` output structured JSON reports without writing any files to disk.
 
 ## Headless document composition
@@ -199,6 +201,11 @@ Example patch reducing a double bond and adding a carbonyl group:
 ![After the patch: the ring carries a C=O](images/cli-apply-patch-after.png)
 
 Supported operations: `add_atom`, `update_atom`, `move_atom`, `set_terminal_angle`, `add_bond`, `update_bond`, `remove_bond`, `add_note`, `move_note`, `update_note`.
+
+When patching imported CDXML, `move_atom` also moves a charge symbol linked
+to the atom by a native `represent` reference. Proximity alone does not link a
+graphic to an atom. New notes carry their rotation in the native caption, and
+leading blank lines are preserved in the text runs.
 
 ### Creating and editing notes
 

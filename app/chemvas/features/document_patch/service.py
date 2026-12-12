@@ -30,6 +30,7 @@ from chemvas.domain.document.inspection import (
     inspect_components,
 )
 from chemvas.domain.document.perspective import translate_projected_point_3d
+from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
 from chemvas.features.document_composition import compose_document_state
 
 DOCUMENT_PATCH_FORMAT = "chemvas-graph-patch"
@@ -174,6 +175,7 @@ def apply_document_patch(
             raise ValueError(f"operation {index} failed: {exc}") from exc
         evidence.append({"index": index, **item})
 
+    translate_linked_charge_images(candidate, model)
     candidate["model"] = serialize_model_state(model)
     try:
         payload = build_normalized_document_payload(candidate, document_version)

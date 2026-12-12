@@ -13,6 +13,37 @@ _GLYPH_SIZE = 7.5
 _MARK_TEXT = {1: {"+", "⊕"}, -1: {"-", "−", "⊖"}}
 
 
+def _append_caption(
+    root: ET.Element,
+    page: ET.Element,
+    item: dict[str, Any],
+    offset: list[float],
+    identity: str,
+    note_writer: Any,
+) -> ET.Element:
+    # Rotate the baseline offset around the note origin. Imported captions
+    # retain their own alignment and intrinsic rotation.
+    placement = item.get("native_caption")
+    if placement is None:
+        dx, dy = 0.0, float(root.get("CaptionSize", "12"))
+        alignment, intrinsic = None, 0.0
+    else:
+        dx, dy, alignment, intrinsic = placement
+    rotation = item.get("rotation", 0)
+    angle = math.radians(rotation)
+    x = item["x"] + dx * math.cos(angle) - dy * math.sin(angle)
+    y = item["y"] + dx * math.sin(angle) + dy * math.cos(angle)
+    node = ET.SubElement(
+        page, "t", id=identity, p=f"{x + offset[0]:.12g} {y + offset[1]:.12g}"
+    )
+    note_writer(root, node, item)
+    if alignment is not None:
+        node.set("Justification", alignment)
+    if placement is not None or rotation:
+        node.set("RotationAngle", str(round((intrinsic + rotation) * 65536)))
+    return node
+
+
 def append_new_objects(
     root: ET.Element,
     state: dict[str, Any],
@@ -54,25 +85,7 @@ def append_new_objects(
             if kind == "notes":
                 if note_writer is None:
                     raise ValueError("Native caption writer is required.")
-                e = ET.SubElement(
-                    page,
-                    "t",
-                    id=fresh(),
-                    p=f"{item['x'] + offset[0]:.12g} {item['y'] + offset[1] + float(root.get('CaptionSize', '12')):.12g}",
-                )
-                note_writer(root, e, item)
-                placement = item.get("native_caption")
-                if placement is not None:
-                    dx, dy, alignment, native_rotation = placement
-                    angle = math.radians(item.get("rotation", 0))
-                    x = item["x"] + dx * math.cos(angle) - dy * math.sin(angle)
-                    y = item["y"] + dx * math.sin(angle) + dy * math.cos(angle)
-                    e.set("p", f"{x + offset[0]:.12g} {y + offset[1]:.12g}")
-                    e.set("Justification", alignment)
-                    e.set(
-                        "RotationAngle",
-                        f"{(native_rotation + item.get('rotation', 0)) * 65536:.12g}",
-                    )
+                e = _append_caption(root, page, item, offset, fresh(), note_writer)
             elif kind == "arrows":
                 e = _append_arrow(page, item, point, fresh, color_index)
             elif kind == "shapes":

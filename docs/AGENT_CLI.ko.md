@@ -21,7 +21,9 @@ flowchart LR
 ```
 
 CLI 작업의 기본 동작 원칙:
-- **비파괴적 파일 생성**: `--output` 경로를 지정하는 명령은 기존 입력을 수정하지 않고 항상 새 파일에 원자적으로 기록합니다.
+- **비파괴적 파일 생성** — `--output`은 기존 파일을 덮어쓰지 않고 새 파일을 원자적으로 생성합니다.
+  하드 링크와 배타적 이름 변경을 모두 지원하지 않는 볼륨에서는 대상 경로와 함께 오류를 표시합니다.
+  이 경우 다른 볼륨에 저장한 뒤 복사하세요. [파일 생성 방식](adr/0079-exclusive-publication.md)
 - **순수 검사**: `inspect-document`와 `check-layout`은 파일 시스템을 변경하지 않고 구조화된 JSON 보고서만 출력합니다.
 
 ## 헤드리스 문서 구성 (Composition)
@@ -198,6 +200,10 @@ chemvas apply-patch ring-added.cdxml patch.json --output revised.cdxml
 ![패치 적용 후: 벤젠 고리에 C=O 추가](images/cli-apply-patch-after.png)
 
 지원 연산: `add_atom`, `update_atom`, `move_atom`, `set_terminal_angle`, `add_bond`, `update_bond`, `remove_bond`, `add_note`, `move_note`, `update_note`.
+
+가져온 CDXML에서 `move_atom`을 실행하면 원자를 `represent`로 참조하는 전하
+기호도 함께 이동합니다. 가까이 있는 그래픽을 거리만으로 연결하지는 않습니다.
+새 노트의 회전 각도는 CDXML 텍스트 객체에 기록하며 첫 줄의 빈 줄도 보존합니다.
 
 ### 노트 생성과 편집
 

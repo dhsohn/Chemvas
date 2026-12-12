@@ -580,7 +580,7 @@ def _near_edge(x, y, rect, margin):
 
 
 def test_bracket_around_structure_exports_when_strokes_clear():
-    from chemvas.ui.export.export_cdxml import (
+    from chemvas.ui.export.cdxml_graphics import (
         _closed_rects_touch,
         _ts_bracket_contact_rects,
     )
@@ -741,7 +741,7 @@ def test_refuse_bracket_stroke_over_structure(atoms):
 def test_bracket_stroke_rects_match_the_painted_path(kind):
     from PyQt6.QtCore import QPointF
 
-    from chemvas.ui.export.export_cdxml import _square_bracket_stroke_rects
+    from chemvas.ui.export.cdxml_graphics import _square_bracket_stroke_rects
 
     state = _state(ts_brackets=[_bracket(kind, _AROUND)])
     with offscreen_document_scene(state, command="test-cdxml") as context:
@@ -779,7 +779,7 @@ def test_bracket_stroke_rects_match_the_painted_path(kind):
 def test_bracket_contact_boundaries_for_width_cap_and_join():
     from PyQt6.QtCore import QRectF
 
-    from chemvas.ui.export.export_cdxml import (
+    from chemvas.ui.export.cdxml_graphics import (
         _item_touches,
         _ts_bracket_contact_rects,
     )
@@ -820,7 +820,7 @@ def test_bracket_contact_boundaries_for_width_cap_and_join():
 def test_bracket_contact_follows_uniform_transform_only():
     from PyQt6.QtGui import QTransform
 
-    from chemvas.ui.export.export_cdxml import (
+    from chemvas.ui.export.cdxml_graphics import (
         _ts_bracket_contact_rects,
         _uniform_scale_offset,
     )
@@ -852,7 +852,7 @@ def test_bracket_contact_follows_uniform_transform_only():
 
 
 def test_dagger_bracket_keeps_bounding_rect_rule():
-    from chemvas.ui.export.export_cdxml import _ts_bracket_contact_rects
+    from chemvas.ui.export.cdxml_graphics import _ts_bracket_contact_rects
 
     with offscreen_document_scene(_mock_diagram(), command="test-cdxml") as context:
         item = _bracket_item(context, "double_dagger")
