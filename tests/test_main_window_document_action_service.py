@@ -1477,6 +1477,70 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
             message_box.question.assert_called_once()
             self.assertEqual(existing.read_text(), "sentinel")
 
+    def test_normalized_confirmation_is_bound_to_destination_and_bytes(self) -> None:
+        for action, fmt in (
+            ("save_canvas_as", "cdxml"),
+            ("export_mol", "mol"),
+            ("export_figure", "svg"),
+            ("export_figure", "cdxml"),
+        ):
+            for retarget in (False, True):
+                with self.subTest(action=action, fmt=fmt, retarget=retarget):
+                    self._check_overwrite_race(action, fmt, retarget)
+
+    def _check_overwrite_race(self, action: str, fmt: str, retarget: bool) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            chosen = root / f"out.{fmt}"
+            first = root / f"a.{fmt}" if retarget else chosen
+            second = root / f"b.{fmt}"
+            first.write_bytes(b"original")
+            second.write_bytes(b"original")
+            if retarget:
+                try:
+                    chosen.symlink_to(first)
+                except OSError as exc:
+                    self.skipTest(str(exc))
+
+            def accept(*args):
+                if retarget:
+                    chosen.unlink()
+                    chosen.symlink_to(second)
+                else:
+                    first.write_bytes(b"external")
+                return QMessageBox.StandardButton.Yes
+
+            dialog = mock.Mock()
+            dialog.getSaveFileName.return_value = (str(root / "out"), "")
+            messages = mock.Mock()
+            messages.question.side_effect = accept
+            options = FigureExportOptions(
+                fmt=fmt, scope="sheet", dpi=300, background="transparent", sizing="bond"
+            )
+            with (
+                mock.patch.object(
+                    document_action_module,
+                    "prompt_export_options",
+                    return_value=options,
+                ),
+                mock.patch.object(self.service, "save_canvas_to_path") as save,
+                mock.patch.object(
+                    document_action_module, "document_session_service_for_window"
+                ) as session,
+            ):
+                getattr(self.service, action)(
+                    self.window, file_dialog=dialog, message_box=messages
+                )
+            messages.question.assert_called_once()
+            messages.warning.assert_called_once()
+            save.assert_not_called()
+            session.return_value.export_mol.assert_not_called()
+            session.return_value.export_figure.assert_not_called()
+            self.assertEqual(
+                first.read_bytes(), b"original" if retarget else b"external"
+            )
+            self.assertEqual(second.read_bytes(), b"original")
+
     def test_export_paths_confirm_overwrite_when_normalization_retargets(
         self,
     ) -> None:

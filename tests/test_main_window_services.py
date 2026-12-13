@@ -114,7 +114,7 @@ def test_copy_and_paste_selection_ports_call_clipboard_controller() -> None:
 def test_cut_selection_port_deletes_only_after_a_successful_copy() -> None:
     window, clipboard, delete = _clipboard_window(copy_result=True)
     cut_selection_for_window(window)
-    clipboard.copy_selection_to_clipboard.assert_called_once_with()
+    clipboard.copy_selection_to_clipboard.assert_called_once_with(cutting=True)
     delete.delete_selected_items.assert_called_once_with()
 
     window, clipboard, delete = _clipboard_window(copy_result=False)

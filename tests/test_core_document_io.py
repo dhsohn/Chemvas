@@ -16,6 +16,7 @@ from chemvas.core.document_io import (
     ChemvasDocument,
     DiskBaseline,
     DocumentChangedOnDiskError,
+    PinnedOutputPath,
     atomic_create_bytes,
     atomic_write_text,
     atomic_write_via_temp,
@@ -414,7 +415,7 @@ class DocumentIOTest(unittest.TestCase):
                 self.assertEqual(error.filename, str(path))
                 self.assertIn("without overwriting", str(error))
                 self.assertIn("another volume", str(error))
-                self.assertIn(str(path), str(error))
+                self.assertIn(repr(str(path)), str(error))
                 self.assertNotIn(".chemvas-create-", str(error))
                 self.assertEqual(list(path.parent.glob(".chemvas-create-*")), [])
                 if destination_exists:
@@ -1058,6 +1059,66 @@ class DocumentIOTest(unittest.TestCase):
 
             self.assertEqual(stat.S_IMODE(path.stat().st_mode), original_mode)
             self.assertEqual(path.read_text(encoding="utf-8"), "NEW")
+
+    def test_pinned_output_rechecks_alias_after_staging(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            first, second, alias = (
+                root / name for name in ("a.svg", "b.svg", "out.svg")
+            )
+            first.write_bytes(b"same")
+            second.write_bytes(b"same")
+            try:
+                alias.symlink_to(first)
+            except OSError as exc:
+                self.skipTest(str(exc))
+            path = PinnedOutputPath.pin(str(alias), str(first.resolve()))
+
+            def writer(tmp: Path) -> None:
+                tmp.write_bytes(b"ours")
+                alias.unlink()
+                alias.symlink_to(second)
+
+            with self.assertRaises(DocumentChangedOnDiskError):
+                atomic_write_via_temp(path, writer)
+            self.assertEqual(first.read_bytes(), b"same")
+            self.assertEqual(second.read_bytes(), b"same")
+            self.assertEqual(set(root.iterdir()), {first, second, alias})
+
+    def test_pinned_output_does_not_adopt_a_later_baseline(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "out.mol"
+            for initial in (None, b"original"):
+                with self.subTest(initial=initial):
+                    if initial is not None:
+                        target.write_bytes(initial)
+                    path = PinnedOutputPath.pin(str(target), str(target.resolve()))
+                    target.write_bytes(b"external")
+                    forwarded = PinnedOutputPath.pin(path, str(target.resolve()))
+                    with self.assertRaises(DocumentChangedOnDiskError):
+                        atomic_write_text(forwarded, "ours")
+                    self.assertEqual(target.read_bytes(), b"external")
+
+    def test_absent_baseline_uses_exclusive_publication(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            target = Path(directory) / "out.cdxml"
+            publish = document_io._publish_new_file
+
+            def race(staging: Path, output: Path) -> None:
+                output.write_bytes(b"external")
+                publish(staging, output)
+
+            with (
+                mock.patch.object(document_io, "_publish_new_file", side_effect=race),
+                self.assertRaises(DocumentChangedOnDiskError),
+            ):
+                atomic_write_via_temp(
+                    target,
+                    lambda tmp: tmp.write_bytes(b"ours"),
+                    baseline=DiskBaseline(None),
+                )
+            self.assertEqual(target.read_bytes(), b"external")
+            self.assertEqual(list(target.parent.iterdir()), [target])
 
     def test_atomic_write_via_temp_refuses_change_made_while_writing(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:

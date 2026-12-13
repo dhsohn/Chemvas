@@ -14,11 +14,16 @@ from chemvas.domain.atom_aliases import (
 from chemvas.domain.document.cdxml_charge_edits import charge_edit_plan
 from chemvas.domain.document.cdxml_source import validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
+    ATTACHMENT_ENDPOINTS,
+    BOND_QUERIES,
+    ENHANCED_STEREO,
+    added_bond_sites,
     baseline_mark_charges,
     bond_edit_invalidates_hydrogens,
     bond_edit_keeps_stereo,
     discard_stale_attributes,
     has_elemental_coordination,
+    live_attachments,
     stereo_edit_seeds,
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
@@ -76,6 +81,34 @@ def native_element_identity(symbol: str) -> tuple[int, int | None] | None:
     if is_native_pure_element_label(symbol):
         return ATOMIC_NUMBERS[symbol], None
     return None
+
+
+def explicit_ambiguous_number(node: ET.Element, symbol: str) -> int | None:
+    """Only a matching native element can disambiguate a drawn symbol."""
+    if (
+        symbol not in AMBIGUOUS_ELEMENT_LABELS
+        or symbol in ATOM_ALIAS_DEFINITIONS
+        or "Element" not in node.attrib
+    ):
+        return None
+    number = ATOMIC_NUMBERS.get(symbol)
+    text = node.find("t")
+    if text is not None:
+        runs = text.findall("s")
+        label = "".join(
+            (run.text or "" for run in runs) if runs else text.itertext()
+        ).strip()
+        if label and label != symbol:
+            raise ValueError("Native atom conflicts with its element label.")
+    if (
+        number is None
+        or node.get("Element") != str(number)
+        or node.get("NodeType", "Element") != "Element"
+        or "GenericNickname" in node.attrib
+        or node.find("fragment") is not None
+    ):
+        raise ValueError("Native atom conflicts with its element label.")
+    return number
 
 
 def native_generic_nickname(symbol: str) -> str | None:
@@ -202,6 +235,7 @@ class _NativeWriter:
         self.label_hydrogens: dict[ET.Element, int] = {}
         self.changed_nodes: set[str] = set()
         self.stale_stereo: set[ET.Element] = set()
+        self.stale_circular: list[ET.Element] = []
         self.removed_ids: set[str] = set()
         self.unwrapped_groups: set[str] = set()
         self.edited_notes: set[str] = set()
@@ -270,6 +304,7 @@ class _NativeWriter:
                     "Charge",
                     "Radical",
                     "Isotope",
+                    *ENHANCED_STEREO,
                     "BondOrdering",
                     "Geometry",
                 ):
@@ -396,7 +431,7 @@ class _NativeWriter:
         }
         return {key: (root(key), component_fragment.get(root(key))) for key in new}
 
-    def add_atoms(self) -> None:
+    def add_atoms(self, *, atomic_numbers: dict[str, int] | None = None) -> None:
         planned = self.new_atom_fragments()
         fresh_fragments: dict[str, ET.Element] = {}
         for key, after in self.atoms.items():
@@ -415,7 +450,14 @@ class _NativeWriter:
                 p=f"{after['x'] + self.offset[0]:.12g} {after['y'] + self.offset[1]:.12g}",
                 color=self.color_index(after["color"]),
             )
-            self.write_atom_label(node, key, after)
+            if atomic_numbers and key in atomic_numbers:
+                node.set("Element", str(atomic_numbers[key]))
+                symbol = after["element"]
+                if explicit_ambiguous_number(node, symbol) is None:
+                    raise ValueError("Native atom conflicts with its element label.")
+                self.append_label(node, symbol)
+            else:
+                self.write_atom_label(node, key, after)
             self.atom_native[key] = node.attrib["id"]
             self.byid[node.attrib["id"]] = node
             self.parents[node] = fragment
@@ -443,6 +485,13 @@ class _NativeWriter:
     def update_bonds(self) -> None:
         old_bonds = {self.pair(b): b for b in self.original["model"]["bonds"]}
         bonds = {self.pair(b): b for b in self.state["model"]["bonds"]}
+        added = added_bond_sites(old_bonds, bonds)
+        retyped = {
+            native
+            for key, native in self.source["atoms"].items()
+            if key in self.atoms
+            and self.old_atoms[key]["element"] != self.atoms[key]["element"]
+        }
         displays = {
             "single": "Solid",
             "double": "Solid",
@@ -480,6 +529,16 @@ class _NativeWriter:
                         node.attrib.pop("Geometry", None)
         for key, bond in bonds.items():
             native = self.source["bonds"].get(key)
+            if native:
+                e = self.byid[native]
+                if "BondCircularOrdering" in e.attrib and added.intersection(
+                    (bond["a"], bond["b"])
+                ):
+                    self.stale_circular.append(e)
+                attachments = live_attachments(e, retyped)
+                for endpoint, name in ATTACHMENT_ENDPOINTS:
+                    if e.attrib[endpoint] not in attachments:
+                        e.attrib.pop(name, None)
             if native and bond == old_bonds[key]:
                 continue
             before = old_bonds.get(key)
@@ -527,13 +586,10 @@ class _NativeWriter:
             # SDK BeginAttach/EndAttach are label-character offsets, not port
             # numbers. Bind them to the original XML endpoints: importing an
             # End-style wedge/hash may already have reversed the model's a/b.
-            attachments = {
-                e.get("B"): e.get("BeginAttach"),
-                e.get("E"): e.get("EndAttach"),
-            }
             for prop in (
                 "BondCircularOrdering",
                 "Display2",
+                *BOND_QUERIES,
                 "BeginAttach",
                 "EndAttach",
             ):
@@ -543,18 +599,10 @@ class _NativeWriter:
             e.set("Order", str(bond["order"]))
             e.set("Display", displays[bond["style"]])
             e.set("color", self.color_index(bond["color"]))
-            for atom_key, identity, prop in (
-                (str(bond["a"]), begin, "BeginAttach"),
-                (str(bond["b"]), end, "EndAttach"),
-            ):
-                attachment = attachments.get(identity)
-                if (
-                    native
-                    and attachment is not None
-                    and self.old_atoms[atom_key]["element"]
-                    == self.atoms[atom_key]["element"]
-                ):
-                    e.set(prop, attachment)
+            if native:
+                for endpoint, name in ATTACHMENT_ENDPOINTS:
+                    if e.attrib[endpoint] in attachments:
+                        e.set(name, attachments[e.attrib[endpoint]])
             if bond["order"] == 2:
                 e.set(
                     "DoublePosition",
@@ -741,6 +789,7 @@ class _NativeWriter:
             "object",
             "SupersededBy",
             "BondOrdering",
+            "CrossingBonds",
             "BondCircularOrdering",
         }
         # An unwrapped group's members still exist, so a step naming the group
@@ -795,6 +844,9 @@ class _NativeWriter:
         self.removed_ids |= self.unwrapped_groups
         self.detach_chemical_properties()
         self.validate_references()
+        # Check deleted references first, including simultaneous delete + sprout.
+        for bond in self.stale_circular:
+            bond.attrib.pop("BondCircularOrdering", None)
         for fragment in self.stale_stereo:
             discard_stale_attributes(fragment)
         self.apply_label_hydrogens()

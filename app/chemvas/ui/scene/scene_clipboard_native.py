@@ -12,9 +12,22 @@ from chemvas.domain.document.clipboard_validation import (
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.features.cdxml_clipboard import retain_structure
 from chemvas.features.cdxml_clipboard_charges import transfer_charges
+from chemvas.features.cdxml_live_membership import current_live_native_membership
 from chemvas.ui.canvas.canvas_document_state import snapshot_canvas_document_state
+from chemvas.ui.scene.scene_delete_native_policy import (
+    NativeDeletionError,
+    require_native_deletion,
+)
 
 _SUFFIX = "Nothing was copied, so Cut will not delete the selection."
+
+
+def require_safe_native_cut(canvas, atom_ids: set[int], bond_ids: set[int]) -> None:
+    """Cut removes incident bonds even when the clipboard contains only an atom."""
+    try:
+        require_native_deletion(canvas, atom_ids, bond_ids)
+    except NativeDeletionError as error:
+        _refuse_selection(str(error))
 
 
 def preserve_native_clipboard_selection(
@@ -38,7 +51,8 @@ def preserve_native_clipboard_selection(
         return payload
     try:
         root = parse_native_xml(source["xml"])
-        annotations = document_annotations(state, document_model(state))
+        model = document_model(state)
+        annotations = document_annotations(state, model)
     except ValueError as exc:
         _refuse_selection(str(exc))
     by_id = {
@@ -47,7 +61,8 @@ def preserve_native_clipboard_selection(
         if "id" in element.attrib and element.tag not in {"font", "objecttag"}
     }
     images = _images_by_native(source, state.get("images") or [])
-    retain_structure(payload, source, by_id)
+    membership = current_live_native_membership(source, model)
+    retain_structure(payload, source, by_id, membership)
     replacements = transfer_charges(payload, source, by_id, annotations, images)
     if replacements:
         bindings = metadata.cdxml_item_bindings.get("images", {})

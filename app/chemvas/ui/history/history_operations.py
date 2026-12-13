@@ -331,6 +331,19 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             for atom_id, marks in mark_registry_for(self.__canvas).items()
         }
         items = [find_projection(self.__canvas, key) for key in item_ids]
+        siblings = self._capture_stacking(items)
+        return DeletedSceneItemOrder(collections, siblings, mark_bindings)
+
+    def capture_added_bond_stacking(
+        self, bond_ids: list[int]
+    ) -> list[list[tuple[str, int, int]]]:
+        graphics = self.__canvas.runtime_state.bond_graphics_state.bond_items
+        return self._capture_stacking(
+            [item for key in bond_ids for item in graphics.get(key, [])]
+        )
+
+    def _capture_stacking(self, items) -> list[list[tuple[str, int, int]]]:
+        runtime = self.__canvas.runtime_state
         cohorts = {
             (item.parentItem(), item.zValue())
             for item in items
@@ -346,11 +359,11 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
                 for part, item in enumerate(parts):
                     references[id(item)] = (kind, key, part)
         if not cohorts:
-            return DeletedSceneItemOrder(collections, [], mark_bindings)
+            return []
         scene = self.__canvas.scene()
         if scene is None:
             raise RuntimeError("History stacking capture requires a scene")
-        siblings = [
+        return [
             [
                 references[id(item)]
                 for item in scene.items(Qt.SortOrder.AscendingOrder)
@@ -360,7 +373,6 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             ]
             for parent, z in cohorts
         ]
-        return DeletedSceneItemOrder(collections, siblings, mark_bindings)
 
     def _structure_stacking_items(self):
         runtime = self.__canvas.runtime_state
@@ -402,8 +414,11 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
                     for index, key in entries
                 ],
             )
+        self.restore_stacking(order.siblings)
+
+    def restore_stacking(self, bands: list[list[tuple[str, int, int]]]) -> None:
         structure = dict(self._structure_stacking_items())
-        for siblings in order.siblings:
+        for siblings in bands:
             resolved = []
             for kind, key, part in siblings:
                 if kind == "annotation":

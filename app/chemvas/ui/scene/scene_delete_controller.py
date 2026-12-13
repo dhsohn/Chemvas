@@ -32,7 +32,9 @@ from chemvas.ui.history.history_commands import (
 )
 from chemvas.ui.molecule.atom_label_access import atom_has_visible_label_for
 from chemvas.ui.scene.scene_delete_apply_logic import apply_delete_selection_plan
+from chemvas.ui.scene.scene_delete_native_policy import guard_native_deletion
 from chemvas.ui.scene.scene_delete_plan import (
+    DeleteSelectionPlan,
     build_delete_selection_plan,
     classify_delete_selection,
 )
@@ -399,6 +401,10 @@ class SceneDeleteController:
         return session
 
     def delete_atom(self, atom_id: int, record: bool = True) -> HistoryCommand | None:
+        if not isinstance(atom_id, int) or not self._has_atom(atom_id):
+            return None
+        if guard_native_deletion(self.canvas, {atom_id}, set()):
+            return None
         with document_transaction(self.canvas, history_service=self.history):
             return self._delete_atom(atom_id, record=record)
 
@@ -455,6 +461,15 @@ class SceneDeleteController:
         return command
 
     def delete_bond(self, bond_id: int, record: bool = True) -> HistoryCommand | None:
+        bonds = self.canvas.model.bonds
+        if (
+            not isinstance(bond_id, int)
+            or not (0 <= bond_id < len(bonds))
+            or bonds[bond_id] is None
+        ):
+            return None
+        if guard_native_deletion(self.canvas, set(), {bond_id}):
+            return None
         with document_transaction(self.canvas, history_service=self.history):
             return self._delete_bond(bond_id, record=record)
 
@@ -654,9 +669,34 @@ class SceneDeleteController:
                 command = CompositeCommand([command, *labels])
         return self._with_group_cleanup(command, removed_groups)
 
+    def _selection_delete_plan(self) -> DeleteSelectionPlan | None:
+        items = selected_scene_items_for(
+            self.canvas, excluded_kinds={"handle", "note_box", "note_select"}
+        )
+        if not items:
+            return None
+        return build_delete_selection_plan(
+            classify_delete_selection(items),
+            bonds=self.canvas.model.bonds,
+            marks_by_atom=self.marks.by_atom,
+            atom_has_visible_label=lambda atom_id: atom_has_visible_label_for(
+                self.canvas, atom_id
+            ),
+        )
+
     def delete_selected_items(self) -> bool:
+        plan = self._selection_delete_plan()
+        if plan is None:
+            return False
+        if guard_native_deletion(
+            self.canvas,
+            set(plan.atom_ids),
+            set(plan.bond_ids_to_remove),
+            expanded=True,
+        ):
+            return False
         with document_transaction(self.canvas, history_service=self.history):
-            return self._delete_selected_items()
+            return self._delete_selected_items(plan)
 
     def _selection_delete_cleanup_errors(self) -> list[tuple[str, BaseException]]:
         errors: list[tuple[str, BaseException]] = []
@@ -677,25 +717,10 @@ class SceneDeleteController:
                 errors.append((phase, exc))
         return errors
 
-    def _delete_selected_items(self) -> bool:
-        items = selected_scene_items_for(
-            self.canvas, excluded_kinds={"handle", "note_box", "note_select"}
-        )
-        if not items:
-            return False
+    def _delete_selected_items(self, plan: DeleteSelectionPlan) -> bool:
         self.style_controller.suspend_selection_outline(True)
         body_error: BaseException | None = None
         try:
-            selection = classify_delete_selection(items)
-            plan = build_delete_selection_plan(
-                selection,
-                bonds=self.canvas.model.bonds,
-                marks_by_atom=self.marks.by_atom,
-                atom_has_visible_label=lambda atom_id: atom_has_visible_label_for(
-                    self.canvas, atom_id
-                ),
-            )
-
             removed_groups = self._remove_overlapping_groups(
                 atom_ids=set(plan.atom_ids),
                 items=plan.scene_items,

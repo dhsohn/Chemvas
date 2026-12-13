@@ -133,7 +133,12 @@ def serialize_working_document(
             for key in ("id", "B", "E", "SupersededBy", "object"):
                 if key in element.attrib:
                     element.set(key, identities[element.attrib[key]])
-            for key in ("BondOrdering", "BondCircularOrdering", "ConnectionOrder"):
+            for key in (
+                "BondOrdering",
+                "BondCircularOrdering",
+                "CrossingBonds",
+                "ConnectionOrder",
+            ):
                 if key in element.attrib:
                     element.set(
                         key,

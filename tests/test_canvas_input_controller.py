@@ -352,7 +352,9 @@ class CanvasInputControllerTest(unittest.TestCase):
         cut_event = _FakeEvent(key=Qt.Key.Key_X, matches={QKeySequence.StandardKey.Cut})
         canvas.services.scene_clipboard_controller.copy_selection_to_clipboard.return_value = True
         controller.key_press_event(cut_event)
-        canvas.services.scene_clipboard_controller.copy_selection_to_clipboard.assert_called_once_with()
+        canvas.services.scene_clipboard_controller.copy_selection_to_clipboard.assert_called_once_with(
+            cutting=True
+        )
         canvas.services.scene_delete_controller.delete_selected_items.assert_called_once_with()
         cut_event.accept.assert_called_once_with()
 

@@ -1,8 +1,6 @@
 from __future__ import annotations
 
-import hashlib
 import os
-import stat
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -11,6 +9,7 @@ from PyQt6.QtWidgets import QFileDialog, QMessageBox
 from chemvas.core.document_io import (
     DiskBaseline,
     DocumentChangedOnDiskError,
+    PinnedOutputPath,
     absolute_document_path,
     validate_output_path_text,
 )
@@ -141,21 +140,6 @@ def _drop_status(message: str) -> None:
     return None
 
 
-def _disk_baseline(path: str) -> DiskBaseline:
-    """Record a save destination's bytes before serialization.
-
-    An absent path yields ``DiskBaseline(None)``. A directory, device, or other
-    non-regular target is rejected without being opened.
-    """
-    try:
-        if not stat.S_ISREG(os.stat(path).st_mode):
-            raise OSError(f"Not a regular file: {path}")
-        with open(path, "rb") as source:
-            return DiskBaseline(hashlib.file_digest(source, "sha256").hexdigest())
-    except FileNotFoundError:
-        return DiskBaseline(None)
-
-
 class MainWindowDocumentActionService:
     def current_file_path(
         self, window: MainWindowLike, *, canvas: CanvasView | None = None
@@ -220,6 +204,7 @@ class MainWindowDocumentActionService:
         # Store an absolute path so session and recent entries survive a later
         # working-directory change. ``..`` follows directory symlinks, while a
         # final symlink component keeps the name the user saved.
+        chosen = path
         path = absolute_document_path(path)
         target = active_canvas_for_window(window) if canvas is None else canvas
         protected = (
@@ -251,7 +236,7 @@ class MainWindowDocumentActionService:
             destination = checked_output_destination(
                 path, "cdxml", metadata, saving=True
             )
-            write_path = path if protected else destination
+            write_path = chosen if isinstance(chosen, PinnedOutputPath) else path
             target.services.tool_controller.prepare_for_document_edit()
             # Refuse before the overwrite prompt: this save cannot succeed.
             require_preserved_calculation_plan_for(target)
@@ -265,7 +250,9 @@ class MainWindowDocumentActionService:
             # file just before replacing it so an external write that lands in
             # the meantime is refused instead of overwritten.
             if same_file or not protected:
-                baseline = _disk_baseline(write_path)
+                pinned = PinnedOutputPath.pin(write_path, destination)
+                write_path = str(pinned.destination)
+                baseline = pinned.baseline
                 if same_file:
                     expected = (
                         target.runtime_state.document_metadata_state.source_sha256
@@ -353,7 +340,7 @@ class MainWindowDocumentActionService:
         return self.save_canvas_to_path(window, path, canvas=canvas)
 
     def _confirm_normalized_overwrite(
-        self, parent, dialog_path: str, path: str, message_box
+        self, parent, dialog_path: str, path: PinnedOutputPath, message_box
     ) -> bool:
         """Confirm replacing a file that suffix normalization retargeted.
 
@@ -363,7 +350,7 @@ class MainWindowDocumentActionService:
         Compare path identity, not strings: the normalizers round-trip through
         Path(), which can change separators without changing the target.
         """
-        if Path(path) == Path(dialog_path) or not os.path.exists(path):
+        if Path(path) == Path(dialog_path) or path.baseline.sha256 is None:
             return True
         choice = message_box.question(
             parent,
@@ -372,7 +359,10 @@ class MainWindowDocumentActionService:
             QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
             QMessageBox.StandardButton.No,
         )
-        return choice == QMessageBox.StandardButton.Yes
+        if choice != QMessageBox.StandardButton.Yes:
+            return False
+        path.verify()
+        return True
 
     def save_canvas_as(
         self,
@@ -425,15 +415,17 @@ class MainWindowDocumentActionService:
         if path is None:
             return False
         try:
-            checked_output_destination(
+            destination = checked_output_destination(
                 path, "cdxml", target.runtime_state.document_metadata_state, saving=True
             )
-        except (OSError, ValueError) as exc:
+            if not protected:
+                path = PinnedOutputPath.pin(path, destination)
+                if not self._confirm_normalized_overwrite(
+                    window, dialog_path, path, message_box
+                ):
+                    return False
+        except (OSError, ValueError, DocumentChangedOnDiskError) as exc:
             message_box.warning(window, "Save Error", str(exc))
-            return False
-        if not protected and not self._confirm_normalized_overwrite(
-            window, dialog_path, path, message_box
-        ):
             return False
         return self.save_canvas_to_path(
             window, path, canvas=target, message_box=message_box
@@ -483,7 +475,9 @@ class MainWindowDocumentActionService:
             metadata = active_canvas_for_window(
                 window
             ).runtime_state.document_metadata_state
-            checked_output_destination(path, "mol", metadata)
+            path = PinnedOutputPath.pin(
+                path, checked_output_destination(path, "mol", metadata)
+            )
             if not self._confirm_normalized_overwrite(
                 dialog_parent, dialog_path, path, message_box
             ):
@@ -533,11 +527,13 @@ class MainWindowDocumentActionService:
         if path is None:
             return
         try:
-            checked_output_destination(path, fmt, metadata)
-            if not create_only and not self._confirm_normalized_overwrite(
-                window, dialog_path, path, message_box
-            ):
-                return
+            destination = checked_output_destination(path, fmt, metadata)
+            if not create_only:
+                path = PinnedOutputPath.pin(path, destination)
+                if not self._confirm_normalized_overwrite(
+                    window, dialog_path, path, message_box
+                ):
+                    return
             binding_options = {}
             if options.cdxml_label_bindings_path:
                 if fmt != "cdxml":

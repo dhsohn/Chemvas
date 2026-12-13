@@ -20,6 +20,7 @@ from chemvas.ui.annotations.state import (
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     GroupSceneItemsCommand,
+    RestoreAddedBondStackingCommand,
 )
 from chemvas.ui.scene.scene_group_operations import (
     group_extensions_for_added_bonds,
@@ -145,6 +146,15 @@ class CanvasHistoryRecordingService:
             commands.extend(added_groups)
         if source_command is not None:
             commands.append(source_command)
+        metadata = self.canvas.runtime_state.document_metadata_state
+        if bond_states and metadata.cdxml_source is not None:
+            # Forward tools can redraw neighbours after the new bonds. Model
+            # replay alone loses that insertion order among equal-Z siblings.
+            siblings = self.history.operations.capture_added_bond_stacking(
+                list(bond_states)
+            )
+            if siblings:
+                commands.append(RestoreAddedBondStackingCommand(siblings))
         if not commands:
             return
         command = commands[0] if len(commands) == 1 else CompositeCommand(commands)

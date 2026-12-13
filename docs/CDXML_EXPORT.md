@@ -465,6 +465,12 @@ ArrowType are refused. Unproved native hydrogen normalization may therefore
 refuse a reference; it is not silently accepted. Molecular
 node/bond inventories, connectivity, element/label semantics, coordinates, and
 specified stroke/scale values are compared with the uncorrected producer.
+The comparison accounts for inherited stroke widths and visibility. A new
+override that changes a bond's width or hides a visible caption invalidates
+the measurements. Line spacing must also match for multiline captions.
+A change to bond topology, reaction participation, or enhanced stereochemistry
+invalidates the reference. Adding a curve or an embedded object also invalidates
+it, even when the sidecar contains the new file hash.
 These checks reject incompatible references; they do not prove exhaustive
 visual equivalence or validate every consumer-specific graphic extension.
 
@@ -569,6 +575,7 @@ The output must be a new `.cdxml` path. This command preserves all bytes outside
 color-table component values, checks matching logical colors on corresponding
 objects and text, and requires the exact measured four-place native values.
 Nearby edited values and unknown writer versions are refused.
+Adding a curve or changing its logical color also prevents palette recovery.
 It does not modify `.cdxml` documents or apply the reported nearest stable
 colors. Inputs are limited to 64 MiB each and canonical eight-bit producer RGB.
 

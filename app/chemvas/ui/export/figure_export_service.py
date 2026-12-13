@@ -6,6 +6,7 @@ import math
 from typing import TYPE_CHECKING
 
 from chemvas.core.document_io import (
+    PinnedOutputPath,
     atomic_create_bytes,
     atomic_write_via_temp,
 )
@@ -219,9 +220,11 @@ class FigureExportService:
         create_only: bool = False,
     ) -> ExportPlan:
         # Judge the raw text before anything normalizes it into a file name.
-        checked_output_destination(
+        destination = checked_output_destination(
             path, fmt, getattr(self.context.state, "document_metadata_state", None)
         )
+        if not (fmt.lower() == "cdxml" and create_only):
+            path = PinnedOutputPath.pin(path, destination)
         if label_bindings is not None and fmt.lower() != "cdxml":
             raise ValueError(
                 "CDXML label bindings apply to CDXML export only. No file was written."

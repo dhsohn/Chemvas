@@ -131,13 +131,21 @@ class SceneClipboardController:
             select_note=self._select_pasted_note,
         )
 
-    def copy_selection_to_clipboard(self, *, payload_provider=None) -> bool:
+    def copy_selection_to_clipboard(
+        self, *, payload_provider=None, cutting: bool = False
+    ) -> bool:
         provider = (
             payload_provider
             if callable(payload_provider)
             else self.selection_payload_for_clipboard
         )
         try:
+            if cutting:
+                from chemvas.ui.scene.scene_clipboard_native import (
+                    require_safe_native_cut,
+                )
+
+                require_safe_native_cut(self.canvas, *selected_ids_for(self.canvas))
             return copy_selection_to_clipboard_for_canvas(
                 self.canvas,
                 clipboard=self._clipboard(),

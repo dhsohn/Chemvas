@@ -256,3 +256,57 @@ def test_cli_reports_size_only_and_rejects_page_recoloring(tmp_path):
     result = _cli(tmp_path, source, "--native", native, "--recover-palette", output)
     assert result.returncode == 2 and "changed page color" in result.stderr
     assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["equivalent", "recolor", "extra", "missing", "move", "embeddedobject", "unknown"],
+)
+def test_cli_pairs_curve_paint_before_palette_recovery(tmp_path, change):
+    source, native, output = [
+        tmp_path / name for name in ("source.cdxml", "native.cdxml", "out.cdxml")
+    ]
+    before, after = ET.fromstring(document()), ET.fromstring(document(native=True))
+    for root in (before, after):
+        ET.SubElement(
+            root.find("page"), "embeddedobject", BoundingBox="0 0 1 1", PNG="89504e47"
+        )
+        ET.SubElement(
+            root.find("page"),
+            "curve",
+            id="5",
+            color="4",
+            CurvePoints="0 0 1 2 3 4 5 6",
+            ArrowheadHead="Full",
+        )
+    page = after.find("page")
+    curve = page.find("curve")
+    if change == "equivalent":
+        curve.set("CurvePoints", "0.0 0 1 2 3 4 5 6")
+    elif change == "recolor":
+        curve.set("color", "3")
+    elif change == "extra":
+        ET.SubElement(page, "curve", dict(curve.attrib, id="6"))
+    elif change == "missing":
+        page.remove(curve)
+    elif change == "move":
+        page.remove(curve)
+        page.find("graphic").append(curve)
+    else:
+        ET.SubElement(page, change, id="6", color="4")
+    source.write_bytes(ET.tostring(before))
+    native.write_bytes(ET.tostring(after))
+    result = _cli(tmp_path, source, "--native", native, "--recover-palette", output)
+    if change == "equivalent":
+        assert result.returncode == 0, result.stderr
+        assert (
+            json.loads(result.stdout)["recovery"][
+                "paired_logical_paint_colors_match_producer"
+            ]
+            is True
+        )
+        assert ET.parse(output).find(".//curve").get("color") == "4"
+    else:
+        assert result.returncode == 2, result.stderr
+        assert "paired_logical_paint_colors_match_producer" not in result.stdout
+        assert not output.exists()

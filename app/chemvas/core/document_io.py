@@ -291,6 +291,9 @@ class DiskBaseline:
     """
 
     sha256: str | None
+    # A desktop save passes the resolved target to the session. Preserve the
+    # user's original spelling for the final link check as well.
+    chosen_path: str | None = field(default=None, compare=False)
 
 
 class DocumentChangedOnDiskError(Exception):
@@ -319,6 +322,41 @@ def _disk_sha256(target: Path) -> str | None:
         return hashlib.file_digest(source, "sha256").hexdigest()
 
 
+class PinnedOutputPath(str):
+    """Carry a single overwrite decision through the string-based desktop APIs.
+
+    Keep the chosen spelling for diagnostics and document claims. The atomic
+    writer publishes only to the destination checked before the dialog.
+    """
+
+    destination: Path
+    baseline: DiskBaseline
+
+    @classmethod
+    def pin(cls, path: str, destination: str) -> PinnedOutputPath:
+        with _output_errors(path):
+            if isinstance(path, cls):
+                if path.destination != Path(destination):
+                    raise DocumentChangedOnDiskError(path)
+                return path
+            result = cls(path)
+            result.destination = Path(destination)
+            mode = _output_mode(result.destination)
+            digest = None if mode is None else _disk_sha256(result.destination)
+            if mode is not None and digest is None:
+                raise DocumentChangedOnDiskError(path)
+            result.baseline = DiskBaseline(digest, absolute_document_path(path))
+            return result
+
+    def verify(self) -> None:
+        with _output_errors(self):
+            if strict_write_destination(self) != self.destination:
+                raise DocumentChangedOnDiskError(self)
+            _output_mode(self.destination)
+            if _disk_sha256(self.destination) != self.baseline.sha256:
+                raise DocumentChangedOnDiskError(self)
+
+
 def atomic_write_via_temp(
     path: PathType,
     writer: Callable[[Path], None],
@@ -336,6 +374,13 @@ def atomic_write_via_temp(
     """
     with _output_errors(path):
         target = strict_write_destination(path)
+        if isinstance(path, PinnedOutputPath):
+            if target != path.destination or (
+                baseline is not None and baseline != path.baseline
+            ):
+                raise DocumentChangedOnDiskError(path)
+            target = path.destination
+            baseline = path.baseline
         target_mode = _output_mode(target)
         # A short ASCII basename avoids both NAME_MAX truncation and Qt's
         # replacement of surrogate-escaped bytes in a user-chosen basename.
@@ -348,15 +393,26 @@ def atomic_write_via_temp(
             tmp = Path(tmp_handle.name)
         try:
             writer(tmp)
-            # Refuse a hard link introduced while the writer was running too.
-            _output_mode(target)
             if target_mode is not None:
                 tmp.chmod(target_mode)
             with tmp.open("rb+") as handle:
                 os.fsync(handle.fileno())
+            # Refuse a hard link introduced during staging or flushing.
+            _output_mode(target)
             if baseline is not None and _disk_sha256(target) != baseline.sha256:
                 raise DocumentChangedOnDiskError(path)
-            tmp.replace(target)
+            if (
+                baseline is not None
+                and strict_write_destination(baseline.chosen_path or path) != target
+            ):
+                raise DocumentChangedOnDiskError(path)
+            if baseline is not None and baseline.sha256 is None:
+                try:
+                    _publish_new_file(tmp, target)
+                except FileExistsError as exc:
+                    raise DocumentChangedOnDiskError(path) from exc
+            else:
+                tmp.replace(target)
         except BaseException:
             with contextlib.suppress(OSError):
                 tmp.unlink()

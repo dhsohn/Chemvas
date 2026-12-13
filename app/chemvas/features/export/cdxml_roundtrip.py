@@ -9,9 +9,9 @@ from decimal import Decimal, InvalidOperation
 from typing import Any
 from xml.parsers import expat
 
+from .cdxml_consumer_scene import _Scene
+from .cdxml_consumer_text import _text_content
 from .cdxml_consumer_validation import (
-    _Scene,
-    _text_content,
     parse_consumer_xml,
     validate_consumer_paint_colors,
 )

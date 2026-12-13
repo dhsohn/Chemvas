@@ -15,9 +15,34 @@ from chemvas.ui.insert.insert_template_commit_service import (
 from chemvas.ui.insert.template_geometry_resolver_service import (
     TemplateGeometryResolverService,
 )
+from tests.test_cdxml_stereo_descriptors import NATIVE
 from tests.test_mixed_working_paste import views as views
 from tests.test_native_clipboard_attributes import _carbon_bond, _copy
 from tests.test_native_structure_clipboard import OMe, _open, _paste
+
+
+@pytest.mark.parametrize("paste", [False, True], ids=["open", "paste"])
+def test_native_sprout_saves_after_undo_and_redo(views, tmp_path, paste):
+    source, target = views
+    if paste:
+        _open(source, NATIVE)
+        assert _paste(target, _copy(source))
+    else:
+        _open(target, NATIVE)
+    session = target.services.canvas_document_session_service
+    history = target.services.history_service
+    path = str(tmp_path / "sprout.cdxml")
+    before = session.snapshot_state()
+    assert _grow(target, 2, "sprout") is not None
+    after = session.snapshot_state()
+    assert len(after["model"]["bonds"]) == len(before["model"]["bonds"]) + 1
+    assert not session.save_to_file(path)
+    history.undo()
+    assert session.snapshot_state() == before
+    assert not session.save_to_file(path)
+    history.redo()
+    assert session.snapshot_state() == after
+    assert not session.save_to_file(path)
 
 
 def _grow(view, atom_id, tool):
@@ -87,6 +112,7 @@ def test_growth_after_paste_checks_completed_edit_once(views, tmp_path, tool, ra
         assert session.snapshot_state() == before
     history.redo()
     assert session.snapshot_state() == after
+    assert not session.save_to_file(str(tmp_path / "growth.cdxml"))
 
 
 @pytest.mark.parametrize(

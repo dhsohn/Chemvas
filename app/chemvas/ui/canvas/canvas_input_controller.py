@@ -120,7 +120,7 @@ class CanvasInputController:
             return
         if event.matches(QKeySequence.StandardKey.Cut):
             self._prepare_for_document_edit()
-            if self.scene_clipboard.copy_selection_to_clipboard():
+            if self.scene_clipboard.copy_selection_to_clipboard(cutting=True):
                 self.scene_delete.delete_selected_items()
                 event.accept()
                 return
