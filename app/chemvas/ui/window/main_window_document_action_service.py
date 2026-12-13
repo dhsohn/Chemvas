@@ -12,7 +12,6 @@ from chemvas.core.document_io import (
     DiskBaseline,
     DocumentChangedOnDiskError,
     absolute_document_path,
-    strict_write_destination,
     validate_output_path_text,
 )
 from chemvas.core.molfile import fit_molfile_model, read_molfile
@@ -51,6 +50,7 @@ from chemvas.ui.selection.selection_queries import (
     selection_items_for_copy_for,
 )
 from chemvas.ui.session.open_document_lookup import (
+    checked_output_destination,
     document_path_has_multiple_links,
     find_open_document,
     paths_refer_to_same_document,
@@ -61,6 +61,7 @@ from chemvas.ui.window.main_window_document_dialogs import (
 from chemvas.ui.window.main_window_path_logic import (
     is_desktop_document_path,
     is_saved_document_path,
+    require_mol_extension,
     suggested_partial_import_copy_path,
 )
 from chemvas.ui.window.main_window_path_logic import (
@@ -81,6 +82,10 @@ from chemvas.ui.window.recent_documents_store import record_recent
 
 if TYPE_CHECKING:
     from chemvas.ui.window.main_window_like import MainWindowLike
+
+
+# Absolute paths whose open is in progress (possibly inside a modal prompt).
+_OPENING_PATHS: list[str] = []
 
 
 def _new_file_dialog_options(create_only: bool) -> dict[str, QFileDialog.Option]:
@@ -163,9 +168,12 @@ class MainWindowDocumentActionService:
         if not dialog_path:
             return None
         path = Path(dialog_path)
-        if path.suffix:
-            return str(path)
-        return str(path.with_suffix(".mol"))
+        if not path.suffix:
+            return str(path.with_suffix(".mol"))
+        # Never keep another extension: a typed ``.cdxml`` name would otherwise
+        # make MOL text replace a Chemvas document.
+        require_mol_extension(dialog_path)
+        return str(path)
 
     def default_mol_export_path(self, window: MainWindowLike) -> str:
         current_path = self.current_file_path(window)
@@ -239,7 +247,11 @@ class MainWindowDocumentActionService:
         # collapse onto another file. A symlink loop raises here and is shown
         # as a save error. ``path`` stays the user-facing document path.
         try:
-            write_path = path if protected else str(strict_write_destination(path))
+            metadata = target.runtime_state.document_metadata_state
+            destination = checked_output_destination(
+                path, "cdxml", metadata, saving=True
+            )
+            write_path = path if protected else destination
             target.services.tool_controller.prepare_for_document_edit()
             # Refuse before the overwrite prompt: this save cannot succeed.
             require_preserved_calculation_plan_for(target)
@@ -275,6 +287,11 @@ class MainWindowDocumentActionService:
                         )
                         if answer != QMessageBox.StandardButton.Yes:
                             return False
+            if (
+                checked_output_destination(path, "cdxml", metadata, saving=True)
+                != destination
+            ):
+                raise DocumentChangedOnDiskError(path)
             warnings = target.services.canvas_document_session_service.save_to_file(
                 write_path, baseline=baseline
             )
@@ -407,6 +424,13 @@ class MainWindowDocumentActionService:
         path = resolve_save_as_path(candidate_path)
         if path is None:
             return False
+        try:
+            checked_output_destination(
+                path, "cdxml", target.runtime_state.document_metadata_state, saving=True
+            )
+        except (OSError, ValueError) as exc:
+            message_box.warning(window, "Save Error", str(exc))
+            return False
         if not protected and not self._confirm_normalized_overwrite(
             window, dialog_path, path, message_box
         ):
@@ -448,25 +472,22 @@ class MainWindowDocumentActionService:
             self.default_mol_export_path(window),
             "MDL Molfile (*.mol);;All Files (*)",
         )
-        if dialog_path:
-            try:
-                validate_output_path_text(dialog_path)
-            except ValueError as exc:
-                message = str(exc)
-                message_box.warning(
-                    dialog_parent, "Export Error", f"Failed to export MOL:\n{message}"
-                )
-                report(f"Export failed: {message}")
-                return
-        path = self.normalize_mol_export_path(dialog_path)
-        if path is None:
+        if not dialog_path:
             return
-        if not self._confirm_normalized_overwrite(
-            dialog_parent, dialog_path, path, message_box
-        ):
-            return
-
         try:
+            validate_output_path_text(dialog_path)
+            path = self.normalize_mol_export_path(dialog_path)
+            if path is None:
+                return
+            # Check both before the prompt and in the service after it returns.
+            metadata = active_canvas_for_window(
+                window
+            ).runtime_state.document_metadata_state
+            checked_output_destination(path, "mol", metadata)
+            if not self._confirm_normalized_overwrite(
+                dialog_parent, dialog_path, path, message_box
+            ):
+                return
             document_session_service_for_window(window).export_mol(
                 path, selected_only=selected_only
             )
@@ -511,11 +532,12 @@ class MainWindowDocumentActionService:
         path = normalize_export_path(dialog_path, fmt)
         if path is None:
             return
-        if not create_only and not self._confirm_normalized_overwrite(
-            window, dialog_path, path, message_box
-        ):
-            return
         try:
+            checked_output_destination(path, fmt, metadata)
+            if not create_only and not self._confirm_normalized_overwrite(
+                window, dialog_path, path, message_box
+            ):
+                return
             binding_options = {}
             if options.cdxml_label_bindings_path:
                 if fmt != "cdxml":
@@ -645,6 +667,14 @@ class MainWindowDocumentActionService:
         # from a different working directory. ``..`` follows directory symlinks;
         # a final symlink component keeps the name the user opened.
         path = absolute_document_path(path)
+        # The lookup also serves Save As and allows nonexistent paths.
+        # Check traversal before its fallback can collapse missing/../file.
+        if ".." in Path(path).parts:
+            try:
+                Path(path).stat()
+            except OSError as error:
+                message_box.warning(window, "Load Error", str(error))
+                return False
         # If this exact file is already open, switch to that window instead of
         # spawning a second, independently-editable copy.
         already_open = find_open_document(path)
@@ -653,6 +683,32 @@ class MainWindowDocumentActionService:
             self._activate_open_document(open_window, open_canvas, path)
             record_recent(path)
             return True
+        # A modal warning or question below spins a nested event loop, so the
+        # same open request (a repeated double-click or a second launch) can
+        # re-enter before this document is registered. Refuse the repeat.
+        if any(paths_refer_to_same_document(p, path) for p in _OPENING_PATHS):
+            return False
+        _OPENING_PATHS.append(path)
+        try:
+            return self._open_path_unguarded(
+                window,
+                path,
+                message_box=message_box,
+                read_document=read_document,
+                target_provider=target_provider,
+            )
+        finally:
+            _OPENING_PATHS.remove(path)
+
+    def _open_path_unguarded(
+        self,
+        window: MainWindowLike,
+        path: str,
+        *,
+        message_box,
+        read_document,
+        target_provider,
+    ) -> bool:
         # Resolve the destination window only after the file reads successfully so
         # a missing or unreadable file never spawns an empty window.
         target = window

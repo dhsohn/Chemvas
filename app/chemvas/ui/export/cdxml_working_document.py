@@ -133,11 +133,14 @@ def serialize_working_document(
             for key in ("id", "B", "E", "SupersededBy", "object"):
                 if key in element.attrib:
                     element.set(key, identities[element.attrib[key]])
-            for key in ("BondOrdering", "ConnectionOrder"):
+            for key in ("BondOrdering", "BondCircularOrdering", "ConnectionOrder"):
                 if key in element.attrib:
                     element.set(
                         key,
-                        " ".join(identities[v] for v in element.attrib[key].split()),
+                        " ".join(
+                            "0" if v == "0" and key == "BondOrdering" else identities[v]
+                            for v in element.attrib[key].split()
+                        ),
                     )
             if "font" in element.attrib:
                 element.set("font", font_map[element.attrib["font"]])

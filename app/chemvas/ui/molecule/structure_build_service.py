@@ -117,31 +117,22 @@ class StructureBuildService:
         return self.graph_service.bond_exists(a_id, b_id)
 
     def run_recorded_build(self, action: Callable[[], list | None]) -> list:
-        snapshot = self.committer.begin_recorded_change()
-        try:
-            added_scene_items = action()
-            if added_scene_items is None:
-                self.committer.abort_recorded_change(snapshot)
-                return []
-            self.committer.record_additions(
-                snapshot, added_scene_items=added_scene_items
-            )
-        except Exception as error:
-            self.committer.abort_recorded_change(snapshot, original_error=error)
-            raise
-        return added_scene_items
+        def build(snapshot):
+            items = action()
+            if items is not None:
+                self.committer.record_additions(snapshot, added_scene_items=items)
+            return items
+
+        return self.committer.run_recorded_change(build) or []
 
     def _run_recorded_additions_action(self, action: Callable[[], bool]) -> bool:
-        snapshot = self.committer.begin_recorded_change()
-        try:
+        def build(snapshot):
             if not action():
-                self.committer.abort_recorded_change(snapshot)
-                return False
+                return None
             self.committer.record_additions(snapshot)
-        except Exception as error:
-            self.committer.abort_recorded_change(snapshot, original_error=error)
-            raise
-        return True
+            return True
+
+        return self.committer.run_recorded_change(build) is True
 
     def sprout_bond_from_atom(
         self,

@@ -67,9 +67,10 @@ def normalize_document_paint_order(
         raise ValueError("Too many drawable objects for CDXML INT16 paint order.")
     import xml.etree.ElementTree as ET
 
+    original = ET.fromstring(source_xml)
     original_leaves = {
         e.get("id"): e
-        for e in ET.fromstring(source_xml).iter()
+        for e in original.iter()
         if e.tag in _Z_TAGS and e.get("id") is not None
     }
     original_z = {
@@ -121,6 +122,9 @@ def normalize_document_paint_order(
             max(ranks[i] for i in ink or items),
             fragments[-1] if fragments else element,
         )
+
+    if original.get("ChemvasClipboard") == "yes":
+        _group_charge_marks(painters, byid)
 
     hidden: list[ET.Element] = []
     for leaf in leaves:
@@ -211,6 +215,22 @@ def _valid_dependent_z(
     ):
         return False
     return True
+
+
+def _group_charge_marks(
+    painters: dict[ET.Element, _PaintObject], byid: dict[str | None, ET.Element]
+) -> None:
+    # Reopening a pasted structure can place its charge mark between
+    # the bonds and the atom text. Keep that order within the same
+    # fragment while retaining an independent Z for the glyph.
+    for element, painter in painters.items():
+        if element.tag != "graphic" or element.get("GraphicType") != "Symbol":
+            continue
+        reference = element.find("represent[@attribute='Charge']")
+        if reference is not None:
+            atom = byid.get(reference.get("object"))
+            if atom is not None and atom.tag == "n" and atom in painters:
+                painter.block = painters[atom].block
 
 
 def _order_painters(

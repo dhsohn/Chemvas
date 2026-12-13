@@ -5,6 +5,7 @@ from unittest.mock import patch
 
 import pytest
 
+from chemvas.domain.document import validate_clipboard_selection_payload
 from chemvas.features.cdxml_document import parse_cdxml_document
 from chemvas.features.cdxml_native_writer import update_native_document
 from tests.test_native_clipboard_attributes import _carbon_bond, _copy
@@ -76,3 +77,78 @@ def test_contracted_hydrogen_text_keeps_definition(views):
     assert node is not None and node.get("NodeType") == "Fragment"
     assert node.findtext("t/s") == "OH"
     assert len(node.findall("fragment/n")) == 3
+
+
+@pytest.mark.parametrize(
+    "label,identity",
+    [
+        ("OH", 'Element="8"'),
+        ("NH2", 'Element="7"'),
+        ("R1", 'NodeType="GenericNickname" GenericNickname="R"'),
+    ],
+)
+@pytest.mark.parametrize("mixed", [False, True])
+def test_native_label_without_count_survives_recopy(
+    views, tmp_path, label, identity, mixed
+):
+    source, target = views
+    raw = _carbon_bond(label, "8", "1").replace(
+        b'Element="8" NumHydrogens="1"', identity.encode()
+    )
+    if mixed:
+        raw = raw.replace(
+            b"</fragment>",
+            b'<n id="6" p="200 100" NumHydrogens="4"/>'
+            b'<n id="7" p="240 100"/><n id="8" p="260 100"/>'
+            b'<b id="9" B="7" E="8"/></fragment>',
+        )
+    _open(source, raw)
+    payload = _copy(source)
+    if mixed:
+        assert set(payload["native_structure"]["native_atoms"]) == {0, 1, 2}
+    for index in range(2):
+        assert _paste(target, payload)
+        session = target.services.canvas_document_session_service
+        state = session.snapshot_state()
+        assert len(state["cdxml_source"]["atoms"]) == (3 if mixed else 2)
+        path = tmp_path / f"label-{index}.cdxml"
+        session.save_to_file(str(path))
+        root = ET.parse(path)
+        node = next(n for n in root.iter("n") if n.findtext("t/s") == label)
+        assert node.get("NumHydrogens") is None
+        if label == "R1":
+            assert node.get("NodeType") == "GenericNickname"
+            assert node.get("GenericNickname") == "R"
+            assert node.get("Element") is None
+        else:
+            assert node.get("Element") == ("8" if label == "OH" else "7")
+        if mixed:
+            assert root.find('.//n[@NumHydrogens="4"]') is not None
+        if index == 0:
+            _open(source, path.read_bytes())
+            payload = _copy(source)
+            target.services.history_service.undo()
+            assert not target.model.atoms
+
+
+def test_plain_native_element_alone_needs_no_structure(views):
+    source, _ = views
+    _open(source, _carbon_bond("O", "8", "0").replace(b' NumHydrogens="0"', b""))
+    assert "native_structure" not in _copy(source)
+
+
+@pytest.mark.parametrize("ids", [[], [0], [True], [1, 1], [2], ["1"]])
+def test_native_label_ids_must_identify_unique_supported_atoms(views, ids):
+    source, _ = views
+    _open(source, _carbon_bond("OH", "8", "1").replace(b' NumHydrogens="1"', b""))
+    payload = _copy(source)
+    payload["native_structure"]["native_labels"] = ids
+    assert not validate_clipboard_selection_payload(payload)
+
+
+def test_implicit_label_cannot_override_explicit_count(views):
+    source, _ = views
+    _open(source, _carbon_bond("OH", "8", "1"))
+    payload = _copy(source)
+    payload["native_structure"]["native_labels"] = [1]
+    assert not validate_clipboard_selection_payload(payload)

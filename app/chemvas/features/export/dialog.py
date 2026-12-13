@@ -96,6 +96,16 @@ def file_filter_for_format(fmt: str) -> str:
     return f"{_FILTER.get(fmt.lower(), 'All Files (*)')};;All Files (*)"
 
 
+def require_compatible_output_suffix(path: str, fmt: str) -> None:
+    """Allow custom names, but never put another format in a known file type."""
+    suffix = Path(path).suffix.lower()
+    if suffix == ".mol":
+        if fmt != "mol":
+            raise ValueError("Choose a figure filename without the .mol extension.")
+    elif suffix in _KNOWN_SUFFIXES and suffix not in _FORMAT_SUFFIXES.get(fmt, ()):
+        raise ValueError(f"Cannot write {fmt.upper()} output to a {suffix} file.")
+
+
 def normalize_export_path(dialog_path: str | None, fmt: str) -> str | None:
     """Give the exported file a suffix that matches the format being written.
 

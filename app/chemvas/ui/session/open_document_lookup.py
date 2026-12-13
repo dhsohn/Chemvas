@@ -14,8 +14,17 @@ import os
 import sys
 from pathlib import Path
 
-from chemvas.core.document_io import resolved_output_path
+from chemvas.core.document_io import (
+    resolved_output_path,
+    strict_write_destination,
+    validate_output_path_text,
+)
+from chemvas.features.export import require_compatible_output_suffix
 from chemvas.shell.window_registry import open_windows
+from chemvas.ui.window.main_window_path_logic import (
+    is_saved_document_path,
+    require_mol_extension,
+)
 
 
 def resolved_document_path(path: str) -> str:
@@ -103,20 +112,69 @@ def find_open_document(
     ``windows``/``path_of`` are injectable for testing; by default it scans the
     live window registry and reads each canvas's bound file path.
     """
+    for window, canvas in _open_canvases(windows):
+        if canvas is exclude_canvas:
+            continue
+        path = path_of(canvas)
+        if path and paths_refer_to_same_document(path, target_path):
+            return window, canvas
+    return None
+
+
+def _open_canvases(windows=None):
     for window in open_windows() if windows is None else windows:
         tab_references = getattr(window, "tab_references", None)
         if tab_references is None:
             continue
         for canvas in tab_references.all_canvases():
-            if canvas is exclude_canvas:
-                continue
-            path = path_of(canvas)
-            if path and paths_refer_to_same_document(path, target_path):
-                return window, canvas
-    return None
+            yield window, canvas
+
+
+def checked_output_destination(
+    path: str, fmt: str, metadata=None, *, saving: bool = False
+) -> str:
+    """Check the chosen name and strict destination against live document claims.
+
+    Only Save may update the writer's bound file. A protected source remains
+    claimed even after its drawing is saved elsewhere or has no bound path.
+    Keep the original path for create-only publication and writer diagnostics.
+    """
+    validate_output_path_text(path)
+    fmt = fmt.lower()
+    if fmt == "mol":
+        require_mol_extension(path)
+    if saving and not is_saved_document_path(path):
+        raise ValueError("Chemvas documents must use the .cdxml filename extension.")
+    destination = str(strict_write_destination(path))
+
+    def check_claims(owner) -> None:
+        protected = owner.protected_import_source_path
+        bound = owner.file_path
+        if (protected and paths_refer_to_same_document(protected, destination)) or (
+            bound
+            and not (saving and owner is metadata)
+            and paths_refer_to_same_document(bound, destination)
+        ):
+            raise ValueError(
+                "This file is an open Chemvas document or its import source. "
+                "Choose a new file name to keep the original CDXML."
+            )
+
+    if metadata is not None:
+        check_claims(metadata)
+    for _, canvas in _open_canvases():
+        owner = canvas.runtime_state.document_metadata_state
+        if owner is not metadata:
+            check_claims(owner)
+    require_compatible_output_suffix(path, fmt)
+    require_compatible_output_suffix(destination, fmt)
+    if saving and not is_saved_document_path(destination):
+        raise ValueError("Chemvas documents must use the .cdxml filename extension.")
+    return destination
 
 
 __all__ = [
+    "checked_output_destination",
     "document_path_has_multiple_links",
     "find_open_document",
     "normalized_path_key",

@@ -11,6 +11,7 @@ from xml.parsers import expat
 
 from .cdxml_consumer_validation import (
     _Scene,
+    _text_content,
     parse_consumer_xml,
     validate_consumer_paint_colors,
 )
@@ -140,24 +141,21 @@ def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
     changed_text = []
     for key in sorted(left.keys() & right.keys()):
         a, b = left[key], right[key]
-        text = "".join(run.text or "" for run in a.findall("s"))
-        if text != "".join(run.text or "" for run in b.findall("s")):
+        text = _text_content(a)
+        if text != _text_content(b):
             changed_text.append(list(key))
             continue
         before, after = source.runs(a), target.runs(b)
-        pairs = [(x[0], y[0]) for x, y in zip(before, after, strict=True)]
-        faces = [(x[2], y[2]) for x, y in zip(before, after, strict=True)]
-        if any(a != b for a, b in pairs) or any(a != b for a, b in faces):
-            changes.append(
-                {
-                    "path": list(key),
-                    "text": text,
-                    "font_pairs": [list(pair) for pair in sorted(set(pairs))],
-                    "face_pairs": [list(pair) for pair in sorted(set(faces))],
-                    "changed_font_characters": sum(a != b for a, b in pairs),
-                    "changed_face_characters": sum(a != b for a, b in faces),
-                }
-            )
+        change: dict[str, Any] = {"path": list(key), "text": text}
+        changed = False
+        for index, field in enumerate(("font", "size", "face")):
+            pairs = [(x[index], y[index]) for x, y in zip(before, after, strict=True)]
+            change[f"{field}_pairs"] = [list(pair) for pair in sorted(set(pairs))]
+            count = sum(x != y for x, y in pairs)
+            change[f"changed_{field}_characters"] = count
+            changed |= count > 0
+        if changed:
+            changes.append(change)
     return {
         "changed_text_objects": changes,
         "changed_text_content": changed_text,

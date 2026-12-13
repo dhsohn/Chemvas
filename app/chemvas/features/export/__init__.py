@@ -39,6 +39,7 @@ from .dialog import (
     is_dpi_relevant,
     is_raster_format,
     normalize_export_path,
+    require_compatible_output_suffix,
     suffix_for_format,
     supports_minimum_font_check,
 )
@@ -87,6 +88,7 @@ __all__ = [
     "read_cdxml_label_bindings",
     "recover_native_cdxml_palette",
     "reflow_cdxml_captions",
+    "require_compatible_output_suffix",
     "suffix_for_format",
     "supports_minimum_font_check",
     "svg_viewport_size_points",

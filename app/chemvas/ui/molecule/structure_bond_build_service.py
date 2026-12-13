@@ -13,6 +13,7 @@ from chemvas.features.rendering import (
     style_for_existing_bond_overlay,
 )
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.molecule.native_edit_guard import require_savable_native_edit
 
 if TYPE_CHECKING:
     from chemvas.domain.points import PointLike
@@ -106,36 +107,26 @@ class StructureBondBuildService:
                 allowed = self.connection_allowed(anchors)
             if not allowed:
                 return None
-        snapshot = self.committer.begin_recorded_change() if record else None
-        try:
-            if start_id is None:
-                start_id = self.committer.add_atom("C", start.x(), start.y())
-            if end_id is None:
-                end_id = self.committer.add_atom("C", end.x(), end.y())
-            if existing_bond_id is None:
-                existing_bond_id = self.graph_service.bond_id_between(start_id, end_id)
-            if existing_bond_id is not None:
-                result = self._update_existing_bond(
-                    existing_bond_id,
-                    style,
-                    order,
-                    start_id,
-                    end_id,
-                    record=record,
+
+        def build(snapshot):
+            a = start_id
+            b = end_id
+            if a is None:
+                a = self.committer.add_atom("C", start.x(), start.y())
+            if b is None:
+                b = self.committer.add_atom("C", end.x(), end.y())
+            bond_id = existing_bond_id
+            if bond_id is None:
+                bond_id = self.graph_service.bond_id_between(a, b)
+            if bond_id is not None:
+                return self._update_existing_bond(
+                    bond_id, style, order, a, b, record=record
                 )
-                if snapshot is not None:
-                    if result is None:
-                        self.committer.abort_recorded_change(snapshot)
-                    else:
-                        self.committer.release_recorded_change(snapshot)
-                return result
-            return self._add_new_bond(
-                snapshot, start_id, end_id, style, order, joins_atoms=len(anchors) == 2
-            )
-        except Exception as error:
-            if snapshot is not None:
-                self.committer.abort_recorded_change(snapshot, original_error=error)
-            raise
+            return self._add_new_bond(snapshot, a, b, style, order)
+
+        if not record:
+            return build(None)
+        return self.committer.run_recorded_change(build, subject="connection")
 
     def _update_existing_bond(
         self,
@@ -168,6 +159,7 @@ class StructureBondBuildService:
         self.move_controller.redraw_connected_bonds(bond.a, skip_bond_id=bond_id)
         self.move_controller.redraw_connected_bonds(bond.b, skip_bond_id=bond_id)
         if record:
+            require_savable_native_edit(self.canvas)
             after_state = bond_state_dict(bond)
             self.canvas.services.canvas_history_recording_service.record_bond_update(
                 bond_id,
@@ -183,46 +175,18 @@ class StructureBondBuildService:
         end_id: int,
         style: str,
         order: int,
-        *,
-        joins_atoms: bool,
     ) -> tuple[int, int] | None:
         bond_id = self.committer.add_bond(start_id, end_id, order)
         bond = self.canvas.model.bond_for_id(bond_id)
         if bond is None:
-            if snapshot is not None:
-                self.committer.abort_recorded_change(snapshot)
             return None
         bond.style = style
         self.committer.add_bond_graphics(bond_id)
         self.move_controller.redraw_connected_bonds(start_id, skip_bond_id=bond_id)
         self.move_controller.redraw_connected_bonds(end_id, skip_bond_id=bond_id)
         if snapshot is not None:
-            if joins_atoms:
-                try:
-                    self._validate_mixed_connection()
-                except ValueError as error:
-                    self.committer.abort_recorded_change(snapshot)
-                    notify_error_for(
-                        self.canvas,
-                        f"Cannot save this connection in CDXML: {error}",
-                    )
-                    return None
             self.committer.record_additions(snapshot)
         return start_id, end_id
-
-    def _validate_mixed_connection(self) -> None:
-        if self.canvas.runtime_state.document_metadata_state.cdxml_source is None:
-            return
-
-        from chemvas.features.cdxml_native_writer import native_document_tree
-        from chemvas.ui.export.cdxml_mixed_document import clipboard_graph
-
-        # A bridge can promote distant working labels into the pasted graph.
-        # Use the save writer on that graph before committing the undo entry.
-        state = self.canvas.services.canvas_document_session_service.snapshot_state()
-        graph = clipboard_graph(state) if "cdxml_source" in state else None
-        if graph is not None:
-            native_document_tree(graph[0])
 
 
 __all__ = ["StructureBondBuildService"]

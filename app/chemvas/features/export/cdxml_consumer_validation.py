@@ -99,11 +99,12 @@ class _Scene:
             current = self.parents.get(current)
         return default
 
-    def color(self, item: ET.Element) -> tuple[float, ...]:
+    def color(self, item: ET.Element, attribute: str = "color") -> tuple[float, ...]:
         try:
             parent = self.parents.get(item)
             if (
-                item.tag == "s"
+                attribute == "color"
+                and item.tag == "s"
                 and parent is not None
                 and parent.tag == "t"
                 and self.parents.get(parent) is not None
@@ -114,7 +115,8 @@ class _Scene:
                 # colored atom; it does not inherit the atom-label color.
                 index = int(item.get("color", parent.get("color", "3")))
             else:
-                index = int(self.inherited(item, "color", "3"))
+                default = "2" if attribute == "bgcolor" else "3"
+                index = int(self.inherited(item, attribute, default))
         except ValueError as exc:
             raise ValueError("CDXML reference has an invalid color") from exc
         if index < 2:
@@ -208,6 +210,10 @@ class _Scene:
                 * len(run.text or "")
             )
         return result
+
+
+def _text_content(text: ET.Element) -> str:
+    return "".join(run.text or "" for run in text.findall("s"))
 
 
 def _same_color(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
@@ -636,9 +642,7 @@ def _validate_all_text(
     used_fonts: set[str] = set()
     for key, x in a.items():
         y = b[key]
-        if "".join(s.text or "" for s in x.findall("s")) != "".join(
-            s.text or "" for s in y.findall("s")
-        ):
+        if _text_content(x) != _text_content(y):
             raise ValueError("CDXML consumer reference changed caption text")
         if source.owner(x) != measured.owner(y):
             raise ValueError("CDXML consumer reference changed text ownership")
@@ -712,9 +716,7 @@ def validate_consumer_paint_colors(producer: ET.Element, native: ET.Element) -> 
         raise ValueError("CDXML palette recovery changed text inventory")
     for key, text in before_text.items():
         other = after_text[key]
-        if "".join(run.text or "" for run in text.findall("s")) != "".join(
-            run.text or "" for run in other.findall("s")
-        ):
+        if _text_content(text) != _text_content(other):
             raise ValueError("CDXML palette recovery changed text content")
         before_runs, after_runs = source.runs(text), measured.runs(other)
         if len(before_runs) != len(after_runs) or any(
@@ -722,11 +724,19 @@ def validate_consumer_paint_colors(producer: ET.Element, native: ET.Element) -> 
             for a, b in zip(before_runs, after_runs, strict=True)
         ):
             raise ValueError("CDXML palette recovery changed text color")
-    for attribute, default in (("color", "3"), ("bgcolor", "2")):
-        a = ET.Element("color-reference", color=source.root.get(attribute, default))
-        b = ET.Element("color-reference", color=measured.root.get(attribute, default))
-        if not _same_color(source.color(a), measured.color(b)):
-            raise ValueError("CDXML palette recovery changed document color")
+    for scope, left, right in (
+        ("document", producer, native),
+        ("page", producer.find("page"), native.find("page")),
+    ):
+        if left is None or right is None:
+            raise ValueError("CDXML palette recovery requires a page")
+        for attribute in ("color", "bgcolor"):
+            if not _same_color(
+                source.color(left, attribute), measured.color(right, attribute)
+            ):
+                raise ValueError(
+                    f"CDXML palette recovery changed {scope} color ({attribute})"
+                )
 
 
 def validate_consumer_objects(

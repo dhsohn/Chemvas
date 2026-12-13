@@ -8,7 +8,6 @@ from typing import TYPE_CHECKING
 from chemvas.core.document_io import (
     atomic_create_bytes,
     atomic_write_via_temp,
-    validate_output_path_text,
 )
 from chemvas.features.export import (
     ExportPlan,
@@ -21,6 +20,7 @@ from chemvas.ui.export.export_render_service import (
     render_export_plan,
     resolve_export_plan,
 )
+from chemvas.ui.session.open_document_lookup import checked_output_destination
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -219,7 +219,9 @@ class FigureExportService:
         create_only: bool = False,
     ) -> ExportPlan:
         # Judge the raw text before anything normalizes it into a file name.
-        validate_output_path_text(path)
+        checked_output_destination(
+            path, fmt, getattr(self.context.state, "document_metadata_state", None)
+        )
         if label_bindings is not None and fmt.lower() != "cdxml":
             raise ValueError(
                 "CDXML label bindings apply to CDXML export only. No file was written."

@@ -40,6 +40,17 @@ _DOUBLE_POSITION_FAMILIES = (
 )
 
 
+def has_elemental_coordination(node: ET.Element) -> bool:
+    """Only ordinary elements have disposable coordination-only BondOrdering.
+
+    A retained fragment defines attachment points even with an absent or
+    misleading NodeType. Special nodes can also map bonds without a fragment.
+    """
+    return (
+        node.get("NodeType", "Element") == "Element" and node.find("fragment") is None
+    )
+
+
 def _changed_fields(before: Mapping[str, Any], after: Mapping[str, Any]) -> set[str]:
     return {
         key for key in before.keys() | after.keys() if before.get(key) != after.get(key)

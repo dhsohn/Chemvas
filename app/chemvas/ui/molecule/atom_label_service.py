@@ -9,6 +9,11 @@ from chemvas.ui.molecule.atom_label_merge_service import (
     STEREO_CONFLICT_MESSAGE,
     AtomLabelMergeService,
 )
+from chemvas.ui.molecule.native_edit_guard import (
+    UnsavableNativeEditError,
+    refuse_unsavable_native_edit,
+    require_savable_native_edit,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -203,7 +208,8 @@ class AtomLabelService:
 
         The model changes before the merge, redraw and history record that
         follow it, so a failure in any of them restores the whole edit.
-        Group and stereo conflicts are refused before that transaction.
+        Group and stereo conflicts are refused before that transaction; a
+        label pasted chemistry cannot save natively is refused by rolling it back.
         Unrecorded calls come from history replay, insertion and paste, whose
         command or build transaction owns the rollback.
         """
@@ -225,18 +231,22 @@ class AtomLabelService:
             return
         from chemvas.ui.transactions.document import document_transaction
 
-        with (
-            document_transaction(self.canvas, history_service=self.history),
-            history_transaction_scope(self.history.operations),
-        ):
-            self._apply_atom_label(
-                atom_id,
-                text,
-                record=True,
-                candidates=candidates,
-                show_carbon=show_carbon,
-                literal_label=literal_label,
-            )
+        try:
+            with (
+                document_transaction(self.canvas, history_service=self.history),
+                history_transaction_scope(self.history.operations),
+            ):
+                self._apply_atom_label(
+                    atom_id,
+                    text,
+                    record=True,
+                    candidates=candidates,
+                    show_carbon=show_carbon,
+                    literal_label=literal_label,
+                )
+                require_savable_native_edit(self.canvas)
+        except UnsavableNativeEditError as error:
+            refuse_unsavable_native_edit(self.canvas, "label", error)
 
     def add_labelled_atom(
         self, text: str, x: float, y: float, *, record: bool = True
@@ -245,7 +255,8 @@ class AtomLabelService:
 
         A merge is recorded with the new atom, including group membership.
         An add that does not merge keeps the existing single-atom command.
-        Group or stereo rejection allocates no id and leaves undo untouched.
+        Group or stereo rejection allocates no id and leaves undo untouched,
+        as does a merge into pasted chemistry the CDXML save cannot write.
         """
         candidates = self.merge_service._atom_ids_near(x, y) if text.strip() else []
         if self._merge_refused(self.ports.model().next_atom_id, candidates):
@@ -263,26 +274,32 @@ class AtomLabelService:
             return atom_id
         from chemvas.ui.transactions.document import document_transaction
 
-        with (
-            document_transaction(self.canvas, history_service=self.history),
-            history_transaction_scope(self.history.operations),
-        ):
-            before_next_atom_id = int(self.ports.model().next_atom_id)
-            atom_id = self.ports.add_atom(text, x, y)
-            merge_ids, merge_info = self._apply_atom_label(
-                atom_id,
-                text,
-                record=False,
-                candidates=candidates,
-                show_carbon=True,
-                literal_label=None,
-            )
-            self._history_recorder.record_added_atom(
-                atom_id,
-                before_next_atom_id=before_next_atom_id,
-                merge_ids=merge_ids,
-                merge_info=merge_info,
-            )
+        try:
+            with (
+                document_transaction(self.canvas, history_service=self.history),
+                history_transaction_scope(self.history.operations),
+            ):
+                before_next_atom_id = int(self.ports.model().next_atom_id)
+                atom_id = self.ports.add_atom(text, x, y)
+                merge_ids, merge_info = self._apply_atom_label(
+                    atom_id,
+                    text,
+                    record=False,
+                    candidates=candidates,
+                    show_carbon=True,
+                    literal_label=None,
+                )
+                self._history_recorder.record_added_atom(
+                    atom_id,
+                    before_next_atom_id=before_next_atom_id,
+                    merge_ids=merge_ids,
+                    merge_info=merge_info,
+                )
+                if merge_ids:
+                    require_savable_native_edit(self.canvas)
+        except UnsavableNativeEditError as error:
+            refuse_unsavable_native_edit(self.canvas, "label", error)
+            return None
         return atom_id
 
     def _apply_atom_label(
