@@ -16,6 +16,7 @@ from collections.abc import Mapping
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from .cdxml_stereo_descriptors import has_native_radical
 from .marks import CHARGE_MARK_POLARITY
 
 if TYPE_CHECKING:
@@ -101,7 +102,7 @@ def charge_edit_plan(
             or node is None
             or represents[target] != 1
             or not _plain_atom(node)
-            or "Radical" in node.attrib
+            or has_native_radical(node)
             or int(node.get("Charge", "0"))
             != _SYMBOL_CHARGES[graphic.attrib["SymbolType"]]
         ):
@@ -156,7 +157,7 @@ def charge_edit_plan(
             and retained
             and (
                 before
-                or "Radical" in node.attrib
+                or has_native_radical(node)
                 or native in represents
                 or not _plain_atom(node)
             )

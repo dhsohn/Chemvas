@@ -26,6 +26,15 @@ def line_overlaps_filled_rectangle(
     tx, ty, _ = _coordinates(arrow.get("Tail3D", ""), 3)
     hx, hy, _ = _coordinates(arrow.get("Head3D", ""), 3)
     stroke = _coordinates(width, 1)[0]
+    return stroke_overlaps_box(
+        tx, ty, hx, hy, stroke, _coordinates(rectangle.get("BoundingBox", ""), 4)
+    )
+
+
+def stroke_overlaps_box(
+    tx: float, ty: float, hx: float, hy: float, stroke: float, rect: tuple[float, ...]
+) -> bool:
+    """A straight flat-capped stroke and an axis-aligned rectangle."""
     length = math.hypot(hx - tx, hy - ty)
     if stroke <= 0 or length <= 1e-12:
         return False
@@ -36,7 +45,7 @@ def line_overlaps_filled_rectangle(
         (hx - nx, hy - ny),
         (tx - nx, ty - ny),
     ]
-    x1, y1, x2, y2 = _coordinates(rectangle.get("BoundingBox", ""), 4)
+    x1, y1, x2, y2 = rect
     left, right = sorted((x1, x2))
     top, bottom = sorted((y1, y2))
     box = [(left, top), (right, top), (right, bottom), (left, bottom)]

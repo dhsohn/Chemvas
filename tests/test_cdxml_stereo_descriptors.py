@@ -8,7 +8,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from copy import deepcopy
 from typing import TYPE_CHECKING, Any
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 import pytest
 
@@ -853,12 +853,15 @@ def test_failed_attachment_save_preserves_file_and_undo_restores_save(
         start, end = QPointF(atom.x, atom.y), QPointF(atom.x, atom.y - 20)
         if reverse:
             start, end = end, start
-        assert (
-            canvas.services.structure_build_service.add_bond_between_points(
-                start, end, "single", 1
+        # The edit guard refuses this bond; bypass it to exercise the save's own
+        # refusal of a drawing that already holds one.
+        with patch("chemvas.ui.molecule.native_edit_guard.require_savable_native_edit"):
+            assert (
+                canvas.services.structure_build_service.add_bond_between_points(
+                    start, end, "single", 1
+                )
+                is not None
             )
-            is not None
-        )
         edited = session.snapshot_state()
         assert len(edited["model"]["bonds"]) == len(before["model"]["bonds"]) + 1
         history_before = history.capture_stack_snapshot()

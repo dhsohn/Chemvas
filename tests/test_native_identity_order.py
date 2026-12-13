@@ -86,9 +86,8 @@ def test_fractional_order_controls_label_hydrogens(
     session.apply_state(state)
     source.services.selection.select_all()
     _refuse_cut(source, session, "hydrogen label")
-    saved = ET.fromstring(update_native_document(state))
-    assert saved.find(".//b").get("Order") == order
-    assert saved.find(".//n[t]").get("NumHydrogens") is None
+    with pytest.raises(ValueError, match="hydrogen label"):
+        update_native_document(state)
 
     bond["style"] = "single"
     session.apply_state(state)

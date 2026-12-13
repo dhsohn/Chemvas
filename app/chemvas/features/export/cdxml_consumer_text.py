@@ -5,14 +5,20 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from .cdxml_consumer_scene import (
+    COORDINATE_TOLERANCE_PT,
     _compare_points,
     _same_color,
     _Scene,
     compare_layout_properties,
+    numbers,
 )
+from .cdxml_text_geometry import Sizes, TextGeometry
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+
+# Coordinate rounding, and the twentieth-point step used for native text sizes.
+_WRAP_TOLERANCE_PT = max(COORDINATE_TOLERANCE_PT, 0.025)
 
 
 def _text_content(text: ET.Element) -> str:
@@ -20,11 +26,15 @@ def _text_content(text: ET.Element) -> str:
 
 
 def _validate_all_text(
-    source: _Scene, measured: _Scene, font_map: dict[str, str]
+    source: _Scene,
+    measured: _Scene,
+    font_map: dict[str, str],
+    sizes: Sizes | None = None,
 ) -> None:
     a, b = source.texts(), measured.texts()
     if set(a) != set(b):
         raise ValueError("CDXML consumer reference changed text object inventory")
+    remaining = dict(sizes or {})
     used_fonts: set[str] = set()
     for key, x in a.items():
         y = b[key]
@@ -50,6 +60,9 @@ def _validate_all_text(
             raise ValueError(
                 "CDXML consumer reference changed caption rotation"
             ) from exc
+        _validate_word_wrap(
+            source, x, measured, y, remaining.pop(y.get("id", ""), None)
+        )
         xr, yr = source.runs(x), measured.runs(y)
         if len(xr) != len(yr):
             raise ValueError("CDXML consumer reference changed text runs")
@@ -71,8 +84,57 @@ def _validate_all_text(
                 )
             if not _same_color(xc, yc):
                 raise ValueError("CDXML consumer reference changed text color")
+    if remaining:
+        raise ValueError("Unknown text ID in unrotated_text_sizes")
     if used_fonts != set(font_map):
         raise ValueError("CDXML expected font mapping does not match source fonts")
+
+
+def _effective_wrap(scene: _Scene, text: ET.Element) -> float | None:
+    """Resolved wrap limit in points. Explicit zero is unconstrained text."""
+    raw = scene.inherited(text, "WordWrapWidth", "")
+    if not raw:
+        return None
+    try:
+        value = numbers(raw, 1)[0]
+    except ValueError as exc:
+        raise ValueError(
+            "CDXML consumer reference has an incompatible WordWrapWidth"
+        ) from exc
+    if value < 0:
+        raise ValueError("CDXML consumer reference has an incompatible WordWrapWidth")
+    if value == 0:
+        return None
+    return value
+
+
+def _validate_word_wrap(
+    source: _Scene,
+    original: ET.Element,
+    measured: _Scene,
+    consumer: ET.Element,
+    size: tuple[float, float] | None = None,
+) -> None:
+    """A changed positive limit needs evidence that the line still fits."""
+    old = _effective_wrap(source, original)
+    new = _effective_wrap(measured, consumer)
+    extent = (
+        TextGeometry.measure(consumer).baseline_width(size)
+        if size is not None
+        else None
+    )
+    if old == new:
+        return
+    if old is not None and new is not None and abs(old - new) <= _WRAP_TOLERANCE_PT:
+        return
+    if new is not None and "BoundingBox" in consumer.attrib:
+        if extent is None:
+            extent = TextGeometry.measure(consumer).baseline_width()
+        if new + _WRAP_TOLERANCE_PT >= extent and (
+            old is None or old + _WRAP_TOLERANCE_PT >= extent
+        ):
+            return
+    raise ValueError("CDXML consumer reference has an incompatible WordWrapWidth")
 
 
 def validate_text_colors(source: _Scene, measured: _Scene) -> None:

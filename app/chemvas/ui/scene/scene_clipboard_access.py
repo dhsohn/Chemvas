@@ -131,6 +131,7 @@ def build_selection_clipboard_payload_for_canvas(
                 for endpoint in (bond.a, bond.b)
                 if endpoint in selected
             },
+            ((bond.a, bond.b) for bond in bonds if bond is not None),
         )
     if "native_structure" in payload and any(
         item.get("kind") == "image" for item in payload["scene_items"]

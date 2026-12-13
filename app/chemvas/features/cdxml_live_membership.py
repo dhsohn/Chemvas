@@ -30,9 +30,20 @@ class LiveNativeMembership:
     retyped_atoms: frozenset[str]
     added_sites: frozenset[int]
 
+    def dropped_baseline_chemistry(self, native_id: str | None) -> bool:
+        """True when a retype has left element-bound XML attributes behind.
+
+        Isotope, stereo and hydrogen counts belong to the
+        baseline element. Atom-query properties are not in that set: a later
+        save keeps them, so transfer reads those from the live node.
+        """
+        return native_id in self.retyped_atoms
+
     def still_in_enhanced_group(self, native_id: str | None) -> bool:
         # Unbound nested nodes still count when testing completeness.
-        return native_id not in self.absent and native_id not in self.retyped_atoms
+        return native_id not in self.absent and not self.dropped_baseline_chemistry(
+            native_id
+        )
 
 
 def current_live_native_membership(

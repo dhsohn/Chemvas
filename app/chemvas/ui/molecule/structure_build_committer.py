@@ -159,7 +159,7 @@ class StructureBuildCommitter:
             record_insert_additions_for,
         )
 
-        require_savable_native_edit(self.canvas)
+        require_savable_native_edit(self.canvas, check_stacking=True)
         kwargs: dict[str, Any] = {
             "before_next_atom_id": snapshot.before_next_atom_id,
             "before_bond_count": snapshot.before_bond_count,

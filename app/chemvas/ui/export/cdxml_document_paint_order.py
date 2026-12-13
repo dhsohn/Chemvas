@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QRectF, Qt
 
 from chemvas.ui.canvas.native_document_layout import native_object_projections
+from chemvas.ui.export.cdxml_paint_pairs import painted_pairs
 from chemvas.ui.export.export_scope import item_export_bounds
 
 if TYPE_CHECKING:
@@ -357,25 +358,7 @@ def _replays_paint_order(
     bounds = {
         item: _painted_bounds(item) for items in projections.values() for item in items
     }
-    owners = {
-        item: key
-        for key, items in projections.items()
-        for item in items
-        if not bounds[item].isEmpty()
-    }
-    ranks = {item: n for n, item in enumerate(context.scene.items())}
-    pairs = {
-        (owners[a], owners[b])
-        for a in owners
-        for b in context.scene.items(
-            bounds[a], Qt.ItemSelectionMode.IntersectsItemBoundingRect
-        )
-        if b in owners
-        and owners[a] != owners[b]
-        and (scope is None or owners[a] in scope or owners[b] in scope)
-        and ranks[a] < ranks[b]
-        and bounds[a].intersects(bounds[b])
-    }
+    pairs = painted_pairs(projections, context, bounds, scope)
     if not pairs:
         return True
     with detached_document_scene(state) as replay:

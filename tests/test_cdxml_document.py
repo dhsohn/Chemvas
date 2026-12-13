@@ -2,7 +2,7 @@ import hashlib
 import json
 import os
 from copy import deepcopy
-from unittest.mock import Mock
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -240,7 +240,11 @@ def test_failed_cdxml_save_preserves_file_and_dirty_state(tmp_path):
     try:
         assert service.load_canvas_from_path(window, str(path), message_box=box)
         canvas = active_canvas_for_window(window)
-        canvas.services.atom_label_service.apply_atom_label_prompt(1, "UnverifiedAlias")
+        # Admit an invalid edit to exercise the independent save failure path.
+        with patch("chemvas.ui.molecule.native_edit_guard.require_savable_native_edit"):
+            canvas.services.atom_label_service.apply_atom_label_prompt(
+                1, "UnverifiedAlias"
+            )
         assert not service.save_canvas_to_path(window, str(path), message_box=box)
         assert path.read_bytes() == NATIVE
         assert window.services.canvas_document_service.is_dirty(canvas)

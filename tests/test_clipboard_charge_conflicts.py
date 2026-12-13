@@ -96,10 +96,16 @@ def test_ambiguous_charge_label_refuses_before_cut(canvas, label):
 def test_native_glyph_and_same_plus_mark_refuse_before_cut(canvas):
     before_open = _open(canvas, charge_document("Plus", 1))
     atom = canvas.model.atoms[0]
-    assert (
-        add_mark_for_atom_for(canvas, 0, QPointF(atom.x + 6, atom.y - 6), kind="plus")
-        is not None
+    point = QPointF(atom.x + 6, atom.y - 6)
+    assert add_mark_for_atom_for(canvas, 0, point, kind="plus") is None
+    assert not canvas.services.canvas_document_session_service.snapshot_state().get(
+        "marks"
     )
+    # Simulate an already conflicted document to exercise Cut independently.
+    with patch(
+        "chemvas.ui.canvas.canvas_mark_scene_service.require_savable_native_edit"
+    ):
+        assert add_mark_for_atom_for(canvas, 0, point, kind="plus") is not None
     canvas.services.selection.select_all()
     before = canvas.services.canvas_document_session_service.snapshot_state()
     assert before["model"]["atoms"] == before_open["model"]["atoms"]
