@@ -120,16 +120,46 @@ class StructureBuildCommitter:
             ),
         )
 
+    def run_recorded_change[T](
+        self,
+        action: Callable[[StructureBuildHistorySnapshot], T | None],
+        *,
+        subject: str = "structure edit",
+    ) -> T | None:
+        """Run a build and its history publication under one savepoint."""
+        from chemvas.ui.molecule.native_edit_guard import (
+            UnsavableNativeEditError,
+            refuse_unsavable_native_edit,
+        )
+
+        snapshot = self.begin_recorded_change()
+        try:
+            result = action(snapshot)
+            if result is not None:
+                self.release_recorded_change(snapshot)
+                return result
+        except UnsavableNativeEditError as error:
+            self.abort_recorded_change(snapshot, original_error=error)
+            refuse_unsavable_native_edit(self.canvas, subject, error)
+            return None
+        except Exception as error:
+            self.abort_recorded_change(snapshot, original_error=error)
+            raise
+        self.abort_recorded_change(snapshot)
+        return None
+
     def record_additions(
         self,
         snapshot: StructureBuildHistorySnapshot,
         *,
         added_scene_items: list | None = None,
     ) -> None:
+        from chemvas.ui.molecule.native_edit_guard import require_savable_native_edit
         from chemvas.ui.molecule.structure_insert_access import (
             record_insert_additions_for,
         )
 
+        require_savable_native_edit(self.canvas)
         kwargs: dict[str, Any] = {
             "before_next_atom_id": snapshot.before_next_atom_id,
             "before_bond_count": snapshot.before_bond_count,
@@ -138,7 +168,6 @@ class StructureBuildCommitter:
         if merged_scene_items is not None:
             kwargs["added_scene_items"] = merged_scene_items
         record_insert_additions_for(self.canvas, **kwargs)
-        self.release_recorded_change(snapshot)
 
     def release_recorded_change(
         self,

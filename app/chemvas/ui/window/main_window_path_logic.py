@@ -15,6 +15,11 @@ def is_saved_document_path(path: str) -> bool:
     return Path(path).suffix.lower() == ".cdxml"
 
 
+def require_mol_extension(path: str) -> None:
+    if Path(path).suffix.lower() != ".mol":
+        raise ValueError("MOL export must use the .mol filename extension.")
+
+
 def is_desktop_document_path(path: str) -> bool:
     return _has_suffix(path, DESKTOP_DOCUMENT_SUFFIXES)
 

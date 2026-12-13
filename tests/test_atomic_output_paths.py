@@ -517,7 +517,7 @@ def _forbid_opening(monkeypatch, forbidden):
 def test_fifo_destination_is_never_opened_or_replaced(
     tmp_path, monkeypatch, kind, via_symlink
 ):
-    fifo = tmp_path / "pipe"
+    fifo = tmp_path / ("pipe.mol" if kind == "mol" else "pipe")
     os.mkfifo(fifo)
     path = fifo
     if via_symlink:

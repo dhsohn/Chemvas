@@ -174,6 +174,7 @@ def test_remote_edits_drop_stereo_but_keep_local_hydrogens(views, edit):
         model["atoms"][6]["element"] = "F"
     source.services.canvas_document_session_service.apply_state(state)
     data = _copy(source)["native_structure"]
+    assert set(data["coordination"]) == {"0", "2"}
     assert data["atom_attributes"] == {
         "0": {"NumHydrogens": 0},
         "1": {"NumHydrogens": 1},
@@ -199,7 +200,9 @@ def test_local_bond_edits_clear_only_endpoint_hydrogens(views, remove):
     else:
         bonds[1].update(order=2, style="double")
     source.services.canvas_document_session_service.apply_state(state)
-    attrs = _copy(source)["native_structure"]["atom_attributes"]
+    data = _copy(source)["native_structure"]
+    assert "coordination" not in data
+    attrs = data["atom_attributes"]
     assert "0" not in attrs
     assert attrs["1"] == {"NumHydrogens": 1}
     saved = ET.fromstring(update_native_document(state))
@@ -232,6 +235,7 @@ def test_selection_boundary_discards_remote_descriptors(views, new_neighbor):
         "7": {"AS": "S", "CIP": "S"},
     }
     assert set(data["bond_attributes"]) == {"7:8"}
+    assert "0" not in data.get("coordination", {})
 
 
 def test_removing_pasted_charge_invalidates_attributes(views):
@@ -337,3 +341,85 @@ def test_ring_hydrogens_survive_translation_save_and_recopy(views, tmp_path, cou
         )
         == counts
     )
+
+
+def _assert_coordination(saved):
+    bonds = {bond.attrib["id"]: bond for bond in saved.iter("b")}
+    nodes = {node.attrib["id"]: node for node in saved.iter("n")}
+    center = saved.find(".//n[@AS='R']")
+    assert center.get("Geometry") == "Tetrahedral"
+    n, zero, shared, o = center.attrib["BondOrdering"].split()
+    assert zero == "0"
+
+    def neighbor(node, ref):
+        ends = {bonds[ref].attrib["B"], bonds[ref].attrib["E"]}
+        ends.remove(node.attrib["id"])
+        return nodes[ends.pop()]
+
+    assert neighbor(center, n).get("Element") == "7"
+    assert neighbor(center, o).get("Element") == "8"
+    adjacent = neighbor(center, shared)
+    assert adjacent.get("Geometry") == "Tetrahedral"
+    first, second, *rest = adjacent.attrib["BondOrdering"].split()
+    assert first == shared and rest == ["0", "0"]
+    assert neighbor(adjacent, second) is not center
+
+
+def test_pasted_charge_preserves_coordination_until_removed(views):
+    source, target = views
+    raw = NATIVE.replace(
+        b'BondOrdering="20 21 22 0"/>',
+        b'BondOrdering="22 0 21 20" Element="7" Charge="1"><t><s>N</s></t></n>',
+    )
+    _open(source, raw)
+    assert _paste(target, _copy(source))
+    state = target.services.canvas_document_session_service.snapshot_state()
+    saved = ET.fromstring(update_native_document(state))
+    _assert_coordination(saved)
+    center = saved.find(".//n[@AS='R']")
+    assert center.get("Charge") == "1"
+
+    state["marks"].clear()
+    state["cdxml_source"]["items"]["marks"].clear()
+    state["model"].pop("atom_annotations", None)
+    edited = ET.fromstring(update_native_document(state))
+    node = edited.find(f".//n[@id='{center.attrib['id']}']")
+    assert node is not None
+    assert {"Charge", "Geometry", "BondOrdering", "AS"}.isdisjoint(node.attrib)
+
+
+def test_coordination_rebinds_bonds_on_paste_and_recopy(views):
+    source, target = views
+    _open(source, NATIVE.replace(b"20 21 22 0", b"22 0 21 20"))
+    payload = _copy(source)
+    for _ in range(2):
+        assert _paste(target, payload)
+        state = target.services.canvas_document_session_service.snapshot_state()
+        saved = ET.fromstring(update_native_document(state))
+        _assert_coordination(saved)
+        payload = _copy(target)
+        target.services.history_service.undo()
+
+
+@pytest.mark.parametrize(
+    "record",
+    [
+        {},
+        {"Geometry": "<xml>"},
+        {"Geometry": []},
+        {"ConnectionOrder": [0]},
+        {"BondOrdering": "20 21 22 0"},
+        {"BondOrdering": ["0:1", "0:2", "0:3", False]},
+        {"BondOrdering": ["0:1", "0:2", "0:3", "0:1"]},
+        {"BondOrdering": ["0:1", "0:2", "2:4", 0]},
+        {"BondOrdering": ["0:1", "0:2", 0, 0]},
+        {"BondOrdering": ["0:1", "0:2", "0:3"] + [0] * 14},
+    ],
+)
+def test_invalid_coordination_is_refused(views, record):
+    source, _ = views
+    _open(source, NATIVE)
+    payload = _copy(source)
+    assert validate_clipboard_selection_payload(payload)
+    payload["native_structure"]["coordination"]["0"] = record
+    assert not validate_clipboard_selection_payload(payload)

@@ -526,6 +526,42 @@ def test_existing_bond_edit_keeps_native_attachment_mapping(
     )
 
 
+@pytest.mark.parametrize("node_type", [b"", b' NodeType="Element"'])
+def test_wedge_preserves_retained_definition_ordering(node_type: bytes) -> None:
+    raw = ATTACHMENTS.replace(b' NodeType="Fragment"', node_type, 1)
+    state = parse_cdxml_document(raw).state
+    _bond(state, "30")["style"] = "wedge"
+    saved = _save(state)
+    _assert_attachment_mapping(saved)
+    assert saved["5"].get("Geometry") is None
+    assert saved["30"].get("Display") == "WedgeBegin"
+
+
+@pytest.mark.parametrize(
+    ("style", "order", "reverse"),
+    [("wedge", 1, False), ("double", 2, False), ("wedge", 1, True)],
+)
+def test_existing_bond_edit_keeps_generic_ordering(
+    style: str, order: int, reverse: bool
+) -> None:
+    raw = b"""<CDXML BondLength="20"><page id="1" Width="400" Height="300">
+    <fragment id="2"><n id="3" p="80 100"/>
+    <n id="4" p="100 100" NodeType="GenericNickname" GenericNickname="R"
+       BondOrdering="6 5" Geometry="Linear"><t><s>R1</s></t></n>
+    <n id="7" p="120 100"/><b id="5" B="3" E="4"/><b id="6" B="4" E="7"/>
+    </fragment></page></CDXML>"""
+    state = parse_cdxml_document(raw).state
+    bond = _bond(state, "5")
+    bond.update(style=style, order=order)
+    if reverse:
+        bond["a"], bond["b"] = bond["b"], bond["a"]
+    saved = _save(state)
+    assert saved["4"].get("BondOrdering") == "6 5"
+    assert saved["4"].get("Geometry") is None
+    assert saved["5"].get("Order") == str(order)
+    assert saved["5"].get("B") == ("4" if reverse else "3")
+
+
 def test_style_edit_keeps_multiport_nickname_attachment_mapping() -> None:
     root = ET.fromstring(ATTACHMENTS)
     node = root.find('.//n[@id="5"]')

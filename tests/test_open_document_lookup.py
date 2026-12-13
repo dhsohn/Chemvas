@@ -232,3 +232,56 @@ def test_nonexistent_path_resolves_a_symlinked_parent(tmp_path):
     assert normalized_path_key(str(alias / "new.cdxml")) == normalized_path_key(
         str(physical / "new.cdxml")
     )
+
+
+@pytest.mark.parametrize("fmt", ["mol", "svg", "cdxml"])
+@pytest.mark.parametrize("existing", [True, False])
+def test_output_checks_relative_link_destination(tmp_path, fmt, existing):
+    target = tmp_path / ("notes.MOL" if fmt == "cdxml" else "notes.CDXML")
+    if existing:
+        target.write_bytes(b"original")
+    folder = tmp_path / "links"
+    folder.mkdir()
+    link = folder / f"out.{fmt}"
+    try:
+        link.symlink_to(Path("..") / target.name)
+    except (OSError, NotImplementedError):
+        pytest.skip("symlinks unavailable")
+    with pytest.raises(ValueError, match="extension|Cannot write"):
+        open_document_lookup.checked_output_destination(str(link), fmt)
+    assert link.is_symlink()
+    assert target.read_bytes() == b"original" if existing else not target.exists()
+
+
+@pytest.mark.parametrize("attribute", ["file_path", "protected_import_source_path"])
+@pytest.mark.parametrize("other_window", [True, False])
+def test_exports_protect_document_aliases(
+    tmp_path, monkeypatch, attribute, other_window
+):
+    target = tmp_path / "working.cdxml"
+    target.write_bytes(b"original")
+    alias = tmp_path / "figure.v2"
+    try:
+        os.link(target, alias)
+    except OSError:
+        pytest.skip("hard links unavailable")
+    metadata = SimpleNamespace(file_path=None, protected_import_source_path=None)
+    setattr(metadata, attribute, str(target))
+    state = SimpleNamespace(document_metadata_state=metadata)
+    window = _window([SimpleNamespace(runtime_state=state)])
+    monkeypatch.setattr(
+        open_document_lookup, "open_windows", lambda: [window] if other_window else []
+    )
+    with pytest.raises(ValueError, match="open Chemvas document"):
+        open_document_lookup.checked_output_destination(
+            str(alias), "svg", None if other_window else metadata
+        )
+    assert target.read_bytes() == b"original"
+
+
+def test_figure_custom_suffix_and_tiff_alias_are_allowed(tmp_path):
+    for name, fmt in (("scheme.v2", "svg"), ("plot.TIF", "tiff")):
+        path = tmp_path / name
+        assert open_document_lookup.checked_output_destination(str(path), fmt) == str(
+            path.resolve()
+        )

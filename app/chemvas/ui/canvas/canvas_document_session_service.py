@@ -9,7 +9,6 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
 from chemvas.core.document_io import (
     DiskBaseline,
     atomic_write_text,
-    validate_output_path_text,
 )
 from chemvas.core.molfile import export_molfile_block
 from chemvas.domain.document import (
@@ -47,7 +46,10 @@ from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
 from chemvas.ui.selection.selection_queries import (
     selection_items_for_copy_for,
 )
-from chemvas.ui.session.open_document_lookup import paths_refer_to_same_document
+from chemvas.ui.session.open_document_lookup import (
+    checked_output_destination,
+    paths_refer_to_same_document,
+)
 from chemvas.ui.transactions.document import runtime_state_object_for
 from chemvas.ui.transactions.object_graph_snapshot import (
     ContainerGraphSnapshot as _ContainerGraphSnapshot,
@@ -63,7 +65,6 @@ from chemvas.ui.transactions.scene_rect import (
     SceneRectStateSnapshot,
     scene_rect_is_automatic,
 )
-from chemvas.ui.window.main_window_path_logic import is_saved_document_path
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -587,14 +588,9 @@ class CanvasDocumentSessionService:
     def save_to_file(
         self, path: str, *, baseline: DiskBaseline | None = None
     ) -> list[str]:
-        validate_output_path_text(path)
-        if not is_saved_document_path(path):
-            msg = "Chemvas documents must use the .cdxml filename extension."
-            raise ValueError(msg)
         metadata = self.canvas.runtime_state.document_metadata_state
+        checked_output_destination(path, "cdxml", metadata, saving=True)
         protected = metadata.protected_import_source_path
-        if protected and paths_refer_to_same_document(protected, path):
-            raise ValueError("Choose a new file name to keep the original CDXML.")
         require_preserved_calculation_plan_for(self.canvas)
         state, warnings = self.snapshot_state_with_warnings()
         from chemvas.ui.export.cdxml_document_writer import save_cdxml_document
@@ -612,8 +608,9 @@ class CanvasDocumentSessionService:
     def export_mol(self, path: str, *, selected_only: bool = False) -> None:
         from chemvas.domain.document.cdxml_source import requires_native_source
 
-        validate_output_path_text(path)
-        source = self.canvas.runtime_state.document_metadata_state.cdxml_source
+        metadata = self.canvas.runtime_state.document_metadata_state
+        checked_output_destination(path, "mol", metadata)
+        source = metadata.cdxml_source
         if source is not None and requires_native_source(
             source, self.canvas.model.atoms
         ):
@@ -644,10 +641,9 @@ class CanvasDocumentSessionService:
         min_font_pt: float | None = None,
         reviewed_cdxml_snapshot: ReviewedCdxmlSnapshot | None = None,
     ) -> ExportPlan:
-        validate_output_path_text(path)
-        protected = self.canvas.runtime_state.document_metadata_state.protected_import_source_path
-        if protected and paths_refer_to_same_document(protected, path):
-            raise ValueError("Choose a new file name to keep the original CDXML.")
+        metadata = self.canvas.runtime_state.document_metadata_state
+        checked_output_destination(path, fmt, metadata)
+        protected = metadata.protected_import_source_path
         if reviewed_cdxml_snapshot is not None:
             if fmt.lower() != "cdxml" or scope != reviewed_cdxml_snapshot.scope:
                 raise ValueError(

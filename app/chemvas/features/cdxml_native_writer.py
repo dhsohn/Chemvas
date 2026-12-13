@@ -5,8 +5,7 @@ from __future__ import annotations
 import math
 import re
 import xml.etree.ElementTree as ET
-from collections import Counter
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.domain.atom_aliases import (
     AMBIGUOUS_ELEMENT_LABELS,
@@ -19,6 +18,7 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
     bond_edit_invalidates_hydrogens,
     bond_edit_keeps_stereo,
     discard_stale_attributes,
+    has_elemental_coordination,
     stereo_edit_seeds,
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
@@ -29,8 +29,22 @@ from chemvas.features.rendering import (
     native_double_position,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterable
+
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
 NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
+
+
+class UnknownAttachmentError(ValueError):
+    """A new bond has no known attachment on a contracted structure."""
+
+    reason = "Cannot determine the attachment point for a new bond to a defined native contracted structure"
+
+    def __init__(self) -> None:
+        super().__init__(
+            f"{self.reason}. Please undo the new bond before saving. The file was not replaced."
+        )
 
 
 def _graphics_by_superseding_id(
@@ -64,12 +78,21 @@ def native_element_identity(symbol: str) -> tuple[int, int | None] | None:
     return None
 
 
-def incompatible_hydrogen_sites(bonds: list[dict[str, Any]]) -> set[int]:
+def native_generic_nickname(symbol: str) -> str | None:
+    """Return the native generic identity shared by writing and copy validation."""
+    if not _GENERIC_NICKNAME.fullmatch(symbol):
+        return None
+    return "R" if symbol.startswith("R") else symbol
+
+
+def incompatible_hydrogen_sites[K: (int, str)](
+    bonds: Iterable[tuple[K, K, float]],
+) -> set[K]:
     """Neutral OH and NH2 each allow at most one external single bond."""
-    total: Counter[int] = Counter()
-    for bond in bonds:
-        for endpoint in (bond["a"], bond["b"]):
-            total[endpoint] += bond["order"]
+    total: dict[K, float] = {}
+    for a, b, order in bonds:
+        for endpoint in (a, b):
+            total[endpoint] = total.get(endpoint, 0.0) + order
     return {key for key, order in total.items() if order > 1}
 
 
@@ -276,9 +299,9 @@ class _NativeWriter:
                 if self.charge_plan.charges.get(key):
                     raise ValueError(f"Native atom '{symbol}' must be neutral.")
                 self.label_hydrogens[node] = count
-        elif _GENERIC_NICKNAME.fullmatch(symbol):
+        elif nickname := native_generic_nickname(symbol):
             node.set("NodeType", "GenericNickname")
-            node.set("GenericNickname", "R" if symbol.startswith("R") else symbol)
+            node.set("GenericNickname", nickname)
         else:
             raise ValueError(f"Native atom '{symbol}' requires an elemental label.")
         if _label_shown(atom):
@@ -290,10 +313,14 @@ class _NativeWriter:
         """Save omits stale counts. Clipboard reconstruction must be lossless."""
         if not self.label_hydrogens:
             return
-        incompatible = {
-            self.atom_native[str(key)]
-            for key in incompatible_hydrogen_sites(self.state["model"]["bonds"])
-        }
+        # After edits and clipboard restoration, XML holds the chemical order.
+        # A fractional wedge or hash projects to a single bond in the model.
+        bound_bonds = set(self.bond_native.values())
+        incompatible = incompatible_hydrogen_sites(
+            (bond.attrib["B"], bond.attrib["E"], float(bond.get("Order", "1")))
+            for bond in self.root.iter("b")
+            if bond.get("id") in bound_bonds
+        )
         for node, count in self.label_hydrogens.items():
             if node.attrib["id"] in incompatible:
                 if clipboard_charges is not None:
@@ -399,7 +426,9 @@ class _NativeWriter:
             if key not in self.atoms:
                 continue
             native = self.atom_native[key]
+            # Materializing a baseline paste mark writes Charge without an edit.
             if pasted.get(key) != self.charge_plan.edits.get(key):
+                self.changed_nodes.add(native)
                 self.invalidate_stereo(self.byid[native])
                 self.byid[native].attrib.pop("NumHydrogens", None)
             if key not in self.charge_plan.edits:
@@ -410,7 +439,6 @@ class _NativeWriter:
                 self.byid[native].set("Charge", str(charge))
             else:
                 self.byid[native].attrib.pop("Charge", None)
-            self.changed_nodes.add(native)
 
     def update_bonds(self) -> None:
         old_bonds = {self.pair(b): b for b in self.original["model"]["bonds"]}
@@ -445,10 +473,8 @@ class _NativeWriter:
                 for identity in (e.attrib["B"], e.attrib["E"]):
                     node = self.byid[identity]
                     node.attrib.pop("NumHydrogens", None)
-                    if (
-                        identity not in self.removed_ids
-                        and node.get("NodeType", "Element") == "Element"
-                        and node.find("fragment") is None
+                    if identity not in self.removed_ids and has_elemental_coordination(
+                        node
                     ):
                         node.attrib.pop("BondOrdering", None)
                         node.attrib.pop("Geometry", None)
@@ -483,9 +509,7 @@ class _NativeWriter:
                         # Missing ordering (including one-port definitions) is
                         # not permission to assign a new bond. update_atoms has
                         # already removed definitions for genuine label retypes.
-                        raise ValueError(
-                            "Cannot determine the attachment point for a new bond to a defined native contracted structure; undo the new bond before saving. The file was not replaced."
-                        )
+                        raise UnknownAttachmentError
             if self.parents[self.byid[begin]] is not self.parents[self.byid[end]]:
                 raise ValueError(
                     "Connecting two native fragments is not yet supported; saving was cancelled without replacing the file."
@@ -540,18 +564,9 @@ class _NativeWriter:
                 e.attrib.pop("DoublePosition", None)
             for identity in (begin, end):
                 node = self.byid[identity]
-                if native and (
-                    node.get("NodeType") == "Fragment"
-                    or (
-                        node.get("NodeType") == "Nickname"
-                        and node.find("fragment[@ConnectionOrder]") is not None
-                    )
-                ):
-                    # SDK BondOrdering pairs these existing bond IDs with the
-                    # definition's ConnectionOrder; a defined Nickname is a
-                    # special case of Fragment. Style/order/direction edits do
-                    # not change that pairing. Geometry is still stale, and
-                    # other edits in changed_nodes retain their invalidation.
+                if native and not has_elemental_coordination(node):
+                    # Existing bond IDs still identify the same attachment
+                    # points, even when the drawing direction is reversed.
                     node.attrib.pop("Geometry", None)
                 else:
                     self.changed_nodes.add(identity)

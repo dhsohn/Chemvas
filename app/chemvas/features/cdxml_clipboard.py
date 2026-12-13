@@ -21,6 +21,7 @@ from chemvas.features.cdxml_native_writer import (
     _NativeWriter,
     incompatible_hydrogen_sites,
     native_element_identity,
+    native_generic_nickname,
 )
 from chemvas.features.cdxml_preservation import PreservingImporter
 
@@ -147,6 +148,8 @@ def discard_partial_attributes(payload: dict[str, Any], boundary: set[int]) -> N
     affected = _affected_atoms(boundary.copy(), payload["bonds"])
     atoms = data.get("atom_attributes", {})
     for key in affected:
+        if key in boundary:
+            data.get("coordination", {}).pop(str(key), None)
         attrs = atoms.get(str(key), {})
         for name in ATOM_STEREO_DESCRIPTORS:
             attrs.pop(name, None)
@@ -157,18 +160,38 @@ def discard_partial_attributes(payload: dict[str, Any], boundary: set[int]) -> N
         definition.pop("edge_attributes", None)
     for bond in payload["bonds"]:
         if bond["a"] in affected:
-            data.get("bond_attributes", {}).pop(_pair(bond["a"], bond["b"]), None)
-    for field in ("atom_attributes", "bond_attributes"):
+            records = data.get("bond_attributes", {})
+            pair = _pair(bond["a"], bond["b"])
+            attrs = records.get(pair, {})
+            for name in BOND_STEREO_DESCRIPTORS:
+                attrs.pop(name, None)
+            if not attrs:
+                records.pop(pair, None)
+    for field in ("atom_attributes", "bond_attributes", "coordination"):
         if not data.get(field):
             data.pop(field, None)
-    if not any(data.values()):
+    _scope_native_components(payload)
+
+
+def _scope_native_components(payload: dict[str, Any]) -> None:
+    """Keep whole connected components only where native records survive."""
+    data = payload["native_structure"]
+    seeds = set(data.get("native_labels", []))
+    for field in ("definitions", "atom_attributes", "coordination"):
+        seeds.update(map(int, data.get(field, {})))
+    for field in ("orders", "bond_attributes"):
+        seeds.update(int(pair.split(":")[0]) for pair in data.get(field, {}))
+    owned = _affected_atoms(seeds, payload["bonds"])
+    if not owned:
         del payload["native_structure"]
+    elif len(owned) < len(payload["atoms"]):
+        data["native_atoms"] = sorted(owned)
 
 
 def _changed_atoms(
     payload: dict[str, Any], source: dict[str, Any], by_id: dict[str, ET.Element]
-) -> tuple[set[int], set[int]]:
-    """Return original components with stale stereo and local hydrogen edits."""
+) -> tuple[set[int], set[int], set[int]]:
+    """Identify stale stereo components, hydrogen sites and coordination sites."""
     model = source["baseline"]["model"]
     selected = {
         str(a["id"]): {k: v for k, v in a.items() if k not in ("id", "annotation")}
@@ -197,6 +220,7 @@ def _changed_atoms(
         native = source["atoms"].get(str(key))
         if not native or native in cleared or marks.get(aid) != pasted.get(str(key)):
             local.add(aid)
+    coordination = local.copy()
     old = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
     new = {_pair(b["a"], b["b"]): b for b in payload["bonds"]}
     for pair in old.keys() | new.keys():
@@ -207,6 +231,7 @@ def _changed_atoms(
         ):
             endpoints = pair.split(":")
             changed.update(map(int, endpoints))
+            coordination.update(map(int, endpoints))
             identity = source["bonds"].get(pair)
             if bond_edit_invalidates_hydrogens(
                 old.get(pair),
@@ -214,7 +239,52 @@ def _changed_atoms(
                 by_id[identity].get("Order") if identity else None,
             ):
                 local.update(map(int, endpoints))
-    return _affected_atoms(changed | local, model["bonds"]), local
+    return _affected_atoms(changed | local, model["bonds"]), local, coordination
+
+
+def _transfer_bonds(
+    payload: dict[str, Any],
+    source: dict[str, Any],
+    by_id: dict[str, ET.Element],
+    changed: set[int],
+    pairs: dict[str, str],
+) -> tuple[dict[str, list[Any]], dict[str, dict[str, Any]], set[int]]:
+    """Use the same effective order for transfer and hydrogen validation."""
+    model = source["baseline"]["model"]
+    bond_attrs = {}
+    old_bonds = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
+    orders = {}
+    chemical_bonds: list[tuple[int, int, float]] = []
+    for bond in payload["bonds"]:
+        key = _pair(bond["a"], bond["b"])
+        chemical_order = bond["order"]
+        identity = source["bonds"].get(key)
+        if identity and bond_edit_keeps_stereo(old_bonds[key], bond):
+            node = by_id[identity]
+            # Only a rewrite of this bond clears its native drawing attributes.
+            attrs = _attributes(node, ("Display2",))
+            if "BondCircularOrdering" in node.attrib:
+                try:
+                    attrs["BondCircularOrdering"] = [
+                        pairs[ref]
+                        for ref in node.attrib["BondCircularOrdering"].split(None, 16)
+                    ]
+                except KeyError as exc:
+                    raise ValueError("Invalid native BondCircularOrdering.") from exc
+            if bond["a"] not in changed:
+                attrs.update(_attributes(node, BOND_STEREO_DESCRIPTORS))
+            if attrs:
+                bond_attrs[key] = attrs
+            order = node.get("Order")
+            if order in ("1.5", "2.5"):
+                chemical_order = float(order)
+                orders[key] = [
+                    order,
+                    by_id[identity].get("Display", "Solid") == "Solid",
+                ]
+        chemical_bonds.append((bond["a"], bond["b"], chemical_order))
+    incompatible = incompatible_hydrogen_sites(chemical_bonds)
+    return orders, bond_attrs, incompatible
 
 
 def retain_structure(
@@ -223,24 +293,30 @@ def retain_structure(
     """A native binding can outlive a retype or bond edit. Transfer only live data."""
     model = source["baseline"]["model"]
     old_atoms = {str(k): v for k, v in model["atoms"].items()}
-    changed, local = _changed_atoms(payload, source, by_id)
-    # Reopened files may no longer have the original bond order.
-    incompatible = incompatible_hydrogen_sites(payload["bonds"])
+    changed, local, stale_coordination = _changed_atoms(payload, source, by_id)
+    pairs = {identity: pair for pair, identity in source["bonds"].items()}
+    coordination: dict[str, dict[str, Any]] = {}
+    orders, bond_attrs, incompatible = _transfer_bonds(
+        payload, source, by_id, changed, pairs
+    )
     atom_attrs = {}
-    bond_attrs = {}
     definitions = {}
+    labels = []
     for atom in payload["atoms"]:
         key = str(atom["id"])
         native = source["atoms"].get(key)
         if not native:
             continue
         label_identity = native_element_identity(atom["element"])
+        nickname = native_generic_nickname(atom["element"])
         if old_atoms[key]["element"] != atom["element"]:
             # A retype owns its new count even if no source attributes survive.
             if label_identity is not None and label_identity[1] is not None:
                 if atom["id"] in incompatible:
                     raise ValueError("Native bonds conflict with the hydrogen label.")
                 atom_attrs[key] = {"NumHydrogens": label_identity[1]}
+            elif nickname:
+                labels.append(atom["id"])
             continue
         node = by_id[native]
         intact = atom["id"] not in changed
@@ -249,6 +325,18 @@ def retain_structure(
             or node.find("fragment") is not None
         ):
             definitions[key] = _definition(node, intact)
+        elif nickname:
+            labels.append(atom["id"])
+            if (
+                node.get("NodeType") != "GenericNickname"
+                or node.get("GenericNickname") != nickname
+                or "Element" in node.attrib
+            ):
+                raise ValueError("Native atom conflicts with its generic label.")
+            if "BondOrdering" in node.attrib and atom["id"] in stale_coordination:
+                raise ValueError(
+                    "Select the complete generic attachment before copying."
+                )
         elif label_identity is not None:
             number, count = label_identity
             if (
@@ -265,34 +353,38 @@ def retain_structure(
                 != count
             ):
                 raise ValueError("Native atom conflicts with its hydrogen label.")
+            if count is not None and "NumHydrogens" not in node.attrib:
+                labels.append(atom["id"])
+        if key not in definitions and atom["id"] not in stale_coordination:
+            record = _attributes(node, ("Geometry",))
+            if "BondOrdering" in node.attrib:
+                try:
+                    record["BondOrdering"] = [
+                        0 if ref == "0" else pairs[ref]
+                        for ref in node.attrib["BondOrdering"].split(None, 16)
+                    ]
+                except KeyError as exc:
+                    raise ValueError("Invalid native BondOrdering.") from exc
+            if record:
+                coordination[key] = record
         names = OUTER_ATOM_ATTRIBUTES if intact else ("NumHydrogens",)
         if atom["id"] not in local and (attrs := _attributes(node, names)):
             atom_attrs[key] = attrs
-    old_bonds = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
-    orders = {}
-    for bond in payload["bonds"]:
-        key = _pair(bond["a"], bond["b"])
-        identity = source["bonds"].get(key)
-        if identity and bond_edit_keeps_stereo(old_bonds[key], bond):
-            if bond["a"] not in changed and (
-                attrs := _attributes(by_id[identity], BOND_STEREO_DESCRIPTORS)
-            ):
-                bond_attrs[key] = attrs
-            order = by_id[identity].get("Order")
-            if order in ("1.5", "2.5"):
-                orders[key] = [
-                    order,
-                    by_id[identity].get("Display", "Solid") == "Solid",
-                ]
-    if orders or definitions or atom_attrs or bond_attrs:
-        data = payload["native_structure"] = {
+    if orders or definitions or atom_attrs or bond_attrs or coordination or labels:
+        data: dict[str, Any] = {
             "orders": orders,
             "definitions": definitions,
         }
+        payload["native_structure"] = data
+        if labels:
+            data["native_labels"] = labels
+        if coordination:
+            data["coordination"] = coordination
         if atom_attrs:
             data["atom_attributes"] = atom_attrs
         if bond_attrs:
             data["bond_attributes"] = bond_attrs
+        _scope_native_components(payload)
         try:
             validate_clipboard_structure(payload)
         except ValueError as exc:
@@ -351,8 +443,8 @@ def extend_native_source(
     model = baseline["model"] = dict(baseline["model"])
     model["bonds"] = list(model["bonds"])
     current = state["model"]
-    new_ids = set(id_map.values())
     data = payload["native_structure"]
+    new_ids = {id_map[i] for i in data.get("native_atoms", id_map)}
     definitions = {id_map[int(k)]: v for k, v in data["definitions"].items()}
     additions = {
         int(k): dict(v) for k, v in current["atoms"].items() if int(k) in new_ids
@@ -390,13 +482,32 @@ def extend_native_source(
     for key, attrs in data.get("atom_attributes", {}).items():
         node = writer.byid[writer.atom_native[str(id_map[int(key)])]]
         node.attrib.update({k: str(v) for k, v in attrs.items()})
+
+    def native_bond(pair: str) -> str:
+        a, b = map(int, pair.split(":"))
+        identity: str = writer.bond_native[_pair(id_map[a], id_map[b])]
+        return identity
+
+    for key, record in data.get("coordination", {}).items():
+        node = writer.byid[writer.atom_native[str(id_map[int(key)])]]
+        if "Geometry" in record:
+            node.set("Geometry", record["Geometry"])
+        if "BondOrdering" in record:
+            refs = []
+            for pair in record["BondOrdering"]:
+                if pair == 0:
+                    refs.append("0")
+                else:
+                    refs.append(native_bond(pair))
+            node.set("BondOrdering", " ".join(refs))
     for pair, attrs in data.get("bond_attributes", {}).items():
-        a, b = map(int, pair.split(":"))
-        by_id[writer.bond_native[_pair(id_map[a], id_map[b])]].attrib.update(attrs)
+        bond = by_id[native_bond(pair)]
+        for name, value in attrs.items():
+            if name == "BondCircularOrdering":
+                value = " ".join(native_bond(ref) for ref in value)
+            bond.set(name, value)
     for pair, (order, solid) in data["orders"].items():
-        a, b = map(int, pair.split(":"))
-        identity = writer.bond_native[_pair(id_map[a], id_map[b])]
-        bond = by_id[identity]
+        bond = by_id[native_bond(pair)]
         bond.set("Order", order)
         if solid and bond.get("Display") == "Dash":
             bond.set("Display", "Solid")
@@ -407,6 +518,11 @@ def extend_native_source(
     ]
     charged = {writer.atom_native[str(m["atom_id"])] for m in charges}
     writer.apply_label_hydrogens(clipboard_charges=charged)
+    # Validate the writer's inferred counts first, then restore source omission.
+    for atom_id in data.get("native_labels", []):
+        node = writer.byid[writer.atom_native[str(id_map[atom_id])]]
+        if node in writer.label_hydrogens:
+            node.attrib.pop("NumHydrogens", None)
     if charges:
         baseline["marks"] = [*baseline.get("marks", []), *charges]
         result["baseline_items"] = {

@@ -32,6 +32,11 @@ from chemvas.ui.history.history_commands import (
     SetAtomAnnotationCommand,
 )
 from chemvas.ui.molecule.atom_label_access import atom_has_visible_label_for
+from chemvas.ui.molecule.native_edit_guard import (
+    UnsavableNativeEditError,
+    refuse_unsavable_native_edit,
+    require_savable_native_edit,
+)
 from chemvas.ui.scene.scene_item_access import remove_item_from_canvas_scene
 from chemvas.ui.selection.selection_info_access import emit_selection_info_for
 from chemvas.ui.transactions.document import document_transaction
@@ -71,36 +76,41 @@ class CanvasMarkSceneService:
             return
         before = self.canvas.model.atom_annotations.get(atom_id)
         before = dict(before) if before is not None else None
-        with (
-            document_transaction(self.canvas, history_service=self.history),
-            history_transaction_scope(self.history.operations),
-        ):
-            command: HistoryCommand
-            if cancel is not None:
-                command = DeleteSceneItemsCommand.capture(
-                    self.history.operations,
-                    [mark_state_dict_for(self.canvas, cancel)],
-                    [cancel],
-                )
-                command.redo(self.history.operations)
-                labels = self.reveal_unmarked_isolated_carbons({atom_id})
-                if labels:
-                    command = CompositeCommand([command, *labels])
-            else:
-                item = self._add_mark_for_atom(
-                    atom_id,
-                    QPointF(atom.x, atom.y),
-                    kind="plus" if delta > 0 else "minus",
-                    record=False,
-                )
-                if item is None:
-                    raise RuntimeError("Failed to create the charge mark.")
-                self._place_shortcut_mark(atom_id, item)
-                self.sync_marks_for_atom(atom_id)
-                command = AddSceneItemsCommand.from_items(
-                    item_states=[mark_state_dict_for(self.canvas, item)], items=[item]
-                )
-            self._push_atom_mark_edit(atom_id, before, command)
+        try:
+            with (
+                document_transaction(self.canvas, history_service=self.history),
+                history_transaction_scope(self.history.operations),
+            ):
+                command: HistoryCommand
+                if cancel is not None:
+                    command = DeleteSceneItemsCommand.capture(
+                        self.history.operations,
+                        [mark_state_dict_for(self.canvas, cancel)],
+                        [cancel],
+                    )
+                    command.redo(self.history.operations)
+                    labels = self.reveal_unmarked_isolated_carbons({atom_id})
+                    if labels:
+                        command = CompositeCommand([command, *labels])
+                else:
+                    item = self._add_mark_for_atom(
+                        atom_id,
+                        QPointF(atom.x, atom.y),
+                        kind="plus" if delta > 0 else "minus",
+                        record=False,
+                    )
+                    if item is None:
+                        raise RuntimeError("Failed to create the charge mark.")
+                    self._place_shortcut_mark(atom_id, item)
+                    self.sync_marks_for_atom(atom_id)
+                    command = AddSceneItemsCommand.from_items(
+                        item_states=[mark_state_dict_for(self.canvas, item)],
+                        items=[item],
+                    )
+                self._push_atom_mark_edit(atom_id, before, command)
+                require_savable_native_edit(self.canvas)
+        except UnsavableNativeEditError as error:
+            refuse_unsavable_native_edit(self.canvas, "charge", error)
 
     def _push_atom_mark_edit(
         self,
@@ -243,21 +253,29 @@ class CanvasMarkSceneService:
             return None
         before = self.canvas.model.atom_annotations.get(atom_id)
         before = dict(before) if before is not None else None
-        with (
-            document_transaction(self.canvas, history_service=self.history),
-            history_transaction_scope(self.history.operations),
-        ):
-            item = self._add_mark_for_atom(atom_id, click_pos, kind=kind, record=False)
-            if item is None:
-                return None
-            self.sync_marks_for_atom(atom_id)
-            self._push_atom_mark_edit(
-                atom_id,
-                before,
-                AddSceneItemsCommand.from_items(
-                    item_states=[mark_state_dict_for(self.canvas, item)], items=[item]
-                ),
-            )
+        try:
+            with (
+                document_transaction(self.canvas, history_service=self.history),
+                history_transaction_scope(self.history.operations),
+            ):
+                item = self._add_mark_for_atom(
+                    atom_id, click_pos, kind=kind, record=False
+                )
+                if item is None:
+                    return None
+                self.sync_marks_for_atom(atom_id)
+                self._push_atom_mark_edit(
+                    atom_id,
+                    before,
+                    AddSceneItemsCommand.from_items(
+                        item_states=[mark_state_dict_for(self.canvas, item)],
+                        items=[item],
+                    ),
+                )
+                require_savable_native_edit(self.canvas)
+        except UnsavableNativeEditError as error:
+            refuse_unsavable_native_edit(self.canvas, "mark", error)
+            return None
         return item
 
     def _add_mark_for_atom(
@@ -334,17 +352,22 @@ class CanvasMarkSceneService:
             plan.before_annotations,
             plan.after_annotations,
         )
-        with (
-            document_transaction(self.canvas, history_service=self.history),
-            history_transaction_scope(self.history.operations),
-        ):
-            command.redo(self.history.operations)
-            labels = self.reveal_unmarked_isolated_carbons(
-                {plan.old_id} if plan.old_id is not None else set()
-            )
-            if labels:
-                command = CompositeCommand([command, *labels])
-            self.history.push(command)
+        try:
+            with (
+                document_transaction(self.canvas, history_service=self.history),
+                history_transaction_scope(self.history.operations),
+            ):
+                command.redo(self.history.operations)
+                labels = self.reveal_unmarked_isolated_carbons(
+                    {plan.old_id} if plan.old_id is not None else set()
+                )
+                if labels:
+                    command = CompositeCommand([command, *labels])
+                self.history.push(command)
+                require_savable_native_edit(self.canvas)
+        except UnsavableNativeEditError as error:
+            refuse_unsavable_native_edit(self.canvas, "mark", error)
+            return False
         return True
 
     def mark_offset_from_click(

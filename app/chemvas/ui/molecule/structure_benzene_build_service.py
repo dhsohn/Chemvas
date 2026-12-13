@@ -104,10 +104,7 @@ class StructureBenzeneBuildService:
         if self._has_unsupported_fuse_bond_order(attach_bond_id):
             return None
 
-        built_ring_item = None
-
         def _build():
-            nonlocal built_ring_item
             built_ring_item = self.build_benzene_ring(
                 center,
                 attach_atom_id,
@@ -119,8 +116,8 @@ class StructureBenzeneBuildService:
             )
             return [] if built_ring_item is None else [built_ring_item]
 
-        run_recorded_build(_build)
-        return built_ring_item
+        items = run_recorded_build(_build)
+        return items[0] if items else None
 
     def plan_placement(
         self,

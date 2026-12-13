@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import re
 from collections import Counter
 from typing import Any
 
@@ -40,6 +41,85 @@ def _attributes(
                 )
 
 
+_GEOMETRIES = {
+    "Unknown",
+    "1Ligand",
+    "Linear",
+    "Bent",
+    "TrigonalPlanar",
+    "TrigonalPyramidal",
+    "Tetrahedral",
+    "SquarePlanar",
+    "TrigonalBipyramidal",
+    "SquarePyramidal",
+    "Octahedral",
+    "PentagonalBipyramidal",
+    "SquareAntiprismatic",
+}
+
+
+def _coordination(
+    records: Any,
+    atoms: dict[str, Any],
+    definitions: dict[str, Any],
+    bonds: dict[str, Any],
+    degree: Counter[int],
+) -> None:
+    """Only ordinary nodes may order their own incident bonds, once each."""
+    _require(isinstance(records, dict) and bool(records))
+    for key, attrs in records.items():
+        _require(key in atoms and key not in definitions)
+        _require(
+            isinstance(attrs, dict)
+            and bool(attrs)
+            and set(attrs) <= {"Geometry", "BondOrdering"}
+        )
+        if "Geometry" in attrs:
+            geometry = attrs["Geometry"]
+            _require(isinstance(geometry, str) and geometry in _GEOMETRIES)
+        if "BondOrdering" not in attrs:
+            continue
+        ordering = attrs["BondOrdering"]
+        _require(isinstance(ordering, list) and 1 <= len(ordering) <= 16)
+        aid = atoms[key]["id"]
+        seen = set()
+        for pair in ordering:
+            if type(pair) is int and pair == 0:
+                continue
+            _require(isinstance(pair, str) and pair in bonds and pair not in seen)
+            _require(aid in (bonds[pair]["a"], bonds[pair]["b"]))
+            seen.add(pair)
+        _require(len(seen) == degree[aid])
+
+
+def _bond_attributes(records: Any, bonds: dict[str, Any], degree: Counter[int]) -> None:
+    """Circular order names each other bond at either endpoint exactly once."""
+    _require(isinstance(records, dict) and bool(records))
+    for key, attrs in records.items():
+        _require(key in bonds and isinstance(attrs, dict) and bool(attrs))
+        stereo = dict(attrs)
+        if "Display2" in stereo:
+            display = stereo.pop("Display2")
+            _require(
+                isinstance(display, str)
+                and display in ("Solid", "Dash", "Hash", "Bold", "Wavy")
+            )
+        if "BondCircularOrdering" in stereo:
+            refs = stereo.pop("BondCircularOrdering")
+            a, b = bonds[key]["a"], bonds[key]["b"]
+            _require(isinstance(refs, list) and 1 <= len(refs) <= 16)
+            _require(len(refs) == degree[a] + degree[b] - 2)
+            seen = set()
+            for ref in refs:
+                _require(isinstance(ref, str) and ref in bonds and ref != key)
+                other = bonds[ref]
+                _require(other["a"] in (a, b) or other["b"] in (a, b))
+                _require(ref not in seen)
+                seen.add(ref)
+        if stereo:
+            _attributes({key: stereo}, bonds, BOND_STEREO_DESCRIPTORS)
+
+
 def validate_clipboard_structure(payload: Any) -> None:
     """Check the projected graph as well as local definition indices. No raw XML."""
     data = payload["native_structure"]
@@ -48,7 +128,15 @@ def validate_clipboard_structure(payload: Any) -> None:
         and isinstance(data, dict)
         and {"orders", "definitions"}
         <= set(data)
-        <= {"orders", "definitions", "atom_attributes", "bond_attributes"}
+        <= {
+            "orders",
+            "definitions",
+            "atom_attributes",
+            "bond_attributes",
+            "coordination",
+            "native_atoms",
+            "native_labels",
+        }
     )
     orders, definitions = data["orders"], data["definitions"]
     _require(
@@ -59,12 +147,39 @@ def validate_clipboard_structure(payload: Any) -> None:
             or definitions
             or "atom_attributes" in data
             or "bond_attributes" in data
+            or "coordination" in data
+            or "native_labels" in data
         )
     )
+    atoms = {str(atom["id"]): atom for atom in payload["atoms"]}
+    if "native_atoms" in data:
+        ids = data["native_atoms"]
+        _require(isinstance(ids, list) and 0 < len(ids) <= len(atoms))
+        _require(all(type(i) is int and str(i) in atoms for i in ids))
+        _require(len(set(ids)) == len(ids))
+        atoms = {str(i): atoms[str(i)] for i in ids}
+    if "native_labels" in data:
+        labels = data["native_labels"]
+        _require(isinstance(labels, list) and 0 < len(labels) <= len(atoms))
+        for i in labels:
+            _require(type(i) is int and str(i) in atoms and str(i) not in definitions)
+            symbol = atoms[str(i)]["element"]
+            if symbol in ("OH", "NH2"):
+                attrs = data.get("atom_attributes", {})
+                _require(isinstance(attrs, dict))
+                record = attrs.get(str(i), {})
+                _require(isinstance(record, dict) and "NumHydrogens" not in record)
+            else:
+                _require(re.fullmatch(r"R[0-9]*|X|A|Q", symbol) is not None)
+        _require(len(set(labels)) == len(labels))
     degree: Counter[int] = Counter()
     bonds = {}
     for bond in payload["bonds"]:
         a, b = bond["a"], bond["b"]
+        # A bond cannot cross between native and working serializers.
+        _require((str(a) in atoms) == (str(b) in atoms))
+        if str(a) not in atoms:
+            continue
         degree.update((a, b))
         bonds[f"{min(a, b)}:{max(a, b)}"] = bond
     for key, record in orders.items():
@@ -94,11 +209,12 @@ def validate_clipboard_structure(payload: Any) -> None:
                     "double_either",
                 )
             )
-    atoms = {str(atom["id"]): atom for atom in payload["atoms"]}
+    if "coordination" in data:
+        _coordination(data["coordination"], atoms, definitions, bonds, degree)
     if "atom_attributes" in data:
         _attributes(data["atom_attributes"], atoms, OUTER_ATOM_ATTRIBUTES)
     if "bond_attributes" in data:
-        _attributes(data["bond_attributes"], bonds, BOND_STEREO_DESCRIPTORS)
+        _bond_attributes(data["bond_attributes"], bonds, degree)
     for key, definition in definitions.items():
         _require(key in atoms and degree[atoms[key]["id"]] == 1)
         _require(

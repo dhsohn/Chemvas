@@ -1,6 +1,6 @@
 # ADR 0080: Preserve native chemistry across clipboard edits
 
-- Status: Accepted
+- Status: Accepted, extended by [ADR 0081](0081-native-clipboard-scope.md)
 - Date: 2026-12-13
 
 ## Problem

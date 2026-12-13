@@ -55,9 +55,9 @@ def apply_template_commit_resolution(
 
     points = [QPointF(x, y) for x, y in resolution.points]
     committer = StructureBuildCommitter.for_canvas(canvas)
-    snapshot = committer.begin_recorded_change()
     builder = canvas.services.structure_build_service
-    try:
+
+    def build(snapshot):
         if not commit_template_ring(
             canvas,
             plan,
@@ -71,13 +71,11 @@ def apply_template_commit_resolution(
                 canvas, a_id, b_id, bond_exists=bond_exists
             ),
         ):
-            committer.abort_recorded_change(snapshot)
-            return False
+            return None
         committer.record_additions(snapshot)
-    except Exception as error:
-        committer.abort_recorded_change(snapshot, original_error=error)
-        raise
-    return True
+        return True
+
+    return committer.run_recorded_change(build) is True
 
 
 def _apply_benzene_template_commit(
@@ -85,8 +83,8 @@ def _apply_benzene_template_commit(
 ) -> bool:
     center = QPointF(*request.cursor_pos)
     committer = StructureBuildCommitter.for_canvas(canvas)
-    snapshot = committer.begin_recorded_change()
-    try:
+
+    def build(snapshot):
         build_insert_benzene_ring_for(
             canvas,
             center,
@@ -96,15 +94,12 @@ def _apply_benzene_template_commit(
         changed = has_insert_mutation_since_for(
             canvas, snapshot.before_next_atom_id, snapshot.before_bond_count
         )
-        if changed:
-            committer.record_additions(snapshot)
-    except Exception as error:
-        committer.abort_recorded_change(snapshot, original_error=error)
-        raise
-    if not changed:
-        committer.abort_recorded_change(snapshot)
-        return False
-    return True
+        if not changed:
+            return None
+        committer.record_additions(snapshot)
+        return True
+
+    return committer.run_recorded_change(build) is True
 
 
 __all__ = ["apply_template_commit_resolution"]

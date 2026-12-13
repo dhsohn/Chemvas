@@ -88,8 +88,10 @@ def test_palette_reindexing_is_allowed_only_with_matching_object_colors():
     source = document().replace(
         b"</colortable>", b'<color r="1" g="0" b="0"/></colortable>'
     )
+    source = source.replace(b"<page ", b'<page bgcolor="4" color="4" ')
     native = document(native=True)
     gray = b'<color r="0.1451" g="0.1608" b="0.1882"/>'
+    native = native.replace(b"<page ", b'<page bgcolor="4" color="4" ')
     native = native.replace(gray, b'<color r="1" g="0" b="0"/>' + gray)
     with pytest.raises(ValueError, match="changed object color"):
         recover_native_cdxml_palette(source, native)
@@ -196,4 +198,61 @@ def test_product_cli_refuses_missing_native_without_creating_output(tmp_path):
     source.write_bytes(document())
     result = _cli(tmp_path, source, "--recover-palette", output)
     assert result.returncode == 2 and "requires --native" in result.stderr
+    assert not output.exists()
+
+
+@pytest.mark.parametrize(
+    ("attribute", "default", "other"), [("color", 3, 2), ("bgcolor", 2, 3)]
+)
+def test_page_paint_defaults_inheritance_and_overrides(attribute, default, other):
+    source, native = document(), document(native=True)
+    explicit = f'{attribute}="{default}" '.encode()
+    override = f'{attribute}="{other}" '.encode()
+    page = native.replace(b"<page ", b"<page " + explicit)
+    recover_native_cdxml_palette(source, page)
+    with pytest.raises(ValueError, match="changed page color"):
+        recover_native_cdxml_palette(
+            source.replace(b"<page ", b"<page " + explicit),
+            page.replace(b"<page " + explicit, b"<page " + override),
+        )
+    inherited = source.replace(b"<CDXML ", b"<CDXML " + override)
+    target = native.replace(b"<CDXML ", b"<CDXML " + override)
+    recover_native_cdxml_palette(
+        inherited, target.replace(b"<page ", b"<page " + override)
+    )
+    with pytest.raises(ValueError, match="changed page color"):
+        recover_native_cdxml_palette(
+            inherited, target.replace(b"<page ", b"<page " + explicit)
+        )
+
+
+def test_split_runs_compare_sizes_per_character():
+    split = document(native=True).replace(
+        b">Caption", b'>Cap</s><s font="0" size="12.0" color="4">tion'
+    )
+    _, report = recover_native_cdxml_palette(document(), split)
+    assert report["fonts"]["changed_text_objects"] == []
+    changed = split.replace(b'12.0"', b'24"')
+    [change] = inspect_cdxml_roundtrip(document(), changed)["fonts"][
+        "changed_text_objects"
+    ]
+    assert change["size_pairs"] == [[12, 12], [12, 24]]
+    assert change["changed_size_characters"] == 4
+    assert change["changed_font_characters"] == change["changed_face_characters"] == 0
+
+
+def test_cli_reports_size_only_and_rejects_page_recoloring(tmp_path):
+    source, native, output = [
+        tmp_path / name for name in ("source.cdxml", "native.cdxml", "out.cdxml")
+    ]
+    source.write_bytes(document())
+    native.write_bytes(document(native=True).replace(b'size="12"', b'size="24"'))
+    result = _cli(tmp_path, source, "--native", native)
+    assert result.returncode == 0, result.stderr
+    [change] = json.loads(result.stdout)["fonts"]["changed_text_objects"]
+    assert change["size_pairs"] == [[12, 24]]
+    assert change["changed_size_characters"] == len("Caption")
+    native.write_bytes(document(native=True).replace(b"<page ", b'<page bgcolor="3" '))
+    result = _cli(tmp_path, source, "--native", native, "--recover-palette", output)
+    assert result.returncode == 2 and "changed page color" in result.stderr
     assert not output.exists()

@@ -398,6 +398,68 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
         message_box.question.assert_not_called()
         message_box.warning.assert_not_called()
 
+    def test_save_as_protects_another_windows_unbound_import_across_prompt(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "working.cdxml"
+            path.write_bytes(b"original")
+            dialog = mock.Mock()
+            dialog.getSaveFileName.return_value = (str(path.with_suffix("")), "")
+            other = mock.Mock()
+            metadata = other.runtime_state.document_metadata_state
+            metadata.file_path = None
+            metadata.protected_import_source_path = str(path)
+            window = mock.Mock()
+            window.tab_references.all_canvases.return_value = [other]
+            windows = [window]
+            messages = mock.Mock()
+
+            def claim_during_prompt(*args):
+                windows.append(window)
+                return QMessageBox.StandardButton.Yes
+
+            messages.question.side_effect = claim_during_prompt
+            with mock.patch(
+                "chemvas.ui.session.open_document_lookup.open_windows",
+                return_value=windows,
+            ):
+                for already_open in (True, False):
+                    if not already_open:
+                        windows.clear()
+                    self.assertFalse(
+                        self.service.save_canvas_as(
+                            self.window, file_dialog=dialog, message_box=messages
+                        )
+                    )
+                    self.assertEqual(
+                        messages.question.call_count, int(not already_open)
+                    )
+                    self.assertEqual(path.read_bytes(), b"original")
+
+    def test_figure_all_files_refuses_mol_before_export(self):
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "working.MOL"
+            path.write_bytes(b"original")
+            dialog = mock.Mock()
+            dialog.getSaveFileName.return_value = (str(path), "All Files (*)")
+            messages = mock.Mock()
+            with (
+                mock.patch.object(
+                    document_action_module,
+                    "prompt_export_options",
+                    return_value=SimpleNamespace(fmt="svg"),
+                ),
+                mock.patch.object(
+                    document_action_module, "document_session_service_for_window"
+                ) as session,
+            ):
+                self.service.export_figure(
+                    self.window, file_dialog=dialog, message_box=messages
+                )
+            session.assert_not_called()
+            messages.question.assert_not_called()
+            messages.warning.assert_called_once()
+            self.assertEqual(path.read_bytes(), b"original")
+
     def test_save_canvas_to_path_rejects_a_path_owned_by_another_canvas(
         self,
     ) -> None:
@@ -597,6 +659,33 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                 "Use Save As with a new path to preserve atomic saves.",
             )
 
+    @unittest.skipUnless(os.name == "posix", "POSIX traversal semantics")
+    def test_invalid_parent_cannot_activate_an_open_file(self) -> None:
+        register_window(self.window)
+        self.addCleanup(forget_window, self.window)
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            path = root / "open.cdxml"
+            self.assertTrue(self.service.save_canvas_to_path(self.window, str(path)))
+            (root / "ordinary").touch()
+            with mock.patch.object(document_action_module, "record_recent") as recent:
+                for parent in ("missing", "ordinary"):
+                    messages = mock.Mock()
+                    invalid = root / parent / ".." / path.name
+                    self.assertFalse(
+                        self.service.load_canvas_from_path(
+                            self.window, str(invalid), message_box=messages
+                        )
+                    )
+                    messages.warning.assert_called_once()
+                recent.assert_not_called()
+                (root / "directory").mkdir()
+                valid = root / "directory" / ".." / path.name
+                self.assertTrue(
+                    self.service.load_canvas_from_path(self.window, str(valid))
+                )
+                recent.assert_called_once_with(str(valid))
+
     def test_load_canvas_from_path_switches_to_an_already_open_document(self) -> None:
         register_window(self.window)
         self.addCleanup(lambda: forget_window(self.window))
@@ -629,6 +718,157 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
             self.assertEqual(self.window.tab_references.canvas_count(), 1)
             message_box.warning.assert_not_called()
             self.assertIn("Already open", self.window.statusBar().currentMessage())
+
+    def _write_open_fixture(self, temp_dir: str, name: str = "reenter.cdxml") -> str:
+        path = str(Path(temp_dir) / name)
+        write_document(
+            path,
+            active_canvas_for_window(
+                self.window
+            ).services.canvas_document_session_service.snapshot_state(),
+            CANVAS_FILE_VERSION,
+        )
+        return path
+
+    def test_open_ignores_reentry_for_same_file_during_external_warning(self) -> None:
+        register_window(self.window)
+        self.addCleanup(forget_window, self.window)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = self._write_open_fixture(temp_dir)
+            alias = str(Path(temp_dir) / "." / "reenter.cdxml")
+            real = document_action_module.read_desktop_cdxml_document(path)
+            reads: list[str] = []
+            nested: list[bool] = []
+
+            def read(raw_path):
+                reads.append(raw_path)
+                return SimpleNamespace(
+                    state=real.state,
+                    protected_import_source_path=None,
+                    bare_external=True,
+                    source_sha256=real.source_sha256,
+                )
+
+            message_box = mock.Mock()
+
+            def reenter(*args):
+                nested.append(
+                    self.service.load_canvas_from_path(
+                        self.window,
+                        alias,
+                        message_box=message_box,
+                        read_document=read,
+                        target_provider=lambda: self.window,
+                    )
+                )
+
+            with mock.patch.object(
+                document_action_module, "_warn_about_external_cdxml", reenter
+            ):
+                self.assertTrue(
+                    self.service.load_canvas_from_path(
+                        self.window,
+                        path,
+                        message_box=message_box,
+                        read_document=read,
+                        target_provider=lambda: self.window,
+                    )
+                )
+            self.assertEqual(nested, [False])
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(self.window.tab_references.canvas_count(), 1)
+            self.assertEqual(document_action_module._OPENING_PATHS, [])
+            # Once finished, the file is simply "already open" again.
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window, path, message_box=message_box
+                )
+            )
+
+    def test_open_ignores_reentry_during_protected_question_and_cleans_up(
+        self,
+    ) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = self._write_open_fixture(temp_dir)
+            real = document_action_module.read_desktop_cdxml_document(path)
+            reads: list[str] = []
+            nested: list[bool] = []
+            answers = [QMessageBox.StandardButton.Cancel]
+
+            def read(raw_path):
+                reads.append(raw_path)
+                return SimpleNamespace(
+                    state=real.state,
+                    protected_import_source_path=path,
+                    bare_external=False,
+                    source_sha256=real.source_sha256,
+                )
+
+            message_box = mock.Mock()
+
+            def question(*args):
+                nested.append(
+                    self.service.load_canvas_from_path(
+                        self.window,
+                        path,
+                        message_box=message_box,
+                        read_document=read,
+                        target_provider=lambda: self.window,
+                    )
+                )
+                return answers[0]
+
+            message_box.question.side_effect = question
+            # Cancel: nothing opens and the guard is released.
+            self.assertFalse(
+                self.service.load_canvas_from_path(
+                    self.window,
+                    path,
+                    message_box=message_box,
+                    read_document=read,
+                    target_provider=lambda: self.window,
+                )
+            )
+            self.assertEqual(nested, [False])
+            self.assertEqual(len(reads), 1)
+            self.assertEqual(document_action_module._OPENING_PATHS, [])
+            # A later attempt is not blocked by the cancelled one.
+            answers[0] = QMessageBox.StandardButton.Open
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window,
+                    path,
+                    message_box=message_box,
+                    read_document=read,
+                    target_provider=lambda: self.window,
+                )
+            )
+            self.assertEqual(nested, [False, False])
+            self.assertEqual(len(reads), 2)
+            self.assertEqual(document_action_module._OPENING_PATHS, [])
+
+    def test_open_failure_releases_reentry_guard(self) -> None:
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = self._write_open_fixture(temp_dir)
+            message_box = mock.Mock()
+            self.assertFalse(
+                self.service.load_canvas_from_path(
+                    self.window,
+                    path,
+                    message_box=message_box,
+                    read_document=mock.Mock(side_effect=ValueError("boom")),
+                )
+            )
+            message_box.warning.assert_called_once()
+            self.assertEqual(document_action_module._OPENING_PATHS, [])
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window,
+                    path,
+                    message_box=message_box,
+                    target_provider=lambda: self.window,
+                )
+            )
 
     def test_load_canvas_from_path_stores_an_absolute_file_path(self) -> None:
         with tempfile.TemporaryDirectory() as temp_dir:
@@ -1045,6 +1285,121 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                         canvas.services.canvas_document_session_service.snapshot_state(),
                         before,
                     )
+
+    def _export_mol_through_dialog(self, dialog_path, *, selected_only=False):
+        file_dialog = mock.Mock()
+        file_dialog.getSaveFileName.return_value = (str(dialog_path), "")
+        message_box = mock.Mock()
+        message_box.question.return_value = QMessageBox.StandardButton.Yes
+        self.service.export_mol(
+            self.window,
+            selected_only=selected_only,
+            file_dialog=file_dialog,
+            message_box=message_box,
+        )
+        return message_box
+
+    def test_mol_export_refuses_non_mol_extensions_without_writing(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for name in ("doc.cdxml", "DOC.CDXML", "notes.txt"):
+                for selected_only in (False, True):
+                    with self.subTest(name=name, selected_only=selected_only):
+                        target = Path(temp_dir) / name
+                        target.write_bytes(b"precious")
+                        if selected_only:
+                            canvas.services.selection.select_all()
+                        message_box = self._export_mol_through_dialog(
+                            target, selected_only=selected_only
+                        )
+                        message_box.warning.assert_called_once()
+                        self.assertIn(".mol", message_box.warning.call_args.args[2])
+                        message_box.question.assert_not_called()
+                        self.assertEqual(target.read_bytes(), b"precious")
+
+    def test_mol_export_adds_mol_extension_to_extensionless_name(self) -> None:
+        self.assertEqual(
+            self.service.normalize_mol_export_path("/x/name"),
+            str(Path("/x/name.mol")),
+        )
+        self.assertEqual(
+            self.service.normalize_mol_export_path("/x/NAME.MOL"),
+            str(Path("/x/NAME.MOL")),
+        )
+        with self.assertRaises(ValueError):
+            self.service.normalize_mol_export_path("/x/name.cdxml")
+
+    def _hard_link_or_skip(self, source: Path, link: Path) -> None:
+        try:
+            os.link(source, link)
+        except (OSError, NotImplementedError):
+            self.skipTest("hard links unavailable")
+
+    def test_mol_export_refuses_alias_of_current_document(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            doc = Path(temp_dir) / "doc.cdxml"
+            self.assertTrue(self.service.save_canvas_to_path(self.window, str(doc)))
+            before = doc.read_bytes()
+            alias = Path(temp_dir) / "alias.mol"
+            self._hard_link_or_skip(doc, alias)
+            for selected_only in (False, True):
+                with self.subTest(selected_only=selected_only):
+                    if selected_only:
+                        canvas.services.selection.select_all()
+                    message_box = self._export_mol_through_dialog(
+                        alias, selected_only=selected_only
+                    )
+                    message_box.warning.assert_called_once()
+                    self.assertEqual(doc.read_bytes(), before)
+                    self.assertEqual(alias.read_bytes(), before)
+
+    def test_mol_export_refuses_alias_of_document_open_in_another_window(
+        self,
+    ) -> None:
+        other = build_main_window()
+        register_window(other)
+        register_window(self.window)
+        self.addCleanup(forget_window, self.window)
+        self.addCleanup(forget_window, other)
+        self.addCleanup(other.close)
+        other_canvas = active_canvas_for_window(other)
+        add_bond_between_points_for(other_canvas, QPointF(-20, 0), QPointF(20, 0))
+        add_bond_between_points_for(
+            active_canvas_for_window(self.window), QPointF(-20, 0), QPointF(20, 0)
+        )
+        with tempfile.TemporaryDirectory() as temp_dir:
+            doc = Path(temp_dir) / "other.cdxml"
+            self.assertTrue(
+                other.services.document_action_service.save_canvas_to_path(
+                    other, str(doc)
+                )
+            )
+            before = doc.read_bytes()
+            alias = Path(temp_dir) / "alias.mol"
+            self._hard_link_or_skip(doc, alias)
+            message_box = self._export_mol_through_dialog(alias)
+            message_box.warning.assert_called_once()
+            self.assertEqual(alias.read_bytes(), before)
+            for canvas in other.tab_references.all_canvases():
+                other.services.canvas_document_service.mark_clean(canvas)
+
+    def test_mol_export_refuses_alias_of_protected_import_source(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            source = Path(temp_dir) / "external.cdxml"
+            source.write_bytes(b"<CDXML/>")
+            alias = Path(temp_dir) / "alias.mol"
+            self._hard_link_or_skip(source, alias)
+            metadata = canvas.runtime_state.document_metadata_state
+            metadata.protected_import_source_path = str(source)
+            self.addCleanup(setattr, metadata, "protected_import_source_path", None)
+            message_box = self._export_mol_through_dialog(alias)
+            message_box.warning.assert_called_once()
+            self.assertEqual(alias.read_bytes(), b"<CDXML/>")
 
     def test_export_paths_do_not_reprompt_a_dialog_confirmed_target(self) -> None:
         # The normalizers round-trip through Path(), so the returned string can

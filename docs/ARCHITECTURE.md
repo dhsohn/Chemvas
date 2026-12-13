@@ -453,3 +453,5 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0078: Bundle the macOS runtime and update from stable wheels](adr/0078-standalone-macos-runtime.md)
 - [ADR 0079: Publish staged files with an exclusive atomic rename when hardlinks fail](adr/0079-exclusive-publication.md)
 - [ADR 0080: Preserve native chemistry across clipboard edits](adr/0080-native-clipboard.md)
+- [ADR 0081: Preserve component ownership and coordination on repeat copy](adr/0081-native-clipboard-scope.md)
+- [ADR 0082: Preserve native label intent and bond references](adr/0082-native-labels-and-bonds.md)

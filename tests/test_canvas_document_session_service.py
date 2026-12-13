@@ -1344,6 +1344,80 @@ class CanvasDocumentSessionServiceTest(unittest.TestCase):
                 service.export_mol(path, selected_only=True)
         build_payload.assert_called_once_with(service.canvas)
 
+    def test_export_mol_requires_mol_extension_without_touching_destination(
+        self,
+    ) -> None:
+        model = MoleculeModel()
+        model.add_atom("C", 0.0, 0.0)
+        service = _session_service(_attach_history_service(SimpleNamespace()))
+        with tempfile.TemporaryDirectory() as temp_dir:
+            for name in ("doc.cdxml", "doc", "doc.txt", ".mol"):
+                for selected_only in (False, True):
+                    with self.subTest(name=name, selected_only=selected_only):
+                        path = Path(temp_dir) / name
+                        path.write_bytes(b"precious")
+                        with (
+                            mock.patch(
+                                "chemvas.ui.canvas.canvas_document_session_service."
+                                "build_mol_export_payload_for",
+                                return_value=(model, {}),
+                            ),
+                            mock.patch(
+                                "chemvas.ui.canvas.canvas_document_session_service."
+                                "build_selected_mol_export_payload_for",
+                                return_value=(model, {}),
+                            ),
+                        ):
+                            with self.assertRaisesRegex(ValueError, r"\.mol"):
+                                service.export_mol(
+                                    str(path), selected_only=selected_only
+                                )
+                        self.assertEqual(path.read_bytes(), b"precious")
+
+    def test_reviewed_export_cannot_replace_current_document(self):
+        service = _session_service(_attach_history_service(SimpleNamespace()))
+        with tempfile.TemporaryDirectory() as folder:
+            path = Path(folder) / "working.cdxml"
+            path.write_bytes(b"original")
+            service.canvas.runtime_state.document_metadata_state.file_path = str(path)
+            snapshot = mock.Mock(scope="sheet")
+            with self.assertRaisesRegex(ValueError, "open Chemvas document"):
+                service.export_figure(
+                    str(path), fmt="cdxml", reviewed_cdxml_snapshot=snapshot
+                )
+            snapshot.export.assert_not_called()
+            self.assertEqual(path.read_bytes(), b"original")
+
+    def test_export_mol_refuses_to_replace_owned_documents(self) -> None:
+        model = MoleculeModel()
+        model.add_atom("C", 0.0, 0.0)
+        service = _session_service(_attach_history_service(SimpleNamespace()))
+        metadata = service.canvas.runtime_state.document_metadata_state
+        with tempfile.TemporaryDirectory() as temp_dir:
+            doc = Path(temp_dir) / "doc.cdxml"
+            doc.write_bytes(b"precious")
+            alias = Path(temp_dir) / "alias.mol"
+            try:
+                os.link(doc, alias)
+            except (OSError, NotImplementedError):
+                self.skipTest("hard links unavailable")
+            for attribute in ("file_path", "protected_import_source_path"):
+                with self.subTest(attribute=attribute):
+                    setattr(metadata, attribute, str(doc))
+                    try:
+                        with mock.patch(
+                            "chemvas.ui.canvas.canvas_document_session_service."
+                            "build_mol_export_payload_for",
+                            return_value=(model, {}),
+                        ):
+                            with self.assertRaisesRegex(
+                                ValueError, "open Chemvas document"
+                            ):
+                                service.export_mol(str(alias))
+                    finally:
+                        setattr(metadata, attribute, None)
+                    self.assertEqual(doc.read_bytes(), b"precious")
+
     def test_export_mol_raises_when_there_is_no_structure(self) -> None:
         service = _session_service(_attach_history_service(SimpleNamespace()))
         with mock.patch(
