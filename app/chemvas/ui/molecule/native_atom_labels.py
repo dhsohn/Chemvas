@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-from dataclasses import dataclass
 from typing import cast, override
 
 from PyQt6.QtCore import QPointF
@@ -16,98 +15,18 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.features.annotations import (
     parse_atom_label,
     reversed_display_text,
     split_hydride_label,
 )
+from chemvas.features.cdxml_label_presentation import (
+    NativeAtomLabel,
+    native_atom_labels,
+)
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
 
-
-@dataclass(frozen=True)
-class NativeAtomLabel:
-    text: str
-    offset: tuple[float, float]
-    runs: tuple[tuple[str, str, float, int], ...]
-    alignment: str
-    justification: str
-    line_height: float | None
-    rotation: float = 0.0
-    automatic_display: bool = True
-
-
-def native_atom_labels(state: dict) -> dict[int, NativeAtomLabel]:
-    source = state.get("cdxml_source")
-    if source is None:
-        return {}
-    root = parse_native_xml(source["xml"])
-    nodes = {e.get("id"): e for e in root.iter("n")}
-    fonts = {
-        e.get("id"): e.get("name", "Arial") for e in root.findall("./fonttable/font")
-    }
-    labels = {}
-    for atom_id, native_id in source["atoms"].items():
-        node = nodes[native_id]
-        text = node.find("t")
-        if text is None or not text.get("p"):
-            continue
-        position = [float(v) for v in text.get("p", "").split()]
-        atom_position = [float(v) for v in node.get("p", "").split()]
-        if (
-            len(position) != 2
-            or len(atom_position) != 2
-            or not all(math.isfinite(v) for v in position + atom_position)
-        ):
-            raise ValueError("Invalid native atom label position.")
-        runs = []
-        for run in text.findall("s"):
-            size = float(run.get("size", root.get("LabelSize", "10")))
-            if not math.isfinite(size) or not 0 < size <= 1000:
-                raise ValueError("Invalid native atom label size.")
-            family = fonts.get(run.get("font", root.get("LabelFont")), "Arial")
-            runs.append(
-                (
-                    run.text or "",
-                    family,
-                    size,
-                    # Native CDXML omits face=0 even under LabelFace=96.
-                    # An existing style run defaults to plain, not formula.
-                    int(run.get("face", "0")),
-                )
-            )
-        # Explicit node display must not trigger automatic token reversal or
-        # stacking; explicit stacks retain the source's authored line breaks.
-        # The text's alignment is the resolved automatic direction; its
-        # justification independently locates the authored baseline at t.p.
-        alignment = node.get("LabelDisplay", "Auto")
-        automatic_display = alignment not in {
-            "Left",
-            "Center",
-            "Right",
-            "Above",
-            "Below",
-        }
-        if automatic_display:
-            alignment = text.get("LabelAlignment", "Left")
-        labels[int(atom_id)] = NativeAtomLabel(
-            "".join(r[0] for r in runs).strip(),
-            (position[0] - atom_position[0], position[1] - atom_position[1]),
-            tuple(runs),
-            alignment,
-            text.get("LabelJustification", "Left"),
-            (
-                float(text.get("BoundingBox", "").split()[3])
-                - float(text.get("BoundingBox", "").split()[1])
-            )
-            / 2
-            if alignment in {"Above", "Below"}
-            and len(text.get("BoundingBox", "").split()) == 4
-            else None,
-            float(text.get("RotationAngle", "0")) / 65536,
-            automatic_display=automatic_display,
-        )
-    return labels
+__all__ = ["NativeAtomLabel", "NativeAtomLabelItem", "native_atom_labels"]
 
 
 class NativeAtomLabelItem(AtomLabelItem):

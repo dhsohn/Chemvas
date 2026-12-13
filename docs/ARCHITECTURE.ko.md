@@ -431,3 +431,4 @@ ADR을 언제 쓰는지, 작성 규칙과 템플릿은 [ADR 안내](adr/README.m
 - [ADR 0084: Check native references against the live drawing](adr/0084-live-native-references.md)
 - [ADR 0085: Validate native edits before committing history](adr/0085-native-edit-validation.md)
 - [ADR 0086: Preserve meaning across edits and transfers](adr/0086-native-transfer-and-edit-safety.md)
+- [ADR 0087: Preserve directed and centered CDXML double bonds](adr/0087-centered-dotted-bonds.md)

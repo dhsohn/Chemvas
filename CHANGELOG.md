@@ -7,6 +7,53 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.8] - 2026-12-14
+
+### Fixed
+
+- Keep centered dotted bonds centered. Respect explicit double bond sides
+  near other atoms and preserve automatic placement on paste.
+- Show native double bond positions relative to the CDXML endpoints in
+  the context menu. Allow an explicit Left selection even when automatic
+  placement draws the second stroke to the right.
+- Keep edited and newly drawn bonds on the same side after saving or
+  pasting. Copy spacing, dot intervals, bold widths and hatching for the
+  current bond style.
+- Preview new bonds with the native spacing used when the drag ends.
+- Keep the document font size, color and alignment for newly added captions.
+- Account for dot size and the corners of joined bold bonds during caption reflow.
+- Check captions against the inside of a ring and the shortened ends of
+  double bonds using the same geometry as the canvas.
+- Keep default and custom label fonts together when saving pasted structures.
+  Preserve signed element labels in enhanced stereo groups on copy.
+- Roll back unsupported image property and stacking changes before they
+  can prevent a native document from saving.
+- Refuse image insertion, pasted annotations, arrow labels and rectangle
+  styling that a preserved CDXML document cannot save. Keep the previous
+  drawing and its Undo and Redo history available.
+- Copy double and bold bonds and right-anchored atom labels from Chemvas
+  exports. Stop Cut before it removes a label with unsupported formatting.
+- Allow copying an explicit OH or NH2 label after removing its neighbour
+  when the remaining hydrogen count agrees with the saved structure.
+- Check caption movement against the painted extent of bold and multiple
+  bonds so a new overlap cannot hide beside the bond axis.
+- Roll back unsupported native transformations before committing a menu
+  action or a drag. A rotated caption can no longer prevent the next save.
+- Keep label offsets, font families and plain text on native clipboard
+  transfers. Ignore obsolete label styling after replacing an atom.
+- Preserve inherited bold widths and multiple-bond spacing across documents.
+  Use the actual bond length when drawing percentage spacing.
+- Check moved captions against arrowheads, bold shafts, equilibrium arrows
+  and rectangle outlines. Leave the inside of an unfilled rectangle free.
+- Undo a perspective rotation automatically if its coordinates would prevent
+  saving the CDXML document.
+- Preserve the typography of charged labels and the reading order of split
+  formulas on paste. Allow copying a carbon after hiding its label.
+- Keep line widths, wedge hatching and implicit bond dimensions when moving
+  structures between documents. Draw triple bonds at their specified spacing.
+- Account for fractional bond orders, default double bond placement, legacy
+  ovals, orbitals and thick rectangle corners when moving captions.
+
 ## [0.31.7] - 2026-12-13
 
 ### Fixed
@@ -3568,7 +3615,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.7...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.8...HEAD
+[0.31.8]: https://github.com/dhsohn/Chemvas/compare/v0.31.7...v0.31.8
 [0.31.7]: https://github.com/dhsohn/Chemvas/compare/v0.31.6...v0.31.7
 [0.31.6]: https://github.com/dhsohn/Chemvas/compare/v0.31.5...v0.31.6
 [0.31.5]: https://github.com/dhsohn/Chemvas/compare/v0.31.4...v0.31.5

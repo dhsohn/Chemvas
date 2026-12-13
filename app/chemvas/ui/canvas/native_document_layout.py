@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import math
+import xml.etree.ElementTree as ET
 from contextlib import contextmanager
 from dataclasses import replace
 from itertools import pairwise
@@ -11,7 +12,13 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QImage, QTextCharFormat, QTextCursor, QTextFormat, QTransform
 
+from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
 from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.features.cdxml_bond_metrics import (
+    canvas_bond_metrics,
+    resolve_bond_dimensions,
+    resolved_native_bond_metrics,
+)
 
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QGraphicsItem
@@ -89,62 +96,121 @@ def restore_native_paint_order(context: SceneRenderContext, state: dict) -> None
             below.stackBefore(above)
 
 
-def native_bond_metrics(state: dict) -> dict[tuple[int, int], dict[str, float]]:
+def native_bond_metrics(
+    state: dict,
+) -> tuple[
+    dict[tuple[int, int], dict[str, float]],
+    dict[int | None, dict[str, float]],
+    dict[tuple[int, int], str],
+]:
     source = state.get("cdxml_source")
     if source is None:
-        return {}
+        return {}, {}, {}
     root = parse_native_xml(source["xml"])
     parents = {child: parent for parent in root.iter() for child in parent}
-    nodes = {e.get("id"): e for e in root.iter("b")}
-
-    def number(node, key, default):
-        current = node
-        while current is not None and key not in current.attrib:
-            current = parents.get(current)
-        value = float(current.get(key) if current is not None else default)
-        if not math.isfinite(value) or not 0 < value <= 1000:
-            raise ValueError(f"Invalid native bond {key}.")
-        return value
-
+    bonds = {
+        identity: element
+        for element in root.iter("b")
+        if (identity := element.get("id"))
+    }
+    nodes = {
+        identity: element
+        for element in root.iter("n")
+        if (identity := element.get("id"))
+    }
     result = {}
+    automatic = {}
     for key, native_id in source["bonds"].items():
-        node = nodes[native_id]
-        a, b = (int(v) for v in key.split(":"))
-        result[a, b] = dict(
-            bond_line_width=number(node, "LineWidth", 0.6),
-            bold_bond_width=number(node, "BoldWidth", 2.0),
-            # Plain/ring double geometry applies a 1.1 display factor.
-            bond_spacing_px=number(node, "BondSpacing", 18)
-            * number(node, "BondLength", 14.4)
-            / 100
-            / 1.1,
-            hash_spacing_px=number(node, "HashSpacing", 2.5),
-        )
-    return result
+        a, b = (int(part) for part in key.split(":"))
+        bond = bonds[native_id]
+        result[a, b] = resolved_native_bond_metrics(bond, parents, nodes)
+        # Only the unchanged automatic family follows neighboring atoms.
+        if (
+            bond.get("Order") in {"2", "1.5"}
+            and bond.get("Display", "Solid") in {"Solid", "Dash"}
+            and bond.get("DoublePosition") not in {"Left", "Right", "Center"}
+        ):
+            direction = (a, b) if source["atoms"][str(a)] == bond.get("B") else (b, a)
+            automatic[direction] = (
+                "dotted_double"
+                if bond.get("Display") == "Dash" or bond.get("Order") == "1.5"
+                else "double"
+            )
+    # A new bond inherits from its containing fragment, or the page for a
+    # new component. A working drawing keeps its own unrelated components.
+    defaults: dict[int | None, dict[str, float]] = {}
+    cache = {}
+
+    def inherited(parent):
+        if parent not in cache:
+            probe = ET.Element("b")
+            parents[probe] = parent
+            cache[parent] = canvas_bond_metrics(
+                resolve_bond_dimensions(probe, parents), 0
+            )
+        return cache[parent]
+
+    if root.get("ChemvasClipboard") != "yes":
+        defaults[None] = inherited(root.find("page"))
+    for atom_id, native in source["atoms"].items():
+        defaults[int(atom_id)] = inherited(parents[nodes[native]])
+    return result, defaults, automatic
 
 
 @contextmanager
 def native_bond_style(context, bond_id):
-    if not context.state.bond_graphics_state.native_metrics:
+    graphics = context.state.bond_graphics_state
+    if not graphics.native_metrics and not graphics.native_defaults:
         yield
         return
     bond = context.model.bond_for_id(bond_id)
-    metrics = (
-        None
-        if bond is None
-        else context.state.bond_graphics_state.native_metrics.get(
-            (min(bond.a, bond.b), max(bond.a, bond.b))
-        )
+    if bond is None:
+        yield
+        return
+    a, b = context.model.atoms[bond.a], context.model.atoms[bond.b]
+    with bond_paint_style(
+        context,
+        bond.a,
+        bond.b,
+        bond.order,
+        bond.style,
+        math.hypot(b.x - a.x, b.y - a.y),
+    ):
+        yield
+
+
+@contextmanager
+def bond_paint_style(context, a_id, b_id, order, style, length):
+    """Resolve native metrics at the current length for a preview or committed bond."""
+    graphics = context.state.bond_graphics_state
+    if not graphics.native_metrics and not graphics.native_defaults:
+        yield
+        return
+    metrics = graphics.metrics_for(
+        a_id if a_id is not None else -1,
+        b_id if b_id is not None else -2,
+        context.state.graph_state.atom_neighbors,
     )
     previous = context.renderer.style
     if metrics:
+        metrics = metrics.copy()
+        # Percentage spacing follows a live endpoint drag as well as a reload.
+        if (percent := metrics.pop("spacing_percent", None)) is not None:
+            metrics["bond_spacing_px"] = percent * length / 100
+        # Only the double-line painter expands the base spacing. Triple
+        # bonds (including projected 2.5) already use the finished gap.
+        if order != 3 and style != "double_either":
+            metrics["bond_spacing_px"] /= CANVAS_DOUBLE_SPACING_FACTOR
         scale = context.renderer.metric_scale()
         context.renderer.style = replace(
             previous, **{key: value / scale for key, value in metrics.items()}
         )
+    previous_style = graphics.painting_style
+    graphics.painting_style = (a_id, b_id, style)
     try:
         yield
     finally:
+        graphics.painting_style = previous_style
         context.renderer.style = previous
 
 

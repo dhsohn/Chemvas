@@ -17,7 +17,11 @@ from tests.test_cdxml_stereo_descriptors import (
     _delete_native,
     _save,
 )
-from tests.test_native_clipboard_attributes import _carbon_bond, _copy
+from tests.test_native_clipboard_attributes import (
+    _bond_descriptors,
+    _carbon_bond,
+    _copy,
+)
 from tests.test_native_clipboard_attributes import views as views
 from tests.test_native_structure_clipboard import OMe, _open, _paste
 
@@ -150,13 +154,13 @@ def test_only_rewritten_bonds_lose_drawing_attributes(views):
     bonds[0].update(style="single", order=1)
     bonds[4]["style"] = "double_center"
     session.apply_state(state)
-    attrs = _copy(source)["native_structure"]["bond_attributes"]
+    attrs = _bond_descriptors(_copy(source)["native_structure"])
     assert attrs["0:2"] == {"BondCircularOrdering": ["0:1", "0:3", "2:4"]}
     assert attrs["4:5"] == {"Display2": "Dash"}
     bonds[1].update(style="double", order=2)
     bonds[4].update(style="single", order=1)
     session.apply_state(state)
-    attrs = _copy(source)["native_structure"]["bond_attributes"]
+    attrs = _bond_descriptors(_copy(source)["native_structure"])
     assert "0:2" not in attrs and "4:5" not in attrs
 
 

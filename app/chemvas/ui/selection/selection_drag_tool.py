@@ -32,6 +32,11 @@ from chemvas.ui.history.history_commands import (
     UpdateSceneItemCommand,
 )
 from chemvas.ui.molecule.bond_renderer_access import update_bond_geometry_for
+from chemvas.ui.molecule.native_edit_guard import (
+    UnsavableNativeEditError,
+    push_savable_native_geometry,
+    refuse_unsavable_native_edit,
+)
 from chemvas.ui.scene.scene_decoration_build_access import show_connect_mark_for
 from chemvas.ui.selection.selection_queries import independent_selection_items
 from chemvas.ui.tools.endpoint_snap_access import connection_for
@@ -239,6 +244,11 @@ class SelectionDragMixin:
                     )
             else:
                 self._cancel_drag_transaction(token, original_error)
+                if isinstance(original_error, UnsavableNativeEditError):
+                    refuse_unsavable_native_edit(
+                        self.canvas, "transform", original_error
+                    )
+                    return
             raise
         self._release_drag_transaction(token)
 
@@ -248,7 +258,9 @@ class SelectionDragMixin:
         command: HistoryCommand,
     ) -> None:
         self._ensure_drag_owner(owner, phase="pushing its history command")
-        owner.history_service.push(command)
+        # The drag already owns the pre-gesture savepoint. Validate the
+        # final frame once, while a refusal can still restore that state.
+        push_savable_native_geometry(self.canvas, owner.history_service, command)
         owner.pushed = True
 
     def _cancel_selection_drag(

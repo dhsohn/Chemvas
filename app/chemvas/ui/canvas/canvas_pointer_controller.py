@@ -8,7 +8,9 @@ from PyQt6.QtWidgets import QMenu
 from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.features.rendering import (
     double_position_for_style,
+    is_plain_double_bond_style,
     is_positionable_double_bond_style,
+    native_double_position,
     style_for_double_position,
 )
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
@@ -201,25 +203,58 @@ class CanvasPointerController:
         ):
             return False
         current_position = double_position_for_style(bond.style, bond.order)
+        runtime = self.canvas.runtime_state
+        graphics = runtime.bond_graphics_state
+        native = (
+            graphics.metrics_for(bond.a, bond.b, runtime.graph_state.atom_neighbors)
+            is not None
+        )
+        automatic = graphics.automatic_sides.get((bond.a, bond.b))
         menu = menu_factory(self.canvas)
-        for label, position_style in DOUBLE_BOND_CONTEXT_STYLES:
+        positions: tuple[tuple[str, str], ...] = DOUBLE_BOND_CONTEXT_STYLES
+        has_auto = automatic == "double" and is_plain_double_bond_style(
+            bond.style, bond.order
+        )
+        if has_auto:
+            positions = (
+                ("Automatic", "double"),
+                ("CDXML Left", "double_left"),
+                *positions[1:],
+            )
+        for label, position_style in positions:
             target_style = style_for_double_position(
                 bond.style, bond.order, position_style
             )
             if target_style is None:
                 continue
+            if position_style == "double_left":
+                target_style = "double_left"
+            if native:
+                # Native sides follow B–E and need not face the ring interior.
+                side = native_double_position(target_style, bond.order)
+                if target_style == automatic:
+                    label = "Automatic"
+                elif side != "Center":
+                    label = f"CDXML {side}"
             action = menu.addAction(label)
             action.setCheckable(True)
-            action.setChecked(position_style == current_position)
-            action.triggered.connect(
-                lambda _checked=False, target_style=target_style: (
-                    self.scene_transform.apply_bond_style(
-                        bond_id,
-                        target_style,
-                        2,
+            action.setChecked(
+                target_style == bond.style
+                if has_auto
+                else position_style == current_position
+            )
+            if has_auto and target_style == "double":
+                action.triggered.connect(
+                    lambda _checked=False: self.scene_transform.apply_bond_style(
+                        bond_id, "double", 2, automatic=True
                     )
                 )
-            )
+            else:
+                action.triggered.connect(
+                    lambda _checked=False, target_style=target_style: (
+                        self.scene_transform.apply_bond_style(bond_id, target_style, 2)
+                    )
+                )
         menu.exec(event.globalPosition().toPoint())
         return True
 

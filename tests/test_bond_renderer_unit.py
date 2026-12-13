@@ -183,6 +183,11 @@ _EXPECTED_BOND_TOPOLOGIES = {
         2: ("line", "line"),
         3: ("line", "line", "line"),
     },
+    "double_left": {
+        1: ("line",),
+        2: ("line", "line"),
+        3: ("line", "line", "line"),
+    },
     "double_center": {
         1: ("line",),
         2: ("line", "line"),
@@ -203,6 +208,11 @@ _EXPECTED_BOND_TOPOLOGIES = {
     "hash": {1: ("line", "line", "line")},
     "dotted": {1: ("path",), 2: ("path",), 3: ("path",)},
     "dotted_double": {
+        1: ("line",),
+        2: ("line", "path"),
+        3: ("line", "line", "line"),
+    },
+    "dotted_double_center": {
         1: ("line",),
         2: ("line", "path"),
         3: ("line", "line", "line"),
@@ -319,7 +329,7 @@ class BondRendererUnitTest(unittest.TestCase):
             for order in sorted(VALID_BOND_ORDERS)
             if order in _EXPECTED_BOND_TOPOLOGIES[style]
         ]
-        self.assertEqual(len(public_cases), 38)
+        self.assertEqual(len(public_cases), 44)
 
         for ring in (False, True):
             for style, order in public_cases:
@@ -344,7 +354,7 @@ class BondRendererUnitTest(unittest.TestCase):
             for order in sorted(VALID_BOND_ORDERS)
             if order in _EXPECTED_BOND_TOPOLOGIES[style]
         ]
-        self.assertEqual(len(public_cases), 38)
+        self.assertEqual(len(public_cases), 44)
 
         for ring in (False, True):
             for style, order in public_cases:

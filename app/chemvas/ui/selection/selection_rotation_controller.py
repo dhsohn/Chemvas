@@ -14,6 +14,11 @@ from chemvas.features.selection import (
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.history.history_commands import SetSceneGeometryCommand
 from chemvas.ui.molecule.atom_coords_access import current_atom_coords_3d_for
+from chemvas.ui.molecule.native_edit_guard import (
+    UnsavableNativeEditError,
+    push_savable_native_geometry,
+    refuse_unsavable_native_edit,
+)
 from chemvas.ui.selection.selection_info_access import emit_selection_info_for
 from chemvas.ui.selection.selection_queries import (
     scene_selected_items_for,
@@ -373,7 +378,7 @@ class SelectionRotationController:
                 exact_command = SetSceneGeometryCommand(
                     atom_commands=[command], item_commands=[]
                 )
-                self.history.push(exact_command)
+                push_savable_native_geometry(self.canvas, self.history, exact_command)
                 pushed = True
             if selection_ids is not None:
                 self.restore_selection_from_ids(*selection_ids)
@@ -394,6 +399,11 @@ class SelectionRotationController:
                 if callable(update_geometries):
                     update_geometries(rotated_atoms, rebuild_stale_bond_topology=True)
                     self.canvas.services.selection.update_selection_outline()
+        except UnsavableNativeEditError as refusal:
+            # Raised before the push: the gesture's own cancel restores the
+            # start and leaves both history stacks alone.
+            self.cancel_selection_3d_rotation()
+            refuse_unsavable_native_edit(self.canvas, "rotation", refusal)
         except Exception as original_error:
             # Fail closed: close the session and surface the error. Before the
             # push commits, revert the document to the gesture start (the

@@ -17,6 +17,7 @@ from chemvas.domain.document import Atom, Bond
 from chemvas.features.rendering import (
     BOLD_BOND_STYLES,
     LineSegment,
+    is_dotted_double_bond_style,
     is_plain_double_bond_style,
 )
 from chemvas.ui.canvas.graphics_items import NoSelectLineItem
@@ -77,6 +78,8 @@ def build_bond_preview_items(
     if (
         style in BOLD_BOND_STYLES
         or is_plain_double_bond_style(style, order)
+        or is_dotted_double_bond_style(style, order)
+        or style == "double_either"
         or (style == "single" and order == 1)
     ):
         primitives = _planned_preview(
@@ -138,6 +141,8 @@ def update_bond_preview_items(
     if (
         style in BOLD_BOND_STYLES
         or is_plain_double_bond_style(style, order)
+        or is_dotted_double_bond_style(style, order)
+        or style == "double_either"
         or (style == "single" and order == 1)
     ):
         primitives = _planned_preview(

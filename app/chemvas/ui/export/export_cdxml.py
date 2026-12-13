@@ -26,6 +26,7 @@ from chemvas.domain.atom_aliases import (
 from chemvas.domain.document import Bond, MoleculeModel, connected_atom_components
 from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.features.cdxml_native_transfer_policy import set_label_alignment
 from chemvas.features.cdxml_native_writer import explicit_ambiguous_number
 from chemvas.features.export import (
     LABEL_BINDING_FIELD_NAMES,
@@ -392,6 +393,7 @@ _SUPPORTED_BOND_STYLES = frozenset(
         "double",
         "double_center",
         "double_outer",
+        "double_left",
         "triple",
         "wedge",
         "hash",
@@ -406,6 +408,7 @@ _STYLE_ORDER: dict[str, int] = {
     "double": 2,
     "double_center": 2,
     "double_outer": 2,
+    "double_left": 2,
     "triple": 3,
     "wedge": 1,
     "hash": 1,
@@ -2706,9 +2709,10 @@ def _build_atom_label_element(
     t = ET.Element("t")
     t.set("id", str(ids.next()))
     t.set("p", _pt_attr(ax, ay))
-    t.set("Justification", alignment)
     if node_label:
-        t.set("LabelJustification", alignment)
+        set_label_alignment(t, alignment, native=False)
+    else:
+        t.set("Justification", alignment)
     t.set("InterpretChemically", "yes" if interpret_chemically else "no")
     t.set("CaptionLineHeight", "1")
 

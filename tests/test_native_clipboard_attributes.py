@@ -9,6 +9,7 @@ from unittest.mock import patch
 import pytest
 
 from chemvas.domain.document import validate_clipboard_selection_payload
+from chemvas.domain.document.clipboard_structure import BOND_METRICS
 from chemvas.features.cdxml_document import parse_cdxml_document
 from chemvas.features.cdxml_native_writer import update_native_document
 from tests.canvas_factory import build_canvas_view
@@ -37,6 +38,16 @@ NESTED = (
     .replace(b'id="10"', b'id="10" BS="N"')
     .replace(b'id="12"', b'id="12" BS="Z" CIP="Z"')
 )
+
+
+def _bond_descriptors(data):
+    """Isolate chemistry from the dimensions copied on every native bond."""
+    presentation = {*BOND_METRICS, "DoublePosition"}
+    return {
+        pair: {k: v for k, v in attrs.items() if k not in presentation}
+        for pair, attrs in data.get("bond_attributes", {}).items()
+        if attrs.keys() - presentation
+    }
 
 
 def _copy(view):
@@ -180,7 +191,7 @@ def test_remote_edits_drop_stereo_but_keep_local_hydrogens(views, edit):
         "1": {"NumHydrogens": 1},
         "7": {"AS": "S", "CIP": "S"},
     }
-    assert data["bond_attributes"] == {"7:8": {"BS": "N"}}
+    assert _bond_descriptors(data) == {"7:8": {"BS": "N"}}
     assert _attributes(ET.fromstring(update_native_document(state))) == [
         ("b", "BS", "N"),
         ("n", "AS", "S"),
@@ -234,7 +245,7 @@ def test_selection_boundary_discards_remote_descriptors(views, new_neighbor):
         "1": {"NumHydrogens": 1},
         "7": {"AS": "S", "CIP": "S"},
     }
-    assert set(data["bond_attributes"]) == {"7:8"}
+    assert set(_bond_descriptors(data)) == {"7:8"}
     assert "0" not in data.get("coordination", {})
 
 
@@ -333,7 +344,7 @@ def test_ring_hydrogens_survive_translation_save_and_recopy(views, tmp_path, cou
         "0": {"NumHydrogens": counts[0]},
         "2": {"NumHydrogens": counts[1]},
     }
-    assert "bond_attributes" not in data
+    assert not _bond_descriptors(data)
     edited = ET.fromstring(update_native_document(state))
     assert (
         tuple(

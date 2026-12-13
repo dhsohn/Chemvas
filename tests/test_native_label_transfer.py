@@ -105,12 +105,12 @@ def test_native_label_without_count_survives_recopy(
     _open(source, raw)
     payload = _copy(source)
     if mixed:
-        assert set(payload["native_structure"]["native_atoms"]) == {0, 1, 2}
+        assert "3:4" in payload["native_structure"]["bond_attributes"]
     for index in range(2):
         assert _paste(target, payload)
         session = target.services.canvas_document_session_service
         state = session.snapshot_state()
-        assert len(state["cdxml_source"]["atoms"]) == (3 if mixed else 2)
+        assert len(state["cdxml_source"]["atoms"]) == (5 if mixed else 2)
         path = tmp_path / f"label-{index}.cdxml"
         session.save_to_file(str(path))
         root = ET.parse(path)
@@ -131,10 +131,14 @@ def test_native_label_without_count_survives_recopy(
             assert not target.model.atoms
 
 
-def test_plain_native_element_alone_needs_no_structure(views):
+def test_plain_native_element_transfers_only_bond_dimensions(views):
     source, _ = views
     _open(source, _carbon_bond("O", "8", "0").replace(b' NumHydrogens="0"', b""))
-    assert "native_structure" not in _copy(source)
+    assert _copy(source)["native_structure"] == {
+        "orders": {},
+        "definitions": {},
+        "bond_attributes": {"0:1": {"LineWidth": 0.6}},
+    }
 
 
 @pytest.mark.parametrize("ids", [[], [0], [True], [1, 1], [2], ["1"]])

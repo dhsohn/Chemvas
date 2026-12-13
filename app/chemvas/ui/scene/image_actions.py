@@ -33,7 +33,7 @@ from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     UpdateSceneItemCommand,
 )
-from chemvas.ui.transactions.document import document_transaction
+from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 from chemvas.ui.window.main_window_config import IMAGE_PROPERTIES_SPEC
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 
@@ -74,7 +74,8 @@ def image_bytes_from_mime(mime: QMimeData) -> bytes | None:
         buffer.close()
 
 
-def insert_image_bytes(canvas, data: bytes) -> ImageItem:
+def insert_image_bytes(canvas, data: bytes) -> ImageItem | None:
+    """Insert an image; None when a native document could not save it."""
     state = image_state_from_bytes(data)
     viewport = canvas.viewport()
     visible = canvas.mapToScene(viewport.rect()).boundingRect()
@@ -90,7 +91,9 @@ def insert_image_bytes(canvas, data: bytes) -> ImageItem:
     # when their ImageItems were constructed and cannot be replaced in-place.
     validate_image_collection_budget([*existing, state])
     history = canvas.services.history_service
-    with document_transaction(canvas, history_service=history):
+    with guarded_native_edit(
+        canvas, "image", history_service=history, check_stacking=True
+    ) as edit:
         command = AddSceneItemsCommand([state])
         command.redo(history.operations)
         item = resolve_projection(canvas, command.item_ids[0])
@@ -99,6 +102,8 @@ def insert_image_bytes(canvas, data: bytes) -> ImageItem:
         canvas.services.selection.set_items_selected([item], True, block_signals=False)
         canvas.services.selection.update_selection_outline()
         history.push(command)
+    if edit.refused:
+        return None
     canvas.services.tool_mode_controller.set_tool("select")
     canvas.ensureVisible(item)
     return item
@@ -124,11 +129,11 @@ def update_image_properties(canvas, item: ImageItem, state: dict) -> bool:
     if before == state:
         return False
     history = canvas.services.history_service
-    with document_transaction(canvas, history_service=history):
+    with guarded_native_edit(canvas, "image", history_service=history) as edit:
         command = UpdateSceneItemCommand(require_scene_record_id(item), before, state)
         command.redo(history.operations)
         history.push(command)
-    return True
+    return not edit.refused
 
 
 class ImagePropertiesDialog(QDialog):

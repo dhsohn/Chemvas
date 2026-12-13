@@ -227,7 +227,18 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         item.render_geometry()
 
     def set_native_source_for_history(self, source: dict | None) -> None:
-        self.__canvas.runtime_state.document_metadata_state.cdxml_source = source
+        from chemvas.ui.canvas.native_document_layout import native_bond_metrics
+        from chemvas.ui.molecule.native_atom_labels import native_atom_labels
+
+        state = {"cdxml_source": source}
+        labels = native_atom_labels(state)
+        metrics, defaults, automatic = native_bond_metrics(state)
+        runtime = self.__canvas.runtime_state
+        runtime.document_metadata_state.cdxml_source = source
+        runtime.atom_graphics_state.native_labels = labels
+        runtime.bond_graphics_state.native_metrics = metrics
+        runtime.bond_graphics_state.native_defaults = defaults
+        runtime.bond_graphics_state.automatic_sides = automatic
 
     def set_next_atom_id_for_history(self, atom_id: int) -> None:
         self.__canvas.model.next_atom_id = atom_id

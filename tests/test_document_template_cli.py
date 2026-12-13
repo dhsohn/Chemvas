@@ -126,6 +126,7 @@ SUBPROCESS_ANCHOR_CASES = {("regular", "single"), ("regular", "wedge")}
         (2, "double"),
         (2, "double_center"),
         (2, "double_outer"),
+        (2, "double_left"),
         (3, "triple"),
         (1, "wedge"),
         (1, "hash"),
@@ -170,7 +171,13 @@ def test_public_cli_bond_anchor_style_boundary_is_explicit_and_preserves_source(
     dry = run(source, request, "--dry-run")
     written = run(source, request, "--output", output)
     assert source.read_bytes() == original
-    if bond_style in {"single", "double", "double_center", "double_outer"}:
+    if bond_style in {
+        "single",
+        "double",
+        "double_center",
+        "double_left",
+        "double_outer",
+    }:
         assert dry.returncode == written.returncode == 0, (dry.stderr, written.stderr)
         assert (
             json.loads(dry.stdout)["candidate_sha256"]

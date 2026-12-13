@@ -24,6 +24,8 @@ from chemvas.ui.canvas.canvas_window_access import notify_error_for
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+    from chemvas.core.history import HistoryCommand
+    from chemvas.ui.canvas.canvas_history_service import CanvasHistoryService
     from chemvas.ui.canvas.canvas_view import CanvasView
 
 
@@ -64,6 +66,18 @@ def require_savable_native_edit(
         ) from error
     except ValueError as error:
         raise UnsavableNativeEditError(str(error)) from error
+
+
+def push_savable_native_geometry(
+    canvas: CanvasView, history_service: CanvasHistoryService, command: HistoryCommand
+) -> None:
+    """Publish a finished geometry gesture only if the document stays savable.
+
+    The gesture owns its pre-gesture rollback, so a refusal raises before the
+    push: the caller restores, then reports it, with history untouched.
+    """
+    require_savable_native_edit(canvas)
+    history_service.push(command)
 
 
 def refuse_unsavable_native_edit(
@@ -123,6 +137,7 @@ __all__ = [
     "GuardedNativeEdit",
     "UnsavableNativeEditError",
     "guarded_native_edit",
+    "push_savable_native_geometry",
     "refuse_unsavable_native_edit",
     "require_savable_native_edit",
 ]

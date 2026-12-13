@@ -40,7 +40,7 @@ def stack_selection(canvas, *, front: bool) -> bool:
         SetSceneGeometryCommand,
         UpdateSceneItemCommand,
     )
-    from chemvas.ui.transactions.document import document_transaction
+    from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 
     lists = document_item_lists_for(canvas)
     objects = [*lists["images"], *lists["shapes"]]
@@ -61,11 +61,13 @@ def stack_selection(canvas, *, front: bool) -> bool:
     if not commands:
         return False
     history = canvas.services.history_service
-    with document_transaction(canvas, history_service=history):
+    with guarded_native_edit(
+        canvas, "stacking order", history_service=history, check_stacking=True
+    ) as edit:
         command = SetSceneGeometryCommand(atom_commands=[], item_commands=commands)
         command.redo(history.operations)
         history.push(command)
-    return True
+    return not edit.refused
 
 
 def stack_selection_for_window(window: MainWindowLike, *, front: bool) -> None:

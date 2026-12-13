@@ -22,28 +22,36 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
 from chemvas.domain.document.clipboard_structure import (
     ATOM_QUERY_PROPERTIES,
     ATOM_QUERY_VALUES,
+    BOND_METRICS,
+    LABEL_ATTRIBUTES,
     MAX_STEREO_GROUP,
     enhanced_group,
     validate_clipboard_structure,
 )
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
+from chemvas.features.cdxml_bond_metrics import native_anchor
+from chemvas.features.cdxml_label_presentation import ensure_font_id
 from chemvas.features.cdxml_live_membership import (
     LiveNativeMembership,
     copied_circular_ordering,
 )
 from chemvas.features.cdxml_native_transfer_policy import CUT_SUFFIX as _CUT_SUFFIX
 from chemvas.features.cdxml_native_transfer_policy import (
+    is_signed_element_label,
     refuse_broken_as_drawn_rings,
-    refuse_unsupported_atom,
-    refuse_unsupported_bond,
-    trailing_label,
+    restore_atom_attributes,
+    transferable_bond_metrics,
+    transferable_label,
 )
 from chemvas.features.cdxml_native_writer import (
+    NEUTRAL_HYDROGEN_LABELS,
     _NativeWriter,
     explicit_ambiguous_number,
     incompatible_hydrogen_sites,
     native_element_identity,
     native_generic_nickname,
+    native_hydrogen_count,
+    validate_native_label,
 )
 from chemvas.features.cdxml_preservation import PreservingImporter
 
@@ -93,10 +101,7 @@ def _store_retyped_atom(
 def _attributes(node: ET.Element, names: tuple[str, ...]) -> dict[str, Any]:
     attrs: dict[str, Any] = {k: node.attrib[k] for k in names if k in node.attrib}
     if "NumHydrogens" in attrs:
-        value = attrs["NumHydrogens"]
-        if not value.isascii() or not value.isdecimal() or len(value) > 3:
-            raise ValueError("Invalid native NumHydrogens.")
-        attrs["NumHydrogens"] = int(value)
+        attrs["NumHydrogens"] = native_hydrogen_count(attrs["NumHydrogens"])
     return attrs
 
 
@@ -226,6 +231,15 @@ def discard_partial_attributes(
         )
     if not boundary:
         return
+    # A bond added after import may be absent from both the baseline and
+    # the payload. Never strip a written hydrogen count at that live edge.
+    if any(
+        atom["id"] in boundary and atom["element"] in NEUTRAL_HYDROGEN_LABELS
+        for atom in payload["atoms"]
+    ):
+        raise ValueError(
+            "Select the complete hydrogen label attachment. " + _CUT_SUFFIX
+        )
     affected = _affected_atoms(boundary.copy(), payload["bonds"])
     atoms = data.get("atom_attributes", {})
     for key in affected:
@@ -244,6 +258,10 @@ def discard_partial_attributes(
         if key in boundary and attrs.get("trailing_label"):
             raise ValueError(
                 "Select the complete trailing label attachment. " + _CUT_SUFFIX
+            )
+        if key in boundary and attrs.keys() & LABEL_ATTRIBUTES:
+            raise ValueError(
+                "Select the complete formatted label attachment. " + _CUT_SUFFIX
             )
         if key in boundary or not attrs:
             atoms.pop(str(key), None)
@@ -285,8 +303,11 @@ def _scope_native_components(payload: dict[str, Any]) -> None:
 
 
 def _changed_atoms(
-    payload: dict[str, Any], source: dict[str, Any], by_id: dict[str, ET.Element]
-) -> tuple[set[int], set[int], set[int]]:
+    payload: dict[str, Any],
+    source: dict[str, Any],
+    by_id: dict[str, ET.Element],
+    membership: LiveNativeMembership,
+) -> tuple[set[int], set[int], set[int], set[int]]:
     """Identify stale stereo components, hydrogen sites and coordination sites."""
     model = source["baseline"]["model"]
     selected = {
@@ -317,6 +338,8 @@ def _changed_atoms(
         if not native or native in cleared or marks.get(aid) != pasted.get(str(key)):
             local.add(aid)
     coordination = local.copy()
+    # Charge edits and unselected live bonds cannot be treated as detachments.
+    blocked = local.copy()
     old = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
     new = {_pair(b["a"], b["b"]): b for b in payload["bonds"]}
     for pair in old.keys() | new.keys():
@@ -335,17 +358,26 @@ def _changed_atoms(
                 by_id[identity].get("Order") if identity else None,
             ):
                 local.update(map(int, endpoints))
-    return _affected_atoms(changed | local, model["bonds"]), local, coordination
+                if pair not in new and identity in membership.live_bonds:
+                    blocked.update(map(int, endpoints))
+    return (
+        _affected_atoms(changed | local, model["bonds"]),
+        local,
+        coordination,
+        blocked,
+    )
 
 
 def _transfer_bonds(
+    root: ET.Element,
+    neighbors: Mapping[int, set[int]],
     payload: dict[str, Any],
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     changed: set[int],
     pairs: dict[str, str],
     membership: LiveNativeMembership,
-    parents: Mapping[ET.Element, ET.Element],
+    parents: dict[ET.Element, ET.Element],
 ) -> tuple[dict[str, list[Any]], dict[str, dict[str, Any]], set[int]]:
     """Use the same effective order for transfer and hydrogen validation."""
     model = source["baseline"]["model"]
@@ -364,6 +396,7 @@ def _transfer_bonds(
         ):
             raise ValueError("Select all bonds linked by CrossingBonds.")
     orders = {}
+    bound: set[int | None] = set(map(int, source["atoms"]))
     chemical_bonds: list[tuple[int, int, float]] = []
     for bond in payload["bonds"]:
         key = _pair(bond["a"], bond["b"])
@@ -372,7 +405,29 @@ def _transfer_bonds(
         attrs: dict[str, Any] = {}
         if identity:
             node = by_id[identity]
-            refuse_unsupported_bond(node, parents)
+        else:
+            anchor = native_anchor(bond["a"], bond["b"], bound, neighbors)
+            if anchor is None and root.get("ChemvasClipboard") == "yes":
+                chemical_bonds.append((bond["a"], bond["b"], chemical_order))
+                continue
+            node = ET.Element("b")
+            parent = (
+                parents[by_id[source["atoms"][str(anchor)]]]
+                if anchor is not None
+                else root.find("page")
+            )
+            if parent is None:
+                raise ValueError("Missing native bond page.")
+            parents[node] = parent
+        attrs.update(
+            transferable_bond_metrics(
+                node,
+                parents,
+                style=bond["style"],
+                order=bond["order"],
+            )
+        )
+        if identity:
             offsets = live_attachments(node, retyped)
             # Encode against payload a/b, independent of source XML direction.
             for side, (_, name) in zip(("a", "b"), ATTACHMENT_ENDPOINTS, strict=True):
@@ -389,6 +444,12 @@ def _transfer_bonds(
                     raise ValueError("Invalid native CrossingBonds.") from exc
         if identity and bond_edit_keeps_stereo(old_bonds[key], bond):
             attrs.update(_attributes(node, ("Display2", *BOND_QUERIES)))
+            if (
+                bond["style"] in {"double", "dotted_double"}
+                and old_bonds[key]["style"] == bond["style"]
+                and node.get("DoublePosition") not in {"Left", "Right", "Center"}
+            ):
+                attrs["DoublePosition"] = "Auto"
             if "BondCircularOrdering" in node.attrib:
                 raw_refs = node.attrib["BondCircularOrdering"].split(None, 16)
                 try:
@@ -418,26 +479,6 @@ def _transfer_bonds(
         chemical_bonds.append((bond["a"], bond["b"], chemical_order))
     incompatible = incompatible_hydrogen_sites(chemical_bonds)
     return orders, bond_attrs, incompatible
-
-
-def _implicit_hydrogen_label(
-    node: ET.Element, identity: tuple[int, int | None], changed_valence: bool
-) -> bool:
-    """Validate the element and distinguish an omitted count from a stored one."""
-    number, count = identity
-    if (
-        node.get("NodeType", "Element") != "Element"
-        or "GenericNickname" in node.attrib
-        or node.get("Element", "6") != str(number)
-    ):
-        kind = "hydrogen" if count is not None else "element"
-        raise ValueError(f"Native atom conflicts with its {kind} label.")
-    if count is None:
-        return False
-    stored = _attributes(node, ("NumHydrogens",))
-    if changed_valence or stored.get("NumHydrogens", count) != count:
-        raise ValueError("Native atom conflicts with its hydrogen label.")
-    return "NumHydrogens" not in stored
 
 
 def _check_enhanced_selection(
@@ -481,25 +522,69 @@ def _check_enhanced_selection(
                 raise ValueError("Select all members of the enhanced stereo group.")
 
 
+def _keep_unresolved_text_editable(
+    unresolved: set[int],
+    payload: dict[str, Any],
+    bond_attrs: dict[str, dict[str, Any]],
+    atom_attrs: dict[str, dict[str, Any]],
+    labels: list[int],
+) -> None:
+    """Avoid forcing a free-text component through the elemental writer.
+
+    Keep chemical records so preflight can still refuse a lossy copy.
+    """
+    if not unresolved:
+        return
+    working = _affected_atoms(unresolved, payload["bonds"])
+    # Plain labels and an anchor at the atom itself need no separate record
+    # in a working component. Never discard explicit chemistry or custom
+    # offsets and typography merely to make a selection copyable.
+    for atom_id in working:
+        key = str(atom_id)
+        attrs = atom_attrs.get(key)
+        if (
+            attrs
+            and attrs.keys() <= {"label_offset", "plain_label"}
+            and not any(attrs.get("label_offset", ()))
+        ):
+            del atom_attrs[key]
+    ordinary_hydrides = {
+        atom["id"]
+        for atom in payload["atoms"]
+        if atom["element"] in NEUTRAL_HYDROGEN_LABELS
+    }
+    labels[:] = [i for i in labels if i not in working or i not in ordinary_hydrides]
+    for pair, attrs in list(bond_attrs.items()):
+        if int(pair.split(":")[0]) in working and set(attrs).issubset(
+            (*BOND_METRICS, "DoublePosition")
+        ):
+            del bond_attrs[pair]
+
+
 def retain_structure(
+    neighbors: Mapping[int, set[int]],
     payload: dict[str, Any],
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     membership: LiveNativeMembership,
     root: ET.Element,
+    annotations: Mapping[int, Mapping[str, int]],
 ) -> None:
     """A native binding can outlive a retype or bond edit. Transfer only live data."""
     parents = {child: parent for parent in root.iter() for child in parent}
-    changed, local, stale_coordination = _changed_atoms(payload, source, by_id)
+    changed, local, stale_coordination, blocked = _changed_atoms(
+        payload, source, by_id, membership
+    )
     pairs = {identity: pair for pair, identity in source["bonds"].items()}
     coordination: dict[str, dict[str, Any]] = {}
     orders, bond_attrs, incompatible = _transfer_bonds(
-        payload, source, by_id, changed, pairs, membership, parents
+        root, neighbors, payload, source, by_id, changed, pairs, membership, parents
     )
     atom_attrs: dict[str, dict[str, Any]] = {}
     definitions = {}
     labels: list[int] = []
     numbers = {}
+    unresolved: set[int] = set()
     selected: dict[ET.Element, bool] = {}
     for atom in payload["atoms"]:
         key = str(atom["id"])
@@ -507,9 +592,12 @@ def retain_structure(
         if not native:
             continue
         node = by_id[native]
-        refuse_unsupported_atom(node, parents)
+        retyped = membership.dropped_baseline_chemistry(native)
         query = _validated_atom_query(node)
-        if membership.dropped_baseline_chemistry(native):
+        # A hidden carbon draws no text, so its source label has no live form.
+        hidden = atom["element"] == "C" and not atom["explicit_label"]
+        label_attrs = transferable_label(node, parents, retyped=retyped or hidden)
+        if retyped:
             # A retype owns its new count. Stale isotope and stereo stay behind.
             _store_retyped_atom(
                 atom,
@@ -545,19 +633,16 @@ def retain_structure(
                     "Select the complete generic attachment before copying."
                 )
         elif label_identity is not None:
-            # A previously isolated, explicitly labelled site may gain its
-            # first single bond. Use the same written count as the native save.
-            count = label_identity[1]
-            attached = atom["id"] in membership.added_sites and count is not None
-            implicit = _implicit_hydrogen_label(
-                node,
-                label_identity,
-                atom["id"] in incompatible or (atom["id"] in local and not attached),
+            aid = atom["id"]
+            validate_native_label(
+                node, label_identity, incompatible=aid in incompatible or aid in blocked
             )
-            if attached:
-                atom_attrs[key] = {"NumHydrogens": count}
-            elif implicit:
-                labels.append(atom["id"])
+            count = label_identity[1]
+            if count is not None:
+                if aid in local:
+                    atom_attrs[key] = {"NumHydrogens": count}
+                elif "NumHydrogens" not in node.attrib:
+                    labels.append(aid)
         if key not in definitions and atom["id"] not in stale_coordination:
             record = _attributes(node, ("Geometry",))
             if "BondOrdering" in node.attrib:
@@ -575,11 +660,26 @@ def retain_structure(
         )
         if atom["id"] not in local and (attrs := _attributes(node, names)):
             atom_attrs[key] = attrs
-        if any(trailing_label(text) for text in node.findall("t")):
-            atom_attrs.setdefault(key, {})["trailing_label"] = True
+        # Presentation alone cannot promote an unresolved alias (e.g. Ar)
+        # to an elemental native node. A signed element (O-) must have a live
+        # charge. Charge transfer validates the sign before publishing.
+        if not (
+            label_identity
+            or nickname
+            or number
+            or key in definitions
+            or (
+                annotations.get(atom["id"], {}).get("formal_charge")
+                and is_signed_element_label(atom["element"], node)
+            )
+        ):
+            unresolved.add(atom["id"])
+        elif label_attrs:
+            atom_attrs.setdefault(key, {}).update(label_attrs)
         if query and key not in definitions:
             atom_attrs.setdefault(key, {}).update(query)
     _check_enhanced_selection(selected, by_id, membership)
+    _keep_unresolved_text_editable(unresolved, payload, bond_attrs, atom_attrs, labels)
     if any(
         (orders, definitions, atom_attrs, bond_attrs, coordination, labels, numbers)
     ):
@@ -599,12 +699,6 @@ def retain_structure(
         if bond_attrs:
             data["bond_attributes"] = bond_attrs
         _scope_native_components(payload)
-        try:
-            validate_clipboard_structure(payload)
-        except ValueError as exc:
-            raise ValueError(
-                "Cannot copy this native structure safely. Select the complete single-port group and its attached bond."
-            ) from exc
 
 
 def _restore_definition(
@@ -634,6 +728,19 @@ def _restore_definition(
         )
         bond.attrib.update(definition.get("edge_attributes", {}).get(str(index), {}))
     writer.append_label(node, label)
+
+
+def _apply_label_layout(
+    root: ET.Element, node: ET.Element, attrs: dict[str, Any]
+) -> None:
+    # An unpositioned element label uses the working layout. Giving it an
+    # explicit anchor changes clipping and the visible wedge hash count.
+    text = node.find("t")
+    if text is not None and "label_offset" not in attrs:
+        text.attrib.pop("p", None)
+    for run in node.findall("t/s"):
+        run.set("size", "10")
+        run.set("font", ensure_font_id(root, attrs.get("label_font", "Arial")))
 
 
 def extend_native_source(
@@ -696,6 +803,13 @@ def extend_native_source(
     writer.update_bonds()
     for key, definition in definitions.items():
         _restore_definition(writer, str(key), additions[key]["element"], definition)
+    # Clipboard defaults are independent of the destination's font table and size.
+    for old_id, key in id_map.items():
+        if key not in additions:
+            continue
+        node = writer.byid[writer.atom_native[str(key)]]
+        attrs = data.get("atom_attributes", {}).get(str(old_id), {})
+        _apply_label_layout(writer.root, node, attrs)
     by_id = {e.get("id"): e for e in writer.root.iter("b")}
     used: set[int] = set()
     available = (i for i in range(1, MAX_STEREO_GROUP + 1) if i not in used)
@@ -716,13 +830,7 @@ def extend_native_source(
                 used.add(number)
                 assigned[group] = number
             attrs = dict(attrs, EnhancedStereoGroup=str(assigned[group]))
-        if attrs.get("trailing_label"):
-            text = node.find("t")
-            if text is None:
-                raise ValueError("A trailing label needs visible text.")
-            text.attrib.update(LabelAlignment="Right", LabelJustification="Right")
-            attrs = {k: v for k, v in attrs.items() if k != "trailing_label"}
-        node.attrib.update({k: str(v) for k, v in attrs.items()})
+        restore_atom_attributes(node, attrs)
 
     def native_bond(pair: str) -> str:
         a, b = map(int, pair.split(":"))
@@ -751,7 +859,9 @@ def extend_native_source(
                 name = "BeginAttach" if endpoint == bond.attrib["B"] else "EndAttach"
             if name in ("BondCircularOrdering", "CrossingBonds"):
                 value = " ".join(native_bond(ref) for ref in value)
-            bond.set(name, value)
+            # Paste translates coordinates. BoldWidth is already in points,
+            # and BondSpacing is a percentage of the actual bond length.
+            bond.set(name, str(value) if name in BOND_METRICS else value)
     for pair, (order, solid) in data["orders"].items():
         bond = by_id[native_bond(pair)]
         bond.set("Order", order)

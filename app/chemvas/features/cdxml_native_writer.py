@@ -29,6 +29,7 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.features.cdxml_label_presentation import native_label_font
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
 from chemvas.features.cdxml_reference_policy import (
     PRUNABLE_STEP_KEYS,
@@ -44,6 +45,28 @@ if TYPE_CHECKING:
 
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
 NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
+
+
+NATIVE_BOND_DISPLAYS = {
+    "single": "Solid",
+    "double": "Solid",
+    "double_center": "Solid",
+    "double_outer": "Solid",
+    "double_left": "Solid",
+    "triple": "Solid",
+    "wedge": "WedgeBegin",
+    "hash": "WedgedHashBegin",
+    "hash_plain": "Hash",
+    "wavy": "Wavy",
+    "double_either": "Wavy",
+    "dotted": "Dash",
+    "dotted_double": "Dash",
+    "dotted_double_center": "Dash",
+    "dotted_double_outer": "Dash",
+    "bold_in": "Bold",
+    "bold_center": "Bold",
+    "bold_out": "Bold",
+}
 
 
 class UnknownAttachmentError(ValueError):
@@ -121,6 +144,43 @@ def native_generic_nickname(symbol: str) -> str | None:
     if not _GENERIC_NICKNAME.fullmatch(symbol):
         return None
     return "R" if symbol.startswith("R") else symbol
+
+
+def native_hydrogen_count(value: str) -> int:
+    """Decode a native NumHydrogens token without accepting signs or fractions."""
+    if not value.isascii() or not value.isdecimal() or len(value) > 3:
+        raise ValueError("Invalid native NumHydrogens.")
+    return int(value)
+
+
+def validate_native_label(
+    node: ET.Element,
+    identity: tuple[int, int | None],
+    *,
+    incompatible: bool,
+    charged: bool = False,
+) -> None:
+    """Check written labels against the final bonds and retained native identity."""
+    number, count = identity
+    if (
+        node.get("NodeType", "Element") != "Element"
+        or "GenericNickname" in node.attrib
+        or node.get("Element", "6") != str(number)
+    ):
+        kind = "hydrogen" if count is not None else "element"
+        raise ValueError(f"Native atom conflicts with its {kind} label.")
+    if count is None:
+        return
+    if incompatible:
+        raise ValueError(
+            "Native bonds conflict with the hydrogen label. "
+            "Set the intended element and charge before adding bonds."
+        )
+    if charged or requires_annotation_handling(node):
+        raise ValueError("Expected a neutral atom matching its hydrogen label.")
+    stored = node.get("NumHydrogens")
+    if stored is not None and native_hydrogen_count(stored) != count:
+        raise ValueError("Native atom conflicts with its hydrogen label.")
 
 
 def incompatible_hydrogen_sites[K: (int, str)](
@@ -237,7 +297,7 @@ class _NativeWriter:
         self.atoms = {str(k): v for k, v in self.state["model"]["atoms"].items()}
         self.atom_native = dict(self.source["atoms"])
         self.bond_native = dict(self.source["bonds"])
-        self.label_hydrogens: dict[ET.Element, int] = {}
+        self.label_hydrogens: dict[ET.Element, tuple[int, int]] = {}
         self.hydrogen_edits: set[str] = set()
         self.changed_nodes: set[str] = set()
         self.stale_stereo: set[ET.Element] = set()
@@ -339,7 +399,7 @@ class _NativeWriter:
             if count is not None:
                 if self.charge_plan.charges.get(key):
                     raise ValueError(f"Native atom '{symbol}' must be neutral.")
-                self.label_hydrogens[node] = count
+                self.label_hydrogens[node] = (number, count)
         elif nickname := native_generic_nickname(symbol):
             node.set("NodeType", "GenericNickname")
             node.set("GenericNickname", nickname)
@@ -350,7 +410,6 @@ class _NativeWriter:
 
     def invalidate_hydrogens(self, identity: str) -> None:
         """Implicit counts expire on a valence edit. Written labels need checking."""
-        self.byid[identity].attrib.pop("NumHydrogens", None)
         self.hydrogen_edits.add(identity)
 
     def check_edited_labels(self) -> None:
@@ -377,11 +436,12 @@ class _NativeWriter:
                         f"Native atom '{atom['element']}' must be neutral."
                     )
                 continue
-            if node.get("Element") != str(ATOMIC_NUMBERS[symbol]):
-                raise ValueError(
-                    "Native atom conflicts with its neutral hydrogen label."
-                )
-            self.label_hydrogens[node] = count
+            self.label_hydrogens[node] = (ATOMIC_NUMBERS[symbol], count)
+        # Keep written counts until validation so edits cannot hide a conflict.
+        for native in self.hydrogen_edits:
+            node = self.byid[native]
+            if node not in self.label_hydrogens:
+                node.attrib.pop("NumHydrogens", None)
 
     def apply_label_hydrogens(
         self, *, clipboard_charges: set[str] | None = None
@@ -397,23 +457,22 @@ class _NativeWriter:
             for bond in self.root.iter("b")
             if bond.get("id") in bound_bonds
         )
-        for node, count in self.label_hydrogens.items():
-            if node.attrib["id"] in incompatible:
-                raise ValueError(
-                    "Native bonds conflict with the hydrogen label. "
-                    "Set the intended element and charge before adding bonds."
-                )
-            has_charge = clipboard_charges and node.attrib["id"] in clipboard_charges
-            if has_charge or node.get("NumHydrogens") not in (None, str(count)):
-                raise ValueError("Expected a neutral atom matching its hydrogen label.")
-            node.set("NumHydrogens", str(count))
+        for node, identity in self.label_hydrogens.items():
+            native = node.attrib["id"]
+            validate_native_label(
+                node,
+                identity,
+                incompatible=native in incompatible,
+                charged=clipboard_charges is not None and native in clipboard_charges,
+            )
+            node.set("NumHydrogens", str(identity[1]))
 
     def append_label(self, node: ET.Element, symbol: str) -> None:
         t = ET.SubElement(node, "t", p=node.get("p", ""))
         ET.SubElement(
             t,
             "s",
-            font=self.root.get("LabelFont", "3"),
+            font=native_label_font(self.root),
             size=self.root.get("LabelSize", "10"),
             face="96",
         ).text = symbol
@@ -533,24 +592,6 @@ class _NativeWriter:
             if key in self.atoms
             and self.old_atoms[key]["element"] != self.atoms[key]["element"]
         }
-        displays = {
-            "single": "Solid",
-            "double": "Solid",
-            "double_center": "Solid",
-            "double_outer": "Solid",
-            "triple": "Solid",
-            "wedge": "WedgeBegin",
-            "hash": "WedgedHashBegin",
-            "hash_plain": "Hash",
-            "wavy": "Wavy",
-            "double_either": "Wavy",
-            "dotted": "Dash",
-            "dotted_double": "Dash",
-            "dotted_double_outer": "Dash",
-            "bold_in": "Bold",
-            "bold_center": "Bold",
-            "bold_out": "Bold",
-        }
         for key, native in self.source["bonds"].items():
             if key not in bonds:
                 e = self.byid[native]
@@ -638,7 +679,7 @@ class _NativeWriter:
             e.set("B", begin)
             e.set("E", end)
             e.set("Order", str(bond["order"]))
-            e.set("Display", displays[bond["style"]])
+            e.set("Display", NATIVE_BOND_DISPLAYS[bond["style"]])
             e.set("color", self.color_index(bond["color"]))
             if native:
                 for endpoint, name in ATTACHMENT_ENDPOINTS:

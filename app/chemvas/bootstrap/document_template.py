@@ -36,6 +36,7 @@ from chemvas.features.insertion import (
     TemplateInsertResolution,
     plan_template_commit,
 )
+from chemvas.features.rendering import PLAIN_DOUBLE_STYLES
 
 MAX_REQUEST_BYTES = 64 * 1024
 MAX_RING_SIZE = 12
@@ -239,9 +240,7 @@ def validate_template_request(
         allowed_orders = {1, 2} if style in {"regular", "benzene"} else {1}
         if bond.order not in allowed_orders or bond.style not in {
             "single",
-            "double",
-            "double_center",
-            "double_outer",
+            *PLAIN_DOUBLE_STYLES,
         }:
             raise ValueError(
                 "template bond anchor must be plain single, or plain double "

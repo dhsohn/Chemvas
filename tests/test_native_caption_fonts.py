@@ -98,3 +98,28 @@ def test_writer_without_text_defaults_keeps_previous_contract():
     )
     assert [run.get("font") for run in node.findall("s")] == ["6"]
     assert root.find("./fonttable/font[@id='6']").get("name") == "Courier New"
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_caption_uses_document_defaults_until_overridden(app, explicit):
+    root = ET.Element("CDXML")
+    node = ET.SubElement(root, "t")
+    html = (
+        '<p align="right"><span style="font-size:16pt;color:#000000">New</span></p>'
+        if explicit
+        else "<p>New</p>"
+    )
+    write_native_caption(
+        root,
+        node,
+        {"html": html, "text": "New"},
+        {"text_font_size": 19, "text_color": "#ff0000", "text_alignment": "center"},
+    )
+    run = node.find("s")
+    assert run.get("size") == ("16" if explicit else "19")
+    assert node.get("Justification") == ("Right" if explicit else "Center")
+    if explicit:
+        assert run.get("color") == "0"
+    else:
+        color = root.findall("colortable/color")[int(run.get("color")) - 2]
+        assert [float(color.get(k)) for k in "rgb"] == [1, 0, 0]

@@ -30,6 +30,47 @@ def offset_segment(
     return (x1 + ox, y1 + oy, x2 + ox, y2 + oy)
 
 
+def endpoint_cotangent(
+    axis: Point2D, normal: Point2D, vectors: tuple[Point2D, ...]
+) -> float | None:
+    """Largest half-angle cotangent among neighbors on this side."""
+    dx, dy = axis
+    nx, ny = normal
+    length = math.hypot(dx, dy)
+    if length <= 1e-9:
+        return None
+    values = []
+    for vx, vy in vectors:
+        distance = math.hypot(vx, vy)
+        if distance <= 1e-9 or vx * nx + vy * ny <= 1e-9:
+            continue
+        cosine = max(-1.0, min(1.0, (dx * vx + dy * vy) / (length * distance)))
+        if cosine < 1.0 - 1e-9:
+            values.append(math.sqrt((1.0 + cosine) / (1.0 - cosine)))
+    return max(values, default=None)
+
+
+def inset_segment(
+    segment: LineSegment,
+    normal: Point2D,
+    offset: float,
+    begin: tuple[Point2D, ...],
+    end: tuple[Point2D, ...],
+) -> LineSegment:
+    """Offset a double stroke and stop it at the adjacent bond bisectors."""
+    x1, y1, x2, y2 = offset_segment(segment, *normal, offset)
+    dx, dy = segment[2] - segment[0], segment[3] - segment[1]
+    length = math.hypot(dx, dy)
+    if abs(offset) <= 1e-9 or length <= 1e-9:
+        return x1, y1, x2, y2
+    side = normal if offset > 0 else (-normal[0], -normal[1])
+    left = endpoint_cotangent((dx, dy), side, begin) or 0.0
+    right = endpoint_cotangent((-dx, -dy), side, end) or 0.0
+    start = min(0.45, abs(offset) * left / length)
+    stop = min(0.45, abs(offset) * right / length)
+    return x1 + dx * start, y1 + dy * start, x2 - dx * stop, y2 - dy * stop
+
+
 def trim_segment(segment: LineSegment, trim: float) -> LineSegment:
     if trim <= 1e-6:
         return segment
@@ -65,6 +106,11 @@ def normal_away_from_parallel_segment(
     return nx, ny
 
 
+def bold_stroke_index(*, is_ring: bool, outward: bool) -> int:
+    """Outward ring doubles put the bold stroke on the second axis."""
+    return int(is_ring and outward)
+
+
 def bold_double_strip_geometry(
     outer_segment: LineSegment,
     inner_segment: LineSegment,
@@ -78,7 +124,9 @@ def bold_double_strip_geometry(
     # Ring Outward makes the inward segment full length. Keep the bold
     # primitive in slot zero while assigning it that second segment so ring
     # attach/removal never has to replace or reorder scene items.
-    bold_index = 1 if is_ring and position_style == DOUBLE_STYLE_OUTER else 0
+    bold_index = bold_stroke_index(
+        is_ring=is_ring, outward=position_style == DOUBLE_STYLE_OUTER
+    )
     bold_segment = segments[bold_index]
     other_segment = segments[1 - bold_index]
     if is_ring and bold_index == 0:
@@ -140,14 +188,19 @@ def strip_corners(
 def line_normal(
     x1: float, y1: float, x2: float, y2: float, target: Any = None
 ) -> tuple[float, float]:
-    dx, dy = x2 - x1, y2 - y1
+    relative = None if target is None else (target.x() - x1, target.y() - y1)
+    return directed_normal(x2 - x1, y2 - y1, relative)
+
+
+def directed_normal(dx: float, dy: float, relative: Point2D | None = None) -> Point2D:
+    """Directed left normal, optionally pointing toward a target relative to B."""
     length = math.hypot(dx, dy)
     if length < 1e-9:
         return 0.0, 0.0
     nx, ny = -dy / length, dx / length
-    if target is not None:
-        tx = (target.x() - x1) - dx * 0.5
-        ty = (target.y() - y1) - dy * 0.5
+    if relative is not None:
+        tx = relative[0] - dx * 0.5
+        ty = relative[1] - dy * 0.5
         distance = math.fsum((nx * tx, ny * ty))
         # A collinear target keeps the directed left normal. Scale the tie
         # tolerance to local geometry, so translation noise cannot choose a side.
@@ -160,6 +213,10 @@ def line_normal(
 __all__ = [
     "LineSegment",
     "bold_double_strip_geometry",
+    "bold_stroke_index",
+    "directed_normal",
+    "endpoint_cotangent",
+    "inset_segment",
     "line_intersection",
     "line_normal",
     "normal_away_from_parallel_segment",

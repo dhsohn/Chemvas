@@ -3,15 +3,22 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from chemvas.domain.document.bond_line_offsets import (
+    CANVAS_DOUBLE_SPACING_FACTOR,
+    bond_line_offsets,
+)
 from chemvas.features.rendering import (
-    DOUBLE_STYLE_DEFAULT,
-    DOUBLE_STYLE_OUTER,
     dotted_bond_dot_centers,
+    dotted_radius,
+    dotted_spacing,
+    dotted_trim,
     double_position_for_style,
+    endpoint_cotangent,
     hash_segments_from_segment,
+    inset_segment,
     is_positionable_double_bond_style,
+    native_double_position,
     normalized_plain_double_style,
-    offset_segment,
     trimmed_line_segment,
     wedge_triangle_from_segment,
 )
@@ -29,11 +36,11 @@ class BondLineGeometryService:
         self.graph = context.state.graph_state
 
     def _dotted_dot_radius(self) -> float:
-        return max(0.4, self.context.renderer.bond_line_width() * 0.58)
+        return dotted_radius(self.context.renderer.bond_line_width())
 
     def _dotted_target_spacing(self) -> float:
         radius = self._dotted_dot_radius()
-        return max(self.context.renderer.hash_spacing() * 0.95, radius * 4.0)
+        return dotted_spacing(self.context.renderer.hash_spacing(), radius)
 
     def _junction_trim_for_atom(
         self, atom_id: int | None, other_id: int | None
@@ -50,8 +57,8 @@ class BondLineGeometryService:
                     bond_ids.discard(bond_id)
         if not bond_ids:
             return 0.0
-        return max(
-            self.context.renderer.hash_spacing() * 0.4, self._dotted_dot_radius() * 1.75
+        return dotted_trim(
+            self.context.renderer.hash_spacing(), self._dotted_dot_radius()
         )
 
     def dotted_bond_dots(
@@ -100,13 +107,10 @@ class BondLineGeometryService:
         else:
             nx = -dy / length
             ny = dx / length
-        spacing = self.context.renderer.bond_spacing()
-        if count == 2:
-            offsets = [-spacing / 2, spacing / 2]
-        elif count == 3:
-            offsets = [-spacing, 0.0, spacing]
-        else:
-            offsets = [0.0]
+        # Pairs painted through this path are always centered.
+        offsets = bond_line_offsets(
+            count, self.context.renderer.bond_spacing(), "Center"
+        )
         t0, t1 = self.context.geometry.trim_line_for_labels(
             a_id,
             b_id,
@@ -127,18 +131,14 @@ class BondLineGeometryService:
             segments.append((base_x1 + ox, base_y1 + oy, base_x2 + ox, base_y2 + oy))
         return segments
 
-    def _plain_double_offsets(self) -> tuple[float, float]:
-        side_offset = self.context.renderer.bond_spacing() * 1.1
-        return side_offset, side_offset * 0.5
-
     def _native_double_distances(self, style: str) -> tuple[float, float]:
-        side, center = self._plain_double_offsets()
         variant = normalized_plain_double_style(style, 2)
-        if variant == DOUBLE_STYLE_DEFAULT:
-            return 0.0, side
-        if variant == DOUBLE_STYLE_OUTER:
-            return 0.0, -side
-        return -center, center
+        first, second = bond_line_offsets(
+            2,
+            self.context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR,
+            native_double_position(variant, 2),
+        )
+        return first, second
 
     def terminal_label_offset(self, atom_id: int) -> tuple[float, float]:
         """Center a terminal label between the same two painted bond axes."""
@@ -200,6 +200,28 @@ class BondLineGeometryService:
             math.fsum(point[1] for point in points) / len(points),
         )
 
+    def _has_directed_side(self, a_id: int | None, b_id: int | None) -> bool:
+        if a_id is None or b_id is None:
+            return False
+        entry = self.context.state.bond_graphics_state.metrics_for(
+            a_id, b_id, self.graph.atom_neighbors
+        )
+        if entry is None:
+            return False
+        original = self.context.state.bond_graphics_state.automatic_sides.get(
+            (a_id, b_id)
+        )
+        if original is None:
+            return True
+        painting = self.context.state.bond_graphics_state.painting_style
+        if painting and painting[:2] == (a_id, b_id):
+            return painting[2] != original
+        for bond_id in self.graph.atom_bond_ids.get(a_id, ()):
+            if bond_id in self.graph.atom_bond_ids.get(b_id, ()):
+                bond = self.context.model.bond_for_id(bond_id)
+                return bond is not None and bond.style != original
+        return False
+
     def _plain_double_normal(
         self,
         x1: float,
@@ -209,6 +231,8 @@ class BondLineGeometryService:
         a_id: int | None = None,
         b_id: int | None = None,
     ) -> tuple[float, float]:
+        if self._has_directed_side(a_id, b_id):
+            return self.context.geometry.line_normal(x1, y1, x2, y2, None)
         target = self._double_neighbor_target(a_id, b_id, x1, y1)
         if target is not None:
             return self.context.geometry.line_normal(0, 0, x2 - x1, y2 - y1, target)
@@ -253,15 +277,19 @@ class BondLineGeometryService:
         Only neighbors on the inset side shorten that line. No neighbor means
         a square full-length end. Chemical coordinates are never adjusted.
         """
+        return endpoint_cotangent(
+            (dx, dy), (nx, ny), self._neighbor_vectors(atom_id, other_id)
+        )
+
+    def _neighbor_vectors(self, atom_id, other_id):
         if (
             atom_id is None
             or self.context.geometry.label_rect_for_atom(atom_id) is not None
         ):
-            return None
+            return ()
         atom = self.context.model.atoms.get(atom_id)
-        length = math.hypot(dx, dy)
-        if atom is None or length <= 1e-9:
-            return None
+        if atom is None:
+            return ()
         values = []
         for bond_id in self.graph.atom_bond_ids.get(atom_id, ()):
             bond = self.context.model.bond_for_id(bond_id)
@@ -273,21 +301,18 @@ class BondLineGeometryService:
             peer = self.context.model.atoms.get(peer_id)
             if peer is None:
                 continue
-            vx, vy = peer.x - atom.x, peer.y - atom.y
-            distance = math.hypot(vx, vy)
-            if distance <= 1e-9 or vx * nx + vy * ny <= 1e-9:
-                continue
-            cosine = max(-1.0, min(1.0, (dx * vx + dy * vy) / (length * distance)))
-            if cosine >= 1.0 - 1e-9:
-                continue
-            values.append(math.sqrt((1.0 + cosine) / (1.0 - cosine)))
-        return max(values) if values else None
+            values.append((peer.x - atom.x, peer.y - atom.y))
+        return tuple(values)
 
     def native_double_segments(
         self, x1, y1, x2, y2, *, style, normal, a_id=None, b_id=None
     ):
         """Shared native axis/side placement for rings, chains and previews."""
         dx, dy = x2 - x1, y2 - y1
+        # Ring callers supply an inward normal. Explicit CDXML sides instead
+        # follow the directed B–E axis, even on a clockwise ring.
+        if self._has_directed_side(a_id, b_id):
+            normal = self.context.geometry.line_normal(x1, y1, x2, y2, None)
         inner_nx, inner_ny = normal
         distances = self._native_double_distances(style)
         offsets = tuple((inner_nx * d, inner_ny * d) for d in distances)
@@ -300,31 +325,12 @@ class BondLineGeometryService:
             x1 + dx * t1,
             y1 + dy * t1,
         )
-        length = math.hypot(dx, dy) or 1.0
-        visible_length = math.hypot(
-            base_segment[2] - base_segment[0], base_segment[3] - base_segment[1]
-        )
-        segments = []
-        for offset in distances:
-            segment = offset_segment(base_segment, inner_nx, inner_ny, offset)
-            if abs(offset) > 1e-9:
-                sign = 1 if offset > 0 else -1
-                nx, ny = inner_nx * sign, inner_ny * sign
-                left = (
-                    self._double_endpoint_cotangent(a_id, b_id, dx, dy, nx, ny) or 0.0
-                )
-                right = (
-                    self._double_endpoint_cotangent(b_id, a_id, -dx, -dy, nx, ny) or 0.0
-                )
-                start = min(visible_length * 0.45, abs(offset) * left)
-                end = min(visible_length * 0.45, abs(offset) * right)
-                segment = (
-                    segment[0] + dx / length * start,
-                    segment[1] + dy / length * start,
-                    segment[2] - dx / length * end,
-                    segment[3] - dy / length * end,
-                )
-            segments.append(segment)
+        begin = self._neighbor_vectors(a_id, b_id)
+        end = self._neighbor_vectors(b_id, a_id)
+        segments = [
+            inset_segment(base_segment, normal, offset, begin, end)
+            for offset in distances
+        ]
         return segments[0], segments[1], normal
 
     def bond_stroke_corners(self, segment, a, b, a_id, b_id):
