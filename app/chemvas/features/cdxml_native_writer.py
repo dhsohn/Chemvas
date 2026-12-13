@@ -24,11 +24,16 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
     discard_stale_attributes,
     has_elemental_coordination,
     live_attachments,
+    requires_annotation_handling,
     stereo_edit_seeds,
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_reference_policy import (
+    PRUNABLE_STEP_KEYS,
+    REFERENCE_KEYS,
+)
 from chemvas.features.rendering import (
     incompatible_bond_style_reason,
     native_double_position,
@@ -233,6 +238,7 @@ class _NativeWriter:
         self.atom_native = dict(self.source["atoms"])
         self.bond_native = dict(self.source["bonds"])
         self.label_hydrogens: dict[ET.Element, int] = {}
+        self.hydrogen_edits: set[str] = set()
         self.changed_nodes: set[str] = set()
         self.stale_stereo: set[ET.Element] = set()
         self.stale_circular: list[ET.Element] = []
@@ -286,7 +292,7 @@ class _NativeWriter:
             if dx or dy:
                 transform_native(e, tx=dx, ty=dy)
             if after["element"] != before["element"]:
-                if e.get("Charge", "0") != "0" or e.get("Radical"):
+                if requires_annotation_handling(e):
                     raise ValueError(
                         "Replacing a native charged or radical atom label requires explicit annotation handling; the file was not replaced."
                     )
@@ -342,10 +348,45 @@ class _NativeWriter:
         if _label_shown(atom):
             self.append_label(node, symbol)
 
+    def invalidate_hydrogens(self, identity: str) -> None:
+        """Implicit counts expire on a valence edit. Written labels need checking."""
+        self.byid[identity].attrib.pop("NumHydrogens", None)
+        self.hydrogen_edits.add(identity)
+
+    def check_edited_labels(self) -> None:
+        """Leave untouched imports and contracted definitions in their native form."""
+        if not self.hydrogen_edits:
+            return
+        for key, atom in self.atoms.items():
+            label = NEUTRAL_HYDROGEN_LABELS.get(atom["element"])
+            native = self.atom_native.get(key)
+            if not label or native is None or native not in self.hydrogen_edits:
+                continue
+            node = self.byid[native]
+            if (
+                node.get("NodeType", "Element") != "Element"
+                or node.find("fragment") is not None
+            ):
+                continue
+            symbol, count = label
+            # A native charged or radical site has a different valence
+            # contract. Never reinterpret it as a neutral shorthand.
+            if requires_annotation_handling(node):
+                if key in self.charge_plan.edits:
+                    raise ValueError(
+                        f"Native atom '{atom['element']}' must be neutral."
+                    )
+                continue
+            if node.get("Element") != str(ATOMIC_NUMBERS[symbol]):
+                raise ValueError(
+                    "Native atom conflicts with its neutral hydrogen label."
+                )
+            self.label_hydrogens[node] = count
+
     def apply_label_hydrogens(
         self, *, clipboard_charges: set[str] | None = None
     ) -> None:
-        """Save omits stale counts. Clipboard reconstruction must be lossless."""
+        """Keep displayed hydrogens consistent with the final chemical bonds."""
         if not self.label_hydrogens:
             return
         # After edits and clipboard restoration, XML holds the chemical order.
@@ -358,10 +399,10 @@ class _NativeWriter:
         )
         for node, count in self.label_hydrogens.items():
             if node.attrib["id"] in incompatible:
-                if clipboard_charges is not None:
-                    raise ValueError("Native bonds conflict with the hydrogen label.")
-                node.attrib.pop("NumHydrogens", None)
-                continue
+                raise ValueError(
+                    "Native bonds conflict with the hydrogen label. "
+                    "Set the intended element and charge before adding bonds."
+                )
             has_charge = clipboard_charges and node.attrib["id"] in clipboard_charges
             if has_charge or node.get("NumHydrogens") not in (None, str(count)):
                 raise ValueError("Expected a neutral atom matching its hydrogen label.")
@@ -472,7 +513,7 @@ class _NativeWriter:
             if pasted.get(key) != self.charge_plan.edits.get(key):
                 self.changed_nodes.add(native)
                 self.invalidate_stereo(self.byid[native])
-                self.byid[native].attrib.pop("NumHydrogens", None)
+                self.invalidate_hydrogens(native)
             if key not in self.charge_plan.edits:
                 # A pasted mark was removed. Its XML was already neutral.
                 continue
@@ -521,7 +562,7 @@ class _NativeWriter:
                 # and must still pass reference validation before any cleanup.
                 for identity in (e.attrib["B"], e.attrib["E"]):
                     node = self.byid[identity]
-                    node.attrib.pop("NumHydrogens", None)
+                    self.invalidate_hydrogens(identity)
                     if identity not in self.removed_ids and has_elemental_coordination(
                         node
                     ):
@@ -581,7 +622,7 @@ class _NativeWriter:
             )
             if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
                 for identity in (begin, end):
-                    self.byid[identity].attrib.pop("NumHydrogens", None)
+                    self.invalidate_hydrogens(identity)
             self.bond_native[key] = e.attrib["id"]
             # SDK BeginAttach/EndAttach are label-character offsets, not port
             # numbers. Bind them to the original XML endpoints: importing an
@@ -775,33 +816,12 @@ class _NativeWriter:
                 self.delete(e)
 
     def validate_references(self) -> None:
-        reference_keys = {
-            "ReactionStepReactants",
-            "ReactionStepProducts",
-            "ReactionStepArrows",
-            "ReactionStepObjectsAboveArrow",
-            "ReactionStepObjectsBelowArrow",
-            "BracketedObjectIDs",
-            "GraphicID",
-            "BondID",
-            "InnerAtomID",
-            "BasisObjects",
-            "object",
-            "SupersededBy",
-            "BondOrdering",
-            "CrossingBonds",
-            "BondCircularOrdering",
-        }
         # An unwrapped group's members still exist, so a step naming the group
         # is not pruned like one naming a deleted object; it refuses the save.
         deleted = self.removed_ids - self.unwrapped_groups
         for e in self.root.iter():
             if e.tag == "step":
-                for key in (
-                    "ReactionStepArrows",
-                    "ReactionStepObjectsAboveArrow",
-                    "ReactionStepObjectsBelowArrow",
-                ):
+                for key in PRUNABLE_STEP_KEYS:
                     references = e.get(key, "").split()
                     if deleted.intersection(references):
                         remaining = [r for r in references if r not in deleted]
@@ -809,7 +829,7 @@ class _NativeWriter:
                             e.set(key, " ".join(remaining))
                         else:
                             e.attrib.pop(key)
-            for key in reference_keys:
+            for key in REFERENCE_KEYS:
                 broken = self.removed_ids.intersection(e.get(key, "").split())
                 if broken and broken <= self.unwrapped_groups:
                     raise ValueError(
@@ -849,6 +869,7 @@ class _NativeWriter:
             bond.attrib.pop("BondCircularOrdering", None)
         for fragment in self.stale_stereo:
             discard_stale_attributes(fragment)
+        self.check_edited_labels()
         self.apply_label_hydrogens()
         # Other bond, label or charge edits still invalidate node coordination.
         for identity in self.changed_nodes:

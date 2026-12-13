@@ -1,6 +1,6 @@
 # ADR 0084: Check native references against the live drawing
 
-- Status: Accepted
+- Status: Accepted, extended by [ADR 0085](0085-native-edit-validation.md)
 - Date: 2026-12-13
 - Extends: [ADR 0083](0083-native-selection-identities.md)
 

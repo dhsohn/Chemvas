@@ -457,3 +457,5 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0082: Preserve native label intent and bond references](adr/0082-native-labels-and-bonds.md)
 - [ADR 0083: Keep native identities distinct during transfer](adr/0083-native-selection-identities.md)
 - [ADR 0084: Check native references against the live drawing](adr/0084-live-native-references.md)
+- [ADR 0085: Validate native edits before committing history](adr/0085-native-edit-validation.md)
+- [ADR 0086: Preserve meaning across edits and transfers](adr/0086-native-transfer-and-edit-safety.md)

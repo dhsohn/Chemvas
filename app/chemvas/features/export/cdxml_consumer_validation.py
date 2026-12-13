@@ -32,6 +32,8 @@ from .cdxml_consumer_text import _text_content, _validate_all_text, validate_tex
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
 
+    from .cdxml_text_geometry import Sizes
+
 
 __all__ = [
     "COORDINATE_TOLERANCE_PT",
@@ -121,9 +123,12 @@ def validate_consumer_paint_colors(producer: ET.Element, native: ET.Element) -> 
 
 
 def validate_consumer_objects(
-    source: ET.Element, measured: ET.Element, font_map: dict[str, str]
+    source: ET.Element,
+    measured: ET.Element,
+    font_map: dict[str, str],
+    sizes: Sizes | None = None,
 ) -> None:
     """Reject changed graph, object geometry and every text, including no-ID labels."""
     a, b = _Scene(source), _Scene(measured)
     _validate_objects(a, b, layout=True)
-    _validate_all_text(a, b, font_map)
+    _validate_all_text(a, b, font_map, sizes)

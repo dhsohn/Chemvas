@@ -105,6 +105,8 @@ def _erase_atom(view, atom_id: int) -> None:
     set_zoom_for(view, 8)
     view.centerOn(center)
     QApplication.processEvents()
+    # Cocoa may draw a hover indicator above the centred target.
+    view.services.hover.clear_hover_highlight()
     pos = view.mapFromScene(center)
     hit = view.itemAt(pos)
     owner = hit

@@ -7,6 +7,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS
+from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
 from chemvas.domain.elements import element_symbol
 from chemvas.features.cdxml_native_writer import is_native_pure_element_label
@@ -14,6 +15,8 @@ from chemvas.features.cdxml_native_writer import is_native_pure_element_label
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
     from collections.abc import Mapping
+
+    from chemvas.features.cdxml_live_membership import LiveNativeMembership
 
 _GENERIC = re.compile(r"R[0-9]*|X|A|Q")
 _KIND_BY_SYMBOL = {symbol: kind for kind, symbol in MARK_SYMBOLS.items()}
@@ -52,6 +55,7 @@ def transfer_charges(
     by_id: dict[str, ET.Element],
     annotations: Mapping[int, Mapping[str, int]],
     images: Mapping[str, Mapping[str, Any]],
+    membership: LiveNativeMembership,
 ) -> dict[str, int]:
     """Update the detached payload and map replaced native images to their mark."""
     marks = payload["marks"]
@@ -87,7 +91,12 @@ def transfer_charges(
         node = by_id.get(native)
         if node is None:
             _refuse(element, atom_id, "its native atom is missing from the source.")
-        _refuse_native_extras(node, element, atom_id)
+        _refuse_native_extras(
+            node,
+            element,
+            atom_id,
+            stale_isotope=membership.dropped_baseline_chemistry(native),
+        )
         charge = annotations.get(atom_id, {}).get("formal_charge", 0)
         totals = marked.get(atom_id, _MarkCharge())
         live = graphics.get(native, [])
@@ -147,20 +156,22 @@ def transfer_charges(
     return replacements
 
 
-def _refuse_native_extras(node: ET.Element, element: str, atom_id: int) -> None:
+def _refuse_native_extras(
+    node: ET.Element, element: str, atom_id: int, *, stale_isotope: bool
+) -> None:
     isotope = node.get("Isotope")
-    if isotope not in (None, "", "0"):
+    # A retype drops Isotope on the next save. The baseline node still has it.
+    if not stale_isotope and isotope not in (None, "", "0"):
         _refuse(
             element,
             atom_id,
             f"it has native isotope {isotope}, which the clipboard cannot store.",
         )
-    radical = node.get("Radical")
-    if radical not in (None, "", "0"):
+    if has_native_radical(node):
         _refuse(
             element,
             atom_id,
-            f"it has native radical {radical}, which the clipboard cannot store.",
+            f"it has native radical {node.get('Radical')}, which the clipboard cannot store.",
         )
 
 

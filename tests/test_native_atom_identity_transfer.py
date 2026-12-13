@@ -78,10 +78,9 @@ def test_hydrogen_label_after_extra_bond_order(
     session = view.services.canvas_document_session_service
     session.apply_state(state)
     view.services.selection.select_all()
-    direct = update_native_document(session.snapshot_state())
-    assert ET.fromstring(direct).find(".//n[@id='7']").get("NumHydrogens") == "4"
-    node = ET.fromstring(direct).find(".//n[@id='4']")
-    assert node.get("Element") == number
-    assert node.get("NumHydrogens") is None
+    with pytest.raises(ValueError, match="hydrogen label"):
+        update_native_document(session.snapshot_state())
     _blocked_cut(view, session, "hydrogen label")
-    _blocked_cut(view, _open(view, direct), "hydrogen label")
+    model["atoms"][1]["element"] = "O" if label == "OH" else "N"
+    direct = update_native_document(state)
+    assert ET.fromstring(direct).find(".//n[@id='7']").get("NumHydrogens") == "4"

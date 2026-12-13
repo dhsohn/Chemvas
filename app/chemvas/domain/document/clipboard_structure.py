@@ -30,6 +30,14 @@ def _require(condition: bool) -> None:
 
 MAX_STEREO_GROUP = 255
 
+# Query tokens supported by Chemvas clipboard transfer.
+ATOM_QUERY_VALUES = {
+    "Substituents": frozenset({"Unspecified", "0", "1", "2", "3", "4", "5", "6"}),
+    "RingBondCount": frozenset({"Unspecified", "As Drawn", "0", "1", "2", "3", "4"}),
+    "Unsaturated": frozenset({"yes", "no"}),
+}
+ATOM_QUERY_PROPERTIES = tuple(ATOM_QUERY_VALUES)
+
 
 def enhanced_group(attrs: dict[str, Any]) -> tuple[str, int] | None:
     if not any(name in attrs for name in ENHANCED_STEREO):
@@ -172,6 +180,22 @@ def _bond_attributes(records: Any, bonds: dict[str, Any], degree: Counter[int]) 
             _attributes({key: stereo}, bonds, BOND_STEREO_DESCRIPTORS)
 
 
+def _validate_stored_atom_attributes(
+    key: str, attrs: dict[str, Any], atoms: dict[str, Any]
+) -> None:
+    """Stereo letters and hydrogen counts stay separate from query tokens."""
+    rest: dict[str, Any] = {}
+    for name, value in attrs.items():
+        if name == "trailing_label":
+            _require(value is True)
+        elif name in ATOM_QUERY_VALUES:
+            _require(isinstance(value, str) and value in ATOM_QUERY_VALUES[name])
+        else:
+            rest[name] = value
+    if rest:
+        _attributes({key: rest}, atoms, OUTER_ATOM_ATTRIBUTES)
+
+
 def validate_clipboard_structure(payload: Any) -> None:
     """Check the projected graph as well as local definition indices. No raw XML."""
     data = payload["native_structure"]
@@ -299,7 +323,7 @@ def validate_clipboard_structure(payload: Any) -> None:
                 )
                 attrs = {k: v for k, v in attrs.items() if k not in ENHANCED_STEREO}
             if attrs:
-                _attributes({key: attrs}, atoms, OUTER_ATOM_ATTRIBUTES)
+                _validate_stored_atom_attributes(key, attrs, atoms)
     if "bond_attributes" in data:
         _bond_attributes(data["bond_attributes"], bonds, degree)
     for key, definition in definitions.items():

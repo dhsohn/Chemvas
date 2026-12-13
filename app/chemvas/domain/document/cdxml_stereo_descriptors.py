@@ -59,6 +59,16 @@ _DOUBLE_POSITION_FAMILIES = (
 )
 
 
+def has_native_radical(node: ET.Element) -> bool:
+    """An absent, empty or zero ``Radical`` attribute states no radical."""
+    return node.get("Radical") not in (None, "", "0")
+
+
+def requires_annotation_handling(node: ET.Element) -> bool:
+    """A relabel must not silently discard native charge or radical data."""
+    return int(node.get("Charge", "0")) != 0 or has_native_radical(node)
+
+
 def has_elemental_coordination(node: ET.Element) -> bool:
     """Only ordinary elements have disposable coordination-only BondOrdering.
 

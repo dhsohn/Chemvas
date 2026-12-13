@@ -7,6 +7,28 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.7] - 2026-12-13
+
+### Fixed
+
+- Protect reaction atom maps and bracket membership before deletion or Cut.
+  Allow deleting a former attachment after replacing a contracted label.
+- Reject unsupported native connections and element changes before recording
+  an edit. An explicit zero radical no longer blocks a supported change.
+- Preserve Substituents, RingBondCount and Unsaturated on transfer. Ignore
+  obsolete isotope information after an element change.
+- Refuse incompatible wrapping and caption measurements that would move
+  text off the output page during CDXML layout correction.
+- Keep ring-dependent queries meaningful when copying a selection. Block
+  Cut when unsupported native attributes would disappear.
+- Check OH and NH2 against the edited bonds before recording a change.
+  Keep the written hydrogen count when adding a compatible first bond.
+- Refuse unsupported native insertions before they can block later edits.
+- Save and reopen grown structures when equal-colour bonds meet at an atom.
+  Keep protection for crossings and visible changes in stacking order.
+- Check oblique wrap limits using measured geometry. Reject newly introduced
+  caption collisions with atom labels, bonds and graphics before writing.
+
 ## [0.31.6] - 2026-12-13
 
 ### Fixed
@@ -3546,7 +3568,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.6...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.7...HEAD
+[0.31.7]: https://github.com/dhsohn/Chemvas/compare/v0.31.6...v0.31.7
 [0.31.6]: https://github.com/dhsohn/Chemvas/compare/v0.31.5...v0.31.6
 [0.31.5]: https://github.com/dhsohn/Chemvas/compare/v0.31.4...v0.31.5
 [0.31.4]: https://github.com/dhsohn/Chemvas/compare/v0.31.3...v0.31.4

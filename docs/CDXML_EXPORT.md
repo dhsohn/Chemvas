@@ -468,6 +468,16 @@ specified stroke/scale values are compared with the uncorrected producer.
 The comparison accounts for inherited stroke widths and visibility. A new
 override that changes a bond's width or hides a visible caption invalidates
 the measurements. Line spacing must also match for multiline captions.
+A new positive wrap limit needs a measured box for each affected text object,
+including inherited limits on atom labels. Zero means unconstrained text.
+Chemvas solves the two rotated spans for the original dimensions. Near a
+diagonal the spans cannot reliably distinguish width from height. Version 2
+sidecars may supply `"unrotated_text_sizes": {"8": [100, 12]}` with the
+consumer text ID and independently measured width and height in points.
+The projected size must agree with the measured box. Without this evidence
+the changed limit must accommodate the upper bound near a diagonal. Chemvas checks the proposed caption positions before writing the result.
+If a measured box would move the caption off the page, repeat the measurement
+with the original page coordinates and the same text layout.
 A change to bond topology, reaction participation, or enhanced stereochemistry
 invalidates the reference. Adding a curve or an embedded object also invalidates
 it, even when the sidecar contains the new file hash.
@@ -479,8 +489,10 @@ note gaps and uses available space to contain measured ink. Placement uses the i
 Every selected note must retain at least 1 mm on each side after **all** movements, with an additional
 0.02 pt rounding reserve. The rounding tolerance is not the safety margin.
 Unsupported collisions or insufficient room refuse without resizing fonts or
-pages and without writing an output. Existing source overlaps and clearance to
-molecules/graphics are outside this placement operation.
+pages and without writing an output. A translated line must avoid new contacts with atom
+positions, measured label boxes (or their anchors), straight bond and arrow
+strokes and supported graphic bounds. Existing contacts are left alone.
+This check does not trace individual glyphs, arrowheads or every stroke style.
 
 `consumer_file` is relative to the sidecar or absolute. The sidecar limit is
 1 MiB and the consumer XML limit is 64 MiB. Use identical options and a fresh

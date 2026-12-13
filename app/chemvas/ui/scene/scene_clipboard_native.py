@@ -62,8 +62,10 @@ def preserve_native_clipboard_selection(
     }
     images = _images_by_native(source, state.get("images") or [])
     membership = current_live_native_membership(source, model)
-    retain_structure(payload, source, by_id, membership)
-    replacements = transfer_charges(payload, source, by_id, annotations, images)
+    retain_structure(payload, source, by_id, membership, root)
+    replacements = transfer_charges(
+        payload, source, by_id, annotations, images, membership
+    )
     if replacements:
         bindings = metadata.cdxml_item_bindings.get("images", {})
         _remap_charge_items(

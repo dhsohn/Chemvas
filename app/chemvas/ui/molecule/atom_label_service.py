@@ -4,16 +4,11 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
 
-from chemvas.core.history import history_transaction_scope
 from chemvas.ui.molecule.atom_label_merge_service import (
     STEREO_CONFLICT_MESSAGE,
     AtomLabelMergeService,
 )
-from chemvas.ui.molecule.native_edit_guard import (
-    UnsavableNativeEditError,
-    refuse_unsavable_native_edit,
-    require_savable_native_edit,
-)
+from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -229,24 +224,15 @@ class AtomLabelService:
                 literal_label=literal_label,
             )
             return
-        from chemvas.ui.transactions.document import document_transaction
-
-        try:
-            with (
-                document_transaction(self.canvas, history_service=self.history),
-                history_transaction_scope(self.history.operations),
-            ):
-                self._apply_atom_label(
-                    atom_id,
-                    text,
-                    record=True,
-                    candidates=candidates,
-                    show_carbon=show_carbon,
-                    literal_label=literal_label,
-                )
-                require_savable_native_edit(self.canvas)
-        except UnsavableNativeEditError as error:
-            refuse_unsavable_native_edit(self.canvas, "label", error)
+        with guarded_native_edit(self.canvas, "label", history_service=self.history):
+            self._apply_atom_label(
+                atom_id,
+                text,
+                record=True,
+                candidates=candidates,
+                show_carbon=show_carbon,
+                literal_label=literal_label,
+            )
 
     def add_labelled_atom(
         self, text: str, x: float, y: float, *, record: bool = True
@@ -256,7 +242,8 @@ class AtomLabelService:
         A merge is recorded with the new atom, including group membership.
         An add that does not merge keeps the existing single-atom command.
         Group or stereo rejection allocates no id and leaves undo untouched,
-        as does a merge into pasted chemistry the CDXML save cannot write.
+        as does a label (merged or standalone) that native chemistry the CDXML
+        save cannot write.
         """
         candidates = self.merge_service._atom_ids_near(x, y) if text.strip() else []
         if self._merge_refused(self.ports.model().next_atom_id, candidates):
@@ -272,35 +259,26 @@ class AtomLabelService:
                 literal_label=None,
             )
             return atom_id
-        from chemvas.ui.transactions.document import document_transaction
-
-        try:
-            with (
-                document_transaction(self.canvas, history_service=self.history),
-                history_transaction_scope(self.history.operations),
-            ):
-                before_next_atom_id = int(self.ports.model().next_atom_id)
-                atom_id = self.ports.add_atom(text, x, y)
-                merge_ids, merge_info = self._apply_atom_label(
-                    atom_id,
-                    text,
-                    record=False,
-                    candidates=candidates,
-                    show_carbon=True,
-                    literal_label=None,
-                )
-                self._history_recorder.record_added_atom(
-                    atom_id,
-                    before_next_atom_id=before_next_atom_id,
-                    merge_ids=merge_ids,
-                    merge_info=merge_info,
-                )
-                if merge_ids:
-                    require_savable_native_edit(self.canvas)
-        except UnsavableNativeEditError as error:
-            refuse_unsavable_native_edit(self.canvas, "label", error)
-            return None
-        return atom_id
+        with guarded_native_edit(
+            self.canvas, "label", history_service=self.history
+        ) as edit:
+            before_next_atom_id = int(self.ports.model().next_atom_id)
+            atom_id = self.ports.add_atom(text, x, y)
+            merge_ids, merge_info = self._apply_atom_label(
+                atom_id,
+                text,
+                record=False,
+                candidates=candidates,
+                show_carbon=True,
+                literal_label=None,
+            )
+            self._history_recorder.record_added_atom(
+                atom_id,
+                before_next_atom_id=before_next_atom_id,
+                merge_ids=merge_ids,
+                merge_info=merge_info,
+            )
+        return None if edit.refused else atom_id
 
     def _apply_atom_label(
         self,

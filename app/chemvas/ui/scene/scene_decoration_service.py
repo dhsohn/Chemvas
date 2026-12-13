@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -36,6 +36,7 @@ from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     UpdateSceneItemCommand,
 )
+from chemvas.ui.molecule.native_edit_guard import GuardedNativeEdit, guarded_native_edit
 from chemvas.ui.scene.scene_decoration_build_access import (
     build_arrow_item_for,
     build_shape_item_for,
@@ -61,6 +62,25 @@ class SceneDecorationService:
         self.history = history_service
 
     def add_mark(
+        self,
+        pos: QPointF,
+        *,
+        kind: str | None = None,
+        atom_id: int | None = None,
+        offset: QPointF | None = None,
+        record: bool = True,
+    ):
+        if record and atom_id is None:
+            # A free mark is a user insert; an atom-bound one is guarded by
+            # CanvasMarkSceneService with the atom edit it implies.
+            with self._guarded_add("mark") as edit:
+                item = self._add_mark(pos, kind=kind, atom_id=None, offset=offset)
+            return None if edit.refused else item
+        return self._add_mark(
+            pos, kind=kind, atom_id=atom_id, offset=offset, record=record
+        )
+
+    def _add_mark(
         self,
         pos: QPointF,
         *,
@@ -97,6 +117,12 @@ class SceneDecorationService:
         return item
 
     def add_arrow(self, start: QPointF, end: QPointF, kind: str):
+        """Add an arrow unless a native document could not save it."""
+        with self._guarded_add("arrow") as edit:
+            item = self._add_arrow(start, end, kind)
+        return None if edit.refused else item
+
+    def _add_arrow(self, start: QPointF, end: QPointF, kind: str):
         item = None
         try:
             with self._scene_add_transaction() as track:
@@ -140,6 +166,12 @@ class SceneDecorationService:
         return True
 
     def add_ts_bracket(self, rect: QRectF, *, bracket_kind: str | None = None):
+        """Add a bracket unless a native document could not save it."""
+        with self._guarded_add("bracket") as edit:
+            item = self._add_ts_bracket(rect, bracket_kind=bracket_kind)
+        return None if edit.refused else item
+
+    def _add_ts_bracket(self, rect: QRectF, *, bracket_kind: str | None = None):
         record_id = None
         try:
             with self._scene_add_transaction() as track:
@@ -180,6 +212,20 @@ class SceneDecorationService:
         shape_kind: str | None = None,
         stroke_style: str | None = None,
     ):
+        """Add a shape unless a native document could not save it."""
+        with self._guarded_add("shape") as edit:
+            item = self._add_shape(
+                rect, shape_kind=shape_kind, stroke_style=stroke_style
+            )
+        return None if edit.refused else item
+
+    def _add_shape(
+        self,
+        rect: QRectF,
+        *,
+        shape_kind: str | None = None,
+        stroke_style: str | None = None,
+    ):
         record_id = None
         try:
             with self._scene_add_transaction() as track:
@@ -214,6 +260,12 @@ class SceneDecorationService:
         return item
 
     def add_orbital(self, center: QPointF):
+        """Add an orbital unless a native document could not save it."""
+        with self._guarded_add("orbital") as edit:
+            group = self._add_orbital(center)
+        return None if edit.refused else group
+
+    def _add_orbital(self, center: QPointF):
         with self._scene_add_transaction() as track:
             group = create_orbital_item_from_state(
                 orbital_to_state(
@@ -233,6 +285,19 @@ class SceneDecorationService:
             self.canvas.services.scene_item_controller.attach_scene_item(group)
             self._push_add_scene_item(group, orbital_state_dict_for(self.canvas, group))
         return group
+
+    def _guarded_add(self, subject: str):
+        """One transaction for the add, its history push and the native check.
+
+        A native document refuses an item its writer cannot save, restoring
+        scene, records and both history stacks, so the rejected item never
+        poisons later unrelated edits.
+        """
+        if self.canvas.runtime_state.document_metadata_state.cdxml_source is None:
+            return nullcontext(GuardedNativeEdit())
+        return guarded_native_edit(
+            self.canvas, subject, history_service=self.history, check_stacking=True
+        )
 
     def _push_add_scene_item(self, item, state: dict) -> None:
         command = AddSceneItemsCommand.from_items(item_states=[state], items=[item])

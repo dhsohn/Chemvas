@@ -2,11 +2,14 @@
 
 Cut, Delete and the eraser all remove the same atoms and bonds, including bonds
 incident to a deleted atom and atoms a bond removal leaves bare. The native
-writer still validates the saved file. It may drop BondOrdering and Geometry on
-an ordinary elemental atom when one of that atom's bonds is deleted. Fragment
-and other special ordering is not disposable: a surviving ``n.BondOrdering``,
-``b.BondCircularOrdering`` or ``b.CrossingBonds`` reference to a removed object
-rejects the save, so the deletion must not start.
+writer still validates the saved file, and both read one reference policy: a
+surviving structure reference, such as fragment ordering, a bracket member or a
+reaction atom map, means the deletion must not start.
+
+Ordering that an earlier edit already made obsolete does not count. The writer
+drops BondOrdering on an ordinary elemental atom that lost a bond, rebuilds a
+retyped atom without its old definition and ordering, and drops circular order
+from a rewritten bond.
 """
 
 from __future__ import annotations
@@ -14,8 +17,13 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document.cdxml_source import parse_native_xml
-from chemvas.domain.document.cdxml_stereo_descriptors import has_elemental_coordination
+from chemvas.domain.document.cdxml_stereo_descriptors import (
+    bond_edit_keeps_stereo,
+    has_elemental_coordination,
+)
+from chemvas.domain.document.state import bond_to_state
 from chemvas.features.cdxml_live_membership import current_live_native_membership
+from chemvas.features.cdxml_reference_policy import STRUCTURE_REFERENCE_KEYS
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.molecule.atom_label_access import atom_has_visible_label_for
@@ -29,9 +37,9 @@ if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
 
     from chemvas.domain.document import Bond, MoleculeModel
+    from chemvas.features.cdxml_live_membership import LiveNativeMembership
 
-_REFERENCE_KEYS = ("BondOrdering", "BondCircularOrdering", "CrossingBonds")
-_KEY_ORDER = {"BondOrdering": 0, "BondCircularOrdering": 1, "CrossingBonds": 2}
+_KEY_ORDER = {key: index for index, key in enumerate(STRUCTURE_REFERENCE_KEYS)}
 
 
 class NativeDeletionError(ValueError):
@@ -135,24 +143,33 @@ def _broken_labels(
     )
     if not removed:
         return ()
-    disposable = _disposable_elemental_endpoints(by_id, removed, bond_natives)
-    # A previous deletion can leave an owner in the original XML until Undo.
-    # Only surviving owners can make the proposed deletion unsafe.
-    excluded = removed | current_live_native_membership(source, model).absent
+    # A previous edit can leave obsolete data in the original XML until Undo.
+    # Only surviving owners and ordering can make the proposed deletion unsafe.
+    membership = current_live_native_membership(source, model)
+    excluded = removed | membership.absent
+    earlier_bonds = [
+        native for native in _bond_natives(source) if native in membership.absent
+    ]
+    stale_ordering = _disposable_elemental_endpoints(
+        by_id, excluded, bond_natives + earlier_bonds
+    )
+    stale_circular = _rewritten_bonds(source, model.bonds, membership)
+    replaced = _replaced_children(by_id, membership)
     found: set[str] = set()
     for element in root.iter():
-        if _within_removed(element, parents, excluded):
+        if _within_removed(element, parents, excluded, replaced):
             continue
         identity = element.get("id")
-        for key in _REFERENCE_KEYS:
-            if (
-                key == "BondOrdering"
-                and identity is not None
-                and identity in disposable
+        for key in STRUCTURE_REFERENCE_KEYS:
+            if removed.isdisjoint(element.get(key, "").split()):
+                continue
+            if key == "BondOrdering" and (
+                identity in stale_ordering or identity in membership.retyped_atoms
             ):
                 continue
-            if removed.intersection(element.get(key, "").split()):
-                found.add(f"{element.tag}.{key}")
+            if key == "BondCircularOrdering" and identity in stale_circular:
+                continue
+            found.add(f"{element.tag}.{key}")
     return tuple(sorted(found, key=_label_order))
 
 
@@ -229,15 +246,64 @@ def _disposable_elemental_endpoints(
     return disposable
 
 
+def _bond_natives(source: Mapping[str, object]) -> list[str]:
+    bonds = source.get("bonds")
+    return list(bonds.values()) if isinstance(bonds, dict) else []
+
+
+def _rewritten_bonds(
+    source: Mapping[str, object],
+    bonds: Sequence[Bond | None],
+    membership: LiveNativeMembership,
+) -> set[str]:
+    """Bonds edited enough that the writer drops their old circular order."""
+    raw_bonds = source.get("bonds")
+    baseline = source.get("baseline")
+    if not isinstance(raw_bonds, dict) or not isinstance(baseline, dict):
+        return set()
+    before = {
+        f"{min(b['a'], b['b'])}:{max(b['a'], b['b'])}": b
+        for b in baseline["model"]["bonds"]
+        if b is not None
+    }
+    rewritten: set[str] = set()
+    for bond in bonds:
+        if bond is None:
+            continue
+        pair = f"{min(bond.a, bond.b)}:{max(bond.a, bond.b)}"
+        native = raw_bonds.get(pair)
+        if native not in membership.live_bonds:
+            continue
+        after = bond_to_state(bond)
+        assert after is not None
+        if after != before[pair] and not bond_edit_keeps_stereo(before[pair], after):
+            rewritten.add(native)
+    return rewritten
+
+
+def _replaced_children(
+    by_id: dict[str, ET.Element], membership: LiveNativeMembership
+) -> set[ET.Element]:
+    """Definitions and labels the writer discards from retyped atoms."""
+    return {
+        child
+        for native in membership.retyped_atoms
+        if native in by_id
+        for child in by_id[native]
+        if child.tag in {"fragment", "t"}
+    }
+
+
 def _within_removed(
     element: ET.Element,
     parents: dict[ET.Element, ET.Element],
     removed: set[str],
+    replaced: set[ET.Element],
 ) -> bool:
     current: ET.Element | None = element
     while current is not None:
         identity = current.get("id")
-        if identity and identity in removed:
+        if current in replaced or (identity and identity in removed):
             return True
         current = parents.get(current)
     return False
@@ -245,7 +311,7 @@ def _within_removed(
 
 def _label_order(label: str) -> tuple[int, int, str]:
     tag, _, key = label.partition(".")
-    return (_KEY_ORDER.get(key, 9), 0 if tag == "n" else 1, label)
+    return (_KEY_ORDER[key], 0 if tag == "n" else 1, label)
 
 
 __all__ = [
