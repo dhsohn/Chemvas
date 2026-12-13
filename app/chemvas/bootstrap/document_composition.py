@@ -12,7 +12,7 @@ from chemvas.bootstrap.document_cli_shared import (
     json_text,
     read_json_request,
 )
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
     CANVAS_FILE_VERSION,
     MAX_DOCUMENT_BYTES,
@@ -29,7 +29,7 @@ def run(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         request = Path(args.composition)
-        output = Path(args.output)
+        output = Path(validate_output_path_text(args.output))
         _validate_request(request)
         _validate_output(output)
         composition = _read_composition(request)

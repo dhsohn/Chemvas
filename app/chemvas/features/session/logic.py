@@ -11,7 +11,8 @@ Policy summary (see :func:`should_persist` / :func:`entries_to_restore`):
   in the manifest for compatibility; blank untitled canvases are ignored.
 * A **clean exit** means close prompts resolved every unsaved doc. It offers
   no recovery, so discarded work never resurrects; startup cleanup retires it
-  once its process is gone.
+  once its process is gone. Named entries stay as path references, with dirty
+  state, snapshots, and protected import sources cleared together.
 * An **unclean exit** offers its dirty snapshots as new unsaved copies through
   the explicit recovery action. Startup opens no previous documents.
 
@@ -21,7 +22,7 @@ identity predicates and does all IO, which keeps every rule below unit-testable.
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -186,6 +187,25 @@ def entries_to_restore(manifest: SessionManifest) -> list[DocEntry]:
     return [entry for entry in manifest.docs if entry.dirty]
 
 
+def entries_after_clean_exit(entries: Iterable[DocEntry]) -> list[DocEntry]:
+    """Keep saved paths after close prompts have resolved every document.
+
+    Untitled entries are dropped. Each remaining entry clears dirty state, its
+    snapshot, and any protected import source together, leaving a readable
+    path-only manifest that later cleanup can retire.
+    """
+    return [
+        replace(
+            entry,
+            dirty=False,
+            snapshot=None,
+            protected_import_source_path=None,
+        )
+        for entry in entries
+        if entry.file_path
+    ]
+
+
 def manifest_to_json(manifest: SessionManifest) -> JsonObject:
     """Serialize the session and the protected source of each partial draft.
 
@@ -306,6 +326,7 @@ __all__ = [
     "RestoredDoc",
     "SessionManifest",
     "WithheldDoc",
+    "entries_after_clean_exit",
     "entries_to_restore",
     "is_consumable",
     "is_valid_process_identity",

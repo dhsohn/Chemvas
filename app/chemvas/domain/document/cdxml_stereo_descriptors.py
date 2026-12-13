@@ -1,11 +1,11 @@
-"""Which native CDXML record edits leave stored stereo descriptors valid.
+"""When native CDXML hydrogen counts and stereo descriptors remain valid.
 
 ChemDraw stores computed stereo results in the document: node ``AS`` (atom CIP
 descriptor) and bond ``BS`` (bond CIP descriptor), plus ``CIP`` copies on both.
 Chemvas never recomputes them. CIP ranking explores the whole connected
 structure, so any change to constitution or to the drawn configuration can
-change a descriptor anywhere in the fragment. Only the presentation fields
-below cannot, and a record change confined to them keeps every descriptor.
+change a descriptor anywhere in the fragment. Presentation changes and uniform translations
+keep descriptors. Explicit hydrogen counts depend only on local chemistry.
 Fields not listed here invalidate, so a newly added record field stays
 conservative until it is classified.
 
@@ -15,12 +15,17 @@ handled by the writer on the nodes whose bonds or label change.
 
 from __future__ import annotations
 
+from math import isclose
 from typing import TYPE_CHECKING, Any
 
+from .marks import CHARGE_MARK_POLARITY
+
 if TYPE_CHECKING:
+    import xml.etree.ElementTree as ET
     from collections.abc import Mapping
 
 ATOM_STEREO_DESCRIPTORS = ("AS", "CIP")
+OUTER_ATOM_ATTRIBUTES = (*ATOM_STEREO_DESCRIPTORS, "NumHydrogens")
 BOND_STEREO_DESCRIPTORS = ("BS", "CIP")
 
 # Colour is ink; ``explicit_label`` only shows or hides a carbon's symbol.
@@ -46,6 +51,36 @@ def atom_edit_keeps_stereo(before: Mapping[str, Any], after: Mapping[str, Any]) 
     return _changed_fields(before, after) <= _ATOM_PRESENTATION_FIELDS
 
 
+def stereo_edit_seeds(
+    model: Mapping[str, Any], current: Mapping[str, dict[str, Any]]
+) -> set[str]:
+    """Seed component invalidation when any original bond changes its vector."""
+    changed = set()
+    shifts = {}
+    for key, before in model["atoms"].items():
+        key = str(key)
+        after = current.get(key)
+        if after is None:
+            changed.add(key)
+            continue
+        shifts[key] = (after["x"] - before["x"], after["y"] - before["y"])
+        if not atom_edit_keeps_stereo(
+            before, {**after, "x": before["x"], "y": before["y"]}
+        ):
+            changed.add(key)
+
+    for bond in model["bonds"]:
+        a, b = str(bond["a"]), str(bond["b"])
+        if a not in shifts or b not in shifts:
+            continue
+        if not all(
+            isclose(x, y, rel_tol=0, abs_tol=1e-10)
+            for x, y in zip(shifts[a], shifts[b], strict=True)
+        ):
+            changed.update((a, b))
+    return changed
+
+
 def _same_double_position_family(before: object, after: object) -> bool:
     styles = {before, after}
     return any(styles <= family for family in _DOUBLE_POSITION_FAMILIES)
@@ -68,3 +103,38 @@ def bond_edit_keeps_stereo(before: Mapping[str, Any], after: Mapping[str, Any]) 
     ):
         changed.discard("style")
     return not changed
+
+
+def bond_edit_invalidates_hydrogens(
+    before: Mapping[str, Any] | None,
+    after: Mapping[str, Any] | None,
+    native_order: str | None,
+) -> bool:
+    """A rewritten fractional order can change even when projected orders match."""
+    return (
+        before is None
+        or after is None
+        or before["order"] != after["order"]
+        or (
+            native_order in ("1.5", "2.5") and not bond_edit_keeps_stereo(before, after)
+        )
+    )
+
+
+def baseline_mark_charges(source: Mapping[str, Any]) -> dict[str, int]:
+    """Pasted charges are editable marks, absent from the retained XML."""
+    return {
+        str(mark["atom_id"]): CHARGE_MARK_POLARITY[mark["kind"]]
+        for mark in source["baseline"].get("marks", [])
+        if mark.get("atom_id") is not None and mark["kind"] in CHARGE_MARK_POLARITY
+    }
+
+
+def discard_stale_attributes(fragment: ET.Element) -> None:
+    """Remove only computed descriptors, including those in nested definitions."""
+    for node in fragment.iter("n"):
+        for key in ATOM_STEREO_DESCRIPTORS:
+            node.attrib.pop(key, None)
+    for bond in fragment.iter("b"):
+        for key in BOND_STEREO_DESCRIPTORS:
+            bond.attrib.pop(key, None)

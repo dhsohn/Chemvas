@@ -3,10 +3,13 @@
 from __future__ import annotations
 
 import math
-from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chemvas.core.document_io import atomic_create_bytes, atomic_write_via_temp
+from chemvas.core.document_io import (
+    atomic_create_bytes,
+    atomic_write_via_temp,
+    validate_output_path_text,
+)
 from chemvas.features.export import (
     ExportPlan,
     points_for_mm,
@@ -21,6 +24,7 @@ from chemvas.ui.export.export_render_service import (
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
+    from pathlib import Path
 
     from PyQt6.QtGui import QImage
     from PyQt6.QtWidgets import QGraphicsItem
@@ -214,6 +218,8 @@ class FigureExportService:
         layout_reference: CdxmlTextLayoutReference | None = None,
         create_only: bool = False,
     ) -> ExportPlan:
+        # Judge the raw text before anything normalizes it into a file name.
+        validate_output_path_text(path)
         if label_bindings is not None and fmt.lower() != "cdxml":
             raise ValueError(
                 "CDXML label bindings apply to CDXML export only. No file was written."
@@ -287,7 +293,7 @@ class FigureExportService:
             if create_only:
                 atomic_create_bytes(path, cdxml_bytes)
             else:
-                atomic_write_via_temp(Path(path), write_cdxml)
+                atomic_write_via_temp(path, write_cdxml)
             return plan
 
         if min_font_pt is not None:
@@ -338,5 +344,5 @@ class FigureExportService:
                     height_pixels=height_pixels,
                 )
 
-        atomic_write_via_temp(Path(path), render_to_temp)
+        atomic_write_via_temp(path, render_to_temp)
         return plan

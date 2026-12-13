@@ -38,6 +38,7 @@ from chemvas.features.session import (
     RestoredDoc,
     SessionManifest,
     WithheldDoc,
+    entries_after_clean_exit,
     entries_to_restore,
     is_consumable,
     is_valid_process_identity,
@@ -594,11 +595,7 @@ class SessionSnapshotStore:
         manifest = self._read_manifest(self._dir)
         if manifest is None:
             return
-        manifest.docs = [
-            replace(entry, dirty=False, snapshot=None)
-            for entry in manifest.docs
-            if entry.file_path
-        ]
+        manifest.docs = entries_after_clean_exit(manifest.docs)
         manifest.clean_exit = True
         self._write_manifest(manifest)
         self._prune_snapshots(set())

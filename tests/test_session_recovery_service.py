@@ -18,6 +18,7 @@ from chemvas.features.session import (
     RestoredDoc,
     WithheldDoc,
     is_quitting,
+    mark_quitting,
 )
 from chemvas.shell.window_registry import (
     claim_document_name,
@@ -934,6 +935,42 @@ def test_about_to_quit_sets_the_quitting_flag():
 
     # So deferred window-close snapshots become no-ops and the open set is kept.
     assert session_autosave_hook.is_quitting() is True
+
+
+def test_about_to_quit_with_unresolved_open_windows_keeps_snapshots(tmp_path):
+    store = SessionSnapshotStore(tmp_path, session_id="current", pid=4243)
+    store.begin()
+    draft = DocDescriptor(_document_state(), None, "Draft", True)
+    service, _ = _service(
+        store,
+        current_documents=lambda: [draft],
+        open_windows=lambda: (_FakeWindow("dirty"),),
+    )
+    assert service.snapshot_now()
+    before = {path.name: path.read_bytes() for path in store.session_dir.iterdir()}
+    assert any(name.startswith("doc-") for name in before)
+
+    # OS sign-out: no confirmed Quit and no lastWindowClosed came first.
+    with mock.patch.object(store, "save_documents") as save_documents:
+        service._on_about_to_quit()
+        assert service.snapshot_now()
+
+    save_documents.assert_not_called()
+    assert is_quitting()
+    after = {path.name: path.read_bytes() for path in store.session_dir.iterdir()}
+    assert after == before
+
+
+def test_about_to_quit_after_a_resolved_quit_marks_clean_despite_open_windows():
+    # A confirmed Quit can reach aboutToQuit before every window has finished
+    # closing; its close decisions are already made.
+    store = _FakeStore(RestoreResult())
+    service, _ = _service(store, open_windows=lambda: (_FakeWindow("closing"),))
+    mark_quitting()
+
+    service._on_about_to_quit()
+
+    assert store.clean_exit is True
 
 
 def test_startup_retires_stopped_clean_sessions_in_every_recovery_root(

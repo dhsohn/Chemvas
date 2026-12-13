@@ -7,6 +7,31 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.4] - 2026-12-13
+
+### Fixed
+
+- Test native selections in a temporary canvas before Cut removes them.
+  Preserve explicit hydrogen counts and stereo descriptors when transferring
+  intact structures. Keep circled charges from appearing twice.
+- Keep explicit hydrogen counts distinct from stereo descriptors during
+  movement and editing. Refuse conflicting atom labels before Cut.
+- Allow neutral OH and NH2 edits on pasted atoms. Preserve existing
+  abbreviations when pasting native chemistry into a working document.
+- Preserve edited OH and NH2 atoms on repeat copy. Check plain element
+  labels against retained native elements and prevent a second transfer
+  from restoring hydrogen counts cleared by a bond edit.
+- Allow changes to bond styles in separate working structures after a
+  native paste. Check whether a new connection can be saved before
+  committing it to history.
+- Restore MOL export after the last pasted native structure is deleted
+  from a working drawing, including after saving and reopening it.
+- Reject directory-style output names before path normalization and refuse
+  to replace special files during export. Reject Windows path components
+  ending in a dot or space.
+- Keep recovery records readable after closing a protected import. Preserve
+  the last autosave if shutdown interrupts unresolved document prompts.
+
 ## [0.31.3] - 2026-12-13
 
 ### Changed
@@ -3474,7 +3499,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.3...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.4...HEAD
+[0.31.4]: https://github.com/dhsohn/Chemvas/compare/v0.31.3...v0.31.4
 [0.31.3]: https://github.com/dhsohn/Chemvas/compare/v0.31.2...v0.31.3
 [0.31.2]: https://github.com/dhsohn/Chemvas/compare/v0.31.1...v0.31.2
 [0.31.1]: https://github.com/dhsohn/Chemvas/compare/v0.31.0...v0.31.1

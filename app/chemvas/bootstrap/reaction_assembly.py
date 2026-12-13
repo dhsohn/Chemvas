@@ -8,7 +8,7 @@ import sys
 from pathlib import Path
 
 from chemvas.bootstrap.document_cli_shared import json_text
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.features.reaction_assembly import (
     MAX_ASSEMBLE_REACTION_BYTES,
     assemble_reaction_cdxml,
@@ -20,7 +20,7 @@ def run(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         source = Path(args.input)
-        output = Path(args.output)
+        output = Path(validate_output_path_text(args.output))
         _validate_source(source)
         _validate_output(output)
         raw = _read_source(source)

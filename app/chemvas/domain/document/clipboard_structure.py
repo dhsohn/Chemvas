@@ -5,6 +5,11 @@ from __future__ import annotations
 from collections import Counter
 from typing import Any
 
+from .cdxml_stereo_descriptors import (
+    ATOM_STEREO_DESCRIPTORS,
+    BOND_STEREO_DESCRIPTORS,
+    OUTER_ATOM_ATTRIBUTES,
+)
 from .state_values import _is_number
 
 
@@ -13,19 +18,48 @@ def _require(condition: bool) -> None:
         raise ValueError("Invalid native clipboard structure.")
 
 
+def _attributes(
+    records: Any, targets: dict[str, Any], allowed: tuple[str, ...]
+) -> None:
+    _require(isinstance(records, dict) and bool(records))
+    for key, attrs in records.items():
+        _require(key in targets and isinstance(attrs, dict) and bool(attrs))
+        for name, value in attrs.items():
+            _require(name in allowed)
+            if name == "NumHydrogens":
+                _require(type(value) is int and 0 <= value <= 255)
+            else:
+                _require(
+                    isinstance(value, str)
+                    and value
+                    in (
+                        ("N", "U", "R", "S", "r", "s", "u")
+                        if "AS" in allowed
+                        else ("N", "U", "E", "Z", "e", "z", "u")
+                    )
+                )
+
+
 def validate_clipboard_structure(payload: Any) -> None:
     """Check the projected graph as well as local definition indices. No raw XML."""
     data = payload["native_structure"]
     _require(
         payload["version"] == 3
         and isinstance(data, dict)
-        and set(data) == {"orders", "definitions"}
+        and {"orders", "definitions"}
+        <= set(data)
+        <= {"orders", "definitions", "atom_attributes", "bond_attributes"}
     )
     orders, definitions = data["orders"], data["definitions"]
     _require(
         isinstance(orders, dict)
         and isinstance(definitions, dict)
-        and bool(orders or definitions)
+        and bool(
+            orders
+            or definitions
+            or "atom_attributes" in data
+            or "bond_attributes" in data
+        )
     )
     degree: Counter[int] = Counter()
     bonds = {}
@@ -61,11 +95,17 @@ def validate_clipboard_structure(payload: Any) -> None:
                 )
             )
     atoms = {str(atom["id"]): atom for atom in payload["atoms"]}
+    if "atom_attributes" in data:
+        _attributes(data["atom_attributes"], atoms, OUTER_ATOM_ATTRIBUTES)
+    if "bond_attributes" in data:
+        _attributes(data["bond_attributes"], bonds, BOND_STEREO_DESCRIPTORS)
     for key, definition in definitions.items():
         _require(key in atoms and degree[atoms[key]["id"]] == 1)
         _require(
             isinstance(definition, dict)
-            and set(definition) == {"nodes", "edges", "kind"}
+            and {"nodes", "edges", "kind"}
+            <= set(definition)
+            <= {"nodes", "edges", "kind", "node_attributes", "edge_attributes"}
         )
         _require(definition["kind"] in ("Fragment", "Nickname"))
         nodes, edges = definition["nodes"], definition["edges"]
@@ -106,3 +146,16 @@ def validate_clipboard_structure(payload: Any) -> None:
                 ports.append(n)
                 seen.add(n)
         _require(len(seen) == len(nodes))
+
+        if "node_attributes" in definition:
+            _attributes(
+                definition["node_attributes"],
+                {str(i): n for i, n in enumerate(nodes) if n[2]},
+                ATOM_STEREO_DESCRIPTORS,
+            )
+        if "edge_attributes" in definition:
+            _attributes(
+                definition["edge_attributes"],
+                {str(i): e for i, e in enumerate(edges)},
+                BOND_STEREO_DESCRIPTORS,
+            )

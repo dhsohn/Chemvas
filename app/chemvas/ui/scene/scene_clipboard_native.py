@@ -61,6 +61,32 @@ def preserve_native_clipboard_selection(
     return payload
 
 
+def preflight_pasted_structure(payload: dict) -> None:
+    """Run the actual paste transaction without touching the clipboard or live view."""
+    if "native_structure" not in payload:
+        return
+    import json
+
+    from PyQt6.QtCore import QCoreApplication, QEvent
+
+    from chemvas.adapters.qt.renderer import Renderer
+    from chemvas.ui.canvas.canvas_view import CanvasView
+
+    destination = CanvasView(renderer=Renderer())
+    try:
+        encoded = json.dumps(payload)
+        controller = destination.services.scene_clipboard_controller
+        if not controller.paste_selection_from_clipboard(
+            payload_provider=lambda: (json.loads(encoded), encoded)
+        ):
+            raise ValueError("Empty paste plan")
+    except ValueError as exc:
+        _refuse_selection(f"Paste could not restore it ({exc}).")
+    finally:
+        destination.deleteLater()
+        QCoreApplication.sendPostedEvents(destination, QEvent.Type.DeferredDelete)
+
+
 def _native_for(source: Mapping[str, Any], atom_id: object) -> str | None:
     if type(atom_id) is not int:
         return None

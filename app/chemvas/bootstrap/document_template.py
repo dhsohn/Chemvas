@@ -18,7 +18,7 @@ from chemvas.bootstrap.document_cli_shared import (
     offscreen_canvas,
     read_json_request,
 )
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
     Atom,
     Bond,
@@ -56,7 +56,11 @@ def run(argv: list[str]) -> int:
     args = parser.parse_args(argv)
     try:
         source, request_path = Path(args.document), Path(args.request)
-        output = Path(args.output) if args.output is not None else None
+        output = (
+            Path(validate_output_path_text(args.output))
+            if args.output is not None
+            else None
+        )
         _validate_paths(source, request_path, output)
         document = read_exact_document(source, max_bytes=MAX_DOCUMENT_BYTES).document
         source_hash = cast("str", document.source_sha256)

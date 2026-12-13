@@ -6,7 +6,11 @@ from typing import TYPE_CHECKING, Any
 from PyQt6.QtCore import QRectF
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
 
-from chemvas.core.document_io import DiskBaseline, atomic_write_text
+from chemvas.core.document_io import (
+    DiskBaseline,
+    atomic_write_text,
+    validate_output_path_text,
+)
 from chemvas.core.molfile import export_molfile_block
 from chemvas.domain.document import (
     deserialize_model_state,
@@ -583,6 +587,7 @@ class CanvasDocumentSessionService:
     def save_to_file(
         self, path: str, *, baseline: DiskBaseline | None = None
     ) -> list[str]:
+        validate_output_path_text(path)
         if not is_saved_document_path(path):
             msg = "Chemvas documents must use the .cdxml filename extension."
             raise ValueError(msg)
@@ -605,7 +610,13 @@ class CanvasDocumentSessionService:
         return warnings
 
     def export_mol(self, path: str, *, selected_only: bool = False) -> None:
-        if self.canvas.runtime_state.document_metadata_state.cdxml_source is not None:
+        from chemvas.domain.document.cdxml_source import requires_native_source
+
+        validate_output_path_text(path)
+        source = self.canvas.runtime_state.document_metadata_state.cdxml_source
+        if source is not None and requires_native_source(
+            source, self.canvas.model.atoms
+        ):
             raise ValueError(
                 "This native CDXML document retains chemical definitions outside the drawing projection. Save as CDXML to preserve them; MOL conversion is unavailable."
             )
@@ -633,6 +644,7 @@ class CanvasDocumentSessionService:
         min_font_pt: float | None = None,
         reviewed_cdxml_snapshot: ReviewedCdxmlSnapshot | None = None,
     ) -> ExportPlan:
+        validate_output_path_text(path)
         protected = self.canvas.runtime_state.document_metadata_state.protected_import_source_path
         if protected and paths_refer_to_same_document(protected, path):
             raise ValueError("Choose a new file name to keep the original CDXML.")

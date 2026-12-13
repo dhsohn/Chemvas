@@ -15,7 +15,7 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 from xml.parsers import expat
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, MutableMapping, Sequence
+    from collections.abc import Iterable, Mapping, MutableMapping, Sequence
 
 from .state_values import _is_number
 
@@ -35,6 +35,19 @@ class CdxmlSource(TypedDict):
     items: dict[str, list[str | None]]
     baseline: dict[str, Any]
     baseline_items: dict[str, list[str | None]]
+
+
+def requires_native_source(
+    source: Mapping[str, Any], atom_ids: Iterable[int | str]
+) -> bool:
+    """Only an exhausted synthetic clipboard baseline can be discarded."""
+    # Every native bond binds both endpoints. Even one surviving atom can
+    # still carry a definition, regardless of the current connectivity.
+    if not set(map(int, source["atoms"])).isdisjoint(map(int, atom_ids)):
+        return True
+    if any(any(ids) for ids in source["items"].values()):
+        return True
+    return parse_native_xml(source["xml"]).get("ChemvasClipboard") != "yes"
 
 
 class ImageArrowPromotion(TypedDict):

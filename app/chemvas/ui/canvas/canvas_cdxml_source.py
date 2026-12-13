@@ -6,7 +6,11 @@ import json
 from copy import deepcopy
 from typing import Any
 
-from chemvas.domain.document.cdxml_source import CdxmlSource, native_ids_for_collection
+from chemvas.domain.document.cdxml_source import (
+    CdxmlSource,
+    native_ids_for_collection,
+    requires_native_source,
+)
 from chemvas.ui.canvas.canvas_document_state import GROUP_COLLECTION_STATES
 
 
@@ -43,7 +47,10 @@ def snapshot_cdxml_source(canvas: Any, state: dict) -> None:
         source["items"][kind] = [
             runtime_bindings.get(record_id) for record_id in collection.order
         ]
-    state["cdxml_source"] = source
+
+    # Keep the runtime baseline intact for undo, even after a save.
+    if requires_native_source(source, state["model"]["atoms"]):
+        state["cdxml_source"] = source
 
 
 def normalize_initial_cdxml_projection(canvas: Any, state: dict) -> None:
