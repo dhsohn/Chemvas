@@ -1,6 +1,6 @@
 # ADR 0082: Preserve native label intent and bond references
 
-- Status: Accepted
+- Status: Accepted, extended by [ADR 0083](0083-native-selection-identities.md)
 - Date: 2026-12-13
 - Extends [ADR 0081](0081-native-clipboard-scope.md)
 

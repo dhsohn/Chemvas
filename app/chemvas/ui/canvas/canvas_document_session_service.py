@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsScene, QGraphicsView
 
 from chemvas.core.document_io import (
     DiskBaseline,
+    PinnedOutputPath,
     atomic_write_text,
 )
 from chemvas.core.molfile import export_molfile_block
@@ -609,7 +610,8 @@ class CanvasDocumentSessionService:
         from chemvas.domain.document.cdxml_source import requires_native_source
 
         metadata = self.canvas.runtime_state.document_metadata_state
-        checked_output_destination(path, "mol", metadata)
+        destination = checked_output_destination(path, "mol", metadata)
+        path = PinnedOutputPath.pin(path, destination)
         source = metadata.cdxml_source
         if source is not None and requires_native_source(
             source, self.canvas.model.atoms
@@ -642,7 +644,9 @@ class CanvasDocumentSessionService:
         reviewed_cdxml_snapshot: ReviewedCdxmlSnapshot | None = None,
     ) -> ExportPlan:
         metadata = self.canvas.runtime_state.document_metadata_state
-        checked_output_destination(path, fmt, metadata)
+        destination = checked_output_destination(path, fmt, metadata)
+        if not (fmt.lower() == "cdxml" and metadata.protected_import_source_path):
+            path = PinnedOutputPath.pin(path, destination)
         protected = metadata.protected_import_source_path
         if reviewed_cdxml_snapshot is not None:
             if fmt.lower() != "cdxml" or scope != reviewed_cdxml_snapshot.scope:

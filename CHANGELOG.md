@@ -7,6 +7,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.31.6] - 2026-12-13
+
+### Fixed
+
+- Recheck the destination and its contents after overwrite confirmation
+  for Save As, MOL and figure exports.
+- Stop Cut, Delete and the eraser before removing bonds still needed by
+  native attachments, circular bond order or crossing references.
+- Allow copying the remaining structure after removing a crossing bond owner
+  or editing a stereo group. Drop obsolete circular order on partial copies
+  of a newly branched structure.
+- Reject layout measurements with changed stroke widths, visibility or
+  caption line spacing, including inherited changes.
+- Keep overlapping bonds in the same drawing order after Undo and Redo so
+  a structure that saved before Undo can still be saved after Redo.
+- Keep explicit element identities and label attachment offsets on copy.
+  Clear obsolete offsets on relabeling and stale circular bond order when
+  an added neighbor changes the set of bonds.
+- Keep complete And and Or stereo groups distinct on repeat paste.
+  Reject partial group cuts. Preserve bond queries and crossing references.
+- Reject incompatible chemistry and additional artwork in CDXML layout
+  references. Check curve colors when recovering a native palette.
+
 ## [0.31.5] - 2026-12-13
 
 ### Fixed
@@ -3523,7 +3546,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.5...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.6...HEAD
+[0.31.6]: https://github.com/dhsohn/Chemvas/compare/v0.31.5...v0.31.6
 [0.31.5]: https://github.com/dhsohn/Chemvas/compare/v0.31.4...v0.31.5
 [0.31.4]: https://github.com/dhsohn/Chemvas/compare/v0.31.3...v0.31.4
 [0.31.3]: https://github.com/dhsohn/Chemvas/compare/v0.31.2...v0.31.3

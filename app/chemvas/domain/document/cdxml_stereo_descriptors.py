@@ -24,6 +24,25 @@ if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
     from collections.abc import Mapping
 
+ENHANCED_STEREO = ("EnhancedStereoType", "EnhancedStereoGroup")
+BOND_QUERIES = ("Topology", "Rxn", "BondQuery")
+ATTACHMENT_ENDPOINTS = (("B", "BeginAttach"), ("E", "EndAttach"))
+
+
+def added_bond_sites(old: Mapping[str, Any], new: Mapping[str, Any]) -> set[int]:
+    """Only additions invalidate circular order without a reference check."""
+    return {int(site) for pair in new.keys() - old.keys() for site in pair.split(":")}
+
+
+def live_attachments(bond: ET.Element, retyped: set[str]) -> dict[str, str]:
+    """Character offsets follow native endpoint identities, even on reversed wedges."""
+    return {
+        bond.attrib[end]: bond.attrib[name]
+        for end, name in ATTACHMENT_ENDPOINTS
+        if name in bond.attrib and bond.attrib[end] not in retyped
+    }
+
+
 ATOM_STEREO_DESCRIPTORS = ("AS", "CIP")
 OUTER_ATOM_ATTRIBUTES = (*ATOM_STEREO_DESCRIPTORS, "NumHydrogens")
 BOND_STEREO_DESCRIPTORS = ("BS", "CIP")

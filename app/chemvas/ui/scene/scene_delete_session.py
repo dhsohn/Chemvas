@@ -14,6 +14,7 @@ from chemvas.ui.canvas.canvas_group_state import restore_group_for
 from chemvas.ui.canvas.canvas_scene_items_state import (
     require_scene_record_id,
 )
+from chemvas.ui.scene.scene_delete_native_policy import guard_native_deletion
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -257,6 +258,8 @@ class SceneDeleteTransactionSession:
         self._require_active()
         if not isinstance(atom_id, int) or not self.controller._has_atom(atom_id):
             return None
+        if guard_native_deletion(self.controller.canvas, {atom_id}, set()):
+            return None
         removed_groups = self._take_groups(
             atom_ids={atom_id},
             items=list(self.controller.marks.by_atom.get(atom_id, ())),
@@ -300,6 +303,10 @@ class SceneDeleteTransactionSession:
 
     def delete_bond(self, bond_id: int) -> HistoryCommand | None:
         self._require_active()
+        if isinstance(bond_id, int) and guard_native_deletion(
+            self.controller.canvas, set(), {bond_id}
+        ):
+            return None
         candidate_ring_ids = set(self.pending_broken_ring_ids)
         removed_endpoints, removed_pairs = self._forget_bonds((bond_id,))
         for pair in removed_pairs:

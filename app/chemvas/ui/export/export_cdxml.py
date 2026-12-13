@@ -24,7 +24,9 @@ from chemvas.domain.atom_aliases import (
     ATOM_ALIAS_DEFINITIONS,
 )
 from chemvas.domain.document import Bond, MoleculeModel, connected_atom_components
+from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.features.cdxml_native_writer import explicit_ambiguous_number
 from chemvas.features.export import (
     LABEL_BINDING_FIELD_NAMES,
     LABEL_BINDING_MEANING_FIELDS,
@@ -962,13 +964,53 @@ def _check_label_bindings(
         _check_binding_fields(atom_id, binding)
 
 
+def _native_label_bindings(
+    context: SceneRenderContext,
+    atom_ids: set[int],
+    bindings: LabelBindings | None,
+) -> LabelBindings | None:
+    """Detached render contexts without native provenance still require bindings."""
+    metadata = getattr(context.state, "document_metadata_state", None)
+    source = metadata.cdxml_source if metadata is not None else None
+    if not source:
+        return bindings
+    candidates = {
+        i: atom.element
+        for i, atom in context.model.atoms.items()
+        if i in atom_ids
+        and atom.element in AMBIGUOUS_ELEMENT_LABELS
+        and str(i) in source["atoms"]
+    }
+    if not candidates:
+        return bindings
+    baseline = source["baseline"]["model"]["atoms"]
+    nodes = {n.get("id"): n for n in parse_native_xml(source["xml"]).iter("n")}
+    resolved = dict(bindings or {})
+    for i, symbol in candidates.items():
+        old = baseline.get(i, baseline.get(str(i)))
+        if not old or old["element"] != symbol:
+            continue
+        node = nodes[source["atoms"][str(i)]]
+        try:
+            number = explicit_ambiguous_number(node, symbol)
+        except ValueError as exc:
+            raise _refuse_atom(i, str(exc)) from exc
+        if number is not None:
+            identity = CdxmlLabelBinding.element_identity(symbol)
+            if resolved.setdefault(i, identity) != identity:
+                raise _refuse_atom(i, "label binding conflicts with native element")
+    return resolved
+
+
 def _export_label_plans(
-    model: MoleculeModel,
+    context: SceneRenderContext,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
 ) -> Iterator[tuple[int, _LabelPlan]]:
     """Validate direct bindings and resolve label plans for exported atoms."""
+    model = context.model
     _check_label_bindings(model, label_bindings)
+    label_bindings = _native_label_bindings(context, atom_ids_in_export, label_bindings)
     for atom_id in model.atoms:
         if atom_id in atom_ids_in_export:
             yield atom_id, _resolve_label_plan(model, atom_id, label_bindings)
@@ -1010,7 +1052,7 @@ def _check_atoms(
 ) -> None:
     """Preflight every exported atom's label meaning, annotation and glyphs."""
     for atom_id, label_plan in _export_label_plans(
-        model, atom_ids_in_export, label_bindings
+        context, atom_ids_in_export, label_bindings
     ):
         annotation = model.atom_annotation_for(atom_id)
         _check_atom_annotation(atom_id, annotation)
@@ -2232,7 +2274,7 @@ def serialize_cdxml(
             if isinstance(aid, int):
                 atom_ids_in_export.add(aid)
 
-    label_plans = dict(_export_label_plans(model, atom_ids_in_export, label_bindings))
+    label_plans = dict(_export_label_plans(context, atom_ids_in_export, label_bindings))
     export_layout = _cdxml_caption_export_layout(
         model,
         atom_ids_in_export,

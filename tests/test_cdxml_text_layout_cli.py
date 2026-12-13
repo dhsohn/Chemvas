@@ -187,6 +187,41 @@ def test_rotated_note_uses_existing_page_margin_without_resizing(tmp_path, capsy
     assert ET.tostring(original) == ET.tostring(corrected)
 
 
+_LAYOUT_CHANGES = {
+    "page_linewidth": ("page", "LineWidth", "5", "stroke size"),
+    "fragment_linewidth": (".//fragment", "LineWidth", "5", "stroke size"),
+    "bond_linewidth": (".//b", "LineWidth", "5", "stroke size"),
+    "bond_bold": (".//b", "BoldWidth", "32", "stroke size"),
+    "bond_margin": (".//b", "MarginWidth", "12", "stroke size"),
+    "page_visible": ("page", "Visible", "no", "visibility"),
+    "caption_visible": ("./page/t", "Visible", "no", "visibility"),
+    "object_visible": (".//n", "Visible", "no", "visibility"),
+    "text_lineheight": ("./page/t", "LineHeight", "15", "line spacing"),
+    "inherited_height": ("page", "LineHeight", "15", "line spacing"),
+    "caption_lineheight": ("./page/t", "CaptionLineHeight", "15", "line spacing"),
+}
+
+
+def _change_reference_object(change, root):
+    if change in _LAYOUT_CHANGES:
+        selector, attribute, value, _ = _LAYOUT_CHANGES[change]
+        root.find(selector).set(attribute, value)
+    elif change == "page_background":
+        root.find("page").set("bgcolor", "0")
+    elif change in {"curve", "embeddedobject"}:
+        extra = ET.SubElement(root.find("page"), change, id="90001")
+        if change == "curve":
+            extra.set("CurvePoints", "0 0 1 2 3 4 5 6")
+            extra.set("ArrowheadHead", "Full")
+    elif change in {"Topology", "Rxn", "BondQuery"}:
+        root.find(".//b").set(change, "1")
+    elif change in {"EnhancedStereoGroup", "EnhancedStereoType", "ElementList"}:
+        root.find(".//n").set(change, "1")
+    else:
+        return False
+    return True
+
+
 def _mutate_review_case(change, root, text, payload):
     if change == "producer_hash":
         payload["producer_sha256"] = "0" * 64
@@ -229,6 +264,8 @@ def _mutate_review_case(change, root, text, payload):
         node = root.find(".//n")
         assert "NumHydrogens" not in node.attrib
         node.set("NumHydrogens", "9")
+    elif _change_reference_object(change, root):
+        pass
     elif change == "arrowhead":
         root.find(".//arrow").set("ArrowheadHead", "Full")
     elif change == "node_element":
@@ -286,6 +323,15 @@ def _mutate_review_case(change, root, text, payload):
         ("label_page", "justification"),
         ("label_text", "justification"),
         ("added_hydrogens", "hydrogen count"),
+        ("page_background", "page color"),
+        ("curve", "object inventory"),
+        ("embeddedobject", "object inventory"),
+        ("Topology", "semantics or topology"),
+        ("Rxn", "semantics or topology"),
+        ("BondQuery", "semantics or topology"),
+        ("EnhancedStereoGroup", "semantics or topology"),
+        ("EnhancedStereoType", "semantics or topology"),
+        ("ElementList", "semantics or topology"),
         ("arrowhead", "arrow semantics"),
         ("node_element", "semantics or topology"),
         ("node_position", "n geometry"),
@@ -295,6 +341,7 @@ def _mutate_review_case(change, root, text, payload):
         ("environment", "consumer environment"),
         ("stroke_defaults", "drawing scale or stroke defaults"),
         ("text_interpretation", "text interpretation"),
+        *((name, case[-1]) for name, case in _LAYOUT_CHANGES.items()),
     ],
 )
 def test_invalid_measurement_refuses_without_writing(tmp_path, capsys, change, match):
@@ -481,3 +528,14 @@ def test_removed_explicit_hydrogen_count_is_rejected(tmp_path, capsys):
     fonts = {f.get("name"): f.get("name") for f in original.findall("./fonttable/font")}
     with pytest.raises(ValueError, match="changed hydrogen count"):
         validate_consumer_objects(original, reference, fonts)
+
+
+def test_equivalent_layout_overrides_are_accepted(tmp_path, capsys):
+    source, _, consumer, sidecar, payload = _fixture(tmp_path, capsys)
+    root = ET.fromstring(consumer.read_bytes())
+    root.find("page").set("Visible", "yes")
+    root.find(".//b").set("LineWidth", str(float(root.get("LineWidth")) + 0.001))
+    consumer.write_bytes(ET.tostring(root))
+    payload["consumer_sha256"] = _hash(consumer.read_bytes())
+    write_payload_text(sidecar, json.dumps(payload))
+    assert _render(source, tmp_path / "accepted.cdxml", sidecar) == 0

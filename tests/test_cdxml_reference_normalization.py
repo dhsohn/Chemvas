@@ -251,3 +251,36 @@ def test_new_bond_spacing_override_is_not_ignored(key, value):
         _validate(a, b)
     with pytest.raises(ValueError, match="bond spacing"):
         _validate(b, a)
+
+
+@pytest.mark.parametrize(
+    "tag, field", [("b", "Topology"), ("n", "EnhancedStereoGroup")]
+)
+def test_matching_extended_chemistry_is_preserved_but_removal_is_rejected(tag, field):
+    a, _ = _scene()
+    a.find(".//" + tag).set(field, "1")
+    b = deepcopy(a)
+    _validate(a, b)
+    del b.find(".//" + tag).attrib[field]
+    with pytest.raises(ValueError, match="semantics or topology"):
+        _validate(a, b)
+
+
+@pytest.mark.parametrize(
+    "tag,field,value",
+    [
+        ("curve", "CurvePoints", "0 0 1 2 3 4 5 6"),
+        ("embeddedobject", "PNG", "89504e47"),
+    ],
+)
+def test_artwork_inventory_requires_matching_geometry_and_payload(tag, field, value):
+    a, _ = _scene()
+    item = ET.SubElement(a.find("page"), tag, BoundingBox="0 0 1 1")
+    if tag == "curve":
+        item.set("id", "600")
+    item.set(field, value)
+    b = deepcopy(a)
+    _validate(a, b)
+    b.find(".//" + tag).set(field, value[:-1] + "9")
+    with pytest.raises(ValueError, match=tag):
+        _validate(a, b)

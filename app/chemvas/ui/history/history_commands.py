@@ -499,6 +499,23 @@ class DeletedSceneItemOrder:
 
 
 @dataclass
+class RestoreAddedBondStackingCommand(HistoryCommand):
+    """Replay the forward draw order after all new projections exist."""
+
+    history_transaction_snapshot_covers_state = True
+    siblings: list[list[tuple[str, int, int]]]
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        # The preceding addition commands remove their own projections.
+        pass
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        operations.restore_stacking(self.siblings)
+
+
+@dataclass
 class DeleteSceneItemsCommand(_SceneItemsCommand):
     _order: DeletedSceneItemOrder | None = field(default=None, repr=False)
 
@@ -715,6 +732,7 @@ __all__ = [
     "HistorySceneCollectionOperations",
     "HistorySceneItemOperations",
     "HistorySelectionGeometryOperations",
+    "RestoreAddedBondStackingCommand",
     "SetAnnotationSettingsCommand",
     "SetAtomAnnotationCommand",
     "SetNoteTextCommand",

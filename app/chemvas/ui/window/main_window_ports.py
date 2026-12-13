@@ -227,7 +227,11 @@ def cut_selection_for_window(window: MainWindowLike) -> None:
     if _edit_text_for_window(window, "Cut"):
         return
     _prepare_document_edit_for_window(window)
-    if copy_selection_for_window(window):
+    if active_canvas_or_none_for_window(window) is None:
+        return
+    if scene_clipboard_controller_for_window(window).copy_selection_to_clipboard(
+        cutting=True
+    ):
         scene_delete_controller_for_window(window).delete_selected_items()
 
 

@@ -6,9 +6,18 @@ import re
 from collections import Counter
 from typing import Any
 
+from chemvas.domain.atom_aliases import (
+    AMBIGUOUS_ELEMENT_LABELS,
+    ATOM_ALIAS_DEFINITIONS,
+)
+from chemvas.domain.elements import ATOMIC_NUMBERS
+
 from .cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
+    ATTACHMENT_ENDPOINTS,
+    BOND_QUERIES,
     BOND_STEREO_DESCRIPTORS,
+    ENHANCED_STEREO,
     OUTER_ATOM_ATTRIBUTES,
 )
 from .state_values import _is_number
@@ -17,6 +26,24 @@ from .state_values import _is_number
 def _require(condition: bool) -> None:
     if not condition:
         raise ValueError("Invalid native clipboard structure.")
+
+
+MAX_STEREO_GROUP = 255
+
+
+def enhanced_group(attrs: dict[str, Any]) -> tuple[str, int] | None:
+    if not any(name in attrs for name in ENHANCED_STEREO):
+        return None
+    kind = attrs.get("EnhancedStereoType")
+    group = attrs.get("EnhancedStereoGroup")
+    if (
+        kind not in ("And", "Or")
+        or not isinstance(group, str)
+        or not re.fullmatch(r"[1-9][0-9]{0,2}", group)
+        or int(group) > MAX_STEREO_GROUP
+    ):
+        raise ValueError("Invalid enhanced stereo group.")
+    return kind, int(group)
 
 
 def _attributes(
@@ -98,6 +125,31 @@ def _bond_attributes(records: Any, bonds: dict[str, Any], degree: Counter[int]) 
     for key, attrs in records.items():
         _require(key in bonds and isinstance(attrs, dict) and bool(attrs))
         stereo = dict(attrs)
+        for _, name in ATTACHMENT_ENDPOINTS:
+            if name in stereo:
+                offset = stereo.pop(name)
+                _require(
+                    isinstance(offset, str)
+                    and re.fullmatch(r"[0-9]{1,3}", offset) is not None
+                    and int(offset) <= 255
+                )
+        for name in BOND_QUERIES:
+            if name in stereo:
+                token = stereo.pop(name)
+                _require(
+                    isinstance(token, str)
+                    and re.fullmatch(r"[A-Za-z0-9_+-]{1,32}", token) is not None
+                )
+        if "CrossingBonds" in stereo:
+            crossings = stereo.pop("CrossingBonds")
+            _require(isinstance(crossings, list) and 1 <= len(crossings) <= 64)
+            _require(
+                all(
+                    isinstance(ref, str) and ref in bonds and ref != key
+                    for ref in crossings
+                )
+            )
+            _require(len(set(crossings)) == len(crossings))
         if "Display2" in stereo:
             display = stereo.pop("Display2")
             _require(
@@ -136,6 +188,7 @@ def validate_clipboard_structure(payload: Any) -> None:
             "coordination",
             "native_atoms",
             "native_labels",
+            "atomic_numbers",
         }
     )
     orders, definitions = data["orders"], data["definitions"]
@@ -149,6 +202,7 @@ def validate_clipboard_structure(payload: Any) -> None:
             or "bond_attributes" in data
             or "coordination" in data
             or "native_labels" in data
+            or "atomic_numbers" in data
         )
     )
     atoms = {str(atom["id"]): atom for atom in payload["atoms"]}
@@ -158,6 +212,17 @@ def validate_clipboard_structure(payload: Any) -> None:
         _require(all(type(i) is int and str(i) in atoms for i in ids))
         _require(len(set(ids)) == len(ids))
         atoms = {str(i): atoms[str(i)] for i in ids}
+    if "atomic_numbers" in data:
+        numbers = data["atomic_numbers"]
+        _require(isinstance(numbers, dict) and 0 < len(numbers) <= len(atoms))
+        for key, number in numbers.items():
+            _require(key in atoms and key not in definitions and type(number) is int)
+            symbol = atoms[key]["element"]
+            _require(
+                symbol in AMBIGUOUS_ELEMENT_LABELS
+                and symbol not in ATOM_ALIAS_DEFINITIONS
+                and ATOMIC_NUMBERS.get(symbol) == number
+            )
     if "native_labels" in data:
         labels = data["native_labels"]
         _require(isinstance(labels, list) and 0 < len(labels) <= len(atoms))
@@ -212,7 +277,29 @@ def validate_clipboard_structure(payload: Any) -> None:
     if "coordination" in data:
         _coordination(data["coordination"], atoms, definitions, bonds, degree)
     if "atom_attributes" in data:
-        _attributes(data["atom_attributes"], atoms, OUTER_ATOM_ATTRIBUTES)
+        records = data["atom_attributes"]
+        _require(isinstance(records, dict) and bool(records))
+        for key, attrs in records.items():
+            _require(key in atoms and isinstance(attrs, dict) and bool(attrs))
+            if enhanced_group(attrs):
+                symbol = atoms[key]["element"]
+                _require(
+                    key not in definitions
+                    and symbol not in ATOM_ALIAS_DEFINITIONS
+                    and (
+                        symbol in ("OH", "NH2")
+                        or (
+                            symbol in ATOMIC_NUMBERS
+                            and (
+                                symbol not in AMBIGUOUS_ELEMENT_LABELS
+                                or key in data.get("atomic_numbers", {})
+                            )
+                        )
+                    )
+                )
+                attrs = {k: v for k, v in attrs.items() if k not in ENHANCED_STEREO}
+            if attrs:
+                _attributes({key: attrs}, atoms, OUTER_ATOM_ATTRIBUTES)
     if "bond_attributes" in data:
         _bond_attributes(data["bond_attributes"], bonds, degree)
     for key, definition in definitions.items():

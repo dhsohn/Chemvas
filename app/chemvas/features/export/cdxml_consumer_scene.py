@@ -1,0 +1,284 @@
+"""CDXML parsing, identity, inherited properties and shared object matching."""
+
+from __future__ import annotations
+
+import math
+import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+from chemvas.domain.document.cdxml_source import (
+    UnsafeCdxmlDeclarationsError,
+    reject_unsafe_cdxml_declarations,
+)
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
+PAIRED_TAGS = ("fragment", "n", "b", "group", "graphic", "curve", "embeddedobject")
+_OBJECT_TAGS = {*PAIRED_TAGS, "page", "arrow", "t", "objecttag"}
+_SUPPORTED = _OBJECT_TAGS | {"fonttable", "font", "colortable", "color", "s"}
+COORDINATE_TOLERANCE_PT = 0.02
+
+
+def numbers(value: str, count: int) -> tuple[float, ...]:
+    try:
+        result = tuple(map(float, value.split()))
+    except ValueError as exc:
+        raise ValueError("CDXML consumer geometry must be numeric") from exc
+    if len(result) != count or not all(math.isfinite(n) for n in result):
+        raise ValueError("CDXML consumer geometry must be finite")
+    return result
+
+
+def parse_consumer_xml(raw: bytes) -> ET.Element:
+    try:
+        text = raw.decode("utf-8-sig")
+        try:
+            reject_unsafe_cdxml_declarations(text)
+        except UnsafeCdxmlDeclarationsError as exc:
+            raise ValueError(
+                "CDXML consumer reference must not declare entities"
+            ) from exc
+        root = ET.fromstring(text)
+    except (UnicodeError, ET.ParseError) as exc:
+        raise ValueError("CDXML consumer reference is not UTF-8 CDXML") from exc
+    if root.tag != "CDXML" or len(root.findall("page")) != 1:
+        raise ValueError("CDXML consumer reference requires one page")
+    return root
+
+
+def _compare_points(a: str, b: str, count: int, field: str) -> None:
+    if any(
+        abs(x - y) > COORDINATE_TOLERANCE_PT
+        for x, y in zip(numbers(a, count), numbers(b, count), strict=True)
+    ):
+        raise ValueError(f"CDXML consumer reference changed {field}")
+
+
+@dataclass
+class _Scene:
+    root: ET.Element
+
+    def __post_init__(self) -> None:
+        self.parents = {
+            child: parent for parent in self.root.iter() for child in parent
+        }
+        identities = [
+            x.attrib["id"]
+            for x in self.root.iter()
+            if x.tag in _OBJECT_TAGS and "id" in x.attrib
+        ]
+        if len(identities) != len(set(identities)):
+            raise ValueError("CDXML consumer reference has duplicate object IDs")
+        self.fonts: dict[str, str] = {}
+        for font in self.root.findall("./fonttable/font"):
+            identity, name = font.get("id", ""), font.get("name", "")
+            if not identity or not name or identity in self.fonts:
+                raise ValueError("CDXML reference has an invalid font table")
+            self.fonts[identity] = name
+        self.colors = self.root.findall("./colortable/color")
+
+    def inherited(self, item: ET.Element, key: str, default: str) -> str:
+        current: ET.Element | None = item
+        while current is not None:
+            if key in current.attrib:
+                return current.attrib[key]
+            current = self.parents.get(current)
+        return default
+
+    def color(self, item: ET.Element, attribute: str = "color") -> tuple[float, ...]:
+        try:
+            parent = self.parents.get(item)
+            if (
+                attribute == "color"
+                and item.tag == "s"
+                and parent is not None
+                and parent.tag == "t"
+                and self.parents.get(parent) is not None
+                and self.parents[parent].tag == "objecttag"
+            ):
+                # An object tag's text has its own default foreground. Native
+                # SVG confirms that omitted run color stays black beneath a
+                # colored atom; it does not inherit the atom-label color.
+                index = int(item.get("color", parent.get("color", "3")))
+            else:
+                default = "2" if attribute == "bgcolor" else "3"
+                index = int(self.inherited(item, attribute, default))
+        except ValueError as exc:
+            raise ValueError("CDXML reference has an invalid color") from exc
+        if index < 2:
+            if index < 0:
+                raise ValueError("CDXML reference has an invalid color")
+            return (float(index),) * 3
+        if self.root.find("./colortable") is None and index in (2, 3):
+            # Without a table, the standard background/foreground are white/black.
+            return (float(3 - index),) * 3
+        try:
+            row = self.colors[index - 2]
+        except IndexError as exc:
+            raise ValueError("CDXML reference has an undefined color") from exc
+        components = numbers(" ".join(row.get(k, "") for k in ("r", "g", "b")), 3)
+        if any(not 0 <= value <= 1 for value in components):
+            raise ValueError("CDXML reference color components must be within 0..1")
+        return components
+
+    def alignment(self, text: ET.Element) -> str:
+        atom_label = self.parents[text].tag == "n"
+        key = "LabelJustification" if atom_label else "CaptionJustification"
+        preferred = self.inherited(text, key, "")
+        if preferred:
+            return preferred
+        return self.inherited(text, "Justification", "Auto" if atom_label else "Left")
+
+    def objects(self, tag: str) -> dict[tuple[str, ...], ET.Element]:
+        result: dict[tuple[str, ...], ET.Element] = {}
+        identities: set[str] = set()
+        for item in self.root.iter(tag):
+            identity = item.get("id", "")
+            # Chemvas working documents embed PNG previews without an ID.
+            # Their owner and sibling index identify the exact payload to compare.
+            if tag == "embeddedobject" and "id" not in item.attrib:
+                result[self.path(item)] = item
+                continue
+            if not identity or identity in identities:
+                raise ValueError(
+                    "CDXML consumer reference has duplicate or missing IDs"
+                )
+            identities.add(identity)
+            result[self.path(item)] = item
+        return result
+
+    def path(self, item: ET.Element) -> tuple[str, ...]:
+        if item.tag == "CDXML":
+            return ("CDXML",)
+        if item.tag == "page":
+            return ("page",)
+        parent = self.parents[item]
+        if item.tag == "fragment" and parent.tag == "n":
+            if len(parent.findall("fragment")) != 1:
+                raise ValueError("CDXML reference has ambiguous fragment ownership")
+            # Native SaveAs renumbers a node's definition fragment, retaining
+            # its owner, atom/bond IDs and ordered connection ports.
+            return (*self.path(parent), "fragment[0]")
+        # ChemDraw drops IDs on atom-label text and attached object tags.
+        # Anchor their full relative paths at the owning persistent object.
+        if item.tag not in {"t", "objecttag"} and item.get("id"):
+            return (item.tag, item.attrib["id"])
+        index = list(parent.findall(item.tag)).index(item)
+        return (*self.path(parent), f"{item.tag}[{index}]")
+
+    def owner(self, item: ET.Element) -> tuple[str, ...]:
+        return self.path(self.parents[item])
+
+    def texts(self) -> dict[tuple[str, ...], ET.Element]:
+        result: dict[tuple[str, ...], ET.Element] = {}
+        for item in self.root.iter("t"):
+            parent = self.parents[item]
+            key = (
+                ("caption", item.attrib["id"])
+                if parent.tag == "page" and "id" in item.attrib
+                else self.path(item)
+            )
+            if key in result:
+                raise ValueError("CDXML consumer reference has duplicate text paths")
+            result[key] = item
+        return result
+
+    def runs(self, text: ET.Element) -> list[tuple[str, float, int, tuple[float, ...]]]:
+        result: list[tuple[str, float, int, tuple[float, ...]]] = []
+        for run in text.findall("s"):
+            identity = run.get("font", "")
+            if identity not in self.fonts:
+                raise ValueError("CDXML consumer reference has an undefined font ID")
+            size = numbers(run.get("size", ""), 1)[0]
+            if size <= 0:
+                raise ValueError("CDXML consumer font size must be positive")
+            try:
+                face = int(run.get("face", "0"))
+            except ValueError as exc:
+                raise ValueError("CDXML consumer text face is invalid") from exc
+            result.extend(
+                [(self.fonts[identity], size, face, self.color(run))]
+                * len(run.text or "")
+            )
+        return result
+
+
+def compare_layout_properties(
+    source: _Scene, x: ET.Element, measured: _Scene, y: ET.Element
+) -> None:
+    """Compare the effective values, including overrides added by the consumer."""
+    if source.inherited(x, "Visible", "yes") != measured.inherited(y, "Visible", "yes"):
+        raise ValueError("CDXML consumer reference changed visibility")
+    if x.tag == "t":
+        for key in ("LineHeight", "CaptionLineHeight"):
+            if source.inherited(x, key, "") != measured.inherited(y, key, ""):
+                raise ValueError(
+                    f"CDXML consumer reference changed text line spacing ({key})"
+                )
+        return
+    for key in ("LineWidth", "BoldWidth", "MarginWidth"):
+        old = source.inherited(x, key, "")
+        new = measured.inherited(y, key, "")
+        if not old and not new:
+            continue
+        if not old or not new:
+            raise ValueError(
+                f"CDXML consumer reference changed object stroke size ({key})"
+            )
+        _compare_points(old, new, 1, f"object stroke size ({key})")
+
+
+def _same_color(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    return all(round(x * 255) == round(y * 255) for x, y in zip(a, b, strict=True))
+
+
+def validate_records(scene: _Scene) -> None:
+    for item in scene.root.iter():
+        if item is scene.root:
+            continue
+        if item.tag not in _SUPPORTED:
+            raise ValueError(
+                f"CDXML consumer reference has unsupported record {item.tag}"
+            )
+        if item.tag == "page" and scene.parents[item] is not scene.root:
+            raise ValueError("CDXML consumer reference has a nested page")
+        if item.tag == "s" and scene.parents[item].tag != "t":
+            raise ValueError("CDXML consumer reference has an unowned text run")
+
+
+def object_pairs(
+    source: _Scene,
+    measured: _Scene,
+    tag: str,
+    old_aliases: dict[str, ET.Element],
+    new_aliases: dict[str, ET.Element],
+) -> Iterator[tuple[ET.Element, ET.Element]]:
+    before, after = source.objects(tag), measured.objects(tag)
+    if tag == "graphic":
+        before = {k: v for k, v in before.items() if v.get("id") not in old_aliases}
+        after = {k: v for k, v in after.items() if v.get("id") not in new_aliases}
+    if before.keys() != after.keys():
+        raise ValueError(f"CDXML consumer reference changed object inventory ({tag})")
+    for key, item in before.items():
+        other = after[key]
+        if source.owner(item) != measured.owner(other):
+            raise ValueError("CDXML consumer reference changed object ownership")
+        attributes = (
+            ("color", "bgcolor") if tag in {"curve", "embeddedobject"} else ("color",)
+        )
+        for attribute in attributes:
+            # PNG previews carry their own pixels and can have an empty palette.
+            if tag == "embeddedobject" and all(
+                scene.inherited(obj, attribute, "") == ""
+                for scene, obj in ((source, item), (measured, other))
+            ):
+                continue
+            if not _same_color(
+                source.color(item, attribute), measured.color(other, attribute)
+            ):
+                raise ValueError(
+                    f"CDXML consumer reference changed object color ({attribute})"
+                )
+        yield item, other
