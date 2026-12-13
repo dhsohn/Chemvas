@@ -19,12 +19,60 @@ describe the nested graph. No raw XML or source file path travels with it.
 Readers enforcing the previous closed whitelist refuse the extended payload.
 Plain selections retain their old shape. Version 2 cannot carry this extension.
 
+Optional `atom_attributes` and `bond_attributes` maps use the same atom IDs
+and canonical endpoint pairs, even on graphs with only integer orders.
+An absent `NumHydrogens` differs from an explicit integer zero. Counts are
+bounded to 0–255. The only descriptor fields are atom `AS`, bond `BS` and
+their respective `CIP` values. A definition can carry these descriptors in
+`node_attributes` and `edge_attributes` keyed by local array index.
+
+Copy and save distinguish explicit hydrogens from computed stereo
+descriptors. A common translation preserves both. A local change to a
+bond order or charge clears inherited hydrogen counts at the affected
+atoms. The selection boundary also affects the atoms that lose a bond.
+An edit that could change stereochemistry invalidates descriptors across
+the affected component on copy or fragment on save. An unchanged nested
+definition retains its internal hydrogen counts.
+
+New and edited native labels share one writer. Neutral OH and NH2 labels
+supply an element and an explicit hydrogen count. A conflicting retained
+element, hydrogen count or node type stops transfer before Cut. A contracted
+node with its own definition keeps that definition. Pasted charge marks
+join the baseline as unbound marks so saving them for the first time
+preserves descriptors and later charge edits invalidate them.
+
 The domain validates references, orders, sizes, coordinates and connectivity.
-Copy refuses unsupported definitions before Cut deletes anything. Paste uses
-fresh native IDs and the destination color table, then serializes the candidate
-in memory to check the complete destination. A working document receiving this
-data uses the existing preserved CDXML save path. Source changes join the graph
-history command so undo restores the previous save path and source bindings.
+Before publishing a native payload, Copy replays the encoded selection
+through the regular paste transaction on a temporary blank canvas. Failure
+leaves the clipboard, live document and history unchanged. An existing
+destination can still impose additional constraints, so Paste also checks
+the actual destination. Paste uses fresh native IDs and the destination color table, then serializes the candidate
+in memory to check the complete destination. In a working drawing,
+a synthetic source owns only pasted structures and their connected atoms.
+The native writer handles those components and their attached marks.
+Other components keep the working writer's label and projection rules.
+The combined page remaps IDs and references, fonts, colors and paint order.
+Chemvas retains the full editable drawing in its embedded snapshot.
+The paste history command restores the previous source bindings on undo.
+
+A retained element and a plain element label must agree even when the
+node has no hydrogen count. An intentional label edit can supply a new
+identity. When an edit clears inherited hydrogens, the original display
+text alone cannot reinstate them on the next transfer. For neutral OH
+and NH2, the writer checks the total incident bond order before inferring
+hydrogens, including after a retype. A double bond or two single bonds
+prevent inference and stop transfer before Cut.
+
+A bond can move an entire working component into the native writer.
+Check the resulting component before recording such a connection. A
+refusal leaves both structures editable and the previous undo step intact.
+Overlaps confined to the working drawing follow its own drawing order.
+The native order checks still cover overlaps with retained chemistry.
+
+The clipboard source is temporary. Once no bound atom survives, the
+working drawing can be exported as MOL again. Undoing the deletion
+restores the native export restriction. Imported native documents retain
+their independent preservation requirements.
 
 Pasted groups have an assigned identity before recording. Replaying them
 does not allocate an ID or mutate the command. When every command in a
@@ -35,6 +83,10 @@ The integration test in `tests/test_group_note_selection_integration.py`
 checks failed selection expansion followed by a successful redo.
 
 ## Verification and limits
+
+`tests/test_native_clipboard_attributes.py` covers native-only save, repeat
+copy, undo, nested and charged graphs, selection boundaries and malformed
+attribute records.
 
 `tests/test_native_structure_clipboard.py` checks native-only XML, repeated
 paste, history replay, publication failure and refusal before Cut. One-port

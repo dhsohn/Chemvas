@@ -9,6 +9,7 @@ from chemvas.domain.document import CLIPBOARD_SELECTION_VERSION, Bond
 from chemvas.domain.document.bond_compatibility import incompatible_bond_style_reason
 from chemvas.domain.document.marks import mark_to_state
 from chemvas.features.annotations import sanitize_note_html
+from chemvas.features.cdxml_clipboard import discard_partial_attributes
 from chemvas.ui.canvas.canvas_document_state import snapshot_ring_fills
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.export.export_render_service import (
@@ -19,7 +20,10 @@ from chemvas.ui.molecule.atom_coords_access import (
     stored_atom_coords_3d_matches_projection_for,
 )
 from chemvas.ui.scene.scene_clipboard_logic import build_selection_clipboard_payload
-from chemvas.ui.scene.scene_clipboard_native import preserve_native_clipboard_selection
+from chemvas.ui.scene.scene_clipboard_native import (
+    preflight_pasted_structure,
+    preserve_native_clipboard_selection,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -116,12 +120,25 @@ def build_selection_clipboard_payload_for_canvas(
                 f"Cannot copy this bond. {reason}. Correct its style first."
             )
     preserve_native_clipboard_selection(canvas, payload, image_records)
+    if "native_structure" in payload:
+        selected = {atom["id"] for atom in payload["atoms"]}
+        discard_partial_attributes(
+            payload,
+            {
+                endpoint
+                for bond in bonds
+                if bond is not None and (bond.a in selected) != (bond.b in selected)
+                for endpoint in (bond.a, bond.b)
+                if endpoint in selected
+            },
+        )
     if "native_structure" in payload and any(
         item.get("kind") == "image" for item in payload["scene_items"]
     ):
         raise ValueError(
             "Cannot transfer the native structure with image projections. Select the molecule separately."
         )
+    preflight_pasted_structure(payload)
     return payload
 
 

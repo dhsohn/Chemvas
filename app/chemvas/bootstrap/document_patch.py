@@ -13,7 +13,7 @@ from chemvas.bootstrap.document_cli_shared import (
     sha256_hex,
     validate_source_document,
 )
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.features.document_files import read_exact_document
 from chemvas.features.document_patch import (
     DocumentPatchResult,
@@ -34,7 +34,11 @@ def run(argv: list[str]) -> int:
             report = _apply_patch(
                 Path(args.document),
                 patch_path=Path(args.patch),
-                output=Path(args.output) if args.output is not None else None,
+                output=(
+                    Path(validate_output_path_text(args.output))
+                    if args.output is not None
+                    else None
+                ),
                 dry_run=bool(args.dry_run),
             )
         else:

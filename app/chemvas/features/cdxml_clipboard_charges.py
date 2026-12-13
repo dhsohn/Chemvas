@@ -33,7 +33,10 @@ _TRAILING_SIGN = {
     "－": -1,
     "⁻": -1,
 }
-_CHARGE_GLYPHS = frozenset([*_TRAILING_SIGN, "±"])
+# Circled signs are a different mark kind from the plain ones. They are
+# recognised so they are never left behind in an element label next to a mark.
+_CIRCLED_SIGN = {"⊕": 1, "⨁": 1, "⊖": -1}
+_CHARGE_GLYPHS = frozenset([*_TRAILING_SIGN, *_CIRCLED_SIGN, "±"])
 
 
 @dataclass(slots=True)
@@ -109,7 +112,9 @@ def transfer_charges(
                 f"its native charge {charge} is not a single plus or minus.",
             )
         _refuse_unplain_node(node, element, atom_id)
-        atom["element"] = _element_for_signed_label(element, charge, node, atom_id)
+        atom["element"], circled = _element_for_signed_label(
+            element, charge, node, atom_id, drawn_apart=bool(live or totals.count)
+        )
         if totals.count:
             if totals.total != charge:
                 _refuse(
@@ -117,7 +122,7 @@ def transfer_charges(
                 )
         else:
             graphic_id, kind, center = _placed_graphic(
-                live, native, charge, images, element, atom_id
+                live, native, charge, images, element, atom_id, circled
             )
             if graphic_id is not None:
                 replacements[graphic_id] = len(marks)
@@ -181,24 +186,34 @@ def _native_symbol(node: ET.Element) -> str:
 
 
 def _element_for_signed_label(
-    label: str, charge: int, node: ET.Element, atom_id: int
-) -> str:
+    label: str, charge: int, node: ET.Element, atom_id: int, *, drawn_apart: bool
+) -> tuple[str, bool]:
     """Use the element when the label is that symbol plus the native charge.
 
-    Anything else that still draws a charge sign is ambiguous and is refused
-    before Cut. Labels with no charge sign stay as they are.
+    Returns the element label and whether its sign was circled. Anything else
+    that still draws a charge sign is ambiguous and is refused before Cut, as
+    is a sign in the label that a glyph or mark would draw a second time.
+    Labels with no charge sign stay as they are.
     """
     if all(char not in _CHARGE_GLYPHS for char in label):
-        return label
-    sign = _TRAILING_SIGN.get(label[-1:])
+        return label, False
+    tail = label[-1:]
+    circled = tail in _CIRCLED_SIGN
+    sign = _CIRCLED_SIGN[tail] if circled else _TRAILING_SIGN.get(tail)
     symbol = label[:-1]
-    if (
+    if not (
         sign == charge
         and symbol == _native_symbol(node)
         and is_native_pure_element_label(symbol)
     ):
-        return symbol
-    _refuse(label, atom_id, "its charge label is ambiguous.")
+        _refuse(label, atom_id, "its charge label is ambiguous.")
+    if drawn_apart:
+        _refuse(
+            label,
+            atom_id,
+            "its charge sign would be drawn twice, by its label and by a charge mark.",
+        )
+    return symbol, circled
 
 
 def _placed_graphic(
@@ -208,6 +223,7 @@ def _placed_graphic(
     images: Mapping[str, Mapping[str, Any]],
     element: str,
     atom_id: int,
+    circled: bool = False,
 ) -> tuple[str | None, str, tuple[float, float] | None]:
     if len(graphics) > 1:
         _refuse(
@@ -215,7 +231,7 @@ def _placed_graphic(
             atom_id,
             "it has several native charge glyphs; one mark would drop one.",
         )
-    kind = "plus" if charge > 0 else "minus"
+    kind = ("circled_" if circled else "") + ("plus" if charge > 0 else "minus")
     if not graphics:
         return None, kind, None
     graphic = graphics[0]

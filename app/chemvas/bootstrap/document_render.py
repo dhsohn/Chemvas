@@ -17,7 +17,7 @@ from chemvas.bootstrap.document_cli_shared import (
     read_json_request,
     sha256_hex,
 )
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.features.document_files import read_exact_document
 from chemvas.features.export import (
     MAX_CDXML_CONSUMER_BYTES,
@@ -60,7 +60,7 @@ def run(argv: list[str]) -> int:
         sidecar = args.cdxml_label_bindings
         report = _render_document(
             Path(args.document),
-            output=Path(args.output),
+            output=Path(validate_output_path_text(args.output)),
             background=str(args.background),
             dpi=int(args.dpi),
             width_mm=args.width_mm,

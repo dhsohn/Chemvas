@@ -13,6 +13,7 @@ from chemvas.core.document_io import (
     DocumentChangedOnDiskError,
     absolute_document_path,
     strict_write_destination,
+    validate_output_path_text,
 )
 from chemvas.core.molfile import fit_molfile_model, read_molfile
 from chemvas.domain.document import MoleculeModel, serialize_model_state
@@ -195,6 +196,12 @@ class MainWindowDocumentActionService:
         message_box=None,
     ) -> bool:
         message_box = QMessageBox if message_box is None else message_box
+        # Judge the raw text first: every later step normalizes it with Path.
+        try:
+            validate_output_path_text(path)
+        except ValueError as exc:
+            message_box.warning(window, "Save Error", f"Failed to save file:\n{exc}")
+            return False
         if not is_saved_document_path(path):
             message_box.warning(
                 window,
@@ -382,6 +389,14 @@ class MainWindowDocumentActionService:
             "ChemDraw XML (*.cdxml);;All Files (*)",
             **_new_file_dialog_options(bool(protected)),
         )
+        if dialog_path:
+            try:
+                validate_output_path_text(dialog_path)
+            except ValueError as exc:
+                message_box.warning(
+                    window, "Save Error", f"Failed to save file:\n{exc}"
+                )
+                return False
         candidate_path = dialog_path
         if (
             candidate_path
@@ -433,6 +448,16 @@ class MainWindowDocumentActionService:
             self.default_mol_export_path(window),
             "MDL Molfile (*.mol);;All Files (*)",
         )
+        if dialog_path:
+            try:
+                validate_output_path_text(dialog_path)
+            except ValueError as exc:
+                message = str(exc)
+                message_box.warning(
+                    dialog_parent, "Export Error", f"Failed to export MOL:\n{message}"
+                )
+                report(f"Export failed: {message}")
+                return
         path = self.normalize_mol_export_path(dialog_path)
         if path is None:
             return
@@ -475,6 +500,14 @@ class MainWindowDocumentActionService:
             file_filter_for_format(fmt),
             **_new_file_dialog_options(create_only),
         )
+        if dialog_path:
+            try:
+                validate_output_path_text(dialog_path)
+            except ValueError as exc:
+                message_box.warning(
+                    window, "Export Error", f"Failed to export figure:\n{exc}"
+                )
+                return
         path = normalize_export_path(dialog_path, fmt)
         if path is None:
             return

@@ -1876,6 +1876,45 @@ def test_recovery_tracks_protected_source_without_content_change(
     assert restored.docs[0].protected_import_source_path == expected
 
 
+def test_protected_dirty_named_clean_exit_stays_readable_and_prunes(
+    tmp_path, monkeypatch
+):
+    saved = tmp_path / "molecule.cdxml"
+    previous = _store(tmp_path, "previous")
+    previous.begin()
+    previous.save_documents(
+        [
+            DocDescriptor(
+                state=_valid_state("edited"),
+                file_path=str(saved),
+                display_name="molecule.cdxml",
+                dirty=True,
+                protected_import_source_path=str(tmp_path / "source.cdxml"),
+            )
+        ]
+    )
+
+    previous.mark_clean_exit()
+
+    manifest = read_payload(
+        (previous.session_dir / "session.json").read_text(encoding="utf-8")
+    )
+    assert manifest["clean_exit"] is True
+    assert manifest["docs"] == [
+        {
+            "file_path": str(saved),
+            "display_name": "molecule.cdxml",
+            "dirty": False,
+            "snapshot": None,
+        }
+    ]
+    assert previous._read_manifest(previous.session_dir) is not None
+
+    _dead_pids(monkeypatch)
+    _store(tmp_path, "current").prune_completed_sessions()
+    assert not previous.session_dir.exists()
+
+
 def test_active_pruning_leaves_non_snapshot_entries(tmp_path):
     store = _store(tmp_path, "writer")
     store.begin()

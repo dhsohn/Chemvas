@@ -273,7 +273,10 @@ def _order_painters(
 
 
 def retain_resolved_paint_order(
-    root: ET.Element, state: dict, context: SceneRenderContext
+    root: ET.Element,
+    state: dict,
+    context: SceneRenderContext,
+    scope: set[tuple[str, str | int]] | None = None,
 ) -> dict:
     """Retain the resolved order without rebasing edit baselines.
 
@@ -281,10 +284,11 @@ def retain_resolved_paint_order(
     New/unbound objects deliberately gain no invented baseline or ordinal;
     their order must pass reconstruction before the atomic write. Keep the
     original provenance byte-for-byte when it already restores the same order.
+    A mixed drawing passes its native object keys as ``scope``.
     """
     import xml.etree.ElementTree as ET
 
-    if _replays_paint_order(context, state):
+    if _replays_paint_order(context, state, scope):
         return state
     source = state["cdxml_source"]
     original = ET.fromstring(source["xml"])
@@ -305,19 +309,27 @@ def retain_resolved_paint_order(
         **state,
         "cdxml_source": {**source, "xml": ET.tostring(original, encoding="unicode")},
     }
-    if not changed or not _replays_paint_order(context, retained):
+    if not changed or not _replays_paint_order(context, retained, scope):
         raise ValueError(
             "The document snapshot cannot restore this overlapping paint order; the file was not replaced."
         )
     return retained
 
 
-def _replays_paint_order(context: SceneRenderContext, state: dict) -> bool:
+def _replays_paint_order(
+    context: SceneRenderContext,
+    state: dict,
+    scope: set[tuple[str, str | int]] | None,
+) -> bool:
     """Whether the existing snapshot reconstructs observable stacking.
 
     In particular, unbound additions and arbitrary cross-layer restacking have
     no persistent scene-order field. Check their overlapping ink before the
     atomic write instead of silently reopening a different drawing.
+
+    With a ``scope``, only pairs involving at least one of those objects count:
+    native-native and native-working stacking. Working-only pairs follow the
+    working-document contract, which has no such check.
     """
     from chemvas.ui.canvas.document_scene import detached_document_scene
 
@@ -340,6 +352,7 @@ def _replays_paint_order(context: SceneRenderContext, state: dict) -> bool:
         )
         if b in owners
         and owners[a] != owners[b]
+        and (scope is None or owners[a] in scope or owners[b] in scope)
         and ranks[a] < ranks[b]
         and bounds[a].intersects(bounds[b])
     }

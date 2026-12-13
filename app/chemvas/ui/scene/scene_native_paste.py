@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, override
 
@@ -40,6 +41,12 @@ def install_pasted_structure(
     source = extend_native_source(
         state.get("cdxml_source"), payload, id_map, state, (rect.width(), rect.height())
     )
+    if "cdxml_source" not in state:
+        # This private baseline owns clipboard chemistry only. Keep that distinction
+        # through subsequent pastes, undo/redo and the embedded document snapshot.
+        root = ET.fromstring(source["xml"])
+        root.set("ChemvasClipboard", "yes")
+        source["xml"] = ET.tostring(root, encoding="unicode")
     command = PasteNativeSourceCommand(metadata.cdxml_source, source)
     command.redo(canvas.services.history_service.operations)
     # Prove that the complete destination, including existing annotations, is

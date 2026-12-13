@@ -1,9 +1,9 @@
 """Runtime glue for autosave & session restore.
 
 Owns the periodic snapshot timer, marks app-wide last-window shutdown before
-deferred close snapshots run, records clean exit on ``QApplication.aboutToQuit``,
-and supports explicit reconstruction of previous session windows. All
-heavy lifting (what to persist, what to restore) lives in
+deferred close snapshots run, records clean exit on ``QApplication.aboutToQuit``
+unless that interrupts still-open windows, and supports explicit reconstruction
+of previous session windows. All heavy lifting (what to persist, what to restore) lives in
 :mod:`chemvas.features.session` / :mod:`chemvas.ui.session.session_snapshot_store`; this
 class just wires those to Qt and the window services.
 """
@@ -485,8 +485,14 @@ class SessionRecoveryService:
 
     def _on_about_to_quit(self) -> None:
         # Explicit Quit has already resolved every prompt and frozen the final
-        # workspace. Automatic last-window exit retains its last open set.
+        # workspace. Automatic last-window exit retains its last open set. Both
+        # set the quitting flag first. Without it, windows still open (e.g. OS
+        # sign-out) have unresolved edits whose snapshots must be kept.
+        interrupted = not is_quitting() and bool(self._open_windows())
+        # Set either way, so later window closes cannot rewrite the open set.
         mark_quitting()
+        if interrupted:
+            return
         # Unwritable or full app-data is the one failure this can hit: the
         # manifest read already returns None for anything it cannot parse,
         # and the write is the atomic text writer. Quitting must not abort,

@@ -4,7 +4,9 @@ import contextlib
 import errno
 import hashlib
 import json
+import ntpath
 import os
+import posixpath
 import stat
 import tempfile
 from dataclasses import dataclass, field, replace
@@ -173,6 +175,31 @@ def _output_errors(path: PathType) -> Iterator[None]:
         raise output_error_for(exc, path) from exc
 
 
+def _validate_output_path_text(text: str, *, windows: bool) -> str:
+    """Reject raw directory leaves and components that Win32 can trim."""
+    path = ntpath if windows else posixpath
+    # Path.name would already have dropped trailing separators and dots.
+    if path.basename(text) in {"", ".", ".."}:
+        raise ValueError(
+            f"Output path must name a file, not a directory: {text!r}. "
+            "Remove the trailing slash or '.'/'..' component."
+        )
+    if windows:
+        # Keep drive-relative traversal such as C:../file intact.
+        parts = ntpath.splitdrive(text)[1].replace("\\", "/").split("/")
+        if any(part not in (".", "..") and part.endswith((".", " ")) for part in parts):
+            raise ValueError(
+                f"Output path contains a Windows trailing dot or space: {text!r}. "
+                "Choose a name without trailing dots or spaces."
+            )
+    return text
+
+
+def validate_output_path_text(path: PathType) -> str:
+    """Validate dialog, CLI and symlink text before Path normalizes it."""
+    return _validate_output_path_text(os.fspath(path), windows=os.name == "nt")
+
+
 def absolute_document_path(path: PathType) -> str:
     """Keep the chosen leaf name and let the OS interpret directory symlinks.
 
@@ -200,7 +227,7 @@ def strict_write_destination(path: PathType) -> Path:
     file. A missing final component is a new file. A final symlink is followed
     to its target. A symlink loop raises.
     """
-    candidate = Path(absolute_document_path(path))
+    candidate = Path(absolute_document_path(validate_output_path_text(path)))
     while True:
         try:
             # Ask the OS to traverse the uncollapsed path. This also catches
@@ -218,7 +245,10 @@ def strict_write_destination(path: PathType) -> Path:
                 return parent / candidate.name
             if not stat.S_ISLNK(mode):
                 raise
-            candidate = parent / os.readlink(candidate)
+            # A link text such as "new/" or "new/." is retargeted by Path.
+            # On Windows, "new.txt." and "dir./leaf" are retargeted by Win32.
+            # Judge the raw text the link holds, before Path or Win32 sees it.
+            candidate = parent / validate_output_path_text(os.readlink(candidate))
         else:
             return Path(os.path.realpath(candidate, strict=True))
 
@@ -228,7 +258,15 @@ def _output_mode(target: Path) -> int | None:
         metadata = target.stat()
     except FileNotFoundError:
         return None
-    if stat.S_ISREG(metadata.st_mode) and metadata.st_nlink > 1:
+    if not stat.S_ISREG(metadata.st_mode):
+        # Replacing a FIFO, socket, device or directory would swap in a
+        # regular file; refuse from the metadata alone, never by opening it.
+        raise OSError(
+            errno.EISDIR if stat.S_ISDIR(metadata.st_mode) else errno.EINVAL,
+            "The destination is not a regular file. Choose another output file.",
+            os.fspath(target),
+        )
+    if metadata.st_nlink > 1:
         raise OSError(
             errno.EMLINK,
             "The destination has multiple hard links. "
@@ -264,11 +302,21 @@ class DocumentChangedOnDiskError(Exception):
 
 
 def _disk_sha256(target: Path) -> str | None:
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NONBLOCK", 0)
     try:
-        with target.open("rb") as source:
-            return hashlib.file_digest(source, "sha256").hexdigest()
+        # O_NONBLOCK keeps a FIFO swapped in after the last check from
+        # blocking this open; fstat then refuses anything but a regular file.
+        fd = os.open(target, flags)
     except FileNotFoundError:
         return None
+    with os.fdopen(fd, "rb") as source:
+        if not stat.S_ISREG(os.fstat(source.fileno()).st_mode):
+            raise OSError(
+                errno.EINVAL,
+                "The destination is not a regular file. Choose another output file.",
+                os.fspath(target),
+            )
+        return hashlib.file_digest(source, "sha256").hexdigest()
 
 
 def atomic_write_via_temp(
@@ -346,6 +394,7 @@ def read_exact_snapshot(
 
 def atomic_create_bytes(path: PathType, content: bytes) -> None:
     """Atomically publish a new file without ever replacing an existing path."""
+    validate_output_path_text(path)
     with _output_errors(path):
         _create_bytes(path, content)
 

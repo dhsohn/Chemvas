@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import re
 import xml.etree.ElementTree as ET
+from collections import Counter
 from typing import Any, cast
 
 from chemvas.domain.atom_aliases import (
@@ -14,10 +15,11 @@ from chemvas.domain.atom_aliases import (
 from chemvas.domain.document.cdxml_charge_edits import charge_edit_plan
 from chemvas.domain.document.cdxml_source import validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
-    ATOM_STEREO_DESCRIPTORS,
-    BOND_STEREO_DESCRIPTORS,
-    atom_edit_keeps_stereo,
+    baseline_mark_charges,
+    bond_edit_invalidates_hydrogens,
     bond_edit_keeps_stereo,
+    discard_stale_attributes,
+    stereo_edit_seeds,
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.domain.elements import ATOMIC_NUMBERS
@@ -28,6 +30,7 @@ from chemvas.features.rendering import (
 )
 
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
+NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
 
 
 def _graphics_by_superseding_id(
@@ -49,6 +52,25 @@ def is_native_pure_element_label(symbol: str) -> bool:
         and symbol not in ATOM_ALIAS_DEFINITIONS
         and symbol not in AMBIGUOUS_ELEMENT_LABELS
     )
+
+
+def native_element_identity(symbol: str) -> tuple[int, int | None] | None:
+    """Return the atomic number and any hydrogen count specified by the label."""
+    if symbol in NEUTRAL_HYDROGEN_LABELS:
+        element, count = NEUTRAL_HYDROGEN_LABELS[symbol]
+        return ATOMIC_NUMBERS[element], count
+    if is_native_pure_element_label(symbol):
+        return ATOMIC_NUMBERS[symbol], None
+    return None
+
+
+def incompatible_hydrogen_sites(bonds: list[dict[str, Any]]) -> set[int]:
+    """Neutral OH and NH2 each allow at most one external single bond."""
+    total: Counter[int] = Counter()
+    for bond in bonds:
+        for endpoint in (bond["a"], bond["b"]):
+            total[endpoint] += bond["order"]
+    return {key for key, order in total.items() if order > 1}
 
 
 def _require_exportable_bond(bond: dict[str, Any]) -> None:
@@ -154,6 +176,7 @@ class _NativeWriter:
         self.atoms = {str(k): v for k, v in self.state["model"]["atoms"].items()}
         self.atom_native = dict(self.source["atoms"])
         self.bond_native = dict(self.source["bonds"])
+        self.label_hydrogens: dict[ET.Element, int] = {}
         self.changed_nodes: set[str] = set()
         self.stale_stereo: set[ET.Element] = set()
         self.removed_ids: set[str] = set()
@@ -188,6 +211,7 @@ class _NativeWriter:
         return f"{min(bond['a'], bond['b'])}:{max(bond['a'], bond['b'])}"
 
     def update_atoms(self) -> None:
+        changed = stereo_edit_seeds(self.original["model"], self.atoms)
         for key, native in self.source["atoms"].items():
             e = self.byid[native]
             before = self.old_atoms[key]
@@ -199,19 +223,12 @@ class _NativeWriter:
                 continue
             if after == before:
                 continue
-            if not atom_edit_keeps_stereo(before, after):
+            if key in changed:
                 self.invalidate_stereo(e)
             dx, dy = (after["x"] - before["x"], after["y"] - before["y"])
             if dx or dy:
                 transform_native(e, tx=dx, ty=dy)
             if after["element"] != before["element"]:
-                symbol = after["element"]
-                if not is_native_pure_element_label(
-                    symbol
-                ) and not _GENERIC_NICKNAME.fullmatch(symbol):
-                    raise ValueError(
-                        f"Changing a native atom to '{symbol}' requires an elemental label; existing contracted labels are preserved."
-                    )
                 if e.get("Charge", "0") != "0" or e.get("Radical"):
                     raise ValueError(
                         "Replacing a native charged or radical atom label requires explicit annotation handling; the file was not replaced."
@@ -223,6 +240,7 @@ class _NativeWriter:
                         )
                         e.remove(child)
                 for prop in (
+                    "Element",
                     "NodeType",
                     "GenericNickname",
                     "NumHydrogens",
@@ -233,14 +251,7 @@ class _NativeWriter:
                     "Geometry",
                 ):
                     e.attrib.pop(prop, None)
-                if is_native_pure_element_label(symbol):
-                    e.set("Element", str(ATOMIC_NUMBERS[symbol]))
-                else:
-                    e.attrib.pop("Element", None)
-                    e.set("NodeType", "GenericNickname")
-                    e.set("GenericNickname", "R" if symbol.startswith("R") else symbol)
-                if _label_shown(after):
-                    self.append_label(e, symbol)
+                self.write_atom_label(e, key, after)
                 self.changed_nodes.add(native)
             elif _label_shown(after) != _label_shown(before):
                 # Same element, only its symbol's visibility changed: a hidden
@@ -252,6 +263,47 @@ class _NativeWriter:
                 e.set("color", color)
                 for run in e.findall("./t/s"):
                     run.set("color", color)
+
+    def write_atom_label(
+        self, node: ET.Element, key: str, atom: dict[str, Any]
+    ) -> None:
+        symbol = atom["element"]
+        identity = native_element_identity(symbol)
+        if identity is not None:
+            number, count = identity
+            node.set("Element", str(number))
+            if count is not None:
+                if self.charge_plan.charges.get(key):
+                    raise ValueError(f"Native atom '{symbol}' must be neutral.")
+                self.label_hydrogens[node] = count
+        elif _GENERIC_NICKNAME.fullmatch(symbol):
+            node.set("NodeType", "GenericNickname")
+            node.set("GenericNickname", "R" if symbol.startswith("R") else symbol)
+        else:
+            raise ValueError(f"Native atom '{symbol}' requires an elemental label.")
+        if _label_shown(atom):
+            self.append_label(node, symbol)
+
+    def apply_label_hydrogens(
+        self, *, clipboard_charges: set[str] | None = None
+    ) -> None:
+        """Save omits stale counts. Clipboard reconstruction must be lossless."""
+        if not self.label_hydrogens:
+            return
+        incompatible = {
+            self.atom_native[str(key)]
+            for key in incompatible_hydrogen_sites(self.state["model"]["bonds"])
+        }
+        for node, count in self.label_hydrogens.items():
+            if node.attrib["id"] in incompatible:
+                if clipboard_charges is not None:
+                    raise ValueError("Native bonds conflict with the hydrogen label.")
+                node.attrib.pop("NumHydrogens", None)
+                continue
+            has_charge = clipboard_charges and node.attrib["id"] in clipboard_charges
+            if has_charge or node.get("NumHydrogens") not in (None, str(count)):
+                raise ValueError("Expected a neutral atom matching its hydrogen label.")
+            node.set("NumHydrogens", str(count))
 
     def append_label(self, node: ET.Element, symbol: str) -> None:
         t = ET.SubElement(node, "t", p=node.get("p", ""))
@@ -329,39 +381,31 @@ class _NativeWriter:
                 if fragment is None:
                     fragment = ET.SubElement(self.page, "fragment", id=self.fresh())
                     fresh_fragments[component] = fragment
-            symbol = after["element"]
-            if not is_native_pure_element_label(
-                symbol
-            ) and not _GENERIC_NICKNAME.fullmatch(symbol):
-                raise ValueError(
-                    f"New native atom '{symbol}' requires an elemental label."
-                )
             node = ET.SubElement(
                 fragment,
                 "n",
                 id=self.fresh(),
                 p=f"{after['x'] + self.offset[0]:.12g} {after['y'] + self.offset[1]:.12g}",
-                Element=(
-                    str(ATOMIC_NUMBERS[symbol])
-                    if is_native_pure_element_label(symbol)
-                    else "6"
-                ),
                 color=self.color_index(after["color"]),
             )
-            if not is_native_pure_element_label(symbol):
-                node.attrib.pop("Element", None)
-                node.set("NodeType", "GenericNickname")
-                node.set("GenericNickname", "R" if symbol.startswith("R") else symbol)
-            if _label_shown(after):
-                self.append_label(node, symbol)
+            self.write_atom_label(node, key, after)
             self.atom_native[key] = node.attrib["id"]
             self.byid[node.attrib["id"]] = node
             self.parents[node] = fragment
 
     def update_charges(self) -> None:
-        for key, charge in self.charge_plan.edits.items():
+        pasted = baseline_mark_charges(self.source)
+        for key in pasted.keys() | self.charge_plan.edits.keys():
+            if key not in self.atoms:
+                continue
             native = self.atom_native[key]
-            self.invalidate_stereo(self.byid[native])
+            if pasted.get(key) != self.charge_plan.edits.get(key):
+                self.invalidate_stereo(self.byid[native])
+                self.byid[native].attrib.pop("NumHydrogens", None)
+            if key not in self.charge_plan.edits:
+                # A pasted mark was removed. Its XML was already neutral.
+                continue
+            charge = self.charge_plan.edits[key]
             if charge:
                 self.byid[native].set("Charge", str(charge))
             else:
@@ -400,6 +444,7 @@ class _NativeWriter:
                 # and must still pass reference validation before any cleanup.
                 for identity in (e.attrib["B"], e.attrib["E"]):
                     node = self.byid[identity]
+                    node.attrib.pop("NumHydrogens", None)
                     if (
                         identity not in self.removed_ids
                         and node.get("NodeType", "Element") == "Element"
@@ -451,6 +496,9 @@ class _NativeWriter:
                 if native
                 else ET.SubElement(self.parents[self.byid[begin]], "b", id=self.fresh())
             )
+            if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
+                for identity in (begin, end):
+                    self.byid[identity].attrib.pop("NumHydrogens", None)
             self.bond_native[key] = e.attrib["id"]
             # SDK BeginAttach/EndAttach are label-character offsets, not port
             # numbers. Bind them to the original XML endpoints: importing an
@@ -733,12 +781,8 @@ class _NativeWriter:
         self.detach_chemical_properties()
         self.validate_references()
         for fragment in self.stale_stereo:
-            for node in fragment.iter("n"):
-                for key in ATOM_STEREO_DESCRIPTORS:
-                    node.attrib.pop(key, None)
-            for bond_e in fragment.iter("b"):
-                for key in BOND_STEREO_DESCRIPTORS:
-                    bond_e.attrib.pop(key, None)
+            discard_stale_attributes(fragment)
+        self.apply_label_hydrogens()
         # Other bond, label or charge edits still invalidate node coordination.
         for identity in self.changed_nodes:
             e = self.byid[identity]

@@ -7,7 +7,7 @@ import sys
 from pathlib import Path
 
 from chemvas.bootstrap.document_cli_shared import json_text
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.features.export import (
     MAX_CDXML_CONSUMER_BYTES,
     inspect_cdxml_roundtrip,
@@ -56,7 +56,7 @@ def run(argv: list[str]) -> int:
         if args.recover_palette is not None:
             if native is None:
                 raise ValueError("--recover-palette requires --native")
-            output = Path(args.recover_palette)
+            output = Path(validate_output_path_text(args.recover_palette))
             if output.suffix.lower() != ".cdxml":
                 raise ValueError("output must use the .cdxml filename extension")
             content, report = recover_native_cdxml_palette(producer, native)

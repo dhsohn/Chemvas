@@ -15,7 +15,7 @@ from chemvas.bootstrap.document_cli_shared import (
     offscreen_canvas,
     read_json_request,
 )
-from chemvas.core.document_io import atomic_create_bytes
+from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
     build_normalized_document_payload,
 )
@@ -32,7 +32,7 @@ def run(argv: list[str]) -> int:
         source, layout, output = (
             Path(args.document),
             Path(args.layout),
-            Path(args.output),
+            Path(validate_output_path_text(args.output)),
         )
         _validate_paths(source, layout, output)
         document = read_exact_document(source, max_bytes=MAX_DOCUMENT_BYTES).document

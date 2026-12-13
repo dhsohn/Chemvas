@@ -1324,6 +1324,90 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
         file_dialog.getSaveFileName.assert_called_once()
         session.assert_not_called()
 
+    def _assert_directory_style_output_refused(self, run, *, title, suffixes=None):
+        for suffix in suffixes or ("/", "/.", "/./", "/.."):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                message_box = mock.Mock()
+                with mock.patch.object(
+                    document_action_module, "document_session_service_for_window"
+                ) as session:
+                    run(str(root / "out") + suffix, message_box)
+                session.assert_not_called()
+                message_box.warning.assert_called_once()
+                self.assertEqual(message_box.warning.call_args.args[1], title)
+                self.assertIn("not a directory", message_box.warning.call_args.args[2])
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_save_as_refuses_directory_style_dialog_text_before_normalizing(
+        self,
+    ) -> None:
+        def run(raw, message_box):
+            file_dialog = mock.Mock()
+            file_dialog.getSaveFileName.return_value = (raw, "")
+            with mock.patch.object(
+                self.service, "save_canvas_to_path"
+            ) as save_canvas_to_path:
+                self.assertFalse(
+                    self.service.save_canvas_as(
+                        self.window, file_dialog=file_dialog, message_box=message_box
+                    )
+                )
+            save_canvas_to_path.assert_not_called()
+
+        self._assert_directory_style_output_refused(run, title="Save Error")
+
+    def test_save_to_path_refuses_directory_style_text_without_writing(self) -> None:
+        for suffix in ("/", "/."):
+            with self.subTest(suffix=suffix), tempfile.TemporaryDirectory() as raw:
+                root = Path(raw)
+                message_box = mock.Mock()
+                self.assertFalse(
+                    self.service.save_canvas_to_path(
+                        self.window,
+                        str(root / "out.cdxml") + suffix,
+                        message_box=message_box,
+                    )
+                )
+                message_box.warning.assert_called_once()
+                self.assertEqual(message_box.warning.call_args.args[1], "Save Error")
+                self.assertIn("not a directory", message_box.warning.call_args.args[2])
+                self.assertEqual(list(root.iterdir()), [])
+
+    def test_export_mol_refuses_directory_style_dialog_text(self) -> None:
+        def run(raw, message_box):
+            file_dialog = mock.Mock()
+            file_dialog.getSaveFileName.return_value = (raw, "")
+            self.service.export_mol(
+                self.window, file_dialog=file_dialog, message_box=message_box
+            )
+
+        self._assert_directory_style_output_refused(run, title="Export Error")
+
+    def test_export_figure_refuses_directory_style_dialog_text(self) -> None:
+        options = FigureExportOptions(
+            fmt="svg",
+            sizing="custom",
+            scope="sheet",
+            dpi=300,
+            background="transparent",
+            target_width_mm=84,
+            min_font_pt=7,
+        )
+
+        def run(raw, message_box):
+            file_dialog = mock.Mock()
+            file_dialog.getSaveFileName.return_value = (raw, "")
+            with mock.patch(
+                "chemvas.ui.window.main_window_document_action_service.prompt_export_options",
+                return_value=options,
+            ):
+                self.service.export_figure(
+                    self.window, file_dialog=file_dialog, message_box=message_box
+                )
+
+        self._assert_directory_style_output_refused(run, title="Export Error")
+
     def test_load_canvas_dialog_advertises_only_public_document_suffixes(
         self,
     ) -> None:

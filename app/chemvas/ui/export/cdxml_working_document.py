@@ -33,7 +33,12 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
 
-def serialize_working_document(context: SceneRenderContext, rect: QRectF) -> bytes:
+def serialize_working_document(
+    context: SceneRenderContext,
+    rect: QRectF,
+    *,
+    clipboard: tuple[ET.Element, set[QGraphicsItem]] | None = None,
+) -> bytes:
     plan = ExportPlan(
         source_x=rect.x(),
         source_y=rect.y(),
@@ -56,58 +61,42 @@ def serialize_working_document(context: SceneRenderContext, rect: QRectF) -> byt
         Height=f"{rect.height():.12g}",
         BoundingBox=f"0 0 {rect.width():.12g} {rect.height():.12g}",
     )
+    if clipboard is not None and all(item in clipboard[1] for item in items):
+        return ET.tostring(clipboard[0], encoding="utf-8", xml_declaration=True)
     if not items:
         return ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    try:
-        preflight_cdxml(context, items, plan)
-        return serialize_cdxml(context, items, plan)
-    except CdxmlUnsupportedObjectError:
-        pass
+    if clipboard is None:
+        try:
+            preflight_cdxml(context, items, plan)
+            return serialize_cdxml(context, items, plan)
+        except CdxmlUnsupportedObjectError:
+            pass
 
-    # Keep each molecule whole. Other records and their children form one
-    # visual unit, so a styled note or orbital is never partially dropped.
-    components = connected_atom_components(
-        context.model.atoms, ((b.a, b.b) for b in context.model.bonds if b is not None)
-    )
-    atom_groups = {
-        aid: index for index, component in enumerate(components) for aid in component
-    }
-    parts: dict[tuple[str, int], list[QGraphicsItem]] = defaultdict(list)
-    for item in reversed(items):
-        owner = item
-        while (parent := owner.parentItem()) is not None:
-            owner = parent
-        role, identity = owner.data(0), owner.data(1)
-        if role == "atom" and identity in atom_groups:
-            part_key = ("molecule", atom_groups[identity])
-        elif (
-            role == "bond"
-            and isinstance(identity, int)
-            and context.model.bonds[identity] is not None
-        ):
-            bond = context.model.bonds[identity]
-            assert bond is not None
-            part_key = ("molecule", atom_groups[bond.a])
-        else:
-            part_key = ("item", id(owner))
-        parts[part_key].append(item)
-
+    parts = _working_parts(context, items, clipboard)
     next_id = 2
     z = 1
-    for part in parts.values():
-        try:
-            preflight_cdxml(context, part, plan)
-            fragment = ET.fromstring(serialize_cdxml(context, part, plan))
-        except CdxmlUnsupportedObjectError:
-            image = _projection(context, part, rect)
-            if image is None:
+    for (kind, _), part in parts.items():
+        if kind == "clipboard":
+            assert clipboard is not None
+            fragment = clipboard[0]
+            # The synthetic source uses implicit default font and color tables.
+            if fragment.find("fonttable") is None:
+                table = ET.SubElement(fragment, "fonttable")
+                ET.SubElement(table, "font", id="3", charset="iso-8859-1", name="Arial")
+        else:
+            try:
+                preflight_cdxml(context, part, plan)
+                fragment = ET.fromstring(serialize_cdxml(context, part, plan))
+            except CdxmlUnsupportedObjectError:
+                image = _projection(context, part, rect)
+                if image is None:
+                    continue
+                image.set("id", str(next_id))
+                next_id += 1
+                image.set("Z", str(z))
+                z += 1
+                page.append(image)
                 continue
-            image.set("id", str(next_id))
-            next_id += 1
-            image.set("Z", str(z))
-            z += 1
-            page.append(image)
-            continue
         for key, value in fragment.attrib.items():
             if key != "bgcolor":
                 root.set(key, value)
@@ -141,7 +130,7 @@ def serialize_working_document(context: SceneRenderContext, rect: QRectF) -> byt
         for element in source_page.iter():
             if element is source_page:
                 continue
-            for key in ("id", "B", "E", "SupersededBy"):
+            for key in ("id", "B", "E", "SupersededBy", "object"):
                 if key in element.attrib:
                     element.set(key, identities[element.attrib[key]])
             for key in ("BondOrdering", "ConnectionOrder"):
@@ -158,6 +147,46 @@ def serialize_working_document(context: SceneRenderContext, rect: QRectF) -> byt
                 element.set("Z", z_map[int(element.attrib["Z"])])
         page.extend(list(source_page))
     return ET.tostring(root, encoding="utf-8", xml_declaration=True)
+
+
+def _working_parts(
+    context: SceneRenderContext,
+    items: list[QGraphicsItem],
+    clipboard: tuple[ET.Element, set[QGraphicsItem]] | None,
+) -> dict[tuple[str, int], list[QGraphicsItem]]:
+    # Keep each molecule whole. Other records and their children form one
+    # visual unit, so a styled note or orbital is never partially dropped.
+    components = connected_atom_components(
+        context.model.atoms, ((b.a, b.b) for b in context.model.bonds if b is not None)
+    )
+    atom_groups = {
+        aid: index for index, component in enumerate(components) for aid in component
+    }
+    parts: dict[tuple[str, int], list[QGraphicsItem]] = defaultdict(list)
+    for item in reversed(items):
+        if clipboard is not None and item in clipboard[1]:
+            parts[("clipboard", 0)].append(item)
+            continue
+        owner = item
+        while (parent := owner.parentItem()) is not None:
+            owner = parent
+        role, identity = owner.data(0), owner.data(1)
+        if role == "atom" and identity in atom_groups:
+            part_key = ("molecule", atom_groups[identity])
+        elif (
+            role == "bond"
+            and isinstance(identity, int)
+            and context.model.bonds[identity] is not None
+        ):
+            bond = context.model.bonds[identity]
+            assert bond is not None
+            part_key = ("molecule", atom_groups[bond.a])
+        else:
+            part_key = ("item", id(owner))
+        parts[part_key].append(item)
+    if clipboard is not None:
+        parts.setdefault(("clipboard", 0), [])
+    return parts
 
 
 def _projection(

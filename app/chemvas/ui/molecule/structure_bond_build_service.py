@@ -129,7 +129,9 @@ class StructureBondBuildService:
                     else:
                         self.committer.release_recorded_change(snapshot)
                 return result
-            return self._add_new_bond(snapshot, start_id, end_id, style, order)
+            return self._add_new_bond(
+                snapshot, start_id, end_id, style, order, joins_atoms=len(anchors) == 2
+            )
         except Exception as error:
             if snapshot is not None:
                 self.committer.abort_recorded_change(snapshot, original_error=error)
@@ -181,6 +183,8 @@ class StructureBondBuildService:
         end_id: int,
         style: str,
         order: int,
+        *,
+        joins_atoms: bool,
     ) -> tuple[int, int] | None:
         bond_id = self.committer.add_bond(start_id, end_id, order)
         bond = self.canvas.model.bond_for_id(bond_id)
@@ -193,8 +197,32 @@ class StructureBondBuildService:
         self.move_controller.redraw_connected_bonds(start_id, skip_bond_id=bond_id)
         self.move_controller.redraw_connected_bonds(end_id, skip_bond_id=bond_id)
         if snapshot is not None:
+            if joins_atoms:
+                try:
+                    self._validate_mixed_connection()
+                except ValueError as error:
+                    self.committer.abort_recorded_change(snapshot)
+                    notify_error_for(
+                        self.canvas,
+                        f"Cannot save this connection in CDXML: {error}",
+                    )
+                    return None
             self.committer.record_additions(snapshot)
         return start_id, end_id
+
+    def _validate_mixed_connection(self) -> None:
+        if self.canvas.runtime_state.document_metadata_state.cdxml_source is None:
+            return
+
+        from chemvas.features.cdxml_native_writer import native_document_tree
+        from chemvas.ui.export.cdxml_mixed_document import clipboard_graph
+
+        # A bridge can promote distant working labels into the pasted graph.
+        # Use the save writer on that graph before committing the undo entry.
+        state = self.canvas.services.canvas_document_session_service.snapshot_state()
+        graph = clipboard_graph(state) if "cdxml_source" in state else None
+        if graph is not None:
+            native_document_tree(graph[0])
 
 
 __all__ = ["StructureBondBuildService"]
