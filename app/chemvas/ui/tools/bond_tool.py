@@ -11,7 +11,10 @@ from chemvas.ui.molecule.bond_preview_access import (
     build_bond_preview_items_for,
     update_bond_preview_items_for,
 )
-from chemvas.ui.molecule.structure_geometry_access import default_bond_endpoint_for
+from chemvas.ui.molecule.structure_geometry_access import (
+    bond_endpoint_tolerance,
+    default_bond_endpoint_for,
+)
 from chemvas.ui.molecule.structure_mutation_access import add_bond_between_points_for
 from chemvas.ui.selection.selection_queries import scene_selected_items_for
 from chemvas.ui.tools.bond_tool_logic import (
@@ -70,9 +73,13 @@ class BondTool(Tool):
         )
         self._preview_signature = None
 
-    def _set_preview_items(self, start: QPointF, end: QPointF) -> None:
+    def _set_preview_items(
+        self, start: QPointF, end: QPointF, target_atom: int | None = None
+    ) -> None:
         settings = self.canvas.runtime_state.tool_settings_state
         signature = f"{settings.active_bond_style}:{settings.active_bond_order}"
+        if target_atom is not None:
+            signature += f":{target_atom}"
         if self._preview_items and self._preview_signature == signature:
             if update_bond_preview_items_for(
                 self.canvas,
@@ -80,14 +87,14 @@ class BondTool(Tool):
                 start,
                 end,
                 a_id=self._start_atom_id,
-                b_id=None,
+                b_id=target_atom,
                 style=settings.active_bond_style,
                 order=settings.active_bond_order,
             ):
                 return
         self._clear_preview_items()
         items = build_bond_preview_items_for(
-            self.canvas, start, end, self._start_atom_id, None
+            self.canvas, start, end, self._start_atom_id, target_atom
         )
         if not items:
             return
@@ -96,9 +103,15 @@ class BondTool(Tool):
 
     def _apply_active_style_to_bond(self, bond_id: int) -> bool:
         settings = self.canvas.runtime_state.tool_settings_state
+        bond = self.canvas.model.bond_for_id(bond_id)
+        style = settings.active_bond_style
+        if bond is not None and style == "double":
+            style = self.canvas.runtime_state.bond_graphics_state.explicit_style(
+                bond.a, bond.b, style
+            )
         return apply_active_bond_style(
-            self.canvas.model.bond_for_id(bond_id),
-            settings.active_bond_style,
+            bond,
+            style,
             settings.active_bond_order,
             apply_style=lambda style, order: self.context.apply_bond_style(
                 bond_id, style, order
@@ -156,13 +169,13 @@ class BondTool(Tool):
             ignore_start=True,
         )
         snapped = self._snap_endpoint(self._start_pos, current_pos)
-        self._set_preview_items(self._start_pos, snapped)
         # Atom targets keep their exact geometry; they are not angle snaps.
         target_atom = self.context.find_atom_near(
             snapped.x(),
             snapped.y(),
-            self.canvas.renderer.style.bond_length_px * BOND_PICK_RADIUS_RATIO,
+            bond_endpoint_tolerance(self.canvas),
         )
+        self._set_preview_items(self._start_pos, snapped, target_atom)
         self._angle_guide = (
             ((self._start_pos.x(), self._start_pos.y()), (snapped.x(), snapped.y()))
             if target_atom is None and snapped != self._start_pos

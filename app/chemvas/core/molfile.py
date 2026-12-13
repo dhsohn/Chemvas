@@ -148,7 +148,12 @@ def write_molfile(
             raise MolfileError(
                 "Cannot export to MOL: double_either requires bond order 2."
             )
-        if bond.style in {"dotted", "dotted_double", "dotted_double_outer"}:
+        if bond.style in {
+            "dotted",
+            "dotted_double",
+            "dotted_double_center",
+            "dotted_double_outer",
+        }:
             raise MolfileError(
                 "Cannot export to MOL: dotted contacts cannot be represented as "
                 "ordinary covalent bonds. Export a drawing of the covalent "

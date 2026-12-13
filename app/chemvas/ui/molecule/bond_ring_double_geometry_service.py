@@ -4,6 +4,7 @@ import math
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document import Bond
+from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
 from chemvas.features.rendering import (
     DOUBLE_STYLE_DEFAULT,
     DOUBLE_STYLE_OUTER,
@@ -121,7 +122,7 @@ class BondRingDoubleGeometryService:
         outer_a = project(base_a3)
         outer_b = project(base_b3)
         base_outer = (outer_a[0], outer_a[1], outer_b[0], outer_b[1])
-        spacing = self.context.renderer.bond_spacing() * 1.1
+        spacing = self.context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR
         variant = normalized_plain_double_style(style, 2)
         fractions = (
             (-0.5, 0.5)
@@ -194,7 +195,14 @@ class BondRingDoubleGeometryService:
         tuple[float, float, float, float],
         tuple[float, float],
     ]:
-        if center_3d is not None and a_id is not None and b_id is not None:
+        # An explicit CDXML side is relative to the projected page axis.
+        # The 3D inward vector can point in the opposite direction.
+        if (
+            center_3d is not None
+            and a_id is not None
+            and b_id is not None
+            and not self.renderer.line_geometry._has_directed_side(a_id, b_id)
+        ):
             projected = self._projected_3d_segments(
                 a,
                 b,

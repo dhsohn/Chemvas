@@ -1,0 +1,96 @@
+"""Live structure presentation during paste and history replay."""
+
+from unittest.mock import patch
+
+import pytest
+
+from chemvas.features.cdxml_document import parse_cdxml_document
+from chemvas.ui.molecule.native_atom_labels import NativeAtomLabelItem
+from tests.test_native_clipboard_attributes import _carbon_bond, _copy
+from tests.test_native_clipboard_attributes import views as views
+from tests.test_native_structure_clipboard import _open, _paste
+
+RAW = (
+    _carbon_bond("O", "8", "0")
+    .replace(b"<t><s>", b'<t p="120 100"><s size="14" face="96">')
+    .replace(b'<b id="5"', b'<b id="5" Display="Bold" BoldWidth="4"')
+)
+
+
+@pytest.mark.parametrize(
+    "raw",
+    [
+        RAW,
+        RAW.replace(b' BoldWidth="4"', b"").replace(
+            b"<CDXML>", b'<CDXML BoldWidth="4">'
+        ),
+    ],
+)
+def test_native_paste_draws_labels_and_bonds_through_history(views, raw):
+    source, target = views
+    _open(source, raw)
+    history = target.services.history_service
+    atoms = target.runtime_state.atom_graphics_state
+    bonds = target.runtime_state.bond_graphics_state
+
+    def check_live():
+        (key,) = atoms.native_labels
+        assert atoms.native_labels[key].runs[0][2] == 14
+        item = atoms.atom_items[key]
+        assert isinstance(item, NativeAtomLabelItem)
+        assert item.scene() is target.scene()
+        (metrics,) = bonds.native_metrics.values()
+        assert metrics["bold_bond_width"] == 4
+        (strip,) = bonds.bond_items[0]
+        assert strip.polygon().boundingRect().height() == pytest.approx(4)
+        return item
+
+    assert _paste(target, _copy(source))
+    assert check_live().isSelected()
+    history.undo()
+    assert not history.can_undo()
+    assert not atoms.native_labels and not atoms.atom_items
+    assert not bonds.native_metrics and not bonds.bond_items
+    history.redo()
+    check_live()
+    assert not history.can_redo()
+
+
+def test_failed_native_paste_restores_existing_projections(views):
+    source, target = views
+    _open(source, RAW)
+    session = _open(target, RAW)
+    before = session.snapshot_state()
+    atoms = target.runtime_state.atom_graphics_state
+    bonds = target.runtime_state.bond_graphics_state
+    labels, metrics = dict(atoms.native_labels), dict(bonds.native_metrics)
+    (original,) = atoms.atom_items.values()
+    payload = _copy(source)
+    with (
+        patch(
+            "chemvas.ui.scene.scene_native_paste.serialize_cdxml_document",
+            side_effect=RuntimeError("late failure"),
+        ),
+        pytest.raises(RuntimeError, match="late failure"),
+    ):
+        _paste(target, payload)
+    assert session.snapshot_state() == before
+    assert atoms.native_labels == labels and bonds.native_metrics == metrics
+    assert list(atoms.atom_items.values()) == [original]
+    assert original.isSelected()
+    assert not target.services.history_service.can_undo()
+
+
+def test_ordinary_paste_keeps_working_graphics(views):
+    source, target = views
+    state = parse_cdxml_document(RAW).state
+    del state["cdxml_source"]
+    source.services.canvas_document_session_service.apply_state(state)
+    payload = _copy(source)
+    assert "native_structure" not in payload
+    assert _paste(target, payload)
+    atoms = target.runtime_state.atom_graphics_state
+    (item,) = atoms.atom_items.values()
+    assert item.isSelected() and not isinstance(item, NativeAtomLabelItem)
+    assert not atoms.native_labels
+    assert not target.runtime_state.bond_graphics_state.native_metrics

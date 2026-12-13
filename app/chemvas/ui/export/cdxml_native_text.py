@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Any
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QTextCharFormat, QTextDocument
 
+from chemvas.features.cdxml_label_presentation import ensure_font_id
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
 
 if TYPE_CHECKING:
@@ -28,22 +29,12 @@ def write_native_caption(
     resolved against; without them an omitted family would be saved as the
     toolkit's generic default instead of the font the caption shows.
     """
+    defaults = text_defaults or {}
     document = QTextDocument()
     document.setDefaultFont(_default_font(document.defaultFont(), text_defaults))
     document.setHtml(state.get("html", ""))
     if not state.get("html"):
         document.setPlainText(state["text"])
-    fonts = root.find("fonttable")
-    if fonts is None:
-        fonts = ET.SubElement(root, "fonttable")
-
-    def font_id(name: str) -> str:
-        for font in fonts:
-            if font.get("name") == name:
-                return font.attrib["id"]
-        identity = str(max((int(f.get("id", "0")) for f in fonts), default=0) + 1)
-        ET.SubElement(fonts, "font", id=identity, name=name, charset="utf-8")
-        return identity
 
     def append_run(font: QFont, fmt: QTextCharFormat, text: str) -> ET.Element:
         size = font.pointSizeF()
@@ -67,10 +58,15 @@ def write_native_caption(
         run = ET.SubElement(
             node,
             "s",
-            font=font_id(font.family()),
+            font=ensure_font_id(root, font.family()),
             size=f"{size:.12g}",
             face=str(face),
-            color=allocate_native_color_index(root, fmt.foreground().color().name()),
+            color=allocate_native_color_index(
+                root,
+                fmt.foreground().color().name()
+                if fmt.foreground().style() != Qt.BrushStyle.NoBrush
+                else defaults.get("text_color", "#000000"),
+            ),
         )
         run.text = text
         return run
@@ -84,7 +80,13 @@ def write_native_caption(
     pending = 0
     previous: ET.Element | None = None
     while block.isValid():
-        alignment = block.blockFormat().alignment()
+        block_format = block.blockFormat()
+        alignment = block_format.alignment()
+        if not block_format.hasProperty(QTextCharFormat.Property.BlockAlignment):
+            alignment = {
+                "center": Qt.AlignmentFlag.AlignHCenter,
+                "right": Qt.AlignmentFlag.AlignRight,
+            }.get(defaults.get("text_alignment", "left"), Qt.AlignmentFlag.AlignLeft)
         if first:
             node.set(
                 "Justification",
@@ -125,6 +127,9 @@ def _default_font(base: QFont, text_defaults: Mapping[str, Any] | None) -> QFont
     family = text_defaults.get("text_font_family")
     if isinstance(family, str) and family:
         font.setFamilies([family])
+    size = text_defaults.get("text_font_size")
+    if isinstance(size, int) and size > 0:
+        font.setPointSizeF(size)
     weight = text_defaults.get("text_font_weight")
     if type(weight) is int and 1 <= weight <= 1000:
         font.setWeight(QFont.Weight(weight))

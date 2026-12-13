@@ -145,7 +145,9 @@ class CanvasHistoryRecordingService:
         if added_groups:
             commands.extend(added_groups)
         if source_command is not None:
-            commands.append(source_command)
+            # Replay with native styles already installed when graphics are built.
+            # Undo removes the pasted graph before reverting those styles.
+            commands.insert(0, source_command)
         metadata = self.canvas.runtime_state.document_metadata_state
         if bond_states and metadata.cdxml_source is not None:
             # Forward tools can redraw neighbours after the new bonds. Model

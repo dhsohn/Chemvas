@@ -385,3 +385,28 @@ def test_showing_handles_leaves_the_item_pen_alone(drawing):
 
     assert arrow.pen().color().name() == pen_before.color().name()
     assert arrow.pen().widthF() == pen_before.widthF()
+
+
+def test_native_caption_rotation_drag_restores_the_whole_selection(drawing, tmp_path):
+    from tests.test_native_caption_fonts import CAPTION
+    from tests.test_native_structure_clipboard import _open
+
+    window, canvas = drawing
+    raw = CAPTION.format(family="Arial").replace(
+        "</page>",
+        '<fragment id="40"><n id="41" p="180 100"/><n id="42" p="220 100"/>'
+        '<b id="43" B="41" E="42"/></fragment></page>',
+    )
+    session = _open(canvas, raw.encode())
+    errors = []
+    canvas.runtime_state.callback_state.error = errors.append
+    _select_all(window, canvas)
+    before = session.snapshot_state()
+    history = history_service_for_window(window).state
+    undo, redo = tuple(history.history), tuple(history.redo_stack)
+    center = _outlines(canvas, "frame")[0].path().boundingRect().center()
+    _drag_knob(canvas, 30.0, center=center)
+    assert len(errors) == 1 and "rotation" in errors[0].lower()
+    assert session.snapshot_state() == before
+    assert (tuple(history.history), tuple(history.redo_stack)) == (undo, redo)
+    session.save_to_file(str(tmp_path / "after.cdxml"))

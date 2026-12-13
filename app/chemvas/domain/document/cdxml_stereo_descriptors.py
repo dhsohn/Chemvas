@@ -53,9 +53,9 @@ _BOND_PRESENTATION_FIELDS = frozenset({"color"})
 # Native ``DoublePosition`` only chooses the side the second line is drawn on.
 # Each family shares one Display, so a side change stays presentation.
 _DOUBLE_POSITION_FAMILIES = (
-    frozenset({"double", "double_center", "double_outer"}),
+    frozenset({"double", "double_left", "double_center", "double_outer"}),
     frozenset({"bold_in", "bold_center", "bold_out"}),
-    frozenset({"dotted_double", "dotted_double_outer"}),
+    frozenset({"dotted_double", "dotted_double_center", "dotted_double_outer"}),
 )
 
 

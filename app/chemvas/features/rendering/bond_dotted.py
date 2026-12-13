@@ -1,8 +1,51 @@
 from __future__ import annotations
 
 import math
+from dataclasses import dataclass
 
 Point2D = tuple[float, float]
+
+
+@dataclass(frozen=True)
+class DotRow:
+    origin: Point2D
+    step: Point2D
+    count: int
+
+    def center(self, index: int) -> Point2D:
+        return self.origin[0] + self.step[0] * (index + 0.5), self.origin[
+            1
+        ] + self.step[1] * (index + 0.5)
+
+    def touches(self, box: tuple[float, float, float, float], radius: float) -> bool:
+        # Distance to a rectangle is convex along the row. Search the discrete
+        # minimum without allocating dots for an arbitrarily long XML bond.
+        def distance(i: int) -> float:
+            x, y = self.center(i)
+            return math.hypot(
+                max(box[0] - x, 0, x - box[2]), max(box[1] - y, 0, y - box[3])
+            )
+
+        lo, hi = 0, self.count - 1
+        while lo < hi:
+            mid = (lo + hi) // 2
+            if distance(mid) <= distance(mid + 1):
+                hi = mid
+            else:
+                lo = mid + 1
+        return distance(lo) < radius
+
+
+def dotted_radius(width: float) -> float:
+    return max(0.4, width * 0.58)
+
+
+def dotted_spacing(interval: float, radius: float) -> float:
+    return max(interval * 0.95, radius * 4)
+
+
+def dotted_trim(interval: float, radius: float) -> float:
+    return max(interval * 0.4, radius * 1.75)
 
 
 def dotted_bond_dot_centers(
@@ -15,11 +58,33 @@ def dotted_bond_dot_centers(
     end_trim: float,
     target_spacing: float,
 ) -> list[Point2D]:
+    row = dotted_row(
+        x1,
+        y1,
+        x2,
+        y2,
+        start_trim=start_trim,
+        end_trim=end_trim,
+        target_spacing=target_spacing,
+    )
+    return [row.center(i) for i in range(row.count)]
+
+
+def dotted_row(
+    x1: float,
+    y1: float,
+    x2: float,
+    y2: float,
+    *,
+    start_trim: float,
+    end_trim: float,
+    target_spacing: float,
+) -> DotRow:
     dx = x2 - x1
     dy = y2 - y1
     length = math.hypot(dx, dy)
     if length <= 1e-6:
-        return [(x1, y1)]
+        return DotRow((x1, y1), (0, 0), 1)
 
     ux = dx / length
     uy = dy / length
@@ -36,15 +101,18 @@ def dotted_bond_dot_centers(
     usable_length = math.hypot(end_x - start_x, end_y - start_y)
 
     if usable_length <= 1e-6:
-        return [((x1 + x2) * 0.5, (y1 + y2) * 0.5)]
+        return DotRow(((x1 + x2) * 0.5, (y1 + y2) * 0.5), (0, 0), 1)
 
     count = max(1, int(usable_length / target_spacing))
     step = usable_length / count
-    centers: list[Point2D] = []
-    for index in range(count):
-        distance = step * (index + 0.5)
-        centers.append((start_x + ux * distance, start_y + uy * distance))
-    return centers
+    return DotRow((start_x, start_y), (ux * step, uy * step), count)
 
 
-__all__ = ["dotted_bond_dot_centers"]
+__all__ = [
+    "DotRow",
+    "dotted_bond_dot_centers",
+    "dotted_radius",
+    "dotted_row",
+    "dotted_spacing",
+    "dotted_trim",
+]

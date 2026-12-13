@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-from functools import wraps
 from typing import TYPE_CHECKING, ClassVar
 
 from chemvas.domain.document import VALID_LINE_KINDS
@@ -16,6 +15,7 @@ from chemvas.ui.history.history_commands import (
     SetAnnotationSettingsCommand,
     UpdateSceneItemCommand,
 )
+from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 from chemvas.ui.scene.annotation_style_service import apply_annotation_style_for
 from chemvas.ui.selection.selection_queries import selected_scene_items_for
 from chemvas.ui.transactions.document import document_transaction
@@ -26,18 +26,6 @@ if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_history_service import CanvasHistoryService
     from chemvas.ui.canvas.canvas_view import CanvasView
     from chemvas.ui.insert.insert_controller import InsertController
-
-
-def _atomic_shape_style_change(operation):
-    @wraps(operation)
-    def run(controller, *args, **kwargs):
-        with document_transaction(
-            controller.canvas,
-            history_service=controller.history,
-        ):
-            return operation(controller, *args, **kwargs)
-
-    return run
 
 
 class CanvasToolModeController:
@@ -163,11 +151,7 @@ class CanvasToolModeController:
             if item.data(0) == "shape"
         ]
 
-    @_atomic_shape_style_change
-    def _apply_shape_stroke_to_selected(self, stroke_style: str) -> bool:
-        shapes = self._selected_shape_items()
-        if not shapes:
-            return False
+    def _set_shape_stroke(self, shapes: list, stroke_style: str) -> None:
         for item in shapes:
             before = shape_state_dict_for(self.canvas, item)
             new_state = dict(before)
@@ -181,18 +165,24 @@ class CanvasToolModeController:
                     UpdateSceneItemCommand(require_scene_record_id(item), before, after)
                 )
         self.canvas.services.selection.update_selection_outline()
-        return True
 
     def set_shape_stroke(self, stroke_style: str) -> None:
         if stroke_style not in STROKE_STYLES:
             return
         self._cancel_active_insert_modes()
-        applied = self._apply_shape_stroke_to_selected(stroke_style)
+        shapes = self._selected_shape_items()
+        if shapes:
+            with guarded_native_edit(
+                self.canvas, "stroke style", history_service=self.history
+            ) as edit:
+                self._set_shape_stroke(shapes, stroke_style)
+            if edit.refused:
+                return
         # "none" is a first-class drawing default so background panels can be
         # drawn borderless; the drag preview substitutes a dashed guide so the
         # draw stays visible until release.
         set_tool_setting_for(self.canvas, "active_shape_stroke", stroke_style)
-        if not applied:
+        if not shapes:
             self._set_active_tool("shape")
         self._refresh_tool_mode()
 

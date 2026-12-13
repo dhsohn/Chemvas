@@ -35,7 +35,7 @@ def state():
 def test_per_bond_dimensions_and_reset_survive_redraw_and_move():
     with detached_document_scene(state()) as context:
         original = context.renderer.style
-        for bond_id, width, spacing in ((0, 0.3, 1.296), (1, 1.2, 2.592)):
+        for bond_id, width, spacing in ((0, 0.3, 1.296), (1, 1.2, 1.296)):
             with native_bond_style(context, bond_id):
                 assert context.renderer.bond_line_width() == pytest.approx(width)
                 assert context.renderer.bond_spacing() * 1.1 == pytest.approx(spacing)
@@ -43,6 +43,8 @@ def test_per_bond_dimensions_and_reset_survive_redraw_and_move():
             context.bonds.redraw_bond(bond_id)
         context.model.atoms[0].x += 1
         context.bonds.update_bond_geometry(0)
+        with native_bond_style(context, 0):
+            assert context.renderer.bond_spacing() * 1.1 == pytest.approx(6.2 * 0.18)
         assert context.renderer.style == original
         with pytest.raises(RuntimeError), native_bond_style(context, 0):
             raise RuntimeError("restore even after an interrupted render")

@@ -22,6 +22,7 @@ from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.history.history_commands import GroupSceneItemsCommand
 from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
+from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 from chemvas.ui.scene.image_actions import image_bytes_from_mime, insert_image_bytes
 from chemvas.ui.scene.scene_clipboard_access import (
     build_selection_clipboard_payload_for_canvas,
@@ -166,8 +167,7 @@ class SceneClipboardController:
                 try:
                     data = image_bytes_from_mime(mime)
                     if data is not None:
-                        insert_image_bytes(self.canvas, data)
-                        return True
+                        return insert_image_bytes(self.canvas, data) is not None
                 except ValueError as error:
                     QMessageBox.warning(self.canvas, "Paste Image", str(error))
                     return False
@@ -221,9 +221,16 @@ class SceneClipboardController:
             existing_images = canvas.runtime_state.image_state.snapshot(image_to_state)
             validate_image_collection_budget([*existing_images, *incoming_images])
             validate_image_states(incoming_images)
-        with document_transaction(
-            canvas, history_service=canvas.services.history_service
-        ):
+        history = canvas.services.history_service
+        # Native installation already serializes the destination inside this
+        # transaction. Plain payloads need the same protection on native pages.
+        with (
+            document_transaction(canvas, history_service=history)
+            if payload is not None and "native_structure" in payload
+            else guarded_native_edit(
+                canvas, "paste", history_service=history, check_stacking=True
+            )
+        ) as edit:
             result = apply_paste_payload(
                 atoms=plan.atoms,
                 bonds=plan.bonds,
@@ -288,8 +295,7 @@ class SceneClipboardController:
             canvas.runtime_state.scene_clipboard_state.record_paste_source(
                 plan.paste_source_json, plan.paste_count
             )
-
-        return True
+        return edit is None or not edit.refused
 
     def _apply_pasted_perspective(
         self,

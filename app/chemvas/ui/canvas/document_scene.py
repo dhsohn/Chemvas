@@ -154,7 +154,10 @@ def populate_document_scene(
     from chemvas.ui.molecule.native_atom_labels import native_atom_labels
 
     context.state.atom_graphics_state.native_labels = native_atom_labels(state)
-    context.state.bond_graphics_state.native_metrics = native_bond_metrics(state)
+    graphics = context.state.bond_graphics_state
+    graphics.native_metrics, graphics.native_defaults, graphics.automatic_sides = (
+        native_bond_metrics(state)
+    )
     prepare_molecule_for_scene(context.model)
     render_molecule(context)
 

@@ -14,6 +14,7 @@ from chemvas.features.rendering import (
 )
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.molecule.native_edit_guard import require_savable_native_edit
+from chemvas.ui.molecule.structure_geometry_access import bond_endpoint_tolerance
 
 if TYPE_CHECKING:
     from chemvas.domain.points import PointLike
@@ -55,7 +56,7 @@ class StructureBondBuildService:
         record: bool = True,
     ) -> tuple[int, int] | None:
         """Build through the same rules; an unrecorded caller owns its transaction."""
-        snap_tol = self.canvas.renderer.style.bond_length_px * 0.1
+        snap_tol = bond_endpoint_tolerance(self.canvas)
         if (
             start == end
             or math.hypot(start.x() - end.x(), start.y() - end.y()) <= snap_tol
@@ -151,6 +152,10 @@ class StructureBondBuildService:
             style,
             order,
         )
+        if next_style == "double" and style == "double":
+            next_style = self.canvas.runtime_state.bond_graphics_state.explicit_style(
+                bond.a, bond.b, next_style
+            )
         if not self._accept_bond_style(next_style, next_order):
             return None
         bond.style = next_style

@@ -36,8 +36,8 @@ from chemvas.ui.history.history_commands import (
     UpdateSceneItemCommand,
 )
 from chemvas.ui.molecule.bond_graphics_access import apply_color_to_bond_item_for
+from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 from chemvas.ui.scene.scene_item_access import item_is_in_canvas_scene
-from chemvas.ui.transactions.document import document_transaction
 from chemvas.ui.transactions.scene_runtime import graphics_item_is_deleted
 from chemvas.ui.window.main_window_config import COLOR_TOOL_MESSAGES, RING_FILL_GUIDANCE
 
@@ -123,7 +123,9 @@ class CanvasColorMutationService:
         selected = self._live_items(items)
         if not selected:
             return
-        with document_transaction(self.canvas, history_service=self.history):
+        with guarded_native_edit(
+            self.canvas, "color", history_service=self.history
+        ) as edit:
             targets = []
             seen: set[int] = set()
             for item in selected:
@@ -140,6 +142,8 @@ class CanvasColorMutationService:
             for item in targets:
                 commands.extend(self._apply_color(item, color))
             self._publish(commands)
+        if edit.refused:
+            return
         if all(
             isinstance(item, AtomDotItem) and item.brush().color().alpha() == 0
             for item in selected
@@ -276,7 +280,9 @@ class CanvasColorMutationService:
         targets = list(
             dict.fromkeys(item for item in selected if item.data(0) == "ring")
         )
-        with document_transaction(self.canvas, history_service=self.history):
+        with guarded_native_edit(
+            self.canvas, "ring fill", history_service=self.history
+        ):
             selected_atoms: set[int] = set()
             selected_bond_ids: set[int] = set()
             for item in selected:

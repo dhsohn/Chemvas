@@ -9,6 +9,7 @@ BOLD_STYLE_DEFAULT = "bold_in"
 BOLD_STYLE_CENTER = "bold_center"
 BOLD_STYLE_OUTER = "bold_out"
 DOTTED_DOUBLE_STYLE_DEFAULT = "dotted_double"
+DOTTED_DOUBLE_STYLE_CENTER = "dotted_double_center"
 DOTTED_DOUBLE_STYLE_OUTER = "dotted_double_outer"
 
 DOUBLE_STYLE_SEQUENCE = (
@@ -16,8 +17,11 @@ DOUBLE_STYLE_SEQUENCE = (
     DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_OUTER,
 )
+# Center is recorded from native DoublePosition only. The plain-bond UI cycle
+# stays on DOUBLE_STYLE_SEQUENCE and does not step through this token.
 DOTTED_DOUBLE_STYLE_SEQUENCE = (
     DOTTED_DOUBLE_STYLE_DEFAULT,
+    DOTTED_DOUBLE_STYLE_CENTER,
     DOTTED_DOUBLE_STYLE_OUTER,
 )
 BOLD_DOUBLE_STYLE_SEQUENCE = (
@@ -26,7 +30,8 @@ BOLD_DOUBLE_STYLE_SEQUENCE = (
     BOLD_STYLE_OUTER,
 )
 
-PLAIN_DOUBLE_STYLES = frozenset(DOUBLE_STYLE_SEQUENCE)
+# The default token can mean Auto in a retained native drawing.
+PLAIN_DOUBLE_STYLES = frozenset((*DOUBLE_STYLE_SEQUENCE, "double_left"))
 DOTTED_DOUBLE_STYLES = frozenset(DOTTED_DOUBLE_STYLE_SEQUENCE)
 BOLD_DOUBLE_STYLES = frozenset(BOLD_DOUBLE_STYLE_SEQUENCE)
 BOLD_BOND_STYLES = frozenset(BOLD_DOUBLE_STYLE_SEQUENCE)
@@ -34,7 +39,7 @@ STANDARD_BOND_STYLES = frozenset(
     {
         "single",
         "triple",
-        *DOUBLE_STYLE_SEQUENCE,
+        *PLAIN_DOUBLE_STYLES,
     }
 )
 
@@ -46,7 +51,7 @@ def is_plain_double_bond_style(style: str, order: int) -> bool:
 
 
 def normalized_plain_double_style(style: str, order: int) -> str:
-    if is_plain_double_bond_style(style, order) and style in PLAIN_DOUBLE_STYLES:
+    if order == 2 and style in DOUBLE_STYLE_SEQUENCE:
         return style
     return DOUBLE_STYLE_DEFAULT
 
@@ -127,6 +132,8 @@ def base_plain_double_style_for_dotted_variant(style: str, order: int) -> str:
     variant = dotted_double_variant_for_style(style, order)
     if variant == DOTTED_DOUBLE_STYLE_OUTER:
         return DOUBLE_STYLE_OUTER
+    if variant == DOTTED_DOUBLE_STYLE_CENTER:
+        return DOUBLE_STYLE_CENTER
     return DOUBLE_STYLE_DEFAULT
 
 
@@ -180,6 +187,10 @@ def style_for_recorded_double_position(family: str, position: str | None) -> str
     if family == "bold":
         return bold_double_style_for_position(plain)
     if family == "dotted":
+        # double_center has no dotted overlay variant. An explicit native
+        # Center on a dotted family is the only way to record this style.
+        if plain == DOUBLE_STYLE_CENTER:
+            return DOTTED_DOUBLE_STYLE_CENTER
         return dotted_double_variant_for_style(plain, 2)
     return None
 
@@ -224,6 +235,7 @@ __all__ = [
     "BOLD_STYLE_DEFAULT",
     "BOLD_STYLE_OUTER",
     "DOTTED_DOUBLE_STYLES",
+    "DOTTED_DOUBLE_STYLE_CENTER",
     "DOTTED_DOUBLE_STYLE_DEFAULT",
     "DOTTED_DOUBLE_STYLE_OUTER",
     "DOTTED_DOUBLE_STYLE_SEQUENCE",

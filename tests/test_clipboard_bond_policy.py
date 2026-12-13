@@ -28,8 +28,16 @@ from tests.canvas_factory import build_canvas_view
 _ALLOWED_ORDERS = {
     **dict.fromkeys(("single", "bold_in", "bold_center", "bold_out"), {1, 2, 3}),
     **dict.fromkeys(("wavy", "hash_plain", "wedge", "hash", "dotted"), {1}),
-    **dict.fromkeys(("double", "double_center", "double_outer"), {2}),
-    **dict.fromkeys(("double_either", "dotted_double", "dotted_double_outer"), {2}),
+    **dict.fromkeys(("double", "double_left", "double_center", "double_outer"), {2}),
+    **dict.fromkeys(
+        (
+            "double_either",
+            "dotted_double",
+            "dotted_double_center",
+            "dotted_double_outer",
+        ),
+        {2},
+    ),
     "triple": {3},
 }
 _PAIRS = [

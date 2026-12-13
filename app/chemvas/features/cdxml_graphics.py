@@ -18,6 +18,14 @@ if TYPE_CHECKING:
 from PIL import Image, ImageDraw
 
 from chemvas.domain.document.images import MAX_IMAGE_BYTES, image_state_from_bytes
+from chemvas.features.cdxml_artwork_geometry import (
+    DegenerateArrowError,
+    arrow_head,
+    arrow_paths,
+    bold_graphic,
+    ellipse_axes,
+)
+from chemvas.features.cdxml_bond_metrics import bond_line_separation
 
 
 def _native_incomplete_ring_curve(reader: Any, e: ET.Element) -> bool:
@@ -168,8 +176,10 @@ def _overlapping_chemistry(
                 # the outline/hash pen, not just the larger of the two.
                 padding += number("BoldWidth", "2") / 2
             if bond.get("Order", "1") != "1":
-                padding += (
-                    number("BondSpacing", "18") * number("BondLength", "14.4") / 100
+                padding += bond_line_separation(
+                    bond,
+                    reader.parents,
+                    math.dist(positions[bond.attrib["B"]], positions[bond.attrib["E"]]),
                 )
         except ValueError:
             # Invalid stroke metrics are rejected by the native presentation
@@ -221,11 +231,8 @@ def _curve_flags(reader: Any, e: ET.Element) -> int:
 
 def native_stroke_width(reader: Any, e: ET.Element, line_width: float) -> float:
     """Return the stroke width ChemDraw draws for a native graphic or arrow."""
-    styles = " ".join(
-        e.get(key, "") for key in ("LineType", "RectangleType", "OvalType")
-    )
-    bold_curve = e.tag == "curve" and bool(_curve_flags(reader, e) & 4)
-    if "Bold" not in styles.split() and not bold_curve:
+    flags = _curve_flags(reader, e) if e.tag == "curve" else 0
+    if not bold_graphic(e, curve_flags=flags):
         return line_width
     width = float(reader.number(reader.inherited(e, "BoldWidth", "2"), e))
     if not 0 < width <= 100:
@@ -287,37 +294,16 @@ class _GraphicProjection:
         ]
         self.paths.append((ps, True, self.color if filled else None))
 
+    def metric(self, name: str, default: str) -> float:
+        return float(self.reader.number(self.e.get(name, default), self.e))
+
     def head(
         self, tip: tuple[float, float], prev: tuple[float, float], kind: str = "Full"
     ) -> None:
-        dx, dy = (tip[0] - prev[0], tip[1] - prev[1])
-        length = math.hypot(dx, dy)
-        if not length:
-            return
-        ux, uy = (dx / length, dy / length)
-        size = (
-            self.reader.number(self.e.get("HeadSize", "600"), self.e) * self.width / 100
-        )
-        spread = (
-            self.reader.number(self.e.get("ArrowheadWidth", "200"), self.e)
-            * self.width
-            / 100
-        )
-        left = (tip[0] - size * ux + spread * uy, tip[1] - size * uy - spread * ux)
-        right = (tip[0] - size * ux - spread * uy, tip[1] - size * uy + spread * ux)
-        solid = self.e.get("ArrowheadType", "Solid") == "Solid"
-        if kind in ("HalfLeft", "HalfRight"):
-            wing = left if kind == "HalfLeft" else right
-            points = (
-                [tip, wing, (tip[0] - size * ux, tip[1] - size * uy)]
-                if solid
-                else [tip, wing]
-            )
+        for points, solid in arrow_head(
+            self.e, self.width, self.metric, tip, prev, kind
+        ):
             self.paths.append((points, solid, self.color if solid else None))
-        else:
-            self.paths.append(
-                ([left, tip, right], solid, self.color if solid else None)
-            )
 
     def curve(self) -> None:
         ps = self.points(self.e.get("CurvePoints", ""))
@@ -372,62 +358,13 @@ class _GraphicProjection:
             self.head(curve[0], curve[1], tail_kind)
 
     def arrow(self) -> None:
-        tail, tip = (self.point3("Tail3D"), self.point3("Head3D"))
-        angle = self.reader.number(self.e.get("AngularSize", "0"), self.e)
-        if angle:
-            center = self.point3("Center3D")
-            radius = math.dist(tail, center)
-            start = math.atan2(tail[1] - center[1], tail[0] - center[0])
-            # CDXML angles are counterclockwise in Cartesian coordinates;
-            # canvas y grows downward, so the visible sweep has the opposite sign.
-            delta = -math.radians(angle)
-            curve = [
-                (
-                    center[0] + radius * math.cos(start + delta * i / 96),
-                    center[1] + radius * math.sin(start + delta * i / 96),
-                )
-                for i in range(97)
-            ]
-        else:
-            curve = [tail, tip]
-        head_kind = self.e.get("ArrowheadHead", "None")
-        tail_kind = self.e.get("ArrowheadTail", "None")
-        if head_kind.startswith("Half") and tail_kind.startswith("Half"):
-            length = math.dist(tail, tip)
-            if not length:
-                self.reader.unsupported(self.e, "zero-length equilibrium arrow")
-            gap = max(
-                self.width * 3,
-                self.reader.number(self.e.get("ArrowShaftSpacing", "300"), self.e)
-                * self.width
-                / 100,
-            )
-            nx, ny = (
-                -(tip[1] - tail[1]) / length * gap / 2,
-                (tip[0] - tail[0]) / length * gap / 2,
-            )
-            upper, lower = [], []
-            for i, p in enumerate(curve):
-                if angle:
-                    prev, following = (
-                        curve[max(0, i - 1)],
-                        curve[min(len(curve) - 1, i + 1)],
-                    )
-                    distance = math.dist(prev, following)
-                    nx = -(following[1] - prev[1]) / distance * gap / 2
-                    ny = (following[0] - prev[0]) / distance * gap / 2
-                side = -1 if head_kind == "HalfLeft" else 1
-                upper.append((p[0] + side * nx, p[1] + side * ny))
-                lower.append((p[0] - side * nx, p[1] - side * ny))
-            self.paths.extend(((upper, False, None), (lower, False, None)))
-            self.head(upper[-1], upper[-2], head_kind)
-            self.head(lower[0], lower[1], tail_kind)
-            return
-        self.paths.append((curve, False, None))
-        if head_kind != "None":
-            self.head(curve[-1], curve[-2], head_kind)
-        if tail_kind != "None":
-            self.head(curve[0], curve[1], tail_kind)
+        try:
+            for points, solid in arrow_paths(
+                self.e, self.width, self.metric, self.point3
+            ):
+                self.paths.append((points, solid, self.color if solid else None))
+        except DegenerateArrowError as exc:
+            self.reader.unsupported(self.e, str(exc))
 
     def area(self) -> None:
         ids = set(self.e.get("BasisObjects", "").split())
@@ -506,16 +443,7 @@ class _GraphicProjection:
                 )
             )
         elif self.kind in {"Oval", "Orbital"}:
-            if "Center3D" in self.e.attrib:
-                center, major, minor = (
-                    self.point3("Center3D"),
-                    self.point3("MajorAxisEnd3D"),
-                    self.point3("MinorAxisEnd3D"),
-                )
-            else:
-                center = b
-                major = a
-                minor = (b[0] - (a[1] - b[1]), b[1] + a[0] - b[0])
+            center, major, minor = ellipse_axes(self.e, self.point3, (a, b))
             if self.kind == "Orbital" and self.e.get("OrbitalType") not in {
                 "s",
                 "sFilled",

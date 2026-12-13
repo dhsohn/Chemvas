@@ -36,7 +36,10 @@ from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     UpdateSceneItemCommand,
 )
-from chemvas.ui.molecule.native_edit_guard import GuardedNativeEdit, guarded_native_edit
+from chemvas.ui.molecule.native_edit_guard import (
+    GuardedNativeEdit,
+    guarded_native_edit,
+)
 from chemvas.ui.scene.scene_decoration_build_access import (
     build_arrow_item_for,
     build_shape_item_for,
@@ -45,7 +48,6 @@ from chemvas.ui.scene.scene_decoration_build_access import (
 from chemvas.ui.scene.scene_item_access import (
     remove_scene_item,
 )
-from chemvas.ui.transactions.document import document_transaction
 from chemvas.ui.transactions.scene_item_attach import SceneItemAttachSnapshot
 
 if TYPE_CHECKING:
@@ -149,7 +151,9 @@ class SceneDecorationService:
 
     def set_arrow_labels(self, item, labels: Mapping[str, str]) -> bool:
         cleaned = cleaned_arrow_labels(labels)
-        with document_transaction(self.canvas, history_service=self.history):
+        with guarded_native_edit(
+            self.canvas, "arrow label", history_service=self.history
+        ) as edit:
             before = arrow_state_dict_for(self.canvas, item)
             after = {key: value for key, value in before.items() if key != "labels"}
             if cleaned:
@@ -162,6 +166,8 @@ class SceneDecorationService:
             self.history.push(
                 UpdateSceneItemCommand(require_scene_record_id(item), before, after)
             )
+        if edit.refused:
+            return False
         self.canvas.services.selection.update_selection_outline()
         return True
 

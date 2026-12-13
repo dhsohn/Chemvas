@@ -6,6 +6,7 @@ from collections.abc import Mapping
 from typing import Any, NoReturn
 
 from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.clipboard_structure import validate_clipboard_structure
 from chemvas.domain.document.clipboard_validation import (
     validate_clipboard_selection_payload,
 )
@@ -41,10 +42,18 @@ def preserve_native_clipboard_selection(
     if metadata is None:
         return payload
     live_source = metadata.cdxml_source
-    if not live_source or not any(
-        _native_for(live_source, atom["id"]) for atom in payload["atoms"]
-    ):
+    if not live_source:
         return payload
+    if not any(_native_for(live_source, atom["id"]) for atom in payload["atoms"]):
+        # A selection of entirely new atoms can still inherit a native gap.
+        runtime = canvas.runtime_state
+        if not any(
+            runtime.bond_graphics_state.metrics_for(
+                b["a"], b["b"], runtime.graph_state.atom_neighbors
+            )
+            for b in payload.get("bonds", ())
+        ):
+            return payload
     state = snapshot_canvas_document_state(canvas)
     source = state.get("cdxml_source")
     if not isinstance(source, dict):
@@ -62,7 +71,15 @@ def preserve_native_clipboard_selection(
     }
     images = _images_by_native(source, state.get("images") or [])
     membership = current_live_native_membership(source, model)
-    retain_structure(payload, source, by_id, membership, root)
+    retain_structure(
+        canvas.runtime_state.graph_state.atom_neighbors,
+        payload,
+        source,
+        by_id,
+        membership,
+        root,
+        annotations,
+    )
     replacements = transfer_charges(
         payload, source, by_id, annotations, images, membership
     )
@@ -71,6 +88,14 @@ def preserve_native_clipboard_selection(
         _remap_charge_items(
             payload, replacements, [bindings.get(record) for record in image_records]
         )
+    # Signed element labels become neutral symbols and separate charge marks first.
+    if "native_structure" in payload:
+        try:
+            validate_clipboard_structure(payload)
+        except ValueError as exc:
+            raise ValueError(
+                "Cannot copy this native structure safely. Select the complete single-port group and its attached bond."
+            ) from exc
     if not validate_clipboard_selection_payload(payload):
         _refuse_selection(
             "the native charge could not be stored in a valid clipboard payload."

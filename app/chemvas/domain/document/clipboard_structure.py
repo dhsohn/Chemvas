@@ -28,7 +28,30 @@ def _require(condition: bool) -> None:
         raise ValueError("Invalid native clipboard structure.")
 
 
+LABEL_ATTRIBUTES = frozenset(
+    {
+        "trailing_label",
+        "plain_label",
+        "label_size",
+        "label_offset",
+        "label_font",
+        "justification_only",
+    }
+)
 MAX_STEREO_GROUP = 255
+BOND_METRICS = (
+    "LineWidth",
+    "HashSpacing",
+    "BondSpacing",
+    "BondSpacingAbs",
+    "BoldWidth",
+)
+
+
+def valid_bond_metric(value: Any) -> bool:
+    """Match the native renderer's limits for percentages and point widths."""
+    return _is_number(value) and 0 < value <= 1000
+
 
 # Query tokens supported by Chemvas clipboard transfer.
 ATOM_QUERY_VALUES = {
@@ -133,6 +156,16 @@ def _bond_attributes(records: Any, bonds: dict[str, Any], degree: Counter[int]) 
     for key, attrs in records.items():
         _require(key in bonds and isinstance(attrs, dict) and bool(attrs))
         stereo = dict(attrs)
+        if "DoublePosition" in stereo:
+            _require(
+                stereo.pop("DoublePosition") == "Auto"
+                and bonds[key]["style"] in ("double", "dotted_double")
+                and bonds[key]["order"] == 2
+            )
+        _require(not {"BondSpacing", "BondSpacingAbs"} <= stereo.keys())
+        for name in BOND_METRICS:
+            if name in stereo:
+                _require(valid_bond_metric(stereo.pop(name)))
         for _, name in ATTACHMENT_ENDPOINTS:
             if name in stereo:
                 offset = stereo.pop(name)
@@ -186,8 +219,25 @@ def _validate_stored_atom_attributes(
     """Stereo letters and hydrogen counts stay separate from query tokens."""
     rest: dict[str, Any] = {}
     for name, value in attrs.items():
-        if name == "trailing_label":
+        if name in ("trailing_label", "plain_label"):
             _require(value is True)
+        elif name == "justification_only":
+            _require(value is True and attrs.get("trailing_label") is True)
+        elif name == "label_offset":
+            _require(
+                isinstance(value, list)
+                and len(value) == 2
+                and all(_is_number(v) and abs(v) <= 1_000_000 for v in value)
+            )
+        elif name == "label_font":
+            _require(
+                isinstance(value, str)
+                and 0 < len(value) <= 255
+                and bool(value.strip())
+                and value.isprintable()
+            )
+        elif name == "label_size":
+            _require(_is_number(value) and 0 < value <= 1000)
         elif name in ATOM_QUERY_VALUES:
             _require(isinstance(value, str) and value in ATOM_QUERY_VALUES[name])
         else:
@@ -281,7 +331,8 @@ def validate_clipboard_structure(payload: Any) -> None:
         style = bond["style"]
         if solid:
             _require(
-                style in ("dotted_double", "dotted_double_outer")
+                style
+                in ("dotted_double", "dotted_double_center", "dotted_double_outer")
                 if order == "1.5"
                 else style == "triple"
             )
@@ -294,6 +345,7 @@ def validate_clipboard_structure(payload: Any) -> None:
                     "bold_center",
                     "bold_out",
                     "dotted_double",
+                    "dotted_double_center",
                     "dotted_double_outer",
                     "double_either",
                 )

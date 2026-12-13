@@ -194,7 +194,7 @@ def apply_active_bond_style(
             return True
         _apply_compatible_style(next_style, next_order, apply_style, notify_error)
         return True
-    if active_bond_style in {"single", "double", "triple"}:
+    if active_bond_style in {"single", "double", "double_left", "triple"}:
         if (bond.style, bond.order) != (
             active_bond_style,
             active_bond_order,

@@ -80,8 +80,10 @@ def serialize_working_document(
             assert clipboard is not None
             fragment = clipboard[0]
             # The synthetic source uses implicit default font and color tables.
-            if fragment.find("fonttable") is None:
+            table = fragment.find("fonttable")
+            if table is None:
                 table = ET.SubElement(fragment, "fonttable")
+            if table.find("font[@id='3']") is None:
                 ET.SubElement(table, "font", id="3", charset="iso-8859-1", name="Arial")
         else:
             try:

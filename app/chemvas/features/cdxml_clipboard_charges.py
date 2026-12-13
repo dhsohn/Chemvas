@@ -9,8 +9,11 @@ from typing import TYPE_CHECKING, Any, NoReturn
 from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS
 from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
-from chemvas.domain.elements import element_symbol
-from chemvas.features.cdxml_native_writer import is_native_pure_element_label
+from chemvas.features.cdxml_native_transfer_policy import (
+    CIRCLED_SIGN,
+    TRAILING_SIGN,
+    is_signed_element_label,
+)
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -25,21 +28,7 @@ _SYMBOL_CHARGE = {
 }
 _DEFAULT_OFFSET = (8.0, -8.0)
 _SUFFIX = "Nothing was copied, so Cut will not delete the selection."
-# Trailing signs a plain element may carry. Other charge-like characters make
-# the label ambiguous; they are never stripped into a second mark.
-_TRAILING_SIGN = {
-    "+": 1,
-    "＋": 1,
-    "⁺": 1,
-    "-": -1,
-    "−": -1,
-    "－": -1,
-    "⁻": -1,
-}
-# Circled signs are a different mark kind from the plain ones. They are
-# recognised so they are never left behind in an element label next to a mark.
-_CIRCLED_SIGN = {"⊕": 1, "⨁": 1, "⊖": -1}
-_CHARGE_GLYPHS = frozenset([*_TRAILING_SIGN, *_CIRCLED_SIGN, "±"])
+_CHARGE_GLYPHS = frozenset([*TRAILING_SIGN, *CIRCLED_SIGN, "±"])
 
 
 @dataclass(slots=True)
@@ -189,13 +178,6 @@ def _refuse_unplain_node(node: ET.Element, element: str, atom_id: int) -> None:
         )
 
 
-def _native_symbol(node: ET.Element) -> str:
-    raw = node.get("Element", "6")
-    if type(raw) is not str or not raw.isdigit():
-        return ""
-    return element_symbol(int(raw)) or ""
-
-
 def _element_for_signed_label(
     label: str, charge: int, node: ET.Element, atom_id: int, *, drawn_apart: bool
 ) -> tuple[str, bool]:
@@ -209,14 +191,10 @@ def _element_for_signed_label(
     if all(char not in _CHARGE_GLYPHS for char in label):
         return label, False
     tail = label[-1:]
-    circled = tail in _CIRCLED_SIGN
-    sign = _CIRCLED_SIGN[tail] if circled else _TRAILING_SIGN.get(tail)
+    circled = tail in CIRCLED_SIGN
+    sign = CIRCLED_SIGN[tail] if circled else TRAILING_SIGN.get(tail)
     symbol = label[:-1]
-    if not (
-        sign == charge
-        and symbol == _native_symbol(node)
-        and is_native_pure_element_label(symbol)
-    ):
+    if not (sign == charge and is_signed_element_label(label, node)):
         _refuse(label, atom_id, "its charge label is ambiguous.")
     if drawn_apart:
         _refuse(

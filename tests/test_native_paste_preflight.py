@@ -140,7 +140,10 @@ def test_preflight_leaves_canvas_history_and_payload_untouched(views):
 
 def test_preflight_ignores_payloads_without_native_structure(views):
     source, _ = views
-    _open(source, charge_document("Plus", 1))
+    root = ET.fromstring(charge_document("Plus", 1))
+    # A positioned label now carries its anchor even at a zero offset.
+    root.find(".//n/t").attrib.pop("p")
+    _open(source, ET.tostring(root))
     payload = (
         source.services.scene_clipboard_controller.selection_payload_for_clipboard()
     )

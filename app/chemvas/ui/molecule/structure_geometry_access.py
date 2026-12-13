@@ -31,6 +31,11 @@ if TYPE_CHECKING:
     from chemvas.domain.points import PointLike
 
 
+def bond_endpoint_tolerance(canvas) -> float:
+    """Hit radius after snapping, shared by drag feedback and the final edit."""
+    return canvas.renderer.style.bond_length_px * 0.1
+
+
 def qpoints_from_pairs(
     points: list[tuple[float, float]], *, point_factory=None
 ) -> list[QPointF]:

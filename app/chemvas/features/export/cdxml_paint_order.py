@@ -31,39 +31,60 @@ def line_overlaps_filled_rectangle(
     )
 
 
-def stroke_overlaps_box(
-    tx: float, ty: float, hx: float, hy: float, stroke: float, rect: tuple[float, ...]
-) -> bool:
-    """A straight flat-capped stroke and an axis-aligned rectangle."""
+def _stroke_polygon(
+    tx: float, ty: float, hx: float, hy: float, stroke: float
+) -> list[tuple[float, float]] | None:
+    """Flat-capped shaft used for arrow lines and centered bond strokes."""
     length = math.hypot(hx - tx, hy - ty)
     if stroke <= 0 or length <= 1e-12:
-        return False
-    nx, ny = -(hy - ty) * stroke / (2 * length), (hx - tx) * stroke / (2 * length)
-    line = [
+        return None
+    nx = -(hy - ty) * stroke / (2 * length)
+    ny = (hx - tx) * stroke / (2 * length)
+    return [
         (tx + nx, ty + ny),
         (hx + nx, hy + ny),
         (hx - nx, hy - ny),
         (tx - nx, ty - ny),
     ]
+
+
+def polygon_overlaps_box(
+    polygon: tuple[tuple[float, float], ...] | list[tuple[float, float]],
+    rect: tuple[float, ...],
+) -> bool:
+    """Positive-area overlap of a convex polygon and an axis-aligned rectangle."""
+    if len(polygon) < 3:
+        return False
     x1, y1, x2, y2 = rect
     left, right = sorted((x1, x2))
     top, bottom = sorted((y1, y2))
-    box = [(left, top), (right, top), (right, bottom), (left, bottom)]
     if right <= left or bottom <= top:
         return False
+    box = [(left, top), (right, top), (right, bottom), (left, bottom)]
     # Separating-axis test avoids false overlap from a diagonal's bounding box.
-    for polygon in (line, box):
-        for p, q in zip(polygon, polygon[1:] + polygon[:1], strict=True):
+    for shape in (polygon, box):
+        for index, q in enumerate(shape):
+            p = shape[index - 1]
             ax, ay = -(q[1] - p[1]), q[0] - p[0]
             size = math.hypot(ax, ay)
             if size <= 1e-12:
                 continue
             ax, ay = ax / size, ay / size
-            a = [x * ax + y * ay for x, y in line]
+            a = [x * ax + y * ay for x, y in polygon]
             b = [x * ax + y * ay for x, y in box]
             if min(max(a), max(b)) - max(min(a), min(b)) <= 1e-8:
                 return False
     return True
+
+
+def stroke_overlaps_box(
+    tx: float, ty: float, hx: float, hy: float, stroke: float, rect: tuple[float, ...]
+) -> bool:
+    """A straight flat-capped stroke and an axis-aligned rectangle."""
+    polygon = _stroke_polygon(tx, ty, hx, hy, stroke)
+    if polygon is None:
+        return False
+    return polygon_overlaps_box(polygon, rect)
 
 
 def validate_relative_order(

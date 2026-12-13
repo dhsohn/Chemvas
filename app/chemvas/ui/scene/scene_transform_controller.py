@@ -1,8 +1,8 @@
 from __future__ import annotations
 
 import math
+from contextlib import contextmanager
 from dataclasses import dataclass
-from functools import wraps
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QPointF, QRectF
@@ -25,6 +25,7 @@ from chemvas.ui.history.history_commands import (
     SetSceneGeometryCommand,
     UpdateSceneItemCommand,
 )
+from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 from chemvas.ui.scene.scene_align_logic import (
     AlignObject as _AlignObject,
 )
@@ -68,13 +69,15 @@ from chemvas.ui.selection.selection_queries import (
     selected_atom_ids_for_transform_for,
     selected_items_for_transform_for,
 )
-from chemvas.ui.transactions.document import document_transaction
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from PyQt6.QtWidgets import QGraphicsItem
 
     from chemvas.core.history import HistoryCommand
     from chemvas.ui.canvas.canvas_view import CanvasView
+    from chemvas.ui.molecule.native_edit_guard import GuardedNativeEdit
 
 
 ROTATION_STATE_ITEM_KINDS = ARROW_KINDS | {
@@ -104,21 +107,6 @@ class RotationDragSession:
     angle_degrees: float = 0.0
 
 
-def _atomic_history_transform(operation):
-    @wraps(operation)
-    def run(controller, *args, **kwargs):
-        with (
-            document_transaction(
-                controller.canvas,
-                history_service=controller.history,
-            ),
-            blocked_scene_signals(controller.canvas.scene()),
-        ):
-            return operation(controller, *args, **kwargs)
-
-    return run
-
-
 class SceneTransformController:
     def __init__(
         self,
@@ -134,6 +122,18 @@ class SceneTransformController:
         self.graph_service = graph_service
         self.history = history_service
         self.marks = mark_registry_for(canvas)
+
+    @contextmanager
+    def _guarded_transform(self, subject: str) -> Iterator[GuardedNativeEdit]:
+        with (
+            guarded_native_edit(
+                self.canvas,
+                subject,
+                history_service=self.history,
+            ) as edit,
+            blocked_scene_signals(self.canvas.scene()),
+        ):
+            yield edit
 
     def _graph_service(self):
         if self.graph_service is None:
@@ -284,7 +284,9 @@ class SceneTransformController:
         )
 
     def flip_bond_direction(self, bond_id: int) -> None:
-        with document_transaction(self.canvas, history_service=self.history):
+        with guarded_native_edit(
+            self.canvas, "bond flip", history_service=self.history
+        ):
             flip_bond_direction_with_history(
                 bond_id,
                 bonds=self.canvas.model.bonds,
@@ -293,8 +295,19 @@ class SceneTransformController:
                 record_bond_update=self._record_bond_update,
             )
 
-    def apply_bond_style(self, bond_id: int, style: str, order: int) -> None:
-        with document_transaction(self.canvas, history_service=self.history):
+    def apply_bond_style(
+        self, bond_id: int, style: str, order: int, *, automatic: bool = False
+    ) -> None:
+        # A Left shortcut or tool selection must not restore the native Auto side.
+        if style == "double" and order == 2 and not automatic:
+            bond = self.canvas.model.bond_for_id(bond_id)
+            if bond is not None:
+                style = self.canvas.runtime_state.bond_graphics_state.explicit_style(
+                    bond.a, bond.b, style
+                )
+        with guarded_native_edit(
+            self.canvas, "bond style", history_service=self.history
+        ):
             apply_bond_style_with_history(
                 bond_id,
                 bonds=self.canvas.model.bonds,
@@ -306,7 +319,9 @@ class SceneTransformController:
             )
 
     def cycle_bond_style(self, bond_id: int) -> None:
-        with document_transaction(self.canvas, history_service=self.history):
+        with guarded_native_edit(
+            self.canvas, "bond style", history_service=self.history
+        ):
             cycle_bond_style_with_history(
                 bond_id,
                 bonds=self.canvas.model.bonds,
@@ -328,7 +343,6 @@ class SceneTransformController:
             )
         return [set(component) for component in self.graph.selection_component_cache]
 
-    @_atomic_history_transform
     def flip_selected_items(self, horizontal: bool) -> None:
         items = selected_items_for_transform_for(self.canvas)
         atom_ids = selected_atom_ids_for_transform_for(self.canvas)
@@ -345,99 +359,99 @@ class SceneTransformController:
                     )
                     return
 
-        atom_commands: list[SetAtomPositionsCommand] = []
-        item_commands: list[UpdateSceneItemCommand] = []
-        atom_components = self.selected_atom_components_for_transform(atom_ids)
-        groups = group_items_for_flip_transform(
-            items,
-            atom_components=atom_components,
-            marks_by_atom=self.marks.by_atom,
-        )
+        with self._guarded_transform("flip"):
+            atom_commands: list[SetAtomPositionsCommand] = []
+            item_commands: list[UpdateSceneItemCommand] = []
+            atom_components = self.selected_atom_components_for_transform(atom_ids)
+            groups = group_items_for_flip_transform(
+                items,
+                atom_components=atom_components,
+                marks_by_atom=self.marks.by_atom,
+            )
 
-        # Like rotation, flip is one transform of the whole selection. Per-object
-        # pivots would leave a group's caption/image in place and destroy its layout.
-        center = flip_center_for_selection(
-            atom_ids,
-            items,
-            atoms=self.canvas.model.atoms,
-            flip_bounds_getter=self._flip_bounds_for_item,
-        )
-        if center is None:
-            return
-
-        def flip_state(item, before_state, center, is_horizontal, transformed):
-            return flip_scene_item_state(
-                item,
-                before_state,
-                center=center,
-                horizontal=is_horizontal,
-                transformed_atom_positions=transformed,
+            # Like rotation, flip is one transform of the whole selection. Per-object
+            # pivots would leave a group's caption/image in place and destroy its layout.
+            center = flip_center_for_selection(
+                atom_ids,
+                items,
                 atoms=self.canvas.model.atoms,
-                flip_point=flip_point_logic,
+                flip_bounds_getter=self._flip_bounds_for_item,
             )
+            if center is None:
+                return
 
-        for component, component_items in zip(
-            atom_components, groups.component_items, strict=False
-        ):
-            position_maps = build_flip_atom_position_maps(
-                sorted(component),
-                atoms=self.canvas.model.atoms,
-                center=center,
-                flip_point=lambda point, pivot: flip_point_logic(
-                    point, pivot, horizontal
-                ),
-            )
-            before_coords = self._atom_coords_3d(component)
-            component_commands = apply_component_flip_transform(
-                component_items=component_items,
-                scene_item_state_getter=self._scene_item_state,
-                position_maps=position_maps,
-                center=center,
-                horizontal=horizontal,
-                flip_state_getter=flip_state,
-                set_atom_positions=self._set_atom_positions,
-                apply_scene_item_state=self._apply_scene_item_state,
-            )
-            atom_command = next(
-                (
+            def flip_state(item, before_state, center, is_horizontal, transformed):
+                return flip_scene_item_state(
+                    item,
+                    before_state,
+                    center=center,
+                    horizontal=is_horizontal,
+                    transformed_atom_positions=transformed,
+                    atoms=self.canvas.model.atoms,
+                    flip_point=flip_point_logic,
+                )
+
+            for component, component_items in zip(
+                atom_components, groups.component_items, strict=False
+            ):
+                position_maps = build_flip_atom_position_maps(
+                    sorted(component),
+                    atoms=self.canvas.model.atoms,
+                    center=center,
+                    flip_point=lambda point, pivot: flip_point_logic(
+                        point, pivot, horizontal
+                    ),
+                )
+                before_coords = self._atom_coords_3d(component)
+                component_commands = apply_component_flip_transform(
+                    component_items=component_items,
+                    scene_item_state_getter=self._scene_item_state,
+                    position_maps=position_maps,
+                    center=center,
+                    horizontal=horizontal,
+                    flip_state_getter=flip_state,
+                    set_atom_positions=self._set_atom_positions,
+                    apply_scene_item_state=self._apply_scene_item_state,
+                )
+                atom_command = next(
+                    (
+                        command
+                        for command in component_commands
+                        if isinstance(command, SetAtomPositionsCommand)
+                    ),
+                    None,
+                )
+                if atom_command is not None:
+                    atom_commands.append(
+                        self._atom_geometry_command(
+                            atom_command.before_positions, before_coords
+                        )
+                    )
+                item_commands.extend(
                     command
                     for command in component_commands
-                    if isinstance(command, SetAtomPositionsCommand)
-                ),
-                None,
-            )
-            if atom_command is not None:
-                atom_commands.append(
-                    self._atom_geometry_command(
-                        atom_command.before_positions, before_coords
-                    )
+                    if isinstance(command, UpdateSceneItemCommand)
                 )
-            item_commands.extend(
-                command
-                for command in component_commands
-                if isinstance(command, UpdateSceneItemCommand)
-            )
 
-        for item in groups.standalone_items:
-            command = apply_standalone_flip_transform(
-                item,
-                scene_item_state_getter=self._scene_item_state,
-                center=center,
-                horizontal=horizontal,
-                flip_state_getter=flip_state,
-                apply_scene_item_state=self._apply_scene_item_state,
-            )
-            if command is None:
-                continue
-            item_commands.append(command)
+            for item in groups.standalone_items:
+                command = apply_standalone_flip_transform(
+                    item,
+                    scene_item_state_getter=self._scene_item_state,
+                    center=center,
+                    horizontal=horizontal,
+                    flip_state_getter=flip_state,
+                    apply_scene_item_state=self._apply_scene_item_state,
+                )
+                if command is None:
+                    continue
+                item_commands.append(command)
 
-        if not atom_commands and not item_commands:
-            return
-        self.canvas.services.selection.update_selection_outline()
-        geometry_command = SetSceneGeometryCommand(atom_commands, item_commands)
-        self.history.push(geometry_command)
+            if not atom_commands and not item_commands:
+                return
+            self.canvas.services.selection.update_selection_outline()
+            geometry_command = SetSceneGeometryCommand(atom_commands, item_commands)
+            self.history.push(geometry_command)
 
-    @_atomic_history_transform
     def translate_selected_items(self, dx: float, dy: float) -> bool:
         if not dx and not dy:
             return False
@@ -447,10 +461,11 @@ class SceneTransformController:
         )
         if not atom_ids and not items:
             return False
-        command = self.translate_geometry(atom_ids, items, dx, dy)
-        self.canvas.services.selection.update_selection_outline()
-        self.history.push(command)
-        return True
+        with self._guarded_transform("move") as edit:
+            command = self.translate_geometry(atom_ids, items, dx, dy)
+            self.canvas.services.selection.update_selection_outline()
+            self.history.push(command)
+        return not edit.refused
 
     def _object_rect(self, atom_ids: set[int], items: list) -> QRectF | None:
         rect: QRectF | None = None
@@ -521,23 +536,23 @@ class SceneTransformController:
         self.history.push(command)
         return True
 
-    @_atomic_history_transform
     def align_selected_items(self, mode: str) -> bool:
         objects = self.alignment_objects()
         if len(objects) < 2:
             return False
-        return self._apply_object_deltas(
-            objects, align_deltas([target.rect for target in objects], mode)
-        )
+        deltas = align_deltas([target.rect for target in objects], mode)
+        with self._guarded_transform("alignment") as edit:
+            changed = self._apply_object_deltas(objects, deltas)
+        return False if edit.refused else changed
 
-    @_atomic_history_transform
     def distribute_selected_items(self, axis: str) -> bool:
         objects = self.alignment_objects()
         if len(objects) < 3:
             return False
-        return self._apply_object_deltas(
-            objects, distribute_deltas([target.rect for target in objects], axis)
-        )
+        deltas = distribute_deltas([target.rect for target in objects], axis)
+        with self._guarded_transform("distribution") as edit:
+            changed = self._apply_object_deltas(objects, deltas)
+        return False if edit.refused else changed
 
     def _atom_bound_marks(self, atom_ids: set[int]) -> list:
         marks: list = []
@@ -572,7 +587,6 @@ class SceneTransformController:
             flip_bounds_getter=self._flip_bounds_for_item,
         )
 
-    @_atomic_history_transform
     def rotate_selected_items(self, angle_degrees: float) -> None:
         if not angle_degrees:
             return
@@ -585,55 +599,58 @@ class SceneTransformController:
         center = self._rotation_center(atom_ids, items)
         if center is None:
             return
-        before_positions: dict[int, tuple[float, float]] = {}
-        before_coords = self._atom_coords_3d(atom_ids)
-        for atom_id in atom_ids:
-            atom = self.canvas.model.atoms.get(atom_id)
-            if atom is None:
-                continue
-            before_positions[atom_id] = (atom.x, atom.y)
-        after_positions = rotated_atom_positions(
-            before_positions.keys(),
-            atoms=self.canvas.model.atoms,
-            center=center,
-            angle_radians=math.radians(angle_degrees),
-        )
-        # Capture item states before moving atoms so atom-bound marks are read
-        # at their original positions (set_atom_positions repositions them).
-        item_updates: list[tuple[object, dict, dict]] = []
-        for item in transform_items:
-            before_state = scene_item_state_for(self.canvas, item)
-            after_state = rotate_scene_item_state(
-                item,
-                before_state,
-                center=center,
-                angle_degrees=angle_degrees,
-                transformed_atom_positions=after_positions,
+        with self._guarded_transform("rotation"):
+            before_positions: dict[int, tuple[float, float]] = {}
+            before_coords = self._atom_coords_3d(atom_ids)
+            for atom_id in atom_ids:
+                atom = self.canvas.model.atoms.get(atom_id)
+                if atom is None:
+                    continue
+                before_positions[atom_id] = (atom.x, atom.y)
+            after_positions = rotated_atom_positions(
+                before_positions.keys(),
                 atoms=self.canvas.model.atoms,
+                center=center,
+                angle_radians=math.radians(angle_degrees),
             )
-            if not before_state or not after_state or before_state == after_state:
-                continue
-            item_updates.append((item, before_state, after_state))
-        atom_command = None
-        if after_positions and before_positions != after_positions:
-            self._set_atom_positions(after_positions, update_selection=False)
-            atom_command = self._atom_geometry_command(before_positions, before_coords)
-        item_commands = []
-        for item, before_state, after_state in item_updates:
-            self._apply_scene_item_state(item, after_state)
-            item_commands.append(
-                UpdateSceneItemCommand(
-                    require_scene_record_id(item), before_state, after_state
+            # Capture item states before moving atoms so atom-bound marks are read
+            # at their original positions (set_atom_positions repositions them).
+            item_updates: list[tuple[object, dict, dict]] = []
+            for item in transform_items:
+                before_state = scene_item_state_for(self.canvas, item)
+                after_state = rotate_scene_item_state(
+                    item,
+                    before_state,
+                    center=center,
+                    angle_degrees=angle_degrees,
+                    transformed_atom_positions=after_positions,
+                    atoms=self.canvas.model.atoms,
+                )
+                if not before_state or not after_state or before_state == after_state:
+                    continue
+                item_updates.append((item, before_state, after_state))
+            atom_command = None
+            if after_positions and before_positions != after_positions:
+                self._set_atom_positions(after_positions, update_selection=False)
+                atom_command = self._atom_geometry_command(
+                    before_positions, before_coords
+                )
+            item_commands = []
+            for item, before_state, after_state in item_updates:
+                self._apply_scene_item_state(item, after_state)
+                item_commands.append(
+                    UpdateSceneItemCommand(
+                        require_scene_record_id(item), before_state, after_state
+                    )
+                )
+            if atom_command is None and not item_commands:
+                return
+            self.canvas.services.selection.update_selection_outline()
+            self.history.push(
+                SetSceneGeometryCommand(
+                    [atom_command] if atom_command else [], item_commands
                 )
             )
-        if atom_command is None and not item_commands:
-            return
-        self.canvas.services.selection.update_selection_outline()
-        self.history.push(
-            SetSceneGeometryCommand(
-                [atom_command] if atom_command else [], item_commands
-            )
-        )
 
     def begin_rotation_drag(self, press_pos: QPointF) -> RotationDragSession | None:
         """Capture what a rotation-handle drag turns, or ``None`` if nothing."""
