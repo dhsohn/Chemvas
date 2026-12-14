@@ -1,6 +1,6 @@
 import pytest
 from PyQt6.QtCore import QPointF
-from PyQt6.QtGui import QPainterPath
+from PyQt6.QtGui import QPainterPath, QPainterPathStroker, QTransform
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.adapters.qt.renderer import Renderer
@@ -163,6 +163,42 @@ def test_isotope_direction_and_spelling(canvas, text, element, explicit, neighbo
     item = _assert_anchor(canvas, a, element)
     assert item.toPlainText() == text
     assert canvas.model.atoms[a].element == text
+
+
+@pytest.mark.parametrize("rotation", [0, 6, 7, 10])
+@pytest.mark.parametrize("style", ["wedge", "single"])
+def test_internal_isotope_clears_incident_ink(canvas, rotation, style):
+    # The first bond crosses the northwest layout threshold between 6 and 7°.
+    transform = QTransform().rotate(rotation)
+    start = transform.map(QPointF(-20.5125, -31.3924))
+    end = transform.map(QPointF(37.443, -2.068))
+    a = _atom(canvas, "C", start.x(), start.y(), explicit=False)
+    b = _atom(canvas, "13C", 0, 0)
+    c = _atom(canvas, "C", end.x(), end.y(), explicit=False)
+    incoming = _bond(canvas, a, b, style=style)
+    outgoing = _bond(canvas, b, c)
+
+    item = _assert_anchor(canvas, b, "C")
+    mass, _ = item.isotope_glyph_paths()
+    ink = item.mapToScene(mass)
+    width = canvas.render_context.renderer.bond_line_width()
+    stroker = QPainterPathStroker()
+    stroker.setWidth(width)
+    padded = ink.united(stroker.createStroke(ink))
+    graphics = canvas.runtime_state.bond_graphics_state.bond_items
+    for bond_id in (incoming, outgoing):
+        for stroke in graphics[bond_id]:
+            assert not padded.intersects(stroke.mapToScene(stroke.shape()))
+
+    # Trimming a bond back to the digits can hide a misplaced superscript.
+    axis = QPainterPath()
+    axis.lineTo(start)
+    stroker.setWidth(2 * width)
+    assert not ink.intersects(stroker.createStroke(axis))
+    assert ink.boundingRect().center().manhattanLength() < start.manhattanLength() / 2
+    canvas.render_context.atom_labels.relayout_atom_label(b)
+    _assert_anchor(canvas, b, "C")
+    assert item.mapToScene(item.isotope_glyph_paths()[0]) == ink
 
 
 def test_scaled_adjacent_isotopes_keep_element_centers(canvas):

@@ -104,6 +104,7 @@ def test_check_layout_reports_overlapping_notes_without_mutating_source(
     assert report["counts"] == {
         "arrow-structure-overlap": 0,
         "atom-bond-overlap": 0,
+        "bond-bond-overlap": 0,
         "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
         "outside-sheet": 0,
@@ -360,6 +361,7 @@ def test_check_layout_reports_text_crossing_shape_border(tmp_path: Path) -> None
     assert report["counts"] == {
         "arrow-structure-overlap": 0,
         "atom-bond-overlap": 0,
+        "bond-bond-overlap": 0,
         "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
         "outside-sheet": 0,
@@ -388,6 +390,7 @@ def test_check_layout_reports_note_outside_sheet(tmp_path: Path) -> None:
     assert report["counts"] == {
         "arrow-structure-overlap": 0,
         "atom-bond-overlap": 0,
+        "bond-bond-overlap": 0,
         "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
         "outside-sheet": 1,
@@ -497,6 +500,50 @@ def test_sparse_note_grid_checks_all_content_and_is_deterministic(tmp_path):
     assert first.returncode == second.returncode == 0, first.stderr
     assert first.stdout == second.stdout
     assert json.loads(first.stdout)["warning_count"] == 0
+    assert source.read_bytes() == before
+
+
+def test_check_layout_reports_each_crossing_bond_pair_once(tmp_path: Path) -> None:
+    source = _compose(
+        tmp_path,
+        notes=[],
+        atoms=[
+            {"id": 0, "element": "C", "x": -60.0, "y": 0.0},
+            {"id": 1, "element": "C", "x": 60.0, "y": 0.0},
+            {"id": 2, "element": "C", "x": -20.0, "y": -40.0},
+            {"id": 3, "element": "C", "x": -20.0, "y": 40.0},
+            {"id": 4, "element": "C", "x": 20.0, "y": -40.0},
+            {"id": 5, "element": "C", "x": 20.0, "y": 40.0},
+        ],
+        bonds=[
+            {"a": 5, "b": 4, "order": 1},
+            {"a": 3, "b": 2, "order": 1},
+            {"a": 1, "b": 0, "order": 3, "style": "triple"},
+        ],
+    )
+    before = source.read_bytes()
+    first = _run("check-layout", str(source))
+    second = _run("check-layout", str(source))
+    assert first.returncode == second.returncode == 1, first.stderr
+    assert first.stdout == second.stdout
+    report = json.loads(first.stdout)
+    assert report["warning_count"] == report["counts"]["bond-bond-overlap"] == 2
+    assert any("no shared atom" in line for line in report["coverage"]["checked"])
+    for warning, ids, x in zip(
+        report["warnings"], [[2, 3], [4, 5]], [-20, 20], strict=True
+    ):
+        assert warning["code"] == "bond-bond-overlap"
+        assert warning["items"] == [
+            {"kind": "bond", "atom_ids": [0, 1]},
+            {"kind": "bond", "atom_ids": ids},
+        ]
+        left, top, width, height = warning["bounds"]
+        assert left < x < left + width
+        assert top < 0 < top + height
+
+    sheet = _run("check-layout", str(source), "--sheet-only")
+    assert sheet.returncode == 0, sheet.stderr
+    assert json.loads(sheet.stdout)["counts"] == {"outside-sheet": 0}
     assert source.read_bytes() == before
 
 

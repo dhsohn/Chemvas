@@ -4,7 +4,7 @@ from math import hypot
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QColor, QPen
+from PyQt6.QtGui import QColor, QPainterPath, QPainterPathStroker, QPen
 
 from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
 from chemvas.domain.isotopes import parse_isotope_label
@@ -184,6 +184,34 @@ class AtomLabelRenderer:
             (position.x(), position.y()),
         )
 
+    def _isotope_bond_envelopes(self, atom_id: int, scale: float) -> list[QPainterPath]:
+        """Untrimmed strokes relative to the element, in label coordinates."""
+        model = self.context.model
+        atom = model.atoms[atom_id]
+        renderer = self.context.renderer
+        radius = glyph_clearance_radius(renderer.bond_line_width())
+        envelopes = []
+        stroker = QPainterPathStroker()
+        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+        for bond_id in self.context.state.graph_state.atom_bond_ids.get(atom_id, ()):
+            bond = model.bond_for_id(bond_id)
+            if bond is None:
+                continue
+            other = model.atoms[bond.b if bond.a == atom_id else bond.a]
+            axis = QPainterPath()
+            axis.lineTo((other.x - atom.x) / scale, (other.y - atom.y) / scale)
+            # Stereo trimming tests both edges at both ends of the axis.
+            extra = 0.0
+            if bond.style in ("wedge", "hash"):
+                extra = renderer.bold_bond_pen().widthF() / 2
+            elif is_positionable_double_bond_style(bond.style, bond.order):
+                extra = renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR
+                if bond.style == "double_center":
+                    extra /= 2
+            stroker.setWidth(2 * (radius + extra) / scale)
+            envelopes.append(stroker.createStroke(axis))
+        return envelopes
+
     def _clear_isotope_mass(
         self, atom_id: int, item: AtomLabelItem, scale: float
     ) -> None:
@@ -195,10 +223,16 @@ class AtomLabelRenderer:
         if raised:
             item.raise_isotope_mass(centered=centered)
 
-        if len(vectors) != 1:
+        if len(vectors) > 1:
+            item.clear_isotope_bonds(
+                self._isotope_bond_envelopes(atom_id, scale), centered=centered
+            )
+            return
+        if not vectors:
             return
         dx, dy = vectors[0]
-        if not raised and not (dx <= 0 and dy < -0.25):
+        shallow_left = dx < -0.90 and dy >= 0
+        if not raised and not shallow_left and not (dx <= 0 and dy < -0.25):
             return
         renderer = self.context.renderer
         radius = glyph_clearance_radius(renderer.bond_line_width())
@@ -213,7 +247,7 @@ class AtomLabelRenderer:
         ):
             # terminal_label_offset centers the element between the strokes.
             radius += renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR / 2
-            lift = raised
+            lift = raised or shallow_left
         elif dx < 0 and dy < -0.25:
             lift = centered
         else:

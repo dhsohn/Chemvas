@@ -143,6 +143,47 @@ def test_charge_ink_overlaps_own_or_other_atom_label(
         assert check_canvas_layout(canvas)["counts"]["charge-atom-overlap"] == 0
 
 
+@pytest.mark.parametrize("shared_atom", [False, True])
+def test_bond_overlap_requires_visible_ink_and_disjoint_atoms(
+    shared_atom: bool,
+) -> None:
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+    from chemvas.features.document_composition import compose_document_state
+
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "C", "x": -40.0, "y": 0.0},
+                {"id": 1, "element": "C", "x": 40.0, "y": 0.0},
+                {"id": 2, "element": "C", "x": 0.0, "y": -40.0},
+                {"id": 3, "element": "C", "x": 0.0, "y": 40.0},
+            ],
+            "bonds": [
+                {"a": 0, "b": 1, "order": 1},
+                {"a": 1 if shared_atom else 2, "b": 3, "order": 1},
+            ],
+        }
+    )
+    with offscreen_canvas(state, command="test-bond-overlap") as (canvas, _):
+        items = canvas.runtime_state.bond_graphics_state.bond_items
+        # Force the same painted crossing even for bonds with a common endpoint.
+        items[1][0].setLine(0.0, -40.0, 0.0, 40.0)
+        line = items[0][0]
+        line.setLine(-12.0, 0.0, 68.0, 0.0)
+        code = "bond-bond-overlap"
+        assert check_canvas_layout(canvas)["counts"][code] == int(not shared_atom)
+        line.setVisible(False)
+        assert check_canvas_layout(canvas)["counts"][code] == 0
+        line.setVisible(True)
+        pen = QPen(QColor("black"), 2.0)
+        pen.setDashPattern([1.0, 20.0])
+        pen.setCapStyle(Qt.PenCapStyle.FlatCap)
+        line.setPen(pen)
+        assert check_canvas_layout(canvas)["counts"][code] == 0
+
+
 def test_atom_own_incident_bond_is_excluded_even_when_its_ink_crosses() -> None:
     from chemvas.bootstrap.document_cli_shared import offscreen_canvas
 

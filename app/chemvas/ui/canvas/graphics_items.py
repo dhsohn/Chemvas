@@ -13,6 +13,7 @@ from PyQt6.QtGui import (
     QPainterPathStroker,
     QPalette,
     QPen,
+    QPolygonF,
     QRawFont,
     QTextBlock,
     QTextCharFormat,
@@ -43,11 +44,35 @@ from chemvas.features.annotations import (
     place_runs,
     split_hydride_label,
 )
+from chemvas.ui.canvas.canvas_geometry_logic import glyph_convex_hull
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterator
 
     from PyQt6.QtGui import QColor, QTextFragment
+
+
+def glyph_clearance_path(path: QPainterPath) -> QPainterPath:
+    """Keep bonds outside the label silhouette, including inter-letter gaps.
+
+    A convex envelope closes letter counters and the narrow gap between P and h:
+    a vertical bond must not end halfway inside the label merely because it
+    misses the ink. Use glyph geometry, never the padded editing/hit rectangle.
+    The exterior retains curved glyph edges and follows scene transforms.
+    """
+    result = QPainterPath()
+    result.setFillRule(Qt.FillRule.WindingFill)
+    scale = 64.0
+    hulls = glyph_convex_hull(
+        (point.x() / scale, point.y() / scale)
+        for polygon in path.toSubpathPolygons(QTransform.fromScale(scale, scale))
+        for point in (polygon.at(i) for i in range(polygon.size()))
+    )
+    if not hulls:
+        return result
+    result.addPolygon(QPolygonF([QPointF(x, y) for x, y in hulls]))
+    result.closeSubpath()
+    return result
 
 
 def _scaled_font(base: QFont, scale: float) -> QFont:
@@ -629,7 +654,6 @@ class AtomLabelItem(NoSelectTextItem):
         paths = self.isotope_glyph_paths()
         if layout is None or paths is None:
             return
-        mass, element = layout.runs
         bounds = paths[0].boundingRect()
         center = paths[1].boundingRect().center()
         # Project both extremes onto the bond normal. A left-hand mass
@@ -647,13 +671,49 @@ class AtomLabelItem(NoSelectTextItem):
             shift = (required + gap) / -dy
         else:
             return
+        self._move_isotope_mass(-shift, rise)
+
+    def clear_isotope_bonds(
+        self, envelopes: list[QPainterPath], *, centered: bool
+    ) -> None:
+        """Find a small superscript adjustment that clears every incident bond."""
+        paths = self.isotope_glyph_paths()
+        if paths is None:
+            return
+        mass, element = paths
+        center = element.boundingRect().center()
+        ink = glyph_clearance_path(mass).translated(-center.x(), -center.y())
+        if not any(path.intersects(ink) for path in envelopes):
+            return
+
+        # Only a stacked mass can slide right without crossing the element.
+        # Search outward in fractions of a digit height, bounding displacement
+        # in crowded sectors where normal bond trimming must take over.
+        directions = [(-1.0, 0.0), (0.0, 1.0), (-0.707, 0.707)]
+        if centered:
+            directions.extend([(1.0, 0.0), (0.707, 0.707)])
+        step = ink.boundingRect().height() / 24
+        for index in range(1, 37):
+            distance = index * step
+            for dx, dy in directions:
+                candidate = ink.translated(dx * distance, -dy * distance)
+                if not any(path.intersects(candidate) for path in envelopes):
+                    self._move_isotope_mass(dx * distance, dy * distance)
+                    return
+
+    def _move_isotope_mass(self, shift: float, rise: float) -> None:
+        layout = self._layout
+        if layout is None:
+            return
+        mass, element = layout.runs
+        mass = replace(mass, x=mass.x + max(0.0, shift))
         element = replace(
-            element, x=element.x + shift, baseline=element.baseline + rise
+            element, x=element.x - min(0.0, shift), baseline=element.baseline + rise
         )
         self.prepareGeometryChange()
         self._layout = replace(
             layout,
-            width=layout.width + shift,
+            width=layout.width + abs(shift),
             height=layout.height + rise,
             runs=(mass, element),
         )
