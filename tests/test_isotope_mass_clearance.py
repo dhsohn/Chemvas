@@ -147,3 +147,62 @@ def test_rotating_bond_restores_inline_layout_without_refitting_to_stack():
             assert (item._layout == original) == (x == 0)
             assert not context.atom_labels.relayout_atom_label(0)
             assert item.scale() == pytest.approx(scale)
+
+
+@pytest.mark.parametrize("style", ["hash", "wedge"])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_stereo_mass_clears_full_trim_band(style, reverse):
+    x, y = -19.292, -32.157
+    a, b = (1, 0) if reverse else (0, 1)
+    state = _simple_state(
+        atoms={
+            0: Atom("13C", 0, 0),
+            1: Atom("C", x, y),
+            2: Atom("N", 37.495, -0.629),
+            3: Atom("C", -18.203, 32.786),
+        },
+        bonds=[Bond(a, b, style=style), Bond(0, 2), Bond(0, 3)],
+    )
+    with offscreen_document_scene(state, command="test-mass") as context:
+        item = context.state.atom_graphics_state.atom_items[0]
+        width = context.renderer.bond_line_width()
+        half = context.renderer.bold_bond_pen().widthF() / 2
+        length = hypot(x, y)
+        ox, oy = -y * half / length, x * half / length
+        offsets = ((-ox, -oy), (ox, oy))
+        ink = _mass_ink(item)
+        assert not ink.isEmpty()
+        assert _glyph_line_clip_t(QPointF(), QPointF(x, y), ink, width, offsets) is None
+        context.atom_labels.relayout_atom_label(0)
+        assert _mass_ink(item) == ink
+
+
+def test_terminal_default_double_reaches_oxygen_past_mass():
+    x, y = -35.018, 13.415
+    state = _simple_state(
+        atoms={0: Atom("C", x, y), 1: Atom("18O", 0, 0)},
+        bonds=[Bond(0, 1, order=2, style="double")],
+    )
+    with offscreen_document_scene(state, command="test-mass") as context:
+        item = context.state.atom_graphics_state.atom_items[1]
+        element = _element_ink(item, "O")
+        center = element.boundingRect().center()
+        start = center + QPointF(x, y)
+        width = context.renderer.bond_line_width()
+        half = context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR / 2
+        length = hypot(x, y)
+        ox, oy = -y * half / length, x * half / length
+        offsets = ((-ox, -oy), (ox, oy))
+        assert (
+            _glyph_line_clip_t(start, center, _mass_ink(item), width, offsets) is None
+        )
+        clipped = _glyph_line_clip_t(start, center, element, width, offsets)
+        assert clipped is not None
+        expected = length * (1 - clipped[0])
+        strokes = context.state.bond_graphics_state.bond_items[0]
+        assert len(strokes) == 2
+        for stroke in strokes:
+            assert stroke.isVisible()
+            delta = stroke.line().p2() - center
+            along = (delta.x() * x + delta.y() * y) / length
+            assert along == pytest.approx(expected, abs=0.15)

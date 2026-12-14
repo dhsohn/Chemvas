@@ -31,10 +31,6 @@ def wedge_triangle_from_segment(
     base_x1, base_y1, base_x2, base_y2 = segment
     dx = base_x2 - base_x1
     dy = base_y2 - base_y1
-    base_x1 = base_x1 + dx * 0.1
-    base_y1 = base_y1 + dy * 0.1
-    dx = base_x2 - base_x1
-    dy = base_y2 - base_y1
     length = math.hypot(dx, dy) or 1.0
     nx = -dy / length
     ny = dx / length

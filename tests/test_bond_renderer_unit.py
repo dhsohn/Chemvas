@@ -658,12 +658,32 @@ class BondRendererUnitTest(unittest.TestCase):
 
         self.assertEqual((line.pos().x(), line.pos().y()), (0.0, 0.0))
 
+    def test_oblique_wedge_tip_meets_unlabeled_junction(self) -> None:
+        self.canvas.model.atoms[0] = Atom("C", 4.0, 3.0)
+        self.canvas.model.atoms[1] = Atom("C", 10.0, 11.0)
+        self.canvas.model.atoms[3] = Atom("C", 3.0, -7.0)
+        self.canvas.model.bonds = [
+            Bond(0, 1, 1, style="wedge"),
+            Bond(0, 2, 1),
+            Bond(0, 3, 1),
+        ]
+        self.canvas.graph_state.atom_bond_ids = {0: {0, 1, 2}, 1: {0}, 2: {1}, 3: {2}}
+        wedge = QGraphicsPolygonItem()
+        self.canvas.bond_items[0] = [wedge]
+
+        self.renderer.update_bond_geometry(0)
+
+        polygon = wedge.polygon()
+        self.assertEqual(polygon[0], QPointF(4.0, 3.0))
+        self.assertAlmostEqual((polygon[1].x() + polygon[2].x()) / 2.0, 10.0)
+        self.assertAlmostEqual((polygon[1].y() + polygon[2].y()) / 2.0, 11.0)
+
     def test_wedge_polygon_and_parallel_segments_use_trim_and_offset(self) -> None:
         self.canvas._trim = (0.2, 0.8)
         polygon = self.renderer.wedge_polygon(0.0, 0.0, 10.0, 0.0, 0, 1)
 
         self.assertEqual(len(polygon), 3)
-        self.assertAlmostEqual(polygon[0].x(), 2.6)
+        self.assertAlmostEqual(polygon[0].x(), 2.0)
         self.assertAlmostEqual(polygon[0].y(), 0.0)
         self.assertAlmostEqual((polygon[1].y() + polygon[2].y()) / 2.0, 0.0)
 

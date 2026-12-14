@@ -4,8 +4,9 @@ import argparse
 import hashlib
 import stat
 import sys
+from collections import Counter
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.bootstrap.document_cli_shared import (
     encode_cli_document,
@@ -20,7 +21,11 @@ from chemvas.domain.document import (
     MAX_IMAGE_BYTES,
     build_normalized_document_payload,
 )
+from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.document_composition import compose_document_state
+
+if TYPE_CHECKING:
+    from PyQt6.QtCore import QRectF
 
 MAX_COMPOSITION_BYTES = 1024 * 1024
 
@@ -70,54 +75,122 @@ def run(argv: list[str]) -> int:
     return 2
 
 
+def _ray_shift(
+    box: QRectF, symbol: QRectF, dx: float, dy: float
+) -> tuple[float, float]:
+    # The first separating axis gives the nearest clear position on this ray.
+    exits = []
+    if dx:
+        left = box.left() - symbol.right()
+        right = box.right() - symbol.left()
+        exits.append((right if dx > 0 else left) / dx)
+    if dy:
+        top = box.top() - symbol.bottom()
+        bottom = box.bottom() - symbol.top()
+        exits.append((bottom if dy > 0 else top) / dy)
+    shift = min(exits)
+    return dx * shift, dy * shift
+
+
 def _clear_group_labels(state: dict[str, Any]) -> None:
+    """Adjust only the freshly generated composition marks before encoding."""
     atoms = state["model"]["atoms"]
     marks = state["marks"]
+    counts = Counter(mark["atom_id"] for mark in marks)
     candidates = [
         index
         for index, mark in enumerate(marks)
-        if len(atoms[mark["atom_id"]]["element"]) > 1
+        if len(element := atoms[mark["atom_id"]]["element"]) > 1
+        or (element == "O" and mark["kind"] == "minus" and counts[mark["atom_id"]] == 1)
     ]
     if not candidates:
         return
 
+    from PyQt6.QtGui import QPainterPathStroker
+
+    from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+
+    padding = QPainterPathStroker()
+    padding.setWidth(1.0)
     with offscreen_document_scene(state, command="compose-document") as context:
         labels = context.state.atom_graphics_state.atom_items
         items = context.state.scene_items("mark_items")
         for index in candidates:
             mark = marks[index]
             atom_id = mark["atom_id"]
+            atom = atoms[atom_id]
             label = labels.get(atom_id)
             if label is None:
                 continue
+            item = items[index]
             ink = label.export_scene_bounding_rect()
-            symbol = items[index].export_scene_bounding_rect()
+            symbol = item.export_scene_bounding_rect()
             if ink.isEmpty() or symbol.isEmpty():
                 continue
 
-            # Leave one scene pixel between painted bounds. Along the original
-            # ray, separation on either axis suffices, so take the first exit.
-            box = ink.adjusted(-1.0, -1.0, 1.0, 1.0)
-            if not box.intersects(symbol):
-                continue
             dx, dy = mark["dx"], mark["dy"]
-            exits = []
-            if dx:
-                left = box.left() - symbol.right()
-                right = box.right() - symbol.left()
-                exits.append((right if dx > 0 else left) / dx)
-            if dy:
-                top = box.top() - symbol.bottom()
-                bottom = box.bottom() - symbol.top()
-                exits.append((bottom if dy > 0 else top) / dy)
-            scale = 1.0 + min(exits)
-            atom = atoms[atom_id]
-            mark.update(
-                dx=dx * scale,
-                dy=dy * scale,
-                x=atom["x"] + dx * scale,
-                y=atom["y"] + dy * scale,
+            oxygen = atom["element"] == "O"
+            above_mass = (
+                dy < 0
+                and counts[atom_id] == 1
+                and mark["kind"] in {"plus", "minus"}
+                and parse_isotope_label(atom["element"]) is not None
             )
+            gap = 2.5 if above_mass else 1.0
+            box = ink.adjusted(-gap, -gap, gap, gap)
+            if (
+                not oxygen
+                and not (above_mass and dx == 0)
+                and not box.intersects(symbol)
+            ):
+                continue
+
+            shifts = []
+            if above_mass:
+                # Prefer a flank of the base letter to stacking signs on digits.
+                vertical = atom["y"] - symbol.center().y()
+                shifts.extend(
+                    [
+                        (ink.right() + 1.5 - symbol.left(), vertical),
+                        (ink.left() - 1.5 - symbol.right(), vertical),
+                    ]
+                )
+            elif oxygen and dx == 0 and dy > 0:
+                # A centered minus underneath O reads as an underline.
+                shifts.append(
+                    (box.right() - symbol.left(), ink.top() - symbol.center().y())
+                )
+            radial = _ray_shift(box, symbol, dx, dy)
+            shifts.append(radial)
+            if above_mass:
+                # When both flanks and the original ray are occupied, try
+                # the other open axis before falling back to owner clearance.
+                shifts.append(
+                    (atom["x"] - symbol.center().x(), box.bottom() - symbol.top())
+                )
+            for sx, sy in shifts:
+                if oxygen or above_mass:
+                    # The empty corners of a plus sign can straddle diagonal bonds.
+                    glyph = note_paint_scene_path(item).translated(sx, sy)
+                    target = glyph.united(padding.createStroke(glyph))
+                    if any(
+                        other is not label and other is not item
+                        for other in context.scene.items(target)
+                    ):
+                        continue
+                break
+            else:
+                if not above_mass or not ink.intersects(symbol):
+                    continue
+                sx, sy = radial
+            mark.update(
+                dx=dx + sx,
+                dy=dy + sy,
+                x=atom["x"] + (dx + sx),
+                y=atom["y"] + (dy + sy),
+            )
+            # Keep subsequent scene collision queries current.
+            item.moveBy(sx, sy)
 
 
 def _argument_parser() -> argparse.ArgumentParser:

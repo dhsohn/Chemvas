@@ -26,7 +26,6 @@ from chemvas.features.rendering import line_normal
 from chemvas.ui.canvas.canvas_geometry_logic import (
     glyph_clearance_radius,
     glyph_contour_clip_t,
-    glyph_convex_hull,
     mark_clearance,
     mark_click_offset,
     mark_target_distance,
@@ -35,6 +34,9 @@ from chemvas.ui.canvas.canvas_geometry_logic import (
     line_rect_clip_t as line_rect_clip_t_helper,
 )
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
+from chemvas.ui.canvas.graphics_items import (
+    glyph_clearance_path as _glyph_clearance_path,
+)
 
 if TYPE_CHECKING:
     from chemvas.domain.document import MoleculeModel
@@ -47,29 +49,6 @@ def _xy(point: QPointF) -> tuple[float, float]:
 
 def _bounds(rect: QRectF) -> tuple[float, float, float, float]:
     return rect.left(), rect.top(), rect.right(), rect.bottom()
-
-
-def _glyph_clearance_path(path: QPainterPath) -> QPainterPath:
-    """Keep bonds outside the label silhouette, including inter-letter gaps.
-
-    A convex envelope closes letter counters and the narrow gap between P and h:
-    a vertical bond must not end halfway inside the label merely because it
-    misses the ink. Use glyph geometry, never the padded editing/hit rectangle.
-    The exterior retains curved glyph edges and follows scene transforms.
-    """
-    result = QPainterPath()
-    result.setFillRule(Qt.FillRule.WindingFill)
-    scale = 64.0
-    hulls = glyph_convex_hull(
-        (point.x() / scale, point.y() / scale)
-        for polygon in path.toSubpathPolygons(QTransform.fromScale(scale, scale))
-        for point in (polygon.at(i) for i in range(polygon.size()))
-    )
-    if not hulls:
-        return result
-    result.addPolygon(QPolygonF([QPointF(x, y) for x, y in hulls]))
-    result.closeSubpath()
-    return result
 
 
 @dataclass(frozen=True)

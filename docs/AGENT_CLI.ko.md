@@ -115,6 +115,7 @@ chemvas check-layout scheme.cdxml > layout-report.json
 - `text-text-overlap`: 텍스트 노트, 원자 라벨, 화살표 라벨 간의 겹침.
 - `text-arrow-overlap`: 텍스트와 화살표 선의 충돌. 독립 노트가 일반선·굵은선·점선과 교차하는 경우도 포함합니다.
 - `text-bond-overlap` / `atom-bond-overlap`: 텍스트나 원자 라벨이 분자 결합선과 겹침.
+- `bond-bond-overlap`: 원자를 공유하지 않는 두 결합의 선이나 채움 영역이 겹칩니다. 여러 획이 겹쳐도 결합 쌍마다 한 번만 보고합니다. 의도하지 않은 접점이 보이면 양 끝 원자의 ID와 입력 좌표를 확인하세요.
 - `charge-bond-overlap`: 형식 전하 표시가 인접 결합선과 교차함.
 - `charge-atom-overlap`: 원자에 붙은 플러스 또는 마이너스 기호의 획이 해당 원자나 다른 원자의 라벨과 겹칩니다. 기존 교차 임계값을 적용하므로 간격이 좁다는 이유만으로는 경고하지 않습니다.
 - `outside-sheet`: 요소가 설정된 캔버스 용지 영역을 벗어남.

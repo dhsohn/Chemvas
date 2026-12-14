@@ -21,7 +21,7 @@ def test_wedge_triangle_from_segment_uses_narrow_start_and_wide_end() -> None:
         (0.0, 0.0, 10.0, 0.0), max_width=4.0
     )
 
-    assert tip == (1.0, 0.0)
+    assert tip == (0.0, 0.0)
     assert wide_a[0] == 10.0
     assert wide_b[0] == 10.0
     assert wide_a[1] > wide_b[1]

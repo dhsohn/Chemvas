@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.0] - 2026-12-14
+
+### Added
+
+- `check-layout` now warns when visible bonds overlap without sharing an
+  atom. These warnings return exit status 1. Review intentional crossings
+  using the reported atom IDs.
+
+### Fixed
+
+- Connect solid wedge tips to the stereocenter while preserving label clearance.
+- Keep incident bonds close to the element symbol in branched isotope
+  labels by moving the mass number clear of the strokes.
+- Place automatic oxygen minus signs closer to their labels and use
+  available space beside charged isotopes in `compose-document`.
+
 ## [0.32.0] - 2026-12-14
 
 ### Added
@@ -3639,7 +3655,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.32.0...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.33.0...HEAD
+[0.33.0]: https://github.com/dhsohn/Chemvas/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/dhsohn/Chemvas/compare/v0.31.8...v0.32.0
 [0.31.8]: https://github.com/dhsohn/Chemvas/compare/v0.31.7...v0.31.8
 [0.31.7]: https://github.com/dhsohn/Chemvas/compare/v0.31.6...v0.31.7

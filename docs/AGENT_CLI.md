@@ -115,6 +115,7 @@ Common diagnostic codes reported:
 - `text-text-overlap`: Overlapping text notes, atom labels, or arrow labels.
 - `text-arrow-overlap`: Text colliding with arrow strokes, including standalone notes crossing plain, bold or dashed lines.
 - `text-bond-overlap` / `atom-bond-overlap`: Text or atom labels colliding with molecular bonds.
+- `bond-bond-overlap`: Visible strokes or fills of two bonds that share no atom overlap. Each pair is reported once, even when several strokes intersect. Check the endpoint IDs and input coordinates for an unintended junction.
 - `charge-bond-overlap`: Formal charge marks intersecting adjacent bonds.
 - `charge-atom-overlap`: The painted strokes of an attached plus or minus sign overlap an atom label, including the label of the atom that carries the sign. The existing intersection thresholds apply. A narrow gap alone does not trigger this warning.
 - `outside-sheet`: Canvas elements extending beyond page boundaries.
