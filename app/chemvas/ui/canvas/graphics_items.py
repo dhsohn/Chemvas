@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from dataclasses import replace
 from typing import TYPE_CHECKING, override
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
@@ -542,12 +543,50 @@ class AtomLabelItem(NoSelectTextItem):
         self._relayout()
         self.update()
 
+    def _isotope_runs(self):
+        if (
+            not self._anchor_at_end
+            or self._layout is None
+            or len(self._layout.runs) != 2
+        ):
+            return None
+        mass, symbol = self._layout.runs
+        if (
+            mass.role == "super"
+            and mass.text.isdecimal()
+            and symbol.role == "normal"
+            and symbol.text == self._anchor_element
+        ):
+            return mass, symbol
+        return None
+
+    def _run_path(self, run) -> QPainterPath:
+        font = self.font()
+        if run.role != "normal":
+            font = _scaled_font(font, SUB_SCALE)
+        margin = self._doc_margin()
+        path = QPainterPath()
+        path.addText(QPointF(margin + run.x, margin + run.baseline), font, run.text)
+        return path
+
+    def isotope_glyph_paths(self) -> tuple[QPainterPath, QPainterPath] | None:
+        runs = self._isotope_runs()
+        if runs is None:
+            return None
+        mass, symbol = runs
+        return self._run_path(mass), self._run_path(symbol)
+
     def _anchor_local_rect(self) -> QRectF | None:
         if self._stack_element_rect is not None:
             return QRectF(self._stack_element_rect)
         element = self._anchor_element
         if not element:
             return None
+        runs = self._isotope_runs()
+        if runs is not None:
+            path = self._run_path(runs[1])
+            if not path.isEmpty():
+                return path.boundingRect()
         # The element always sits at one extreme of the display text ("N" + H, or
         # H + "N" when reversed), so locate it by position. Matching a parsed run
         # by text would miss it, since parse merges adjacent letters ("NH2" -> a
@@ -582,6 +621,75 @@ class AtomLabelItem(NoSelectTextItem):
         """Whether the shared presentation anchors the trailing glyph."""
         return self._anchor_at_end
 
+    def clear_isotope_bond(
+        self, dx: float, dy: float, radius: float, *, lift: bool
+    ) -> None:
+        """Keep the mass outside the terminal stroke envelope in local units."""
+        layout = self._layout
+        paths = self.isotope_glyph_paths()
+        if layout is None or paths is None:
+            return
+        mass, element = layout.runs
+        bounds = paths[0].boundingRect()
+        center = paths[1].boundingRect().center()
+        # Project both extremes onto the bond normal. A left-hand mass
+        # may already clear the strokes on either side of the axis.
+        delta = bounds.center() - center
+        gap = dx * delta.y() - dy * delta.x()
+        extent = (abs(dx) * bounds.height() + abs(dy) * bounds.width()) / 2
+        required = radius + extent + 0.01
+        if abs(gap) >= required:
+            return
+        rise = shift = 0.0
+        if lift and dx < -0.25:
+            rise = (required - gap) / -dx
+        elif dy < -0.25:
+            shift = (required + gap) / -dy
+        else:
+            return
+        element = replace(
+            element, x=element.x + shift, baseline=element.baseline + rise
+        )
+        self.prepareGeometryChange()
+        self._layout = replace(
+            layout,
+            width=layout.width + shift,
+            height=layout.height + rise,
+            runs=(mass, element),
+        )
+        self.update()
+
+    def raise_isotope_mass(self, *, centered: bool) -> None:
+        """Move just the mass in a freshly laid out two-run isotope label."""
+        runs = parse_atom_label(self._raw_text)
+        if [run.role for run in runs] != ["super", "normal"]:
+            return
+        measure, ascent, descent, size_pt = self._measure_context()
+        layout = place_runs(
+            runs,
+            measure=measure,
+            ascent=ascent,
+            descent=descent,
+            base_point_size=size_pt,
+            super_rise_ratio=0.88 if centered else 0.72,
+        )
+        if centered:
+            mass, element = layout.runs
+            mass_width = element.x
+            element_width = layout.width - mass_width
+            width = max(mass_width, element_width)
+            layout = replace(
+                layout,
+                width=width,
+                runs=(
+                    replace(mass, x=(width - mass_width) / 2),
+                    replace(element, x=(width - element_width) / 2),
+                ),
+            )
+        self.prepareGeometryChange()
+        self._layout = layout
+        self.update()
+
     def label_advance(self) -> float:
         """Painted line advance in local coordinates, without document margins."""
         if self._typographic and self._layout is not None:
@@ -601,6 +709,8 @@ class AtomLabelItem(NoSelectTextItem):
         """
         anchor = self._anchor_local_rect()
         center = (anchor if anchor is not None else self._base_rect()).center()
+        if anchor is not None and self._isotope_runs() is not None:
+            return center
         if self._stack_element_rect is not None:
             baseline = (
                 self._stack_element_rect.top() + QFontMetricsF(self.font()).ascent()
@@ -788,15 +898,9 @@ class AtomLabelItem(NoSelectTextItem):
         text = self._raw_text
         if not text:
             return path
-        font = self.font()
-        margin = self._doc_margin()
         if self._typographic and self._layout is not None:
-            sub_font = _scaled_font(font, SUB_SCALE)
             for run in self._layout.runs:
-                run_font = font if run.role == "normal" else sub_font
-                path.addText(
-                    QPointF(margin + run.x, margin + run.baseline), run_font, run.text
-                )
+                path.addPath(self._run_path(run))
         else:
             # Plain labels paint via QTextDocument's device metrics. addText()
             # uses design metrics and can place native Windows glyphs differently.

@@ -1,3 +1,3 @@
 """Chemvas application package."""
 
-__version__ = "0.31.8"
+__version__ = "0.32.0"

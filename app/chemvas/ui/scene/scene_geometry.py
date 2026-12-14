@@ -196,6 +196,17 @@ class SceneGeometry:
     line_normal = staticmethod(line_normal)
 
     def _clip_label_line(self, item, p1, p2, width, offsets):
+        isotope = item.isotope_glyph_paths()
+        if isotope is not None:
+            # A shared hull would bridge the empty space below the raised mass.
+            hits = []
+            for path in isotope:
+                hit = _glyph_line_clip_t(p1, p2, item.mapToScene(path), width, offsets)
+                if hit is not None:
+                    hits.append(hit)
+            if not hits:
+                return None
+            return min(entry for entry, _ in hits), max(exit_t for _, exit_t in hits)
         transform = item.sceneTransform()
         if not transform.isAffine():
             return _glyph_line_clip_t(

@@ -19,6 +19,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
+from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.graph import connected_atom_unit_vectors
 
 if TYPE_CHECKING:
@@ -130,6 +131,8 @@ def attachment_anchor_token(text: str, *, at_end: bool) -> str | None:
     label (a bare element keeps its centred layout).
     """
     source = text or ""
+    if parse_isotope_label(source) is not None:
+        return None
     match = (_TRAILING_TOKEN_RE if at_end else _LEADING_TOKEN_RE).search(source)
     if match is None:
         return None
@@ -205,6 +208,9 @@ def reversed_display_text(text: str) -> str | None:
 
 # A subscript/superscript glyph is drawn at this fraction of the base font size.
 SUB_SCALE = 0.72
+_SUPERSCRIPT_DIGITS = "⁰¹²³⁴⁵⁶⁷⁸⁹"
+_SUPERSCRIPT_TRANSLATION = str.maketrans(_SUPERSCRIPT_DIGITS, "0123456789")
+_ISOTOPE_PREFIX_RE = re.compile(rf"^([{_SUPERSCRIPT_DIGITS}]+)(?=[A-Z])")
 _SUBSCRIPT_DIGITS = dict(zip("₀₁₂₃₄₅₆₇₈₉", "0123456789", strict=True))
 # Vertical offsets, expressed as a fraction of the base em (ascent + descent).
 SUB_DROP_RATIO = 0.20
@@ -243,26 +249,27 @@ class LabelLayout:
 
 
 def parse_atom_label(text: str) -> list[LabelRun]:
-    """Split ``text`` into typographic runs (subscripts only, for this slice).
+    """Split a display label into normal, subscript and superscript runs.
 
-    Rules:
-      * A digit immediately following a letter, ``)`` or ``]`` is a subscript;
-        consecutive digits stay in the same subscript run (``C10`` -> ``C`` + ₁₀).
-      * A leading digit stays normal (isotope typography is out of scope).
-      * Unicode subscript digits use ordinary digit glyphs in a subscript run,
-        including at the start of a label. Their built-in size and baseline
-        must not be applied again on top of the run's typography.
-      * Everything else, including ``+``/``-`` signs, stays normal. Folding a
-        formal charge into a superscript is intentionally deferred to the charge
-        slice -- inline charge magnitude (``Ca2+`` vs ``H2O``) is ambiguous to
-        parse, and charges live as separate mark items today. ``place_runs``
-        already supports the ``"super"`` role for when that slice lands.
+    Exact isotope labels and explicit superscript mass prefixes use ordinary
+    digit glyphs. Other leading ASCII digits and charge signs stay normal.
     """
     source = text or ""
     if not source:
         return []
 
     runs: list[LabelRun] = []
+    prefix = _ISOTOPE_PREFIX_RE.match(source)
+    if prefix is not None:
+        mass = prefix.group(1).translate(_SUPERSCRIPT_TRANSLATION)
+        runs.append(LabelRun(mass, "super"))
+        source = source[prefix.end() :]
+    elif source not in {"D", "T"}:
+        isotope = parse_isotope_label(source)
+        if isotope is not None:
+            element, mass_number = isotope
+            return [LabelRun(str(mass_number), "super"), LabelRun(element, "normal")]
+
     buf = ""
     buf_role = "normal"
     prev = ""
@@ -505,6 +512,13 @@ def atom_label_presentation(
     # (display_text, anchor_element, anchor_at_end, hydrogens_below);
     # hydrogens_below is None for the horizontal layouts and picks the
     # stacked line side otherwise.
+    # Mass numbers always precede the element, independent of bond direction,
+    # explicit display, or the number of incident bonds.
+    if text not in {"D", "T"}:
+        isotope = parse_isotope_label(text)
+        if isotope is not None:
+            element, _ = isotope
+            return text, element, True, None
     split = split_hydride_label(text)
     if split is None:
         return _token_anchor_layout(model, atom_id, text)

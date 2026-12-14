@@ -30,7 +30,9 @@ from chemvas.domain.document.inspection import (
     inspect_components,
 )
 from chemvas.domain.document.perspective import translate_projected_point_3d
+from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
+from chemvas.features.cdxml_native_writer import native_label_conflicts
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import incompatible_bond_style_reason
 
@@ -40,7 +42,7 @@ MAX_PATCH_OPERATIONS = 256
 
 _PATCH_KEYS = frozenset(("format", "version", "source_sha256", "operations"))
 _ATOM_FIELDS = frozenset(("element", "x", "y", "color", "explicit_label"))
-_ATOM_UPDATE_FIELDS = frozenset(("element", "color", "explicit_label"))
+_ATOM_UPDATE_FIELDS = frozenset(("element", "isotope", "color", "explicit_label"))
 _BOND_UPDATE_FIELDS = frozenset(("order", "style", "color"))
 _SUPPORTED_OPERATIONS = (
     "add_atom",
@@ -65,6 +67,13 @@ class DocumentPatchResult:
     calculation_plan_present: bool
 
 
+def _inspect_element(label: str, conflicting_caption: str | None) -> dict[str, object]:
+    parsed = None if label == conflicting_caption else parse_isotope_label(label)
+    if parsed:
+        return {"element": parsed[0], "isotope": parsed[1]}
+    return {"element": label}
+
+
 def inspect_document_graph(state: Mapping[str, object]) -> dict[str, object]:
     """Return a deterministic, complete graph inventory for an agent."""
     inventory = inspect_component_inventory(state)
@@ -80,10 +89,11 @@ def inspect_document_graph(state: Mapping[str, object]) -> dict[str, object]:
         if atom_id is not None and isinstance(kind, str):
             attached_marks.setdefault(atom_id, []).append(kind)
 
+    conflicts = native_label_conflicts(state)
     atoms = [
         {
             "id": atom_id,
-            "element": atom.element,
+            **_inspect_element(atom.element, conflicts.get(atom_id)),
             "x": atom.x,
             "y": atom.y,
             "color": atom.color,
@@ -169,9 +179,14 @@ def apply_document_patch(
     # alias attachment. Count topology without interpreting source chemistry.
     before = _counts(model, candidate)
     evidence: list[dict[str, object]] = []
+    conflicts = (
+        native_label_conflicts(candidate)
+        if any(op["op"] == "update_atom" for op in operations)
+        else {}
+    )
     for index, operation in enumerate(operations):
         try:
-            item = _apply_operation(candidate, model, operation)
+            item = _apply_operation(candidate, model, operation, conflicts)
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"operation {index} failed: {exc}") from exc
         evidence.append({"index": index, **item})
@@ -239,7 +254,10 @@ def _validated_patch_operations(
 
 
 def _apply_operation(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    state: dict[str, Any],
+    model: MoleculeModel,
+    operation: Mapping[str, object],
+    conflicts: Mapping[int, str],
 ) -> dict[str, object]:
     op = cast("str", operation["op"])
     if op in {"add_note", "move_note", "update_note"}:
@@ -247,7 +265,7 @@ def _apply_operation(
     if op == "add_atom":
         return _add_atom(model, operation)
     if op == "update_atom":
-        return _update_atom(model, operation)
+        return _update_atom(model, operation, conflicts)
     if op == "move_atom":
         return _move_atom(state, model, operation)
     if op == "set_terminal_angle":
@@ -329,16 +347,20 @@ def _add_atom(
     model: MoleculeModel, operation: Mapping[str, object]
 ) -> dict[str, object]:
     expected = {"op", "atom_id", *_ATOM_FIELDS}
+    if "isotope" in operation:
+        expected.add("isotope")
     _require_exact_keys(operation, expected, "add_atom")
     atom_id = _atom_id(operation.get("atom_id"), "atom_id")
     if atom_id != model.next_atom_id:
         raise ValueError(f"atom_id must equal next_atom_id {model.next_atom_id}")
+    label, isotope = isotope_input(_element(operation.get("element")), operation)
+    explicit = _boolean(operation.get("explicit_label"), "explicit_label")
     atom = Atom(
-        element=_element(operation.get("element")),
+        element=label,
         x=_number(operation.get("x"), "x"),
         y=_number(operation.get("y"), "y"),
         color=_color(operation.get("color")),
-        explicit_label=_boolean(operation.get("explicit_label"), "explicit_label"),
+        explicit_label=isotope or explicit,
     )
     model.atoms[atom_id] = atom
     model.next_atom_id += 1
@@ -346,20 +368,35 @@ def _add_atom(
 
 
 def _update_atom(
-    model: MoleculeModel, operation: Mapping[str, object]
+    model: MoleculeModel, operation: Mapping[str, object], conflicts: Mapping[int, str]
 ) -> dict[str, object]:
     _require_exact_keys(operation, {"op", "atom_id", "changes"}, "update_atom")
     atom_id = _atom_id(operation.get("atom_id"), "atom_id")
     atom = _existing_atom(model, atom_id)
     changes = _changes(operation.get("changes"), _ATOM_UPDATE_FIELDS, "update_atom")
     normalized: dict[str, object] = {}
-    for field, value in changes.items():
-        if field == "element":
-            normalized[field] = _element(value)
-        elif field == "color":
-            normalized[field] = _color(value)
-        else:
-            normalized[field] = _boolean(value, "explicit_label")
+    if "color" in changes:
+        normalized["color"] = _color(changes["color"])
+    if "explicit_label" in changes:
+        normalized["explicit_label"] = _boolean(
+            changes["explicit_label"], "explicit_label"
+        )
+    if "element" in changes or "isotope" in changes:
+        if "element" not in changes and atom.element == conflicts.get(atom_id):
+            raise ValueError(
+                f"Atom {atom_id} label {atom.element!r} conflicts with native CDXML "
+                "identity. Specify element explicitly with isotope to retype the atom."
+            )
+        element = _element(changes["element"]) if "element" in changes else atom.element
+        label, isotope = isotope_input(element, changes, update=True)
+        normalized["element"] = label
+    else:
+        isotope = (
+            atom.element != conflicts.get(atom_id)
+            and parse_isotope_label(atom.element) is not None
+        )
+    if isotope:
+        normalized["explicit_label"] = True
     changed_fields = [
         field for field, value in normalized.items() if getattr(atom, field) != value
     ]

@@ -10,6 +10,7 @@ from typing import Any, cast
 from chemvas.bootstrap.document_cli_shared import (
     encode_cli_document,
     json_text,
+    offscreen_document_scene,
     read_json_request,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
@@ -38,7 +39,9 @@ def run(argv: list[str]) -> int:
             image_source_reader=lambda source: _read_image_source(
                 request.parent, source
             ),
+            show_isolated_carbons=True,
         )
+        _clear_group_labels(state)
         payload = cast(
             "dict[str, Any]",
             build_normalized_document_payload(state, CANVAS_FILE_VERSION),
@@ -65,6 +68,56 @@ def run(argv: list[str]) -> int:
     except (OSError, ValueError) as exc:
         parser.exit(2, f"chemvas: error: {exc}\n")
     return 2
+
+
+def _clear_group_labels(state: dict[str, Any]) -> None:
+    atoms = state["model"]["atoms"]
+    marks = state["marks"]
+    candidates = [
+        index
+        for index, mark in enumerate(marks)
+        if len(atoms[mark["atom_id"]]["element"]) > 1
+    ]
+    if not candidates:
+        return
+
+    with offscreen_document_scene(state, command="compose-document") as context:
+        labels = context.state.atom_graphics_state.atom_items
+        items = context.state.scene_items("mark_items")
+        for index in candidates:
+            mark = marks[index]
+            atom_id = mark["atom_id"]
+            label = labels.get(atom_id)
+            if label is None:
+                continue
+            ink = label.export_scene_bounding_rect()
+            symbol = items[index].export_scene_bounding_rect()
+            if ink.isEmpty() or symbol.isEmpty():
+                continue
+
+            # Leave one scene pixel between painted bounds. Along the original
+            # ray, separation on either axis suffices, so take the first exit.
+            box = ink.adjusted(-1.0, -1.0, 1.0, 1.0)
+            if not box.intersects(symbol):
+                continue
+            dx, dy = mark["dx"], mark["dy"]
+            exits = []
+            if dx:
+                left = box.left() - symbol.right()
+                right = box.right() - symbol.left()
+                exits.append((right if dx > 0 else left) / dx)
+            if dy:
+                top = box.top() - symbol.bottom()
+                bottom = box.bottom() - symbol.top()
+                exits.append((bottom if dy > 0 else top) / dy)
+            scale = 1.0 + min(exits)
+            atom = atoms[atom_id]
+            mark.update(
+                dx=dx * scale,
+                dy=dy * scale,
+                x=atom["x"] + dx * scale,
+                y=atom["y"] + dy * scale,
+            )
 
 
 def _argument_parser() -> argparse.ArgumentParser:

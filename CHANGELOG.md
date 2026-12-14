@@ -7,6 +7,30 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.32.0] - 2026-12-14
+
+### Added
+
+- Compose, inspect and patch isotope labels such as `¹³C` with the CLI.
+  New CDXML exports store the atomic number and mass in `Element` and
+  `Isotope` for single-isotope labels and show the mass as a superscript.
+
+### Fixed
+
+- Align isotope labels on the element symbol and shift the mass away from
+  incoming bonds. In `compose-document`, terminal double bonds such as
+  `¹³C=¹⁸O` now center both strokes between the two visible labels when
+  the style is omitted.
+- Give new attached marks more room around multicharacter labels such as
+  left-facing `H3N+` in `compose-document`. `check-layout` now reports
+  `charge-atom-overlap` when an attached plus or minus sign overlaps an
+  atom label, including its own.
+- Show an isolated carbon that `compose-document` creates without an
+  `explicit_label`. It no longer disappears from `render-document` or leaves a
+  floating charge or radical mark. An explicit `explicit_label: false` still
+  hides it, bonded carbons keep their implicit default, and no hydrogens are
+  inferred.
+
 ## [0.31.8] - 2026-12-14
 
 ### Fixed
@@ -3615,7 +3639,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.31.8...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.32.0...HEAD
+[0.32.0]: https://github.com/dhsohn/Chemvas/compare/v0.31.8...v0.32.0
 [0.31.8]: https://github.com/dhsohn/Chemvas/compare/v0.31.7...v0.31.8
 [0.31.7]: https://github.com/dhsohn/Chemvas/compare/v0.31.6...v0.31.7
 [0.31.6]: https://github.com/dhsohn/Chemvas/compare/v0.31.5...v0.31.6
