@@ -59,8 +59,15 @@ chemvas compose-document scheme.json --output scheme.cdxml
 
 ![최소 구성을 렌더링한 모습: 굵은 파란 "Condition" 노트 위의 O⁻–P⁺ 결합](images/cli-compose.png)
 
-- **원자 (Atoms)**: 0부터 시작하는 순차적인 정수 ID를 부여합니다. 선택 속성: `color`, `explicit_label`, `formal_charge`, `radical_electrons`.
-- **결합 (Bonds)**: 원자 ID(`a`, `b`)와 차수(`order`), 스타일(`single`, `double`, `wedge`, `hash`), 선택적 색상(`color`)을 지정합니다.
+- **원자 (Atoms)**: 0부터 시작하는 순차적인 정수 ID를 부여합니다. 선택 속성: `color`, `explicit_label`, `isotope`, `formal_charge`, `radical_electrons`.
+  `compose-document`는 결합이 없고 `explicit_label`을 생략한 탄소를 `C` 라벨로 표시합니다(수소는 추론하지 않습니다). 의도적으로 숨기려면 `"explicit_label": false`를 지정하세요. 결합한 탄소는 기본적으로 라벨 없이 그려집니다. [ADR 0088](adr/0088-cli-isolated-carbon.md) 참고.
+  `compose-document`는 왼쪽으로 뻗는 `H3N+`처럼 여러 문자로 된 라벨과 표식의 모양을 오프스크린에서 측정합니다. 새로 붙이는 전하·라디칼 표식에 공간이 더 필요하면 방향을 유지한 채 원자에서 더 멀리 배치합니다. 기존 문서의 표식은 옮기지 않습니다. 다른 요소와는 여전히 겹칠 수 있습니다. [ADR 0089](adr/0089-cli-attached-annotation-spacing.md) 참고.
+  전하와 라디칼 필드는 원자 위의 평평한(flat) 정수입니다. 암모늄 치환기처럼 보이는 기는 명시적 라벨과 별도의 전하로 씁니다: `NH3` 같은 명시적 라벨은 원자 하나에 붙는 라벨 하나이며, `formal_charge`가 1이면 별도의 `+` 표시와 함께 그려집니다. Chemvas는 라벨에서 수소 원자를 추론하거나 추가하지 않습니다. 그래프에는 이 라벨에 해당하는 H 원자가 없고 라벨은 표시용 글자일 뿐입니다. 원자 형태는 "패치 작성을 위한 원자 ID 조회"를 참고하세요.
+- **결합 (Bonds)**: 원자 ID(`a`, `b`)와 차수(`order`), 선택적 스타일(`style`), 선택적 색상(`color`)을 지정합니다. 결합의 다중도는 `order`가 결정하며, `style`은 그리는 방식만 고르고 생략하면 차수에 따라 `single`, `double`, `triple`이 됩니다. 차수별 유효한 스타일:
+  - 모든 차수: `single`, `bold_in`, `bold_center`, `bold_out`. `single`은 차수 2나 3에도 유효합니다. 예를 들어 삽입한 벤젠 고리에는 이중 결합이 세 개뿐이며, 그 세 결합이 차수 2에 스타일 `single`이고 나머지 세 고리 결합은 차수 1입니다.
+  - 차수 1만: `wavy`, `hash_plain`, `wedge`, `hash`, `dotted`.
+  - 차수 2만: `double`, `double_center`, `double_outer`, `double_left`, `double_either`, `dotted_double`, `dotted_double_center`, `dotted_double_outer`.
+  - 차수 3만: `triple`.
 - **노트 및 서식 런 (Runs)**: 일반 텍스트(`text`) 또는 개별 서식이 적용된 조각 배열(`runs`)을 사용합니다:
 
 ```json
@@ -82,6 +89,20 @@ chemvas compose-document scheme.json --output scheme.cdxml
 
 지원 종류: `square_pair`, `parentheses_pair`, `braces_pair`, `square_left`, `parenthesis_left`, `brace_left`, `dagger`, `double_dagger`.
 
+### 동위원소 라벨
+
+탄소-13을 그리려면 `compose-document`의 `atoms` 배열에 다음 원자를 넣습니다.
+
+```json
+{"id": 0, "element": "C", "isotope": 13, "x": 72.0, "y": 72.0, "explicit_label": true}
+```
+
+`compose-document`와 Graph Patch의 `add_atom`에서는 원소 기호 하나와 함께 `isotope`에 양의 정수를 지정합니다. 해당 질량수의 동위원소가 실제로 존재하는지는 검사하지 않습니다. `element`에 `13C`, `[13C]`, `¹³C`를 직접 써도 됩니다. 두 방식을 함께 쓰면 질량수가 일치해야 합니다. 동위원소 라벨은 항상 표시하며 질량수는 위첨자로 그립니다. `D`와 `T`는 각각 `²H`와 `³H`로 정규화합니다.
+
+`inspect-document`는 이 원자를 `"element": "C", "isotope": 13`으로 보고합니다. `apply-patch`의 `update_atom`에서 `"changes": {"isotope": 14}`로 질량수를 바꾸거나 `"changes": {"isotope": 0}`으로 지울 수 있습니다. 0은 수정할 때만 허용합니다. 질량수를 지우면 검사 결과에서 `isotope`가 빠집니다.
+
+새 CDXML로 내보낼 때 탄소-13은 `Element="6" Isotope="13"`으로 기록합니다. 라벨 전체가 동위원소 하나를 나타낼 때만 적용합니다. `13CH3` 같은 사용자 지정 텍스트에서 동위원소를 추론하지 않습니다. 네이티브 클립보드 제한은 그대로 유지됩니다. [ADR 0090](adr/0090-isotope-labels.md) 참고.
+
 ## 레이아웃 진단 및 검사
 
 캔버스 요소 간의 겹침 및 용지 경계 초과 여부를 사전 검사합니다:
@@ -95,6 +116,7 @@ chemvas check-layout scheme.cdxml > layout-report.json
 - `text-arrow-overlap`: 텍스트와 화살표 선의 충돌. 독립 노트가 일반선·굵은선·점선과 교차하는 경우도 포함합니다.
 - `text-bond-overlap` / `atom-bond-overlap`: 텍스트나 원자 라벨이 분자 결합선과 겹침.
 - `charge-bond-overlap`: 형식 전하 표시가 인접 결합선과 교차함.
+- `charge-atom-overlap`: 원자에 붙은 플러스 또는 마이너스 기호의 획이 해당 원자나 다른 원자의 라벨과 겹칩니다. 기존 교차 임계값을 적용하므로 간격이 좁다는 이유만으로는 경고하지 않습니다.
 - `outside-sheet`: 요소가 설정된 캔버스 용지 영역을 벗어남.
 
 대규모 도식에서 용지 경계 초과 여부만 빠르게 검사하려면:
@@ -160,6 +182,7 @@ chemvas render-document scheme.cdxml --output scheme.cdxml --cdxml-label-binding
 모든 원자에 ``p``가 있으면 좌표를 유지하고, 중성 페놀 OH에 ``OH`` 표시만
 추가합니다. [ADR 0075](adr/0075-standard-cdxml-graph-depiction.md)를 참고하세요.
 
+- `--dpi`: PNG와 PDF 해상도. 지원 값은 `150`, `300`(기본값), `600`, `1200`이며 다른 값은 거부됩니다. SVG는 이 값을 무시합니다.
 - `--width-mm`: 논문 단 너비(1단 84 mm, 2단 174 mm 등)에 맞춰 전체 그림을 비율에 맞게 확대/축소 렌더링합니다.
 - `--min-font-pt`: 출력 크기 축소 시 첨자를 포함한 텍스트가 지정한 pt 미만으로 작아지면 출력을 방지합니다.
 - `--max-height-mm`: 허용된 세로 높이를 초과하는 그림 출력을 방지합니다.
@@ -276,6 +299,23 @@ for bond in report["bonds"]:
     print("bond", bond["a"], bond["b"], bond["order"], bond["style"])
 PY
 ```
+
+조회 결과와 구성 입력은 같은 원자를 다르게 표기합니다. 한쪽 형태를 다른 쪽에 그대로 복사하지 마세요:
+
+```json
+{
+  "composition_atom": {"id": 1, "element": "NH3", "x": 92.0, "y": 72.0,
+                       "explicit_label": true, "formal_charge": 1},
+  "inspection_atom_excerpt": {"id": 1, "element": "NH3", "x": 92.0, "y": 72.0,
+                              "color": "#000000", "explicit_label": true,
+                              "annotation": {"formal_charge": 1},
+                              "attached_mark_kinds": ["plus"]}
+}
+```
+
+`composition_atom`은 `compose-document` 입력입니다. 평평한 필드이며 전하를 생략하면 0입니다. `inspection_atom_excerpt`는 `inspect-document` 출력의 `atoms` 배열 항목 하나입니다. 전하와 라디칼 값은 `annotation` 안에 중첩되고 키가 없으면 0입니다.
+
+전하도 라디칼도 없는 원자는 조회 결과에서 `"annotation": {}`입니다. 다중도는 `bond["style"]`이 아니라 `bond["order"]`로 읽으세요. 차수 2 결합이 스타일 `single`로 보고될 수 있습니다.
 
 원자 라벨을 변경하는 단일 연산:
 

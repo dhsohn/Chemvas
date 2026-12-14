@@ -33,6 +33,7 @@ from chemvas.domain.document.schema import (
     VALID_TS_BRACKET_KINDS,
 )
 from chemvas.domain.document.state_validation import validate_settings_state
+from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.annotations import sanitize_note_html
 from chemvas.features.insertion import (
     annotation_mark_direction,
@@ -63,6 +64,7 @@ _ATOM_REQUIRED = frozenset(("id", "element", "x", "y"))
 _ATOM_ALLOWED = _ATOM_REQUIRED | {
     "color",
     "explicit_label",
+    "isotope",
     "formal_charge",
     "radical_electrons",
 }
@@ -90,7 +92,14 @@ def compose_document_state(
     composition: object,
     *,
     image_source_reader: Callable[[str], bytes] | None = None,
+    show_isolated_carbons: bool = False,
 ) -> dict[str, Any]:
+    """Compose a document state from a strict composition.
+
+    ``show_isolated_carbons`` labels a carbon that has no bond and does not set
+    ``explicit_label``, so it stays visible. An explicit ``false`` is kept, and
+    no hydrogens are inferred. Isotope labels always display explicitly.
+    """
     root = _mapping(composition, "composition")
     _keys(root, required=_ROOT_REQUIRED, allowed=_ROOT_ALLOWED, name="composition")
     if root.get("format") != COMPOSITION_FORMAT:
@@ -118,8 +127,10 @@ def compose_document_state(
 
     raw_atoms = _list(root.get("atoms"), "atoms", maximum=MAX_ATOMS)
     raw_bonds = _list(root.get("bonds"), "bonds", maximum=MAX_BONDS)
-    atoms, annotations = _atoms(raw_atoms)
+    atoms, annotations, unspecified_labels = _atoms(raw_atoms)
     bonds = _bonds(raw_bonds, atoms)
+    if show_isolated_carbons:
+        _show_isolated_carbons(atoms, bonds, unspecified_labels)
     settings = _settings(root.get("settings"))
     notes = _notes(root.get("notes", []))
     arrows = _arrows(root.get("arrows", []))
@@ -218,11 +229,26 @@ def _images(
     return images
 
 
+def _show_isolated_carbons(
+    atoms: Mapping[int, Atom],
+    bonds: list[Bond | None],
+    unspecified_labels: set[int],
+) -> None:
+    bonded = {
+        endpoint for bond in bonds if bond is not None for endpoint in (bond.a, bond.b)
+    }
+    for atom_id in unspecified_labels - bonded:
+        atom = atoms[atom_id]
+        if atom.element.upper() == "C":
+            atom.explicit_label = True
+
+
 def _atoms(
     raw_atoms: list[object],
-) -> tuple[dict[int, Atom], dict[int, dict[str, int]]]:
+) -> tuple[dict[int, Atom], dict[int, dict[str, int]], set[int]]:
     atoms: dict[int, Atom] = {}
     annotations: dict[int, dict[str, int]] = {}
+    unspecified_labels: set[int] = set()
     for index, raw_atom in enumerate(raw_atoms):
         atom = _mapping(raw_atom, f"atom {index}")
         _keys(
@@ -235,24 +261,29 @@ def _atoms(
         if not isinstance(element, str) or not element.strip():
             raise ValueError(f"atom {index} element must be a non-empty string")
         color = _color(atom.get("color", "#000000"), f"atom {index} color")
+        if "explicit_label" not in atom:
+            unspecified_labels.add(atom_id)
         explicit_label = atom.get("explicit_label", False)
         if type(explicit_label) is not bool:
             raise ValueError(f"atom {index} explicit_label must be a boolean")
+        label, isotope = isotope_input(element.strip(), atom)
         atoms[atom_id] = Atom(
-            element=element.strip(),
+            element=label,
             x=_number(atom.get("x"), f"atom {index} x"),
             y=_number(atom.get("y"), f"atom {index} y"),
             color=color,
-            explicit_label=cast("bool", explicit_label),
+            explicit_label=isotope or cast("bool", explicit_label),
         )
         annotation = _atom_annotation(atom, index)
         if annotation:
             annotations[atom_id] = annotation
-    return atoms, annotations
+    return atoms, annotations, unspecified_labels
 
 
 def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | None]:
     bonds: list[Bond | None] = []
+    degrees = [0] * len(atoms)
+    default_doubles: list[Bond] = []
     seen_pairs: set[tuple[int, int]] = set()
     for index, raw_bond in enumerate(raw_bonds):
         bond = _mapping(raw_bond, f"bond {index}")
@@ -277,15 +308,27 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
         reason = incompatible_bond_style_reason(style, normalized_order)
         if reason is not None:
             raise ValueError(f"bond {index} {reason}")
-        bonds.append(
-            Bond(
-                a=a,
-                b=b,
-                order=normalized_order,
-                style=style,
-                color=_color(bond.get("color", "#000000"), f"bond {index} color"),
-            )
+        validated = Bond(
+            a=a,
+            b=b,
+            order=normalized_order,
+            style=style,
+            color=_color(bond.get("color", "#000000"), f"bond {index} color"),
         )
+        bonds.append(validated)
+        degrees[a] += 1
+        degrees[b] += 1
+        if normalized_order == 2 and "style" not in bond:
+            default_doubles.append(validated)
+
+    for double in default_doubles:
+        if degrees[double.a] != 1 and degrees[double.b] != 1:
+            continue
+        ends = (atoms[double.a], atoms[double.b])
+        if all(atom.element != "C" or atom.explicit_label for atom in ends) and any(
+            parse_isotope_label(atom.element) is not None for atom in ends
+        ):
+            double.style = "double_center"
     return bonds
 
 

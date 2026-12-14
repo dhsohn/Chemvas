@@ -59,8 +59,15 @@ The optional `images` array embeds PNG/JPEG rasters alongside native canvas obje
 
 ![The minimal composition rendered: an O⁻–P⁺ bond above a bold blue "Condition" note](images/cli-compose.png)
 
-- **Atoms**: IDs must be sequential starting from 0. Optional fields: `color`, `explicit_label`, `formal_charge`, `radical_electrons`.
-- **Bonds**: Specifies connections between atom IDs (`a`, `b`) with `order` (1, 2, 3), `style` (`single`, `double`, `wedge`, `hash`), and optional `color`.
+- **Atoms**: IDs must be sequential starting from 0. Optional fields: `color`, `explicit_label`, `isotope`, `formal_charge`, `radical_electrons`.
+  `compose-document` shows a carbon that has no bond and omits `explicit_label` (it is written as the label `C`, with no inferred hydrogens). Set `"explicit_label": false` to hide it on purpose. Bonded carbons stay unlabeled by default. See [ADR 0088](adr/0088-cli-isolated-carbon.md).
+  For multicharacter labels such as a left-facing `H3N+`, `compose-document` measures the label and mark offscreen. If a new attached charge or radical needs more room, the command moves it farther from the atom in the same direction. The command leaves marks in existing documents in place. Other overlaps can still occur. See [ADR 0089](adr/0089-cli-attached-annotation-spacing.md).
+  Charge and radical fields are flat integers on the atom. A visible group such as an ammonium substituent is an explicit label plus a separate charge: An explicit label such as `NH3` is one label on one atom, drawn with a separate `+` mark when `formal_charge` is 1. Chemvas does not infer or add hydrogen atoms from the label; the graph has no H atoms for it, and the label is only what is shown. See the atom shapes under "Inspecting IDs for Patching".
+- **Bonds**: Specifies connections between atom IDs (`a`, `b`) with `order` (1, 2, 3), optional `style`, and optional `color`. `order` is authoritative for bond multiplicity; `style` only chooses the drawing and defaults to `single`, `double` or `triple` from the order. Valid styles by order:
+  - any order: `single`, `bold_in`, `bold_center`, `bold_out`. `single` is valid for order 2 or 3, e.g. an inserted benzene ring has only three double bonds: those three are order 2 with style `single`, and the other three ring bonds are order 1.
+  - order 1 only: `wavy`, `hash_plain`, `wedge`, `hash`, `dotted`.
+  - order 2 only: `double`, `double_center`, `double_outer`, `double_left`, `double_either`, `dotted_double`, `dotted_double_center`, `dotted_double_outer`.
+  - order 3 only: `triple`.
 - **Notes & Runs**: Notes accept either plain `text` or rich-text `runs`:
 
 ```json
@@ -82,6 +89,20 @@ The optional `images` array embeds PNG/JPEG rasters alongside native canvas obje
 
 Supported kinds: `square_pair`, `parentheses_pair`, `braces_pair`, `square_left`, `parenthesis_left`, `brace_left`, `dagger`, and `double_dagger`.
 
+### Isotope labels
+
+For carbon-13, use this entry in the `atoms` array of `compose-document`:
+
+```json
+{"id": 0, "element": "C", "isotope": 13, "x": 72.0, "y": 72.0, "explicit_label": true}
+```
+
+`compose-document` and Graph Patch `add_atom` accept a positive integer `isotope` with a single element symbol. Chemvas does not check whether that isotope exists. You can also set `element` to `13C`, `[13C]` or `¹³C`. If you supply both forms, the masses must agree. Isotopes always display explicitly with a superscript mass. `D` and `T` normalize to `²H` and `³H`.
+
+`inspect-document` reports `"element": "C", "isotope": 13` for this atom. In `apply-patch`, use `update_atom` with `"changes": {"isotope": 14}` to change the mass or `"changes": {"isotope": 0}` to clear it. Only updates accept zero. Inspection omits `isotope` after clearing.
+
+New CDXML exports write `Element="6" Isotope="13"` for carbon-13. Only a complete single-isotope label qualifies. Chemvas does not infer isotopes from custom text such as `13CH3`. Native clipboard restrictions still apply. See [ADR 0090](adr/0090-isotope-labels.md).
+
 ## Headless layout diagnostics
 
 Validate layout geometry, boundary containment, and overlapping elements:
@@ -95,6 +116,7 @@ Common diagnostic codes reported:
 - `text-arrow-overlap`: Text colliding with arrow strokes, including standalone notes crossing plain, bold or dashed lines.
 - `text-bond-overlap` / `atom-bond-overlap`: Text or atom labels colliding with molecular bonds.
 - `charge-bond-overlap`: Formal charge marks intersecting adjacent bonds.
+- `charge-atom-overlap`: The painted strokes of an attached plus or minus sign overlap an atom label, including the label of the atom that carries the sign. The existing intersection thresholds apply. A narrow gap alone does not trigger this warning.
 - `outside-sheet`: Canvas elements extending beyond page boundaries.
 
 For quick sheet boundary checks on complex schemes:
@@ -161,6 +183,7 @@ RDKit during ``render-document``. Coordinates are preserved when every atom
 already has ``p``; neutral phenolic oxygens gain literal ``OH`` labels without
 moving atoms. See [ADR 0075](adr/0075-standard-cdxml-graph-depiction.md).
 
+- `--dpi`: PNG and PDF resolution. Supported values are `150`, `300` (default), `600` and `1200`; any other value is rejected. SVG ignores it.
 - `--width-mm`: Scales the figure to fit specific column widths (e.g., 84 mm for single column, 174 mm for double column).
 - `--min-font-pt`: Ensures rendered font sizes (including subscripts) remain readable.
 - `--max-height-mm`: Rejects figures exceeding vertical layout limits.
@@ -280,6 +303,23 @@ for bond in report["bonds"]:
     print("bond", bond["a"], bond["b"], bond["order"], bond["style"])
 PY
 ```
+
+Inspection and composition spell the same atom differently. Do not copy one shape into the other:
+
+```json
+{
+  "composition_atom": {"id": 1, "element": "NH3", "x": 92.0, "y": 72.0,
+                       "explicit_label": true, "formal_charge": 1},
+  "inspection_atom_excerpt": {"id": 1, "element": "NH3", "x": 92.0, "y": 72.0,
+                              "color": "#000000", "explicit_label": true,
+                              "annotation": {"formal_charge": 1},
+                              "attached_mark_kinds": ["plus"]}
+}
+```
+
+`composition_atom` is `compose-document` input: flat fields, where an omitted charge means 0. `inspection_atom_excerpt` is one entry of the `atoms` array in `inspect-document` output: charge and radical values are nested in `annotation`, and an omitted key means 0.
+
+An uncharged, non-radical atom has `"annotation": {}` in inspection. Read `bond["order"]` for multiplicity, not `bond["style"]`: an order 2 bond may report style `single`.
 
 Example operation to update an atom label:
 

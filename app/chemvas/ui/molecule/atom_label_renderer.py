@@ -1,15 +1,21 @@
 from __future__ import annotations
 
+from math import hypot
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QColor, QPen
 
+from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
+from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.annotations import (
     ATOM_LABEL_HIT_PADDING_RATIO,
     atom_label_presentation,
     uses_compact_label_hit_shape,
 )
+from chemvas.features.graph import connected_atom_unit_vectors
+from chemvas.features.rendering import is_positionable_double_bond_style
+from chemvas.ui.canvas.canvas_geometry_logic import glyph_clearance_radius
 from chemvas.ui.canvas.graphics_items import AtomDotItem, AtomLabelItem
 from chemvas.ui.canvas.pick_radius_access import atom_pick_radius
 from chemvas.ui.molecule.native_atom_labels import NativeAtomLabelItem
@@ -157,6 +163,7 @@ class AtomLabelRenderer:
         position = item.pos()
         stack_rect = item._stack_element_rect
         return (
+            item.scale(),
             item.toPlainText(),
             item._raw_text,
             item._layout,
@@ -176,6 +183,64 @@ class AtomLabelRenderer:
             ),
             (position.x(), position.y()),
         )
+
+    def _clear_isotope_mass(
+        self, atom_id: int, item: AtomLabelItem, scale: float
+    ) -> None:
+        vectors = connected_atom_unit_vectors(self.context.model, atom_id)
+        northwest = any(dx < -0.45 and dy < -0.25 for dx, dy in vectors)
+        top_occupied = any(dy < -0.89 for _, dy in vectors)
+        centered = northwest and not top_occupied
+        raised = northwest or any(dx < -0.95 for dx, _ in vectors)
+        if raised:
+            item.raise_isotope_mass(centered=centered)
+
+        if len(vectors) != 1:
+            return
+        dx, dy = vectors[0]
+        if not raised and not (dx <= 0 and dy < -0.25):
+            return
+        renderer = self.context.renderer
+        radius = glyph_clearance_radius(renderer.bond_line_width())
+        bond_ids = self.context.state.graph_state.atom_bond_ids.get(atom_id, ())
+        bond = (
+            self.context.model.bond_for_id(next(iter(bond_ids)))
+            if len(bond_ids) == 1
+            else None
+        )
+        if bond is not None and is_positionable_double_bond_style(
+            bond.style, bond.order
+        ):
+            # terminal_label_offset centers the element between the strokes.
+            radius += renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR / 2
+            lift = raised
+        elif dx < 0 and dy < -0.25:
+            lift = centered
+        else:
+            return
+        item.clear_isotope_bond(dx, dy, radius / scale, lift=lift)
+
+    def _fit_isotope_label(self, atom_id: int, item: AtomLabelItem) -> None:
+        model = self.context.model
+        atom = model.atoms[atom_id]
+        scale = 1.0
+        if parse_isotope_label(atom.element) is not None:
+            # Measure in local units so repeated relayout never compounds a fit.
+            # Leave at least a third of the span between two centered labels.
+            # Capture the full inline advance before centering the two runs.
+            advance = item.label_advance()
+            if advance > 0:
+                neighbors = self.context.state.graph_state.atom_neighbors
+                for neighbor_id in neighbors.get(atom_id, ()):
+                    other = model.atoms[neighbor_id]
+                    length = hypot(other.x - atom.x, other.y - atom.y)
+                    if length > 0:
+                        scale = min(scale, 2 * length / (3 * advance))
+            self._clear_isotope_mass(atom_id, item, scale)
+            # Both bond clipping and CDXML font sizing use the scene transform.
+            item.setTransformOriginPoint(item.label_position_center())
+        if item.scale() != scale:
+            item.setScale(scale)
 
     def relayout_atom_label(self, atom_id: int) -> bool:
         """Recompute one label from stored text and current bond geometry.
@@ -216,6 +281,7 @@ class AtomLabelRenderer:
                 anchor_element,
                 hydrogens_below=hydrogens_below,
             )
+        self._fit_isotope_label(atom_id, item)
         self.position_label(item, atom.x, atom.y)
         return self._label_presentation_signature(item) != before
 

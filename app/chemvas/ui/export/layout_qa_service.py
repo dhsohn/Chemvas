@@ -41,6 +41,7 @@ if TYPE_CHECKING:
 WARNING_CODES = (
     "arrow-structure-overlap",
     "atom-bond-overlap",
+    "charge-atom-overlap",
     "charge-bond-overlap",
     "outside-sheet",
     "text-arrow-overlap",
@@ -198,6 +199,12 @@ def _collision_rule(
                 refs,
                 "Atom label crosses a nonincident molecular bond.",
             )
+    if a == "atom" and b == "mark":
+        return (
+            "charge-atom-overlap",
+            refs[::-1],
+            "Attached charge glyph overlaps an atom label.",
+        )
     if a == "bond" and b == "mark":
         return (
             "charge-bond-overlap",
@@ -244,6 +251,7 @@ def _layout_report(
             "checked": [
                 "Visible atom, note and attached arrow-label ink pairs.",
                 "Atom labels against nonincident molecular bonds; attached charges against all molecular bonds.",
+                "Attached charge ink against all atom labels, including its own.",
                 "Arrow strokes against atom labels and molecular bonds.",
                 "Standalone note ink against arrow and line strokes.",
                 "Attached arrow-label ink against molecular bonds and own or other arrow strokes.",
@@ -252,7 +260,7 @@ def _layout_report(
             ],
             "not_checked": [
                 *unchecked,
-                "Other collision pairs, including note-bond, bond-bond, arrow-arrow and charge-text pairs.",
+                "Other collision pairs, including note-bond, bond-bond, arrow-arrow, charge-note and charge-arrow-label pairs.",
                 "Collisions involving images, TS brackets, orbitals, ring fills and other standalone marks.",
                 "Automatic list markers outside the collected text glyph runs in collision checks.",
             ],

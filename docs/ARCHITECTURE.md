@@ -460,3 +460,6 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0085: Validate native edits before committing history](adr/0085-native-edit-validation.md)
 - [ADR 0086: Preserve meaning across edits and transfers](adr/0086-native-transfer-and-edit-safety.md)
 - [ADR 0087: Preserve directed and centered CDXML double bonds](adr/0087-centered-dotted-bonds.md)
+- [ADR 0088: Show isolated carbons in CLI-composed documents](adr/0088-cli-isolated-carbon.md)
+- [ADR 0089: Space attached marks around multicharacter atom labels](adr/0089-cli-attached-annotation-spacing.md)
+- [ADR 0090: Represent isotopes as explicit atom labels](adr/0090-isotope-labels.md)

@@ -20,6 +20,8 @@ from chemvas.domain.elements import element_symbol
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import style_for_recorded_double_position
 
+_SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
+
 
 def _css_string_literal(value: str) -> str:
     """Return ``value`` as a single-quoted CSS string literal.
@@ -202,6 +204,18 @@ class PreservingImporter:
         }:
             self.unsupported(e, "unsupported visible node type")
         symbol = label or element
+        # An omitted Element defaults to carbon. Preserve explicit fallback
+        # labels on such nodes and leave the original XML runs untouched.
+        mass = e.get("Isotope", "").lstrip("0")
+        if (
+            kind == "Element"
+            and ("Element" in e.attrib or not label)
+            and symbol == element
+            and e.find("fragment") is None
+            and mass.isascii()
+            and mass.isdecimal()
+        ):
+            symbol = mass.translate(_SUPERSCRIPT_DIGITS) + element
         if kind != "Element" and not label:
             self.unsupported(e, "missing contracted node label")
         x, y = self.point(e.get("p", ""), e)

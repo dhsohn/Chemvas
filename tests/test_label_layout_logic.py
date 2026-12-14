@@ -195,9 +195,47 @@ class ParseAtomLabelTest(unittest.TestCase):
             [("(CH", "normal"), ("3", "sub"), (")", "normal"), ("2", "sub")],
         )
 
-    def test_leading_digit_stays_normal(self):
-        # Isotope-style typography is out of scope for this slice.
-        self.assertEqual(self.roles("13C"), [("13C", "normal")])
+    def test_isotope_mass_uses_ascii_superscript_runs(self):
+        for text, mass, element in (
+            ("13C", "13", "C"),
+            ("[13C]", "13", "C"),
+            ("¹³C", "13", "C"),
+            ("15N", "15", "N"),
+            ("[37Cl]", "37", "Cl"),
+            ("²H", "2", "H"),
+        ):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self.roles(text),
+                    [(mass, "super"), (element, "normal")],
+                )
+
+    def test_isotope_prefix_preserves_hydrogen_subscripts(self):
+        for text in ("¹³CH3", "¹³CH₃"):
+            with self.subTest(text=text):
+                self.assertEqual(
+                    self.roles(text),
+                    [("13", "super"), ("CH", "normal"), ("3", "sub")],
+                )
+
+    def test_hydrogen_isotope_abbreviations_keep_their_spelling(self):
+        for text in ("D", "T"):
+            self.assertEqual(self.roles(text), [(text, "normal")])
+
+    def test_ascii_mass_requires_an_exact_isotope_label(self):
+        self.assertEqual(
+            self.roles("13CH3"),
+            [("13CH", "normal"), ("3", "sub")],
+        )
+        self.assertEqual(self.roles("13C+"), [("13C+", "normal")])
+
+    def test_pure_isotope_stays_centred_and_intact(self):
+        for text in ("13C", "[13C]", "¹³C", "¹³CH3"):
+            with self.subTest(text=text):
+                self.assertIsNone(reversed_display_text(text))
+                self.assertIsNone(attachment_group_at_end(text))
+                self.assertIsNone(attachment_anchor_token(text, at_end=False))
+                self.assertIsNone(attachment_anchor_token(text, at_end=True))
 
     def test_inline_charge_sign_is_not_superscripted_yet(self):
         # Charge -> superscript folding is deferred; the count still subscripts
@@ -220,6 +258,16 @@ class PlaceRunsTest(unittest.TestCase):
     def measure(self, text, point_size):
         # Deterministic, Qt-free advance: one unit of width per char per point.
         return len(text) * point_size
+
+    def test_isotope_mass_paints_above_element_and_count_below(self):
+        layout = self.layout(parse_atom_label("¹³CH3"))
+        mass, base, count = layout.runs
+        self.assertTrue(layout.has_typography)
+        self.assertEqual(mass.text, "13")
+        self.assertAlmostEqual(mass.point_size, 7.2)
+        self.assertAlmostEqual(base.x, 14.4)
+        self.assertLess(mass.baseline, base.baseline)
+        self.assertGreater(count.baseline, base.baseline)
 
     def layout(self, runs):
         return place_runs(

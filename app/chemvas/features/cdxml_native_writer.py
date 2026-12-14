@@ -29,6 +29,7 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_label_presentation import native_label_font
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
 from chemvas.features.cdxml_reference_policy import (
@@ -41,7 +42,7 @@ from chemvas.features.rendering import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Mapping
 
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
 NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
@@ -109,6 +110,38 @@ def native_element_identity(symbol: str) -> tuple[int, int | None] | None:
     if is_native_pure_element_label(symbol):
         return ATOMIC_NUMBERS[symbol], None
     return None
+
+
+def _matches_native_identity(node: ET.Element, label: str) -> bool:
+    parsed = parse_isotope_label(label)
+    symbol = parsed[0] if parsed else label
+    if symbol not in ATOMIC_NUMBERS:
+        return False
+    mass = node.get("Isotope", "").lstrip("0")
+    return (
+        node.get("NodeType", "Element") == "Element"
+        and "GenericNickname" not in node.attrib
+        and node.find("fragment") is None
+        and node.get("Element", "6") == str(ATOMIC_NUMBERS[symbol])
+        and mass == (str(parsed[1]) if parsed else "")
+    )
+
+
+def native_label_conflicts(state: Mapping[str, object]) -> dict[int, str]:
+    """Index conflicting imported captions once, keyed by stable model ID."""
+    source = state.get("cdxml_source")
+    if not isinstance(source, dict):
+        return {}
+    root = validate_cdxml_source(source, state)
+    nodes = {node.get("id"): node for node in root.iter("n")}
+    bindings = source["atoms"]
+    conflicts: dict[int, str] = {}
+    for key, atom in source["baseline"]["model"]["atoms"].items():
+        native = bindings.get(str(key))
+        label = atom["element"]
+        if native is not None and not _matches_native_identity(nodes[native], label):
+            conflicts[int(key)] = label
+    return conflicts
 
 
 def explicit_ambiguous_number(node: ET.Element, symbol: str) -> int | None:
@@ -356,6 +389,14 @@ class _NativeWriter:
                     raise ValueError(
                         "Replacing a native charged or radical atom label requires explicit annotation handling; the file was not replaced."
                     )
+                symbol = after["element"]
+                clearing_ambiguous = (
+                    symbol in AMBIGUOUS_ELEMENT_LABELS
+                    and symbol not in ATOM_ALIAS_DEFINITIONS
+                    and (prior := parse_isotope_label(before["element"])) is not None
+                    and prior[0] == symbol
+                    and _matches_native_identity(e, before["element"])
+                )
                 for child in list(e):
                     if child.tag in {"fragment", "t"}:
                         self.removed_ids.update(
@@ -375,13 +416,26 @@ class _NativeWriter:
                     "Geometry",
                 ):
                     e.attrib.pop(prop, None)
-                self.write_atom_label(e, key, after)
+                if clearing_ambiguous:
+                    e.set("Element", str(ATOMIC_NUMBERS[symbol]))
+                    self.append_label(e, symbol)
+                else:
+                    self.write_atom_label(e, key, after)
                 self.changed_nodes.add(native)
-            elif _label_shown(after) != _label_shown(before):
-                # Same element, only its symbol's visibility changed: a hidden
-                # carbon gains or loses its native text without touching any
-                # chemical property (charge, isotope, stereo) of the node.
-                self.set_label_visibility(e, after)
+            elif after["explicit_label"] != before["explicit_label"]:
+                symbol = after["element"]
+                if symbol == "C":
+                    self.set_carbon_label_visibility(e, after["explicit_label"])
+                elif (
+                    (isotope := parse_isotope_label(symbol))
+                    and isotope[0] == "C"
+                    and e.get("Isotope", "").lstrip("0") == str(isotope[1])
+                ):
+                    # A bare C caption needs an explicit Element for the importer
+                    # to keep drawing the mass from Isotope on reopen.
+                    if after["explicit_label"] and "Element" not in e.attrib:
+                        e.set("Element", "6")
+                    self.set_carbon_label_visibility(e, after["explicit_label"])
             if after["color"] != before["color"]:
                 color = self.color_index(after["color"])
                 e.set("color", color)
@@ -400,6 +454,12 @@ class _NativeWriter:
                 if self.charge_plan.charges.get(key):
                     raise ValueError(f"Native atom '{symbol}' must be neutral.")
                 self.label_hydrogens[node] = (number, count)
+        elif isotope := parse_isotope_label(symbol):
+            if self.charge_plan.charges.get(key):
+                raise ValueError(f"Native atom '{symbol}' must be neutral.")
+            element, mass = isotope
+            node.set("Element", str(ATOMIC_NUMBERS[element]))
+            node.set("Isotope", str(mass))
         elif nickname := native_generic_nickname(symbol):
             node.set("NodeType", "GenericNickname")
             node.set("GenericNickname", nickname)
@@ -477,15 +537,15 @@ class _NativeWriter:
             face="96",
         ).text = symbol
 
-    def set_label_visibility(self, e: ET.Element, after: dict[str, Any]) -> None:
+    def set_carbon_label_visibility(self, e: ET.Element, visible: bool) -> None:
         if e.find("fragment") is not None or e.get("NodeType", "Element") != "Element":
             raise ValueError(
                 "Showing or hiding a contracted native label is unsupported; the file was not replaced."
             )
         labels = e.findall("t")
-        if _label_shown(after):
+        if visible:
             if not labels:
-                self.append_label(e, after["element"])
+                self.append_label(e, "C")
                 if e.get("color"):
                     for run in e.findall("./t/s"):
                         run.set("color", e.attrib["color"])

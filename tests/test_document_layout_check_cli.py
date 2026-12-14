@@ -104,6 +104,7 @@ def test_check_layout_reports_overlapping_notes_without_mutating_source(
     assert report["counts"] == {
         "arrow-structure-overlap": 0,
         "atom-bond-overlap": 0,
+        "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
         "outside-sheet": 0,
         "text-arrow-overlap": 0,
@@ -197,6 +198,10 @@ def test_check_layout_ignores_notes_without_visible_glyphs(tmp_path: Path) -> No
     assert (
         "Aesthetic quality, semantic label ownership, chemical correctness or stereochemical meaning."
         in coverage["not_checked"]
+    )
+    assert (
+        "Attached charge ink against all atom labels, including its own."
+        in coverage["checked"]
     )
     assert (
         "Attached arrow-label ink against molecular bonds and own or other arrow strokes."
@@ -355,6 +360,7 @@ def test_check_layout_reports_text_crossing_shape_border(tmp_path: Path) -> None
     assert report["counts"] == {
         "arrow-structure-overlap": 0,
         "atom-bond-overlap": 0,
+        "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
         "outside-sheet": 0,
         "text-arrow-overlap": 0,
@@ -382,6 +388,7 @@ def test_check_layout_reports_note_outside_sheet(tmp_path: Path) -> None:
     assert report["counts"] == {
         "arrow-structure-overlap": 0,
         "atom-bond-overlap": 0,
+        "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
         "outside-sheet": 1,
         "text-arrow-overlap": 0,

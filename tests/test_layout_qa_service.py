@@ -105,6 +105,44 @@ def test_attached_charge_bond_collision_includes_its_own_incident_bond(
         assert check_canvas_layout(canvas)["counts"]["charge-bond-overlap"] == 0
 
 
+@pytest.mark.parametrize("charge", [-1, 1])
+@pytest.mark.parametrize("attached_to_endpoint", [False, True])
+def test_charge_ink_overlaps_own_or_other_atom_label(
+    charge: int, attached_to_endpoint: bool
+) -> None:
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+    from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+    from chemvas.ui.export.layout_qa_service import _atom_label_scene_path
+
+    state = _molecular_state(charge=charge, attached_to_endpoint=attached_to_endpoint)
+    with offscreen_canvas(state, command="test-charge-atom-ink") as (canvas, _):
+        mark = canvas.runtime_state.mark_items()[0]
+        atom = canvas.runtime_state.atom_graphics_state.atom_items[2]
+        label = _atom_label_scene_path(atom)
+        bounds = label.boundingRect()
+        offset = bounds.center() - note_paint_scene_path(mark).boundingRect().center()
+        mark.moveBy(offset.x(), offset.y())
+        overlap = label.intersected(note_paint_scene_path(mark)).boundingRect()
+        report = check_canvas_layout(canvas)
+        assert report["counts"]["charge-atom-overlap"] == 1
+        warning = next(
+            w for w in report["warnings"] if w["code"] == "charge-atom-overlap"
+        )
+        assert warning["items"] == [
+            {"kind": "mark", "index": 0, "atom_id": 0 if attached_to_endpoint else 2},
+            {"kind": "atom", "id": 2},
+        ]
+        assert warning["bounds"] == pytest.approx(overlap.getRect(), abs=1e-6)
+
+        # Fit the mark between the H stems above the crossbar.
+        mark.setScale(0.1)
+        gap = bounds.center() - QPointF(0.0, bounds.height() * 0.25)
+        offset = gap - note_paint_scene_path(mark).boundingRect().center()
+        mark.moveBy(offset.x(), offset.y())
+        assert bounds.contains(note_paint_scene_path(mark).boundingRect())
+        assert check_canvas_layout(canvas)["counts"]["charge-atom-overlap"] == 0
+
+
 def test_atom_own_incident_bond_is_excluded_even_when_its_ink_crosses() -> None:
     from chemvas.bootstrap.document_cli_shared import offscreen_canvas
 

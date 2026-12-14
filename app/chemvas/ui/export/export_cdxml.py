@@ -26,6 +26,7 @@ from chemvas.domain.atom_aliases import (
 from chemvas.domain.document import Bond, MoleculeModel, connected_atom_components
 from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_native_transfer_policy import set_label_alignment
 from chemvas.features.cdxml_native_writer import explicit_ambiguous_number
 from chemvas.features.export import (
@@ -59,6 +60,7 @@ from chemvas.ui.export.cdxml_note_text import (
 )
 from chemvas.ui.export.cdxml_primitives import (
     _FACE_BOLD,
+    _FACE_SUPERSCRIPT,
     CdxmlUnsupportedObjectError,
     _bbox_attr,
     _check_glyph_font_consistency,
@@ -98,7 +100,7 @@ GroupsProvider = Mapping[int, "SceneGroup"]
 # ── Atom label semantics ───────────────────────────────────────────────
 #
 # A drawn atom label is exported with chemistry only when its meaning is
-# typed. Pure element symbols are typed by the periodic table. The
+# typed. The periodic table and isotope parser identify individual atoms. The
 # abbreviations in ``_VERIFIED_FRAGMENTS`` have a fixed graph that is checked
 # below at import time. Anything else - including the raw label ``Ar``, which
 # may mean argon or an aryl group, and hydrogens drawn with an identifier
@@ -368,6 +370,7 @@ class _LabelPlan:
     """How one exported atom becomes a CDXML node."""
 
     atomic_number: int | None = None
+    isotope: tuple[str, int] | None = None
     fragment: str | None = None
     generic_nickname: str | None = None
     neighbor_id: int | None = None
@@ -657,6 +660,10 @@ def _resolve_label_plan(
             "element-identity binding was supplied for it; blocked until that "
             "meaning is supplied",
         )
+    isotope = parse_isotope_label(label)
+    if isotope is not None:
+        symbol, _ = isotope
+        return _LabelPlan(atomic_number=ATOMIC_NUMBERS[symbol], isotope=isotope)
     z = ATOMIC_NUMBERS.get(label)
     if z is None:
         raise _refuse_atom(atom_id, f"label '{label}' is not a pure element symbol")
@@ -2092,8 +2099,10 @@ def _serialize_fragments(
                     "NodeType",
                     "Nickname",
                 )
-            elif z is not None and z != 6:
+            elif z != 6 or label_plan.isotope is not None:
                 n.set("Element", str(z))
+            if label_plan.isotope is not None:
+                n.set("Isotope", str(label_plan.isotope[1]))
 
             annotation = model.atom_annotation_for(atom_id)
             charge = 0
@@ -2127,6 +2136,7 @@ def _serialize_fragments(
                     oy,
                     context,
                     atom_id,
+                    isotope=label_plan.isotope,
                     # Native save/reopen proves these exact labels retain their
                     # typed graph. Identifier H labels and bound Ar fragments
                     # must not be interpreted from their visible spelling.
@@ -2511,14 +2521,15 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
         text = deepcopy(label)
         text.set("id", str(ids.next()))
         text.attrib.pop("Z", None)
-        for run in list(text):
-            text.remove(run)
-        first = deepcopy(label.find("s"))
-        assert first is not None
-        first.text = symbol
-        text.append(first)
-        sign = deepcopy(first)
-        sign.set("face", str(int(sign.get("face", "0")) | 64))
+        if "Isotope" in node.attrib:
+            atom.set("Isotope", node.attrib.pop("Isotope"))
+            # Keep both canonical runs. The charge inherits the symbol's style.
+            _, symbol_run = text.findall("s")
+        else:
+            (symbol_run,) = text.findall("s")
+            symbol_run.text = symbol
+        sign = deepcopy(symbol_run)
+        sign.set("face", str(int(sign.get("face", "0")) | _FACE_SUPERSCRIPT))
         sign.text = (str(abs(charge)) if abs(charge) != 1 else "") + (
             "+" if charge > 0 else "-"
         )
@@ -2661,14 +2672,25 @@ def _build_atom_label_element(
     *,
     interpret_chemically: bool = False,
     node_label: bool = False,
+    isotope_label: bool = False,
 ) -> ET.Element:
     from PyQt6.QtGui import QFontInfo
 
     renderer = context.renderer
     atom_font = renderer.atom_font()
+    alignment = "Left"
+    if node_label:
+        from chemvas.ui.canvas.graphics_items import AtomLabelItem
+
+        item = context.state.atom_graphics_state.atom_items.get(atom_id)
+        if isinstance(item, AtomLabelItem) and item.anchor_at_end:
+            alignment = "Right"
+
     item_scale, scene_baseline_y, scene_label_x = _find_atom_item_info(
         context,
         atom_id,
+        trailing=alignment == "Right",
+        isotope_label=isotope_label,
     )
     pixel_size = _font_pixel_size(atom_font)
     label_size = pixel_size * item_scale * scale
@@ -2696,15 +2718,6 @@ def _build_atom_label_element(
         )
     ax = _scale_coord(scene_label_x, ox, scale)
     ay = _scale_coord(scene_baseline_y, oy, scale)
-
-    alignment = "Left"
-    if node_label:
-        from chemvas.ui.canvas.graphics_items import AtomLabelItem
-
-        item = context.state.atom_graphics_state.atom_items.get(atom_id)
-        if isinstance(item, AtomLabelItem) and item.anchor_at_end:
-            alignment = "Right"
-            ax += item.label_advance() * item_scale * scale
 
     t = ET.Element("t")
     t.set("id", str(ids.next()))
@@ -2773,6 +2786,7 @@ def _add_atom_label(
     context: SceneRenderContext,
     atom_id: int,
     *,
+    isotope: tuple[str, int] | None = None,
     interpret_chemically: bool = False,
 ) -> None:
     t = _build_atom_label_element(
@@ -2786,15 +2800,31 @@ def _add_atom_label(
         atom_id,
         interpret_chemically=interpret_chemically,
         node_label=True,
+        isotope_label=isotope is not None,
     )
+    if isotope is not None:
+        symbol, mass = isotope
+        (symbol_run,) = t.findall("s")
+        symbol_run.text = symbol
+        mass_run = deepcopy(symbol_run)
+        mass_run.set("face", str(int(mass_run.get("face", "0")) | _FACE_SUPERSCRIPT))
+        mass_run.text = str(mass)
+        t.insert(0, mass_run)
     n.append(t)
 
 
 def _find_atom_item_info(
     context: SceneRenderContext,
     atom_id: int,
+    *,
+    trailing: bool = False,
+    isotope_label: bool = False,
 ) -> tuple[float, float | None, float | None]:
+    from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QFontMetricsF
     from PyQt6.QtWidgets import QGraphicsTextItem
+
+    from chemvas.ui.canvas.graphics_items import AtomLabelItem
 
     item = context.state.atom_graphics_state.atom_items.get(atom_id)
     if item is None:
@@ -2812,6 +2842,18 @@ def _find_atom_item_info(
         return 1.0, None, None
     if not isinstance(item, QGraphicsTextItem):
         return x_s, None, None
+    if trailing and isotope_label and isinstance(item, AtomLabelItem):
+        # The mass may extend beyond the element or raise the painted line.
+        # Only the normal run determines the right-justified caption endpoint.
+        if item._layout is not None:
+            for run in item._layout.runs:
+                if run.role == "normal":
+                    margin = item._doc_margin()
+                    advance = QFontMetricsF(item.font()).horizontalAdvance(run.text)
+                    end = item.mapToScene(
+                        QPointF(margin + run.x + advance, margin + run.baseline)
+                    )
+                    return x_s, end.y(), end.x()
     document = item.document()
     if document is None:
         return x_s, None, None
@@ -2830,6 +2872,8 @@ def _find_atom_item_info(
     scene_baseline_y = (
         transform.m12() * local_x + transform.m22() * local_baseline_y + transform.dy()
     )
+    if trailing and isinstance(item, AtomLabelItem):
+        scene_label_x += item.label_advance() * x_s
     return x_s, scene_baseline_y, scene_label_x
 
 
