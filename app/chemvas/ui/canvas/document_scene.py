@@ -22,6 +22,7 @@ from chemvas.ui.canvas.native_document_layout import (
     restore_native_paint_order,
 )
 from chemvas.ui.canvas.sheet_setup_logic import normalize_sheet_setup
+from chemvas.ui.scene.scene_geometry import mark_clearance_shift
 from chemvas.ui.scene.scene_selectability import make_item_selectable
 
 if TYPE_CHECKING:
@@ -197,7 +198,21 @@ def populate_document_scene(
                 mark["text"] = "+" if item_state["kind"] == "plus" else "-"
             else:
                 mark.pop("text", None)
-        attach(mark, "mark_items")
+        item = attach(mark, "mark_items")
+        if state.get("cdxml_source") and item_state.get("_auto_position"):
+            # Measure only new render-time marks. Stored offsets remain authored.
+            label = context.state.atom_graphics_state.atom_items.get(
+                item_state["atom_id"]
+            )
+            if label is not None and (mark["dx"] or mark["dy"]):
+                ink = label.export_scene_bounding_rect()
+                symbol = item.export_scene_bounding_rect()
+                if not ink.isEmpty() and not symbol.isEmpty():
+                    item.moveBy(
+                        *mark_clearance_shift(
+                            ink.adjusted(-1, -1, 1, 1), symbol, mark["dx"], mark["dy"]
+                        )
+                    )
     from chemvas.ui.annotations.native_arrows import native_arrow_styles
 
     styles = native_arrow_styles(state)

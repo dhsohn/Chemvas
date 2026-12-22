@@ -1,16 +1,21 @@
-"""A reviewed saved drawing and its export scope, detached from editor IDs."""
+"""Detached export scenes and the mapping from an editor selection."""
 
 from __future__ import annotations
 
 import json
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QGraphicsItem
 
+from chemvas.features.cdxml_render_preprocessing import native_annotation_render_state
 from chemvas.features.groups import restored_groups
-from chemvas.ui.canvas.canvas_document_state import GROUP_COLLECTION_STATES
+from chemvas.ui.canvas.canvas_document_state import (
+    GROUP_COLLECTION_STATES,
+    snapshot_canvas_document_state,
+)
 from chemvas.ui.canvas.canvas_scene_items_state import SCENE_ITEM_COLLECTION_ATTRS
 from chemvas.ui.canvas.document_scene import detached_document_scene
 from chemvas.ui.export.export_scope import (
@@ -19,11 +24,17 @@ from chemvas.ui.export.export_scope import (
     export_item_closure,
 )
 from chemvas.ui.export.figure_export_service import FigureExportService
+from chemvas.ui.selection.selection_queries import (
+    selected_bond_atom_ids_for,
+    selected_ids_from_items_for,
+    selection_items_for_copy_for,
+)
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
     from chemvas.features.export import CdxmlLabelBindings, ExportPlan
+    from chemvas.ui.canvas.canvas_view import CanvasView
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
 ItemRef = tuple[str | int, ...]
@@ -97,6 +108,49 @@ def _scene_item_index(context: SceneRenderContext) -> dict[ItemRef, QGraphicsIte
             if item is not None:
                 add((name, index), item)
     return result
+
+
+@contextmanager
+def canvas_figure_scene(
+    canvas: CanvasView, *, fmt: str, scope: str
+) -> Iterator[tuple[SceneRenderContext, Sequence[QGraphicsItem] | None]]:
+    """Share the native depiction between preview, sizing and figure output."""
+    selection = selection_items_for_copy_for(canvas) if scope == "selection" else None
+    live = canvas.render_context
+    if (
+        fmt.lower() == "cdxml"
+        or not canvas.runtime_state.document_metadata_state.cdxml_source
+    ):
+        yield live, selection
+        return
+    state = snapshot_canvas_document_state(canvas)
+    projected = native_annotation_render_state(state)
+    if projected is state:
+        yield live, selection
+        return
+
+    with detached_document_scene(projected) as context:
+        original = _scene_item_index(live)
+        index = _scene_item_index(context)
+        for ref, item in original.items():
+            if ref in index:
+                index[ref].setVisible(item.isVisible())
+        mapped = None
+        if selection is not None:
+            by_item = {item: ref for ref, item in original.items()}
+            try:
+                mapped = [index[by_item[item]] for item in selection]
+            except KeyError as exc:
+                raise ValueError(
+                    "Cannot reproduce the selection for native figure export."
+                ) from exc
+            atom_ids, bond_ids = selected_ids_from_items_for(canvas, selection)
+            for pair in selected_bond_atom_ids_for(canvas, bond_ids):
+                atom_ids.update(pair)
+            for pos in range(len(state["marks"]), len(projected["marks"])):
+                if projected["marks"][pos]["atom_id"] in atom_ids:
+                    mapped.append(index["mark_items", pos])
+        yield context, mapped
 
 
 @dataclass(frozen=True)

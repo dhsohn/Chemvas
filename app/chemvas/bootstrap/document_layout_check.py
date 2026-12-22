@@ -14,6 +14,7 @@ from chemvas.bootstrap.document_cli_shared import (
     offscreen_document_scene,
     validate_source_document,
 )
+from chemvas.features.cdxml_render_preprocessing import native_annotation_render_state
 from chemvas.features.document_files import read_exact_document
 
 MAX_LAYOUT_TEXT_CHARACTERS = 100_000
@@ -25,16 +26,17 @@ def run(argv: list[str]) -> int:
     try:
         source = Path(args.document)
         validate_source_document(source)
-        document = read_exact_document(source, max_bytes=MAX_DOCUMENT_BYTES).document
-        graphics_records = graphics_record_count(
-            cast("Mapping[str, object]", document.state)
-        )
+        document = read_exact_document(
+            source, max_bytes=MAX_DOCUMENT_BYTES, preprocess_for_render=True
+        ).document
+        state = native_annotation_render_state(document.state)
+        graphics_records = graphics_record_count(cast("Mapping[str, object]", state))
         if graphics_records > MAX_GRAPHICS_RECORDS:
             raise ValueError(
                 f"input document exceeds the {MAX_GRAPHICS_RECORDS}-graphics-record layout limit"
             )
-        _validate_layout_text_budget(document.state)
-        analysis = _check_offscreen(document.state, sheet_only=args.sheet_only)
+        _validate_layout_text_budget(state)
+        analysis = _check_offscreen(state, sheet_only=args.sheet_only)
         report = {
             "format": "chemvas-layout-check-report",
             "version": 1,

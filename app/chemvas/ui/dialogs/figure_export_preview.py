@@ -13,7 +13,7 @@ from chemvas.shell.palette import PALETTE
 from chemvas.ui.export.export_guard_service import validate_export_budget
 from chemvas.ui.export.export_vector import pdf_page_size
 from chemvas.ui.export.figure_export_service import FigureExportService
-from chemvas.ui.selection.selection_queries import selection_items_for_copy_for
+from chemvas.ui.export.reviewed_cdxml_snapshot import canvas_figure_scene
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
@@ -70,17 +70,17 @@ class FigureExportPreview(QWidget):
             self.image.setAccessibleDescription(message)
             return False
         try:
-            image, plan = FigureExportService(
-                canvas.render_context
-            ).preview_figure_export(
-                scope=scope,
-                selection=selection_items_for_copy_for(canvas)
-                if scope == "selection"
-                else None,
-                sizing=sizing,
-                target_width_mm=target_width_mm,
-                background=background,
-            )
+            with canvas_figure_scene(canvas, fmt=fmt, scope=scope) as (
+                context,
+                selection,
+            ):
+                image, plan = FigureExportService(context).preview_figure_export(
+                    scope=scope,
+                    selection=selection,
+                    sizing=sizing,
+                    target_width_mm=target_width_mm,
+                    background=background,
+                )
             pixels_w, pixels_h = validate_export_budget(
                 plan,
                 output_format=fmt,

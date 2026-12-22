@@ -35,6 +35,10 @@ size. Imported dashed drawing strokes use equal dashes and gaps from inherited
 their pixel quantization. These display corrections do not rewrite untouched
 native XML.
 
+MOL export rejects `Ar` and wavy bonds. The editor cannot distinguish a generic
+aryl label from argon, so this also applies to imported argon. Draw the aryl
+group explicitly. Use CDXML to preserve unspecified stereochemistry.
+
 MOL remains an import format; its working copy is saved as CDXML. SVG is figure
 output only; embedded Chemvas editing metadata is no longer read or written.
 Plain SVG, PDF and PNG remain figure export formats. Internal JSON snapshots

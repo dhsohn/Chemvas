@@ -223,12 +223,20 @@ class AtomLabelRenderer:
         if raised:
             item.raise_isotope_mass(centered=centered)
 
-        if len(vectors) > 1:
+        if not vectors:
+            return
+        bond_ids = self.context.state.graph_state.atom_bond_ids.get(atom_id, ())
+        bond = (
+            self.context.model.bond_for_id(next(iter(bond_ids)))
+            if len(bond_ids) == 1
+            else None
+        )
+        # Even a terminal wedge or hash is trimmed against both edges of
+        # the full stereo band. Clearing only the axis can erase the stem.
+        if len(vectors) > 1 or (bond is not None and bond.style in ("wedge", "hash")):
             item.clear_isotope_bonds(
                 self._isotope_bond_envelopes(atom_id, scale), centered=centered
             )
-            return
-        if not vectors:
             return
         dx, dy = vectors[0]
         shallow_left = dx < -0.90 and dy >= 0
@@ -236,12 +244,6 @@ class AtomLabelRenderer:
             return
         renderer = self.context.renderer
         radius = glyph_clearance_radius(renderer.bond_line_width())
-        bond_ids = self.context.state.graph_state.atom_bond_ids.get(atom_id, ())
-        bond = (
-            self.context.model.bond_for_id(next(iter(bond_ids)))
-            if len(bond_ids) == 1
-            else None
-        )
         if bond is not None and is_positionable_double_bond_style(
             bond.style, bond.order
         ):

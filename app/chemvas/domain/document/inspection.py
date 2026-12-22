@@ -97,22 +97,39 @@ def document_annotations(
     if not isinstance(marks, Sequence) or isinstance(marks, (str, bytes)):
         raise ValueError("Invalid Chemvas document state: marks are invalid.")
     native_charges: dict[int, int] = {}
+    native_radicals: dict[int, int] = {}
     source = state.get("cdxml_source")
     if isinstance(source, Mapping):
         root = parse_native_xml(cast("str", source["xml"]))
         plan = charge_edit_plan(state, root, for_write=False)
-        for atom_id, charge in plan.charges.items():
-            if int(atom_id) in model.atoms:
-                native_charges[int(atom_id)] = charge
+        for key, charge in plan.charges.items():
+            if int(key) in model.atoms:
+                native_charges[int(key)] = charge
+        # Native symbols and atom captions are display projections. Read the
+        # multiplicity from the owning node, including when no symbol was drawn.
+        nodes = {node.get("id"): node for node in root.iter("n")}
+        for key, native in source["atoms"].items():
+            atom_id = int(key)
+            if atom_id not in model.atoms:
+                continue
+            radical = nodes[native].get("Radical")
+            if radical in ("Doublet", "2"):
+                native_radicals[atom_id] = 1
+            elif radical in ("Triplet", "3"):
+                native_radicals[atom_id] = 2
     return _resolve_annotations(
         model,
         cast("Sequence[object]", marks),
         native_charges,
+        native_radicals,
     )
 
 
 def _resolve_annotations(
-    model: MoleculeModel, marks: Sequence[object], native_charges: Mapping[int, int]
+    model: MoleculeModel,
+    marks: Sequence[object],
+    native_charges: Mapping[int, int],
+    native_radicals: Mapping[int, int],
 ) -> dict[int, dict[str, int]]:
     kinds_by_atom: dict[int, list[str]] = {}
     electronic_marked_atom_ids: set[int] = set()
@@ -152,6 +169,14 @@ def _resolve_annotations(
                 f"Conflicting native charge and marks for Chemvas atom {atom_id}."
             )
         values["formal_charge"] = charge
+        electronic_marked_atom_ids.add(atom_id)
+    for atom_id, count in native_radicals.items():
+        values = mark_totals.setdefault(atom_id, {})
+        if values.get("radical_electrons", 0) not in (0, count):
+            raise ValueError(
+                f"Conflicting native radical and marks for Chemvas atom {atom_id}."
+            )
+        values["radical_electrons"] = count
         electronic_marked_atom_ids.add(atom_id)
 
     normalized_marks = {

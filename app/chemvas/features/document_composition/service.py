@@ -26,6 +26,7 @@ from chemvas.domain.document import (
     serialize_model_state,
     serialize_settings,
 )
+from chemvas.domain.document.graph import reject_new_zero_length_bonds
 from chemvas.domain.document.inspection import inspect_components
 from chemvas.domain.document.schema import (
     VALID_SHAPE_KINDS,
@@ -140,6 +141,7 @@ def compose_document_state(
     images = _images(root.get("images", []), image_source_reader)
 
     model = MoleculeModel(atoms=atoms, bonds=bonds, atom_annotations=annotations)
+    reject_new_zero_length_bonds(model)
     marks = _annotation_marks(
         model,
         annotations,

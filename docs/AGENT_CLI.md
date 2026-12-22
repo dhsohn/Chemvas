@@ -103,6 +103,10 @@ For carbon-13, use this entry in the `atoms` array of `compose-document`:
 
 New CDXML exports write `Element="6" Isotope="13"` for carbon-13. Only a complete single-isotope label qualifies. Chemvas does not infer isotopes from custom text such as `13CH3`. Native clipboard restrictions still apply. See [ADR 0090](adr/0090-isotope-labels.md).
 
+Automatic OH labels in external CDXML retain the oxygen isotope mass. Figure output supplies missing charge signs and radical dots when no linked graphic or inline symbol represents them. `inspect-document` counts one and two unpaired electrons for native `Doublet` and `Triplet` respectively.
+
+`compose-document` and `apply-patch` reject newly collapsed bonds in the final state. You can still open and repair an existing drawing with such an edge. See [ADR 0091](adr/0091-visible-bond-checks.md).
+
 ## Headless layout diagnostics
 
 Validate layout geometry, boundary containment, and overlapping elements:
@@ -115,7 +119,11 @@ Common diagnostic codes reported:
 - `text-text-overlap`: Overlapping text notes, atom labels, or arrow labels.
 - `text-arrow-overlap`: Text colliding with arrow strokes, including standalone notes crossing plain, bold or dashed lines.
 - `text-bond-overlap` / `atom-bond-overlap`: Text or atom labels colliding with molecular bonds.
-- `bond-bond-overlap`: Visible strokes or fills of two bonds that share no atom overlap. Each pair is reported once, even when several strokes intersect. Check the endpoint IDs and input coordinates for an unintended junction.
+- `coincident-atoms` reports distinct atoms at the same coordinates.
+- `zero-length-bond` reports an edge with coincident endpoints.
+- `invisible-bond` reports distinct endpoints with no painted stroke or fill.
+- `hidden-carbon` flags an implicit carbon hidden between two straight, plain single bonds. Bend the chain or label the atom.
+- `bond-bond-overlap` reports each overlapping pair once. Checked pairs include bonds without a shared atom and bonds on the same ray from a shared atom.
 - `charge-bond-overlap`: Formal charge marks intersecting adjacent bonds.
 - `charge-atom-overlap`: The painted strokes of an attached plus or minus sign overlap an atom label, including the label of the atom that carries the sign. The existing intersection thresholds apply. A narrow gap alone does not trigger this warning.
 - `outside-sheet`: Canvas elements extending beyond page boundaries.
@@ -131,12 +139,12 @@ Exit codes: `0` (clean), `1` (warnings detected), `2` (invalid document or error
 Collision checks use a spatial index of painted bounds, then intersect the actual
 painted paths. Sparse figures are checked as a whole without charging for every
 possible object pair. Glyph holes and dash gaps do not count as painted overlap.
-Existing molecular adjacency exclusions remain in effect.
+Ordinary junctions remain excluded.
 
 Resource limits still apply to file size, object count, text shaping, spatial
 search, candidate pairs and path complexity. A budget failure returns exit `2`
 with an explanation on stderr and no partial JSON report. `--sheet-only` omits
-collision checks; it cannot bypass limits needed to construct the geometry.
+collision and molecular geometry checks. Resource limits for building the scene still apply.
 
 ## Native ring templates
 

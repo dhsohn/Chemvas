@@ -7,6 +7,22 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.33.1] - 2026-12-23
+
+### Fixed
+
+- Keep short stereobonds visible beside isotope labels. Preserve hydroxyl
+  oxygen masses and show missing native charges and radical dots in figures.
+  Show both electrons when a triplet label already contains one dot.
+- Reject newly collapsed bonds in composition and graph patches. Full
+  `check-layout` also flags coincident atoms, missing bond ink, overlapping
+  bonds on the same ray and hidden carbons in straight single-bond chains.
+- Refuse ambiguous `Ar` labels and wavy bonds on MOL export to avoid
+  silently changing the molecule.
+- Keep autosaving other drawings when one snapshot cannot be serialized or
+  exceeds its size limit. Keep its last recovery copy and clean up failed writes.
+  Retain the latest published snapshot if a save reports a late error.
+
 ## [0.33.0] - 2026-12-14
 
 ### Added
@@ -3655,7 +3671,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.33.0...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.33.1...HEAD
+[0.33.1]: https://github.com/dhsohn/Chemvas/compare/v0.33.0...v0.33.1
 [0.33.0]: https://github.com/dhsohn/Chemvas/compare/v0.32.0...v0.33.0
 [0.32.0]: https://github.com/dhsohn/Chemvas/compare/v0.31.8...v0.32.0
 [0.31.8]: https://github.com/dhsohn/Chemvas/compare/v0.31.7...v0.31.8

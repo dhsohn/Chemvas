@@ -279,7 +279,9 @@ def test_rendered_dotted_fill_and_transparent_fill() -> None:
         dots.setPen(QPen(Qt.PenStyle.NoPen))
         dots.setBrush(QBrush(Qt.GlobalColor.transparent))
         assert _rendered_alpha_near(dots, center) == 0
-        assert check_canvas_layout(canvas)["ok"] is True
+        report = check_canvas_layout(canvas)
+        assert report["counts"]["arrow-structure-overlap"] == 0
+        assert report["warning_count"] == report["counts"]["invisible-bond"] == 1
 
 
 def test_arrow_dash_hit_target_gap_uses_actual_paint() -> None:

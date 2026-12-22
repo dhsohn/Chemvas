@@ -482,4 +482,21 @@ class SceneGeometry:
         return t0, t1
 
 
-__all__ = ["SceneGeometry"]
+def mark_clearance_shift(
+    box: QRectF, symbol: QRectF, dx: float, dy: float
+) -> tuple[float, float]:
+    # The first separating axis gives the nearest clear position on this ray.
+    exits = []
+    if dx:
+        left = box.left() - symbol.right()
+        right = box.right() - symbol.left()
+        exits.append((right if dx > 0 else left) / dx)
+    if dy:
+        top = box.top() - symbol.bottom()
+        bottom = box.bottom() - symbol.top()
+        exits.append((bottom if dy > 0 else top) / dy)
+    shift = min(exits)
+    return dx * shift, dy * shift
+
+
+__all__ = ["SceneGeometry", "mark_clearance_shift"]

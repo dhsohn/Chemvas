@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import override
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QLineF, Qt
 from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPen, QPolygonF
 
 from chemvas.ui.canvas.graphics_items import (
@@ -10,6 +10,22 @@ from chemvas.ui.canvas.graphics_items import (
     NoSelectPathItem,
     NoSelectPolygonItem,
 )
+
+
+def fit_hash_strokes(items, line_width: float) -> None:
+    """Keep a gap between adjacent hatches, even on a label-trimmed stem."""
+    if len(items) < 2:
+        return
+    span = QLineF(items[0].line().center(), items[-1].line().center()).length()
+    # A zero pen width would select Qt's cosmetic one-pixel pen. Leave
+    # fully clipped stems collapsed and restore the nominal width on a drag.
+    if span > 0:
+        line_width = min(line_width, (2 / 3) * span / (len(items) - 1))
+    for item in items:
+        pen = item.pen()
+        if pen.widthF() != line_width:
+            pen.setWidthF(line_width)
+            item.setPen(pen)
 
 
 class BondStrokeItem(NoSelectLineItem):
@@ -99,4 +115,4 @@ class BondGraphicsFactory:
         return item
 
 
-__all__ = ["BondGraphicsFactory"]
+__all__ = ["BondGraphicsFactory", "fit_hash_strokes"]

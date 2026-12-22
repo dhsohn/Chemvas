@@ -1,5 +1,6 @@
 """Incident strokes must reach the isotope element without crossing its mass."""
 
+from itertools import pairwise
 from math import cos, hypot, radians, sin
 
 import pytest
@@ -175,6 +176,55 @@ def test_stereo_mass_clears_full_trim_band(style, reverse):
         assert _glyph_line_clip_t(QPointF(), QPointF(x, y), ink, width, offsets) is None
         context.atom_labels.relayout_atom_label(0)
         assert _mass_ink(item) == ink
+
+
+@pytest.mark.parametrize("style", ["hash", "wedge"])
+@pytest.mark.parametrize("angle", range(0, 360, 5))
+def test_terminal_deuterium_preserves_stereobond_through_rotation(style, angle):
+    # At 55 and 60 degrees the superscript used to erase the entire Si–²H
+    # stem. Nonempty scene items alone do not guarantee visible stereo ink.
+    atoms = {0: Atom("Si", 0, 0)}
+    for index, label in enumerate(("²H", "C", "F", "Cl")):
+        theta = radians(angle + index * 90)
+        atoms[index + 1] = Atom(label, 20 * cos(theta), 20 * sin(theta))
+    state = _simple_state(
+        atoms=atoms,
+        bonds=[Bond(0, 1, style=style), Bond(0, 2), Bond(0, 3), Bond(0, 4)],
+    )
+    with offscreen_document_scene(state, command="test-mass") as context:
+        labels = context.state.atom_graphics_state.atom_items
+        strokes = context.state.bond_graphics_state.bond_items[0]
+        assert all(stroke.isVisible() for stroke in strokes)
+        if style == "hash":
+            lengths = [stroke.line().length() for stroke in strokes]
+            assert len(lengths) >= 3 and lengths[0] > 0
+            assert all(a < b for a, b in pairwise(lengths))
+        else:
+            polygon = strokes[0].polygon()
+            tip, left, right = polygon
+            assert (left - right).manhattanLength() > 0
+            assert (tip - (left + right) / 2).manhattanLength() > 0
+        ink = [stroke.mapToScene(stroke.shape()) for stroke in strokes]
+        assert not any(a.intersects(b) for a, b in pairwise(ink))
+        for label in labels.values():
+            glyphs = label.mapToScene(label.glyph_path())
+            assert not any(stroke.intersects(glyphs) for stroke in ink)
+
+
+def test_short_hash_strokes_recover_normal_width_after_extension():
+    state = _simple_state(
+        atoms={0: Atom("C", 0, 0), 1: Atom("C", 2, 0)},
+        bonds=[Bond(0, 1, style="hash")],
+    )
+    with offscreen_document_scene(state, command="test-mass") as context:
+        items = context.state.bond_graphics_state.bond_items[0]
+        nominal = context.renderer.bond_line_width()
+        preview = context.bonds.draw_hash_bond(0, 0, 2, 0, 0, 1)
+        for strokes in (items, preview):
+            assert all(0 < s.pen().widthF() < nominal for s in strokes)
+        context.model.atoms[1].x = 20
+        context.bonds.update_bond_geometry(0)
+        assert all(s.pen().widthF() == pytest.approx(nominal) for s in items)
 
 
 def test_terminal_default_double_reaches_oxygen_past_mass():

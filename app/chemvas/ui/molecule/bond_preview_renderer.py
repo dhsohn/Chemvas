@@ -21,6 +21,7 @@ from chemvas.features.rendering import (
     is_plain_double_bond_style,
 )
 from chemvas.ui.canvas.graphics_items import NoSelectLineItem
+from chemvas.ui.molecule.bond_graphics_factory import fit_hash_strokes
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -128,7 +129,10 @@ def update_bond_preview_items(
                 start.x(), start.y(), end.x(), end.y(), count, a_id, b_id
             )
         )
-        return _set_line_segments(items, segments)
+        if not _set_line_segments(items, segments):
+            return False
+        fit_hash_strokes(items, canvas_renderer.bond_pen().widthF())
+        return True
     if style == "dotted":
         if len(items) != 1 or not isinstance(items[0], QGraphicsPathItem):
             return False

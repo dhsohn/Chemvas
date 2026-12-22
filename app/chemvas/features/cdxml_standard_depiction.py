@@ -14,6 +14,8 @@ from typing import TYPE_CHECKING, Any
 from chemvas.domain.document.cdxml_source import (
     parse_native_xml,
 )
+from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
+from chemvas.domain.isotopes import isotope_input
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -69,10 +71,10 @@ def neutral_phenolic_oh_label(
     *,
     node_by_id: Mapping[str, ET.Element],
 ) -> str | None:
-    """Return ``OH`` when the node is a neutral single-bonded phenolic oxygen."""
+    """Label an unlabeled neutral hydroxyl without obscuring a native isotope."""
     if (
         node.get("Element") != "8"
-        or node.get("Radical")
+        or has_native_radical(node)
         or node.get("NodeType", "Element") != "Element"
     ):
         return None
@@ -90,7 +92,13 @@ def neutral_phenolic_oh_label(
     bond = incident[0]
     if bond.get("Order", "1") != "1" or bond.get("BS") or bond.get("BondQuery"):
         return None
-    if bond.get("Display", "Solid") not in {"Solid", "WedgeBegin", "WedgeEnd"}:
+    if bond.get("Display", "Solid") not in {
+        "Solid",
+        "WedgeBegin",
+        "WedgeEnd",
+        "WedgedHashBegin",
+        "WedgedHashEnd",
+    }:
         return None
     other_id = bond.get("E") if bond.get("B") == node_id else bond.get("B")
     if other_id is None:
@@ -105,6 +113,17 @@ def neutral_phenolic_oh_label(
     label_node = node.find("t")
     if label_node is not None and "".join(label_node.itertext()).strip():
         return None
+    return hydroxyl_label(node)
+
+
+def hydroxyl_label(node: ET.Element) -> str | None:
+    """Preserve a native mass when showing a known hydroxyl."""
+    mass = node.get("Isotope", "").lstrip("0")
+    if mass:
+        if not mass.isascii() or not mass.isdecimal():
+            return None
+        oxygen, _ = isotope_input("O", {"isotope": int(mass)})
+        return oxygen + "H"
     return "OH"
 
 
@@ -122,7 +141,7 @@ def _validate_graph_only_inputs(
         kind = node.get("NodeType", "Element")
         if kind != "Element":
             raise ValueError(f"unsupported graph-only node type {kind!r}")
-        if node.get("Radical"):
+        if has_native_radical(node):
             raise ValueError("graph-only depiction does not support explicit radicals")
         if _STEREO_NODE_ATTRS.intersection(node.attrib):
             matched = min(_STEREO_NODE_ATTRS.intersection(node.attrib))
@@ -275,7 +294,8 @@ def _apply_neutral_phenolic_oh_labels(
     label_font = root.get("LabelFont", "3")
     label_size = root.get("LabelSize", "11.52")
     for key, node in by_id.items():
-        if neutral_phenolic_oh_label(node, incident[key], node_by_id=by_id) != "OH":
+        label = neutral_phenolic_oh_label(node, incident[key], node_by_id=by_id)
+        if label is None:
             continue
         node.set("NumHydrogens", "1")
         text = node.find("t")
@@ -287,4 +307,4 @@ def _apply_neutral_phenolic_oh_labels(
         run.set("font", label_font)
         run.set("size", label_size)
         run.set("color", "0")
-        run.text = "OH"
+        run.text = label

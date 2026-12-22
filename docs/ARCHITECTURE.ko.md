@@ -435,3 +435,4 @@ ADR을 언제 쓰는지, 작성 규칙과 템플릿은 [ADR 안내](adr/README.m
 - [ADR 0088: Show isolated carbons in CLI-composed documents](adr/0088-cli-isolated-carbon.md)
 - [ADR 0089: Space attached marks around multicharacter atom labels](adr/0089-cli-attached-annotation-spacing.md)
 - [ADR 0090: Represent isotopes as explicit atom labels](adr/0090-isotope-labels.md)
+- [ADR 0091: Check molecular geometry against visible bonds](adr/0091-visible-bond-checks.md)

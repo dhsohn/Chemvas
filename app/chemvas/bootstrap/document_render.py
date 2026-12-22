@@ -18,6 +18,7 @@ from chemvas.bootstrap.document_cli_shared import (
     sha256_hex,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
+from chemvas.features.cdxml_render_preprocessing import native_annotation_render_state
 from chemvas.features.document_files import read_exact_document
 from chemvas.features.export import (
     MAX_CDXML_CONSUMER_BYTES,
@@ -203,8 +204,10 @@ def _render_document(
         if layout_reference is not None
         else None
     )
-    state = cast("Mapping[str, object]", document.state)
-    graphics_records = graphics_record_count(state)
+    state = document.state
+    if output_format != "cdxml":
+        state = native_annotation_render_state(state)
+    graphics_records = graphics_record_count(cast("Mapping[str, object]", state))
     if graphics_records > MAX_GRAPHICS_RECORDS:
         raise ValueError(
             "input document exceeds the "
@@ -212,7 +215,7 @@ def _render_document(
         )
 
     rendered = _render_offscreen(
-        document.state,
+        state,
         output_format=output_format,
         background=background,
         dpi=dpi,
