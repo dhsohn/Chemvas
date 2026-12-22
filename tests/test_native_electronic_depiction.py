@@ -137,6 +137,33 @@ def test_inline_electronic_ink_is_not_duplicated(attrs, caption):
 
 
 @pytest.mark.parametrize(
+    ("attrs", "caption", "kinds"),
+    [
+        ('Radical="Triplet"', "O•", ["radical"]),
+        ('Radical="3"', "•O", ["radical"]),
+        ('Radical="Triplet" Charge="1"', "O+ •", ["radical"]),
+        ('Radical="3" Charge="-1"', "O•", ["minus", "radical"]),
+        ('Radical="Triplet"', "O••", []),
+        ('Radical="3"', "•O•", []),
+        ('Radical="Triplet" Charge="-1"', "·O−•", []),
+        ('Radical="Triplet"', "•", ["radical"]),
+    ],
+)
+def test_triplet_projects_only_missing_terminal_ink(attrs, caption, kinds):
+    state = parse_cdxml_document(_oxygen(attrs, caption)).state
+    original = deepcopy(state)
+    annotation = inspect_document_graph(state)["atoms"][1]["annotation"]
+    assert annotation["radical_electrons"] == 2
+    projection = native_annotation_render_state(state)
+    assert [m["kind"] for m in projection["marks"]] == kinds
+    assert all(m["atom_id"] == 1 for m in projection["marks"])
+    if not kinds:
+        assert projection is state
+    assert native_annotation_render_state(projection) is projection
+    assert state == original
+
+
+@pytest.mark.parametrize(
     ("attrs", "caption", "kind"),
     [('Charge="1"', "N-Boc", "plus"), ('Radical="Doublet"', "N1.5", "radical")],
 )

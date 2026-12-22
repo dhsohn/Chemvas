@@ -23,19 +23,22 @@ _SIGNS = TRAILING_SIGN | CIRCLED_SIGN
 _DOTS = frozenset("·•⋅∙.")
 
 
-def _terminal_ink(label: str) -> tuple[set[int], bool]:
+def _terminal_ink(label: str) -> tuple[set[int], int]:
     """Look at both label ends. Internal hyphens and decimal points are text."""
     signs: set[int] = set()
-    dot = False
+    dots = 0
     for direction in (iter(label), reversed(label)):
         for char in direction:
             if char in _SIGNS:
                 signs.add(_SIGNS[char])
             elif char in _DOTS:
-                dot = True
+                dots += 1
             elif not char.isspace():
                 break
-    return signs, dot
+        else:
+            # A label made entirely of ink has no separate trailing run.
+            break
+    return signs, dots
 
 
 def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
@@ -52,17 +55,30 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
     represented = {
         (ref.get("object"), ref.get("attribute")) for ref in root.iter("represent")
     }
+    model = document_model(state)
+    inspection_marks = []
     for mark in state["marks"]:
         native = source["atoms"].get(str(mark.get("atom_id")))
         if native is None:
+            inspection_marks.append(mark)
             continue
         if mark["kind"] in CHARGE_MARK_POLARITY:
             represented.add((native, "Charge"))
         elif mark["kind"] == "radical":
             represented.add((native, "Radical"))
+            # On re-projection the generated dot alone is not the native
+            # electron count. Keep it represented, but out of inspection.
+            atom = model.atoms.get(mark["atom_id"])
+            if (
+                mark.get("_auto_position")
+                and nodes[native].get("Radical") in ("Triplet", "3")
+                and atom is not None
+                and _terminal_ink(atom.element)[1] == 1
+            ):
+                continue
+        inspection_marks.append(mark)
 
-    model = document_model(state)
-    annotations = document_annotations(state, model)
+    annotations = document_annotations({**state, "marks": inspection_marks}, model)
     extra = []
     labels = {}
     stored = state["model"]["atoms"]
@@ -98,7 +114,7 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
         # Inline charge and electron runs are already part of the visible
         # label. Check both independently for radical ions.
         missing = {}
-        signs, dot = _terminal_ink(atom.element)
+        signs, dots = _terminal_ink(atom.element)
         charge = annotation.get("formal_charge", 0)
         if charge and any(sign * charge < 0 for sign in signs):
             raise ValueError(
@@ -106,12 +122,18 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
             )
         if (native, "Charge") not in represented and not signs:
             missing["formal_charge"] = charge
-        if (native, "Radical") not in represented and not dot:
-            if has_native_radical(node) and "radical_electrons" not in annotation:
+        if (native, "Radical") not in represented:
+            if (
+                not dots
+                and has_native_radical(node)
+                and "radical_electrons" not in annotation
+            ):
                 raise ValueError(
                     f"Cannot depict native radical {node.get('Radical')!r} on atom {native}."
                 )
-            missing["radical_electrons"] = annotation.get("radical_electrons", 0)
+            missing["radical_electrons"] = max(
+                0, annotation.get("radical_electrons", 0) - dots
+            )
         if sum(map(abs, missing.values())) > MAX_ELECTRONIC_MARKS_PER_ATOM:
             raise ValueError(f"Too many native electronic marks on atom {native}.")
         for index, kind in enumerate(annotation_mark_kinds(missing)):

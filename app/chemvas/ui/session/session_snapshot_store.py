@@ -553,6 +553,8 @@ class SessionSnapshotStore:
         generation = self._generation
         entries: list[DocEntry] = []
         created: set[str] = set()
+        intended_manifest: SessionManifest | None = None
+        committed_entries: dict[Hashable, DocEntry] = {}
         try:
             for index, (_key, doc) in enumerate(persisted):
                 if isinstance(doc, DocEntry):
@@ -580,23 +582,27 @@ class SessionSnapshotStore:
                         protected_import_source_path=doc.protected_import_source_path,
                     )
                 )
-            self._write_manifest(
-                SessionManifest(
-                    pid=self._pid,
-                    clean_exit=False,
-                    process_identity=self._process_identity,
-                    docs=entries,
-                )
+            committed_entries = {
+                key: entry
+                for (key, _doc), entry in zip(persisted, entries, strict=True)
+                if key is not None
+            }
+            intended_manifest = SessionManifest(
+                pid=self._pid,
+                clean_exit=False,
+                process_identity=self._process_identity,
+                docs=entries,
             )
+            self._write_manifest(intended_manifest)
         except Exception:
-            self._discard_uncommitted(created)
+            self._discard_uncommitted(
+                created,
+                intended_manifest=intended_manifest,
+                committed_entries=committed_entries,
+            )
             raise
         # Withheld documents keep what the committed manifest names.
-        self._committed_entries = {
-            key: entry
-            for (key, _doc), entry in zip(persisted, entries, strict=True)
-            if key is not None
-        }
+        self._committed_entries = committed_entries
         self._last_signature = signature
         # Only the latest committed manifest defines the live snapshots.
         self._pending_prune = {
@@ -605,16 +611,24 @@ class SessionSnapshotStore:
         self._retry_prune(recoverable)
         return recoverable
 
-    def _discard_uncommitted(self, created: set[str]) -> None:
+    def _discard_uncommitted(
+        self,
+        created: set[str],
+        *,
+        intended_manifest: SessionManifest | None = None,
+        committed_entries: dict[Hashable, DocEntry] | None = None,
+    ) -> None:
         """Undo only this attempt's successful writes, never a retained snapshot.
 
         Check the manifest first in case publication succeeded before a later
         error. An unreadable manifest is not permission to delete its files.
         """
-        if not created:
+        if not created and intended_manifest is None:
             return
         manifest = self._read_manifest(self._dir)
         if manifest is None:
+            if not created:
+                return
             # begin() can fail before creating even the initial manifest.
             # Only a definitely missing file makes every new name disposable.
             try:
@@ -629,11 +643,19 @@ class SessionSnapshotStore:
             keep = {
                 entry.snapshot for entry in manifest.docs if entry.snapshot is not None
             }
-            if not created.isdisjoint(keep):
+            published_intended = (
+                intended_manifest is not None
+                and manifest.pid == intended_manifest.pid
+                and manifest.clean_exit == intended_manifest.clean_exit
+                and manifest.docs == intended_manifest.docs
+            )
+            if published_intended or not created.isdisjoint(keep):
                 # A late failure after publication invalidated the previous
                 # no-op check and any cleanup plan based on the old manifest.
                 self._last_signature = None
                 self._pending_prune = None
+                if published_intended and committed_entries is not None:
+                    self._committed_entries = committed_entries
         for name in created - keep:
             path = self._dir / name
             try:

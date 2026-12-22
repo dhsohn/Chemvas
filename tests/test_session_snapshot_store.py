@@ -1456,6 +1456,105 @@ def test_withheld_document_keeps_its_committed_entry_until_it_closes(
     assert not snapshot.exists()
 
 
+def test_late_failure_retains_latest_withheld_snapshot_when_saving_another_doc(
+    tmp_path, monkeypatch
+):
+    store = _store(tmp_path, "current")
+    store.begin()
+    store.save_documents([DocDescriptor(_valid_state("v1"), None, "A", True, key="A")])
+    manifest_path = store.session_dir / "session.json"
+    older_name = read_payload(manifest_path.read_bytes())["docs"][0]["snapshot"]
+    older = store.session_dir / older_name
+    publish = store._write_manifest
+
+    def fail_after_publish(manifest):
+        publish(manifest)
+        raise OSError("late failure")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(store, "_write_manifest", fail_after_publish)
+        with pytest.raises(OSError, match="late failure"):
+            store.save_documents(
+                [DocDescriptor(_valid_state("v2"), None, "A", True, key="A")]
+            )
+
+    latest_name = read_payload(manifest_path.read_bytes())["docs"][0]["snapshot"]
+    latest = store.session_dir / latest_name
+    assert latest != older
+    latest_bytes = latest.read_bytes()
+
+    recoverable = store.save_documents(
+        [
+            WithheldDoc("A", "A", "serialization failed"),
+            DocDescriptor(_valid_state("B"), None, "B", True, key="B"),
+        ]
+    )
+
+    assert recoverable == {"A"}
+    assert not older.exists()
+    assert latest.read_bytes() == latest_bytes
+    docs = read_payload(manifest_path.read_bytes())["docs"]
+    assert [entry["snapshot"] for entry in docs[:1]] == [latest_name]
+    assert len(docs) == 2
+    _dead_pids(monkeypatch)
+    recovered = _store(tmp_path, "reader").consume_previous_sessions()
+    assert {
+        doc.display_name: doc.state["notes"][0]["text"] for doc in recovered.docs
+    } == {"A": "v2", "B": "B"}
+
+
+def test_late_failure_without_new_dirty_snapshot_reconciles_entries(
+    tmp_path, monkeypatch
+):
+    store = _store(tmp_path, "current")
+    store.begin()
+    path = str(tmp_path / "saved.cdxml")
+    dirty_a = DocDescriptor(_valid_state("A1"), path, "A", True, key="A")
+    dirty_b = DocDescriptor(_valid_state("B1"), None, "B", True, key="B")
+    clean_a = DocDescriptor(_valid_state("A1"), path, "A", False, key="A")
+    withheld_a = WithheldDoc("A", "A", "stale plan")
+    withheld_b = WithheldDoc("B", "B", "stale plan")
+    store.save_documents([dirty_a, dirty_b])
+    manifest_path = store.session_dir / "session.json"
+    initial_docs = read_payload(manifest_path.read_bytes())["docs"]
+    snapshot_a = store.session_dir / initial_docs[0]["snapshot"]
+    snapshot_b = store.session_dir / initial_docs[1]["snapshot"]
+    payload_b = snapshot_b.read_bytes()
+
+    # Pre-publication failure without new snapshots must not advance the cache.
+    with monkeypatch.context() as failure:
+        failure.setattr(store, "_write_manifest", Mock(side_effect=OSError("full")))
+        with pytest.raises(OSError, match="full"):
+            store.save_documents([withheld_b, clean_a])
+    assert store.save_documents([withheld_a, withheld_b]) == {"A", "B"}
+    assert read_payload(manifest_path.read_bytes())["docs"] == initial_docs
+
+    publish = store._write_manifest
+
+    def fail_after_publish(manifest):
+        publish(manifest)
+        raise OSError("late failure")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(store, "_write_manifest", fail_after_publish)
+        with pytest.raises(OSError, match="late failure"):
+            store.save_documents([withheld_b, clean_a])
+
+    published_docs = read_payload(manifest_path.read_bytes())["docs"]
+    assert store.save_documents([withheld_a, withheld_b]) == {"B"}
+    assert read_payload(manifest_path.read_bytes())["docs"] == [
+        published_docs[1],
+        published_docs[0],
+    ]
+    assert not snapshot_a.exists()
+    assert snapshot_b.read_bytes() == payload_b
+    _dead_pids(monkeypatch)
+    recovered = _store(tmp_path, "reader").consume_previous_sessions()
+    assert [
+        (doc.display_name, doc.state["notes"][0]["text"]) for doc in recovered.docs
+    ] == [("B", "B1")]
+
+
 def test_consume_tolerates_a_non_directory_sessions_root(tmp_path, monkeypatch):
     # A broken profile can leave <app-data>/sessions as a regular file; consuming
     # must not raise NotADirectoryError before the editor opens.
