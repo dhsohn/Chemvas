@@ -431,6 +431,25 @@ def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
     return f"windows:{created_at}"
 
 
+class SnapshotRejectedError(ValueError):
+    """A specific drawing could not be serialized. The batch did not commit."""
+
+    def __init__(self, document: DocDescriptor, error: Exception) -> None:
+        super().__init__(str(error).strip() or type(error).__name__)
+        self.document = document
+
+
+def _snapshot_digest(doc: DocDescriptor) -> str | None:
+    if not doc.dirty:
+        return None
+    if doc.state_digest is not None:
+        return doc.state_digest
+    try:
+        return canonical_document_digest(doc.state)
+    except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+        raise SnapshotRejectedError(doc, exc) from exc
+
+
 class SnapshotCleanupError(OSError):
     """The manifest committed, but obsolete snapshots still need cleanup."""
 
@@ -517,15 +536,7 @@ class SessionSnapshotStore:
                 doc.display_name,
                 doc.dirty,
                 doc.protected_import_source_path,
-                # Clean documents reopen from their paths; no payload is stored.
-                # Collection already checked the full live state for dirtiness.
-                (
-                    doc.state_digest
-                    if doc.state_digest is not None
-                    else canonical_document_digest(doc.state)
-                )
-                if doc.dirty
-                else None,
+                _snapshot_digest(doc),
             )
             for key, doc in persisted
         )
@@ -541,31 +552,45 @@ class SessionSnapshotStore:
         self._generation += 1
         generation = self._generation
         entries: list[DocEntry] = []
-        for index, (_key, doc) in enumerate(persisted):
-            if isinstance(doc, DocEntry):
-                entries.append(doc)
-                continue
-            snapshot_name: str | None = None
-            if needs_snapshot(dirty=doc.dirty):
-                snapshot_name = f"doc-{generation}-{index}.json"
-                self._write_snapshot(snapshot_name, doc.state)
-            entries.append(
-                DocEntry(
-                    file_path=doc.file_path,
-                    display_name=doc.display_name,
-                    dirty=doc.dirty,
-                    snapshot=snapshot_name,
-                    protected_import_source_path=doc.protected_import_source_path,
+        created: set[str] = set()
+        try:
+            for index, (_key, doc) in enumerate(persisted):
+                if isinstance(doc, DocEntry):
+                    entries.append(doc)
+                    continue
+                snapshot_name: str | None = None
+                if needs_snapshot(dirty=doc.dirty):
+                    snapshot_name = f"doc-{generation}-{index}.json"
+                    try:
+                        self._write_snapshot(snapshot_name, doc.state)
+                    except (
+                        TypeError,
+                        ValueError,
+                        OverflowError,
+                        RecursionError,
+                    ) as exc:
+                        raise SnapshotRejectedError(doc, exc) from exc
+                    created.add(snapshot_name)
+                entries.append(
+                    DocEntry(
+                        file_path=doc.file_path,
+                        display_name=doc.display_name,
+                        dirty=doc.dirty,
+                        snapshot=snapshot_name,
+                        protected_import_source_path=doc.protected_import_source_path,
+                    )
+                )
+            self._write_manifest(
+                SessionManifest(
+                    pid=self._pid,
+                    clean_exit=False,
+                    process_identity=self._process_identity,
+                    docs=entries,
                 )
             )
-        self._write_manifest(
-            SessionManifest(
-                pid=self._pid,
-                clean_exit=False,
-                process_identity=self._process_identity,
-                docs=entries,
-            )
-        )
+        except Exception:
+            self._discard_uncommitted(created)
+            raise
         # Withheld documents keep what the committed manifest names.
         self._committed_entries = {
             key: entry
@@ -579,6 +604,45 @@ class SessionSnapshotStore:
         }
         self._retry_prune(recoverable)
         return recoverable
+
+    def _discard_uncommitted(self, created: set[str]) -> None:
+        """Undo only this attempt's successful writes, never a retained snapshot.
+
+        Check the manifest first in case publication succeeded before a later
+        error. An unreadable manifest is not permission to delete its files.
+        """
+        if not created:
+            return
+        manifest = self._read_manifest(self._dir)
+        if manifest is None:
+            # begin() can fail before creating even the initial manifest.
+            # Only a definitely missing file makes every new name disposable.
+            try:
+                self._manifest_path(self._dir).lstat()
+            except FileNotFoundError:
+                keep: set[str] = set()
+            except OSError:
+                return
+            else:
+                return
+        else:
+            keep = {
+                entry.snapshot for entry in manifest.docs if entry.snapshot is not None
+            }
+            if not created.isdisjoint(keep):
+                # A late failure after publication invalidated the previous
+                # no-op check and any cleanup plan based on the old manifest.
+                self._last_signature = None
+                self._pending_prune = None
+        for name in created - keep:
+            path = self._dir / name
+            try:
+                if _is_session_file(path, allow_snapshots=True):
+                    path.unlink(missing_ok=True)
+            except OSError:
+                # Preserve the original write failure. If the user undoes the
+                # triggering edit, even the next idle tick must retry cleanup.
+                self._pending_prune = keep
 
     def _retry_prune(self, recoverable: set[Hashable]) -> None:
         if self._pending_prune is None:

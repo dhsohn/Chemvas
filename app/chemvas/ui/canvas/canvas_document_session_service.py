@@ -38,15 +38,13 @@ from chemvas.ui.canvas.canvas_viewport_access import (
 from chemvas.ui.canvas.document_scene import populate_document_scene
 from chemvas.ui.canvas.sheet_setup_access import apply_sheet_scene_rect_for
 from chemvas.ui.export.figure_export_service import FigureExportService
+from chemvas.ui.export.reviewed_cdxml_snapshot import canvas_figure_scene
 from chemvas.ui.molecule.structure_payload_access import (
     build_mol_export_payload_for,
     build_selected_mol_export_payload_for,
 )
 from chemvas.ui.scene.note_item_access import new_note_item_for
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
-from chemvas.ui.selection.selection_queries import (
-    selection_items_for_copy_for,
-)
 from chemvas.ui.session.open_document_lookup import (
     checked_output_destination,
     paths_refer_to_same_document,
@@ -663,27 +661,27 @@ class CanvasDocumentSessionService:
                 min_font_pt=min_font_pt,
                 **({"create_only": True} if protected else {}),
             )
-        exporter = FigureExportService(
-            self.canvas.render_context,
-            groups=self.canvas.runtime_state.group_state.groups,
-        )
-        return exporter.export_figure(
-            path,
-            fmt=fmt,
-            scope=scope,
-            selection=(
-                selection_items_for_copy_for(self.canvas)
-                if scope == "selection"
-                else None
-            ),
-            dpi=dpi,
-            background=background,
-            sizing=sizing,
-            target_width_mm=target_width_mm,
-            max_height_mm=max_height_mm,
-            min_font_pt=min_font_pt,
-            create_only=bool(protected) and fmt.lower() == "cdxml",
-        )
+        with canvas_figure_scene(self.canvas, fmt=fmt, scope=scope) as (
+            context,
+            selection,
+        ):
+            exporter = FigureExportService(
+                context,
+                groups=self.canvas.runtime_state.group_state.groups,
+            )
+            return exporter.export_figure(
+                path,
+                fmt=fmt,
+                scope=scope,
+                selection=selection,
+                dpi=dpi,
+                background=background,
+                sizing=sizing,
+                target_width_mm=target_width_mm,
+                max_height_mm=max_height_mm,
+                min_font_pt=min_font_pt,
+                create_only=bool(protected) and fmt.lower() == "cdxml",
+            )
 
     def plan_figure_export(
         self,
@@ -692,16 +690,16 @@ class CanvasDocumentSessionService:
         sizing: str = "bond",
         target_width_mm: float | None = None,
     ) -> ExportPlan:
-        return FigureExportService(self.canvas.render_context).plan_figure_export(
-            scope=scope,
-            selection=(
-                selection_items_for_copy_for(self.canvas)
-                if scope == "selection"
-                else None
-            ),
-            sizing=sizing,
-            target_width_mm=target_width_mm,
-        )
+        with canvas_figure_scene(self.canvas, fmt="svg", scope=scope) as (
+            context,
+            selection,
+        ):
+            return FigureExportService(context).plan_figure_export(
+                scope=scope,
+                selection=selection,
+                sizing=sizing,
+                target_width_mm=target_width_mm,
+            )
 
 
 __all__ = ["CanvasDocumentSessionService"]

@@ -21,6 +21,8 @@ from PyQt6.QtWidgets import (
     QStyleOptionGraphicsItem,
 )
 
+from chemvas.domain.document import atom_shows_itself, bond_pair_key
+from chemvas.domain.document.graph import zero_length_bonds
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.canvas.graphics_items import note_paint_scene_path
 from chemvas.ui.export.export_scope import EXPORT_EXCLUDED_KINDS, item_export_bounds
@@ -36,6 +38,7 @@ from chemvas.ui.export.layout_spatial import (
 from chemvas.ui.scene.scene_item_access import item_is_unavailable_for_scene_operation
 
 if TYPE_CHECKING:
+    from chemvas.domain.document import MoleculeModel
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
 WARNING_CODES = (
@@ -44,11 +47,15 @@ WARNING_CODES = (
     "bond-bond-overlap",
     "charge-atom-overlap",
     "charge-bond-overlap",
+    "coincident-atoms",
+    "hidden-carbon",
+    "invisible-bond",
     "outside-sheet",
     "text-arrow-overlap",
     "text-bond-overlap",
     "text-shape-border-overlap",
     "text-text-overlap",
+    "zero-length-bond",
 )
 _GEOMETRY_EPSILON = 0.01
 _SHEET_EPSILON = 0.01
@@ -61,15 +68,18 @@ def check_canvas_layout(canvas: Any, *, sheet_only: bool = False) -> dict[str, o
 def check_scene_layout(
     context: SceneRenderContext, *, sheet_only: bool = False
 ) -> dict[str, object]:
-    warnings = _sheet_boundary_warnings(context)
+    paths = _molecular_bond_paths(context)
+    warnings = _sheet_boundary_warnings(context, paths)
     if sheet_only:
         return _layout_report(warnings, sheet_only=True)
-    entries = _collision_entries(context)
+    entries = _collision_entries(context, paths)
+    model = context.model
+    warnings.extend(_graph_warnings(model, paths))
     candidates = []
     elements = 0
     complexity = 0
     for left, right in overlapping_bounds([entry.path for entry in entries]):
-        rule = _collision_rule(entries[left], entries[right])
+        rule = _collision_rule(entries[left], entries[right], model)
         if rule is None:
             continue
         candidates.append((left, right, rule))
@@ -103,7 +113,9 @@ class _CollisionEntry:
     path: QPainterPath
 
 
-def _collision_entries(context: SceneRenderContext) -> list[_CollisionEntry]:
+def _collision_entries(
+    context: SceneRenderContext, paths: list[tuple[list[int], QPainterPath]]
+) -> list[_CollisionEntry]:
     entries: list[_CollisionEntry] = []
     total_elements = 0
 
@@ -148,7 +160,7 @@ def _collision_entries(context: SceneRenderContext) -> list[_CollisionEntry]:
                 {"kind": "arrow-label", "index": index, "side": side},
                 note_paint_scene_path(item),
             )
-    for atom_ids, path in _molecular_bond_paths(context):
+    for atom_ids, path in paths:
         add({"kind": "bond", "atom_ids": atom_ids}, path)
     for index, item in enumerate(context.state.scene_items("mark_items")):
         if item_is_unavailable_for_scene_operation(item):
@@ -177,8 +189,83 @@ def _collision_entries(context: SceneRenderContext) -> list[_CollisionEntry]:
     return entries
 
 
+def _direction(model: MoleculeModel, center: int, first: int, second: int) -> int:
+    """Return +1 for the same ray, -1 for opposite rays, 0 otherwise."""
+    origin = model.atoms[center]
+    a, b = model.atoms[first], model.atoms[second]
+    ax, ay = a.x - origin.x, a.y - origin.y
+    bx, by = b.x - origin.x, b.y - origin.y
+    scale = math.hypot(ax, ay) * math.hypot(bx, by)
+    if not scale or abs(ax * by - ay * bx) > 1e-9 * scale:
+        return 0
+    return 1 if ax * bx + ay * by > 0 else -1
+
+
+def _graph_warnings(
+    model: MoleculeModel, paths: list[tuple[list[int], QPainterPath]]
+) -> list[dict[str, object]]:
+    """Compare the graph with rendered ink, including edges missing from the scene."""
+    warnings = []
+    positions: dict[tuple[float, float], list[int]] = {}
+    for atom_id, atom in sorted(model.atoms.items()):
+        positions.setdefault((atom.x, atom.y), []).append(atom_id)
+    for (x, y), ids in positions.items():
+        if len(ids) > 1:
+            warnings.append(
+                _warning(
+                    "coincident-atoms",
+                    [{"kind": "atom", "id": i} for i in ids],
+                    QRectF(x, y, 0, 0),
+                    "Distinct atoms have identical coordinates.",
+                )
+            )
+
+    painted = {(ids[0], ids[1]) for ids, _ in paths}
+    collapsed = zero_length_bonds(model)
+    adjacent: dict[int, list[tuple[int, bool]]] = {}
+    for bond in model.bonds:
+        if bond is None:
+            continue
+        a, b = bond_pair_key(bond.a, bond.b)
+        simple = bond.order == 1 and bond.style == "single"
+        adjacent.setdefault(a, []).append((b, simple))
+        adjacent.setdefault(b, []).append((a, simple))
+        if (a, b) in collapsed:
+            code, message = (
+                "zero-length-bond",
+                "Bond endpoints have identical coordinates.",
+            )
+        elif (a, b) not in painted:
+            code, message = (
+                "invisible-bond",
+                "Bond has no visible stroke or fill. Check length and label placement.",
+            )
+        else:
+            continue
+        start, end = model.atoms[a], model.atoms[b]
+        bounds = QRectF(start.x, start.y, end.x - start.x, end.y - start.y).normalized()
+        warnings.append(
+            _warning(code, [{"kind": "bond", "atom_ids": [a, b]}], bounds, message)
+        )
+    for atom_id, neighbors in adjacent.items():
+        atom = model.atoms[atom_id]
+        if len(neighbors) != 2 or atom_shows_itself(atom):
+            continue
+        (a, plain_a), (b, plain_b) = neighbors
+        if plain_a and plain_b and _direction(model, atom_id, a, b) == -1:
+            warnings.append(
+                _warning(
+                    "hidden-carbon",
+                    [{"kind": "atom", "id": atom_id}],
+                    QRectF(atom.x, atom.y, 0, 0),
+                    "Two straight single bonds hide an implicit carbon. Bend the chain or label the atom.",
+                )
+            )
+    return warnings
+
+
 def _collision_rule(
-    left: _CollisionEntry, right: _CollisionEntry
+    left: _CollisionEntry, right: _CollisionEntry, model: MoleculeModel
 ) -> tuple[str, list[dict[str, object]], str] | None:
     a, b = left.ref["kind"], right.ref["kind"]
     refs = [left.ref, right.ref]
@@ -209,6 +296,17 @@ def _collision_rule(
                 refs if left_ids < right_ids else refs[::-1],
                 "Molecular bonds overlap without a shared atom.",
             )
+        shared = set(left_ids).intersection(right_ids)
+        if len(shared) == 1:
+            center = shared.pop()
+            first = left_ids[0] if left_ids[1] == center else left_ids[1]
+            second = right_ids[0] if right_ids[1] == center else right_ids[1]
+            if _direction(model, center, first, second) == 1:
+                return (
+                    "bond-bond-overlap",
+                    refs if left_ids < right_ids else refs[::-1],
+                    "Bonds overlap along the same ray from their shared atom.",
+                )
     if a == "atom" and b == "mark":
         return (
             "charge-atom-overlap",
@@ -253,15 +351,20 @@ def _layout_report(
         coverage = {
             "ok_meaning": "No visible content outside the sheet; collisions were not checked.",
             "checked": [containment],
-            "not_checked": [*unchecked, "All collision checks (--sheet-only)."],
+            "not_checked": [
+                *unchecked,
+                "Molecular geometry and bond visibility.",
+                "All collision checks (--sheet-only).",
+            ],
         }
     else:
         coverage = {
-            "ok_meaning": "No warnings in the checked collision and sheet-boundary classes.",
+            "ok_meaning": "No warnings in the checked geometry, visibility, collision and sheet-boundary classes.",
             "checked": [
                 "Visible atom, note and attached arrow-label ink pairs.",
                 "Atom labels against nonincident molecular bonds; attached charges against all molecular bonds.",
                 "Visible molecular bond paths against bonds with no shared atom.",
+                "Coincident atom coordinates, collapsed or unpainted bonds, overlapping same-ray bonds and hidden straight-chain carbons.",
                 "Attached charge ink against all atom labels, including its own.",
                 "Arrow strokes against atom labels and molecular bonds.",
                 "Standalone note ink against arrow and line strokes.",
@@ -271,7 +374,7 @@ def _layout_report(
             ],
             "not_checked": [
                 *unchecked,
-                "Pairs of bonds sharing an atom.",
+                "Other pairs of bonds sharing an atom.",
                 "Other collision pairs, including note-bond, arrow-arrow, charge-note and charge-arrow-label pairs.",
                 "Collisions involving images, TS brackets, orbitals, ring fills and other standalone marks.",
                 "Automatic list markers outside the collected text glyph runs in collision checks.",
@@ -291,7 +394,9 @@ def _layout_report(
     }
 
 
-def _sheet_boundary_warnings(context: SceneRenderContext) -> list[dict[str, object]]:
+def _sheet_boundary_warnings(
+    context: SceneRenderContext, paths: list[tuple[list[int], QPainterPath]]
+) -> list[dict[str, object]]:
     """Containment has no pairwise work and is shared by both check modes."""
     sheet = context.state.sheet_setup_state.rect.adjusted(
         -_SHEET_EPSILON, -_SHEET_EPSILON, _SHEET_EPSILON, _SHEET_EPSILON
@@ -319,7 +424,7 @@ def _sheet_boundary_warnings(context: SceneRenderContext) -> list[dict[str, obje
         )
     for atom_id, item in sorted(context.state.atom_graphics_state.atom_dots.items()):
         check({"kind": "atom", "id": atom_id}, _sheet_item_bounds(item))
-    for atom_ids, path in _molecular_bond_paths(context):
+    for atom_ids, path in paths:
         check({"kind": "bond", "atom_ids": atom_ids}, path.boundingRect())
     for kind, items in (
         ("note", context.state.scene_items("note_items")),
@@ -411,7 +516,13 @@ def _molecular_bond_paths(
     for bond_id, items in sorted(context.state.bond_graphics_state.bond_items.items()):
         path = QPainterPath()
         for item in items:
-            path = path.united(_graphics_paint_scene_path(item))
+            piece = _graphics_paint_scene_path(item)
+            # A fully clipped wedge or bold strip can still have path
+            # elements. A diagonal strip can even have a nonempty bounding
+            # box, despite its outline folding back exactly onto itself.
+            if isinstance(item, QGraphicsPolygonItem) and piece.simplified().isEmpty():
+                continue
+            path = path.united(piece)
         bond = context.model.bond_for_id(bond_id)
         if bond is not None and not path.isEmpty():
             bond_paths.append((sorted((bond.a, bond.b)), path))

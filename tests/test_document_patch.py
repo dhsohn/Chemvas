@@ -789,3 +789,22 @@ def test_patch_rejects_stale_hash_wrong_next_id_and_operation_budget() -> None:
             source_sha256=SOURCE_HASH,
             document_version=CANVAS_FILE_VERSION,
         )
+
+
+@pytest.mark.parametrize("start", [0.0, 20.0])
+def test_patch_validates_final_geometry_and_allows_repairs(start):
+    model = MoleculeModel(
+        atoms={2: Atom("C", 0, 0), 5: Atom("C", start, 0)}, bonds=[Bond(5, 2)]
+    )
+    state = _state(model)
+    moves = [
+        {"op": "move_atom", "atom_id": 2, "x": 20, "y": 0},
+        {"op": "move_atom", "atom_id": 5, "x": 40, "y": 0},
+    ]
+    result = apply_document_patch(
+        state,
+        _patch(*moves),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert len(result.operations) == 2

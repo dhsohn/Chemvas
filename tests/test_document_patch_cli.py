@@ -509,3 +509,21 @@ def test_note_patch_cli_dry_run_write_and_failed_batch_preserve_source(
     assert "note 9 does not exist" in capsys.readouterr().err
     assert not rejected.exists()
     assert source.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize("dry_run", [True, False])
+def test_patch_rejects_collapsed_bond_without_writing(tmp_path, capsys, dry_run):
+    source = tmp_path / "before.cdxml"
+    raw = _write_source(source)
+    request = _patch(raw)
+    request["operations"] = [{"op": "move_atom", "atom_id": 1, "x": 0, "y": 0}]
+    patch = tmp_path / "move.json"
+    patch.write_text(json.dumps(request), encoding="utf-8")
+    target = tmp_path / "after.cdxml"
+    flags = ["--dry-run"] if dry_run else ["--output", str(target)]
+    with pytest.raises(SystemExit) as error:
+        cli.run(["apply-patch", str(source), str(patch), *flags])
+    assert error.value.code == 2
+    assert "zero-length bond" in capsys.readouterr().err
+    assert source.read_bytes() == raw
+    assert not target.exists()

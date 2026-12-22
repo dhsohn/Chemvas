@@ -17,7 +17,10 @@ from chemvas.ui.molecule.bond_geometry_plan_service import BondGeometryPlanServi
 from chemvas.ui.molecule.bond_geometry_update_service import BondGeometryUpdateService
 from chemvas.ui.molecule.bond_graphics_build_service import BondGraphicsBuildService
 from chemvas.ui.molecule.bond_graphics_draw_service import BondGraphicsDrawService
-from chemvas.ui.molecule.bond_graphics_factory import BondGraphicsFactory
+from chemvas.ui.molecule.bond_graphics_factory import (
+    BondGraphicsFactory,
+    fit_hash_strokes,
+)
 from chemvas.ui.molecule.bond_line_geometry_service import BondLineGeometryService
 from chemvas.ui.molecule.bond_ring_double_geometry_service import (
     BondRingDoubleGeometryService,
@@ -256,7 +259,15 @@ class BondRenderer:
         a_id: int | None = None,
         b_id: int | None = None,
     ):
-        return self.graphics_drawer.draw_hash_bond(x1, y1, x2, y2, a_id, b_id)
+        items = self.graphics_drawer.draw_hash_bond(x1, y1, x2, y2, a_id, b_id)
+        fit_hash_strokes(items, self.context.renderer.bond_line_width())
+        return items
+
+    def _fit_hash_strokes(self, bond_id: int) -> None:
+        bond = self.context.model.bond_for_id(bond_id)
+        if bond is not None and bond.style == "hash":
+            items = self.context.state.bond_graphics_state.bond_items.get(bond_id, ())
+            fit_hash_strokes(items, self.context.renderer.bond_line_width())
 
     def update_bond_geometry(
         self, bond_id: int, *, allow_topology_rebuild: bool = False
@@ -278,6 +289,7 @@ class BondRenderer:
             self.redraw_bond(bond_id)
             return
         self.geometry_updater.update_bond_geometry(bond_id)
+        self._fit_hash_strokes(bond_id)
 
     def redraw_connected_bonds(
         self, atom_id: int, skip_bond_id: int | None = None
@@ -302,6 +314,7 @@ class BondRenderer:
         with native_bond_style(self.context, bond_id):
             self._relayout_bond_atom_labels(bond_id)
             self.graphics_builder.add_bond_graphics(bond_id)
+            self._fit_hash_strokes(bond_id)
 
     def _relayout_bond_atom_labels(self, bond_id: int) -> None:
         bonds = self.context.model.bonds

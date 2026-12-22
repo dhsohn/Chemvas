@@ -1080,3 +1080,84 @@ def test_standalone_note_does_not_become_a_molecular_bond_label():
     with offscreen_canvas(state, command="test-note-bond-category") as (canvas, _):
         _center_note_ink(canvas.runtime_state.note_items()[0], QPointF(0, 0))
         assert check_canvas_layout(canvas)["ok"] is True
+
+
+@pytest.mark.parametrize(
+    ("third_x", "code"), [(20, "bond-bond-overlap"), (-20, "hidden-carbon")]
+)
+def test_same_ray_or_straight_implicit_single_bonds(third_x, code):
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+    from chemvas.features.document_composition import compose_document_state
+
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": i, "element": "C", "x": x, "y": x / 2}
+                for i, x in enumerate((0, 40, third_x))
+            ],
+            "bonds": [{"a": 1, "b": 0, "order": 1}, {"a": 0, "b": 2, "order": 1}],
+        }
+    )
+    with offscreen_canvas(state, command="test-ray") as (canvas, _):
+        report = check_canvas_layout(canvas)
+        assert report["counts"][code] == 1
+        assert not report["ok"]
+        assert check_canvas_layout(canvas, sheet_only=True)["ok"]
+
+
+def test_qa_reports_bonds_without_a_painted_path_even_if_items_are_absent():
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+
+    state = _molecular_state()
+    with offscreen_canvas(state, command="test-empty-path") as (canvas, _):
+        line = canvas.runtime_state.bond_graphics_state.bond_items[0][0]
+        line.setLine(0, 0, 0, 0)
+        for i in range(2):
+            if i:
+                canvas.runtime_state.bond_graphics_state.bond_items.clear()
+            report = check_canvas_layout(canvas)
+            assert report["counts"]["invisible-bond"] == 1
+            assert report["warnings"][0]["items"] == [
+                {"kind": "bond", "atom_ids": [0, 1]}
+            ]
+            assert check_canvas_layout(canvas, sheet_only=True)["ok"]
+
+
+@pytest.mark.parametrize("connected", [True, False])
+def test_coincident_atoms_in_existing_document_are_diagnosed(connected):
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+
+    state = _molecular_state()
+    state["model"]["atoms"][1].update(x=-40.0 if connected else 0.0)
+    with offscreen_canvas(state, command="test-coincident") as (canvas, _):
+        report = check_canvas_layout(canvas)
+        assert report["counts"]["coincident-atoms"] == 1
+        if connected:
+            assert report["counts"]["zero-length-bond"] == 1
+            assert report["counts"]["invisible-bond"] == 0
+        assert check_canvas_layout(canvas, sheet_only=True)["ok"]
+
+
+@pytest.mark.parametrize("style", ["wedge", "bold_center", "bold_in", "bold_out"])
+@pytest.mark.parametrize(("x", "y"), [(12, 0), (8, 8)])
+def test_fully_clipped_bond_polygons_have_no_visible_area(style, x, y):
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+    from chemvas.features.document_composition import compose_document_state
+
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "O", "x": 0, "y": 0},
+                {"id": 1, "element": "O", "x": x, "y": y},
+            ],
+            "bonds": [{"a": 0, "b": 1, "order": 1, "style": style}],
+        }
+    )
+    with offscreen_canvas(state, command="test-polygon") as (canvas, _):
+        counts = check_canvas_layout(canvas)["counts"]
+        assert counts["invisible-bond"] == 1
+        assert counts["outside-sheet"] == 0

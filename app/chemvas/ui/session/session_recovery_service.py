@@ -34,6 +34,7 @@ from chemvas.ui.canvas.canvas_document_metadata_state import document_dirty_stat
 from chemvas.ui.session.app_data_paths import existing_session_roots, sessions_dir
 from chemvas.ui.session.session_snapshot_store import (
     SnapshotCleanupError,
+    SnapshotRejectedError,
     new_session_store,
 )
 
@@ -71,11 +72,22 @@ def collect_open_documents() -> list[DocDescriptor | WithheldDoc]:
     documents: list[DocDescriptor | WithheldDoc] = []
     for window in default_open_windows():
         for canvas in window.tab_references.all_canvases():
-            state, warnings = (
-                canvas.services.canvas_document_session_service.snapshot_state_with_warnings()
-            )
-            display_name = canvas.runtime_state.document_metadata_state.display_name
-            dirty, state_digest = document_dirty_status_for(canvas, state)
+            metadata = canvas.runtime_state.document_metadata_state
+            display_name = metadata.display_name
+            try:
+                state, warnings = (
+                    canvas.services.canvas_document_session_service.snapshot_state_with_warnings()
+                )
+                dirty, state_digest = document_dirty_status_for(canvas, state)
+            except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+                # We cannot tell whether the failed snapshot was clean. Keep
+                # its last committed entry while saving the other drawings.
+                documents.append(
+                    WithheldDoc(
+                        canvas, display_name, str(exc).strip() or type(exc).__name__
+                    )
+                )
+                continue
             if dirty and warnings:
                 documents.append(
                     WithheldDoc(
@@ -83,7 +95,6 @@ def collect_open_documents() -> list[DocDescriptor | WithheldDoc]:
                     )
                 )
                 continue
-            metadata = canvas.runtime_state.document_metadata_state
             documents.append(
                 DocDescriptor(
                     state=state,
@@ -416,18 +427,28 @@ class SessionRecoveryService:
             return True
         cleanup_pending = False
         try:
-            if documents is None:
-                documents = self._current_documents()
-            try:
-                recoverable = self._store.save_documents(documents)
-            except SnapshotCleanupError as exc:
-                recoverable = exc.recoverable
-                cleanup_pending = True
+            batch = list(self._current_documents() if documents is None else documents)
+            while True:
+                try:
+                    recoverable = self._store.save_documents(batch)
+                    break
+                except SnapshotRejectedError as exc:
+                    # The store rolled back this attempt. Each retry withholds
+                    # one more drawing, using the same policy as collection.
+                    doc = exc.document
+                    if doc.key is None:
+                        raise
+                    index = next(i for i, item in enumerate(batch) if item is doc)
+                    batch[index] = WithheldDoc(doc.key, doc.display_name, str(exc))
+                except SnapshotCleanupError as exc:
+                    recoverable = exc.recoverable
+                    cleanup_pending = True
+                    break
         except Exception as exc:
             detail = str(exc).strip() or type(exc).__name__
             self._set_snapshot_error(f"Autosave paused: {detail}")
             return False
-        withheld = [doc for doc in documents if isinstance(doc, WithheldDoc)]
+        withheld = [doc for doc in batch if isinstance(doc, WithheldDoc)]
         notices = [
             _withheld_notice(doc, kept=doc.key in recoverable) for doc in withheld
         ]

@@ -2,8 +2,38 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from .state_values import bond_pair_key
+
 if TYPE_CHECKING:
     from collections.abc import Iterable
+
+    from .model import MoleculeModel
+
+
+def zero_length_bonds(model: MoleculeModel) -> set[tuple[int, int]]:
+    """Identify collapsed edges by stable, undirected atom IDs."""
+    collapsed = set()
+    for bond in model.bonds:
+        if bond is None:
+            continue
+        a, b = model.atoms[bond.a], model.atoms[bond.b]
+        if (a.x, a.y) == (b.x, b.y):
+            collapsed.add(bond_pair_key(bond.a, bond.b))
+    return collapsed
+
+
+def reject_new_zero_length_bonds(
+    model: MoleculeModel, *, existing: set[tuple[int, int]] | None = None
+) -> None:
+    """Validate only the final automated edit. Existing files stay repairable."""
+    collapsed = zero_length_bonds(model)
+    if existing:
+        collapsed.difference_update(existing)
+    if collapsed:
+        a, b = min(collapsed)
+        raise ValueError(
+            f"zero-length bond between atoms {a} and {b}: use distinct coordinates"
+        )
 
 
 def connected_atom_components(
@@ -40,4 +70,8 @@ def connected_atom_components(
     return tuple(components)
 
 
-__all__ = ["connected_atom_components"]
+__all__ = [
+    "connected_atom_components",
+    "reject_new_zero_length_bonds",
+    "zero_length_bonds",
+]

@@ -13,6 +13,7 @@ from PyQt6.QtCore import QPointF
 from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from chemvas.bootstrap.window_registry import open_new_window
+from chemvas.core import document_io
 from chemvas.features.session import (
     DocDescriptor,
     RestoredDoc,
@@ -653,6 +654,97 @@ def test_a_document_autosave_cannot_write_keeps_its_snapshot_without_pausing_oth
         saved = _snapshot_state(store, name)
         assert saved["settings"]["arrow_line_width"] == 2.5
         assert saved["calculation_plan"] == _plan()
+    finally:
+        _close_windows(qt_application, service)
+
+
+def test_oversized_drawing_does_not_block_another_window_or_leak_snapshots(
+    qt_application, tmp_path, monkeypatch
+):
+    first, second = open_new_window(), open_new_window()
+    a, b = active_canvas_for_window(first), active_canvas_for_window(second)
+    name_a = a.runtime_state.document_metadata_state.display_name
+    name_b = b.runtime_state.document_metadata_state.display_name
+    store = SessionSnapshotStore(tmp_path, session_id="current", pid=4243)
+    service = SessionRecoveryService(store, open_new_window=open_new_window)
+    try:
+        for canvas in (a, b):
+            add_bond_between_points_for(canvas, QPointF(0, 0), QPointF(40, 0))
+        service.start(SimpleNamespace())
+        before = _snapshot_files(store)
+        b.services.note_controller.create_text_note(QPointF(10, 20), "한" * 1024)
+        with monkeypatch.context() as small:
+            limit = max(len(payload) for _, payload in before.values()) + 2048
+            small.setattr(document_io, "MAX_DOCUMENT_BYTES", limit)
+            for count in range(1, 4):
+                y = count * 40
+                add_bond_between_points_for(a, QPointF(0, y), QPointF(40, y))
+                assert service.snapshot_now()
+                files = _snapshot_files(store)
+                assert files[name_b] == before[name_b]
+                assert len(_snapshot_state(store, name_a)["model"]["atoms"]) == 2 * (
+                    count + 1
+                )
+                assert {p.name for p in store.session_dir.glob("doc-*.json")} == {
+                    name for name, _ in files.values()
+                }
+                for window in (first, second):
+                    notice = _autosave_notice(window)
+                    assert (
+                        f"Autosave skipped {name_b}: output document exceeds" in notice
+                    )
+                    assert "Recovery keeps its last autosaved copy" in notice
+        assert service.snapshot_now()
+        assert _snapshot_state(store, name_b)["notes"][0]["text"] == "한" * 1024
+        assert not _autosave_notice(first) and not _autosave_notice(second)
+    finally:
+        _close_windows(qt_application, service)
+
+
+def test_invalid_new_drawings_are_reported_without_losing_valid_edits(tmp_path):
+    store = SessionSnapshotStore(tmp_path, session_id="current", pid=4243)
+    store.begin()
+    service, _ = _service(store)
+    docs = [
+        DocDescriptor({"invalid": object()}, None, "Bad digest", True, key=1),
+        DocDescriptor(_document_state(), None, "Good", True, key=2),
+        DocDescriptor({}, None, "Bad state", True, key=3),
+    ]
+    assert service.snapshot_now(documents=docs)
+    assert set(_snapshot_files(store)) == {"Good"}
+    for name in ("Bad digest", "Bad state"):
+        assert f"Autosave skipped {name}" in service._snapshot_error
+    assert service._snapshot_error.count("Recovery holds no copy") == 2
+    assert all(isinstance(doc, DocDescriptor) for doc in docs)
+
+
+def test_collection_error_only_withholds_the_affected_drawing(
+    qt_application, tmp_path, monkeypatch
+):
+    first, second = open_new_window(), open_new_window()
+    a, b = active_canvas_for_window(first), active_canvas_for_window(second)
+    name_a = a.runtime_state.document_metadata_state.display_name
+    name_b = b.runtime_state.document_metadata_state.display_name
+    store = SessionSnapshotStore(tmp_path, session_id="current", pid=4243)
+    service = SessionRecoveryService(store, open_new_window=open_new_window)
+    try:
+        for canvas in (a, b):
+            add_bond_between_points_for(canvas, QPointF(0, 0), QPointF(40, 0))
+        service.start(SimpleNamespace())
+        before = _snapshot_files(store)
+        add_bond_between_points_for(b, QPointF(0, 80), QPointF(40, 80))
+        with monkeypatch.context() as failure:
+            failure.setattr(
+                a.services.canvas_document_session_service,
+                "snapshot_state_with_warnings",
+                mock.Mock(side_effect=ValueError("Cannot serialize this drawing.")),
+            )
+            assert service.snapshot_now()
+        assert _snapshot_files(store)[name_a] == before[name_a]
+        assert len(_snapshot_state(store, name_b)["model"]["atoms"]) == 4
+        assert f"Autosave skipped {name_a}: Cannot serialize" in _autosave_notice(first)
+        assert service.snapshot_now()
+        assert not _autosave_notice(first)
     finally:
         _close_windows(qt_application, service)
 

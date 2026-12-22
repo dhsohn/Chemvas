@@ -6,7 +6,7 @@ import stat
 import sys
 from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 from chemvas.bootstrap.document_cli_shared import (
     encode_cli_document,
@@ -23,9 +23,6 @@ from chemvas.domain.document import (
 )
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.document_composition import compose_document_state
-
-if TYPE_CHECKING:
-    from PyQt6.QtCore import QRectF
 
 MAX_COMPOSITION_BYTES = 1024 * 1024
 
@@ -75,23 +72,6 @@ def run(argv: list[str]) -> int:
     return 2
 
 
-def _ray_shift(
-    box: QRectF, symbol: QRectF, dx: float, dy: float
-) -> tuple[float, float]:
-    # The first separating axis gives the nearest clear position on this ray.
-    exits = []
-    if dx:
-        left = box.left() - symbol.right()
-        right = box.right() - symbol.left()
-        exits.append((right if dx > 0 else left) / dx)
-    if dy:
-        top = box.top() - symbol.bottom()
-        bottom = box.bottom() - symbol.top()
-        exits.append((bottom if dy > 0 else top) / dy)
-    shift = min(exits)
-    return dx * shift, dy * shift
-
-
 def _clear_group_labels(state: dict[str, Any]) -> None:
     """Adjust only the freshly generated composition marks before encoding."""
     atoms = state["model"]["atoms"]
@@ -109,6 +89,7 @@ def _clear_group_labels(state: dict[str, Any]) -> None:
     from PyQt6.QtGui import QPainterPathStroker
 
     from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+    from chemvas.ui.scene.scene_geometry import mark_clearance_shift
 
     padding = QPainterPathStroker()
     padding.setWidth(1.0)
@@ -160,7 +141,7 @@ def _clear_group_labels(state: dict[str, Any]) -> None:
                 shifts.append(
                     (box.right() - symbol.left(), ink.top() - symbol.center().y())
                 )
-            radial = _ray_shift(box, symbol, dx, dy)
+            radial = mark_clearance_shift(box, symbol, dx, dy)
             shifts.append(radial)
             if above_mass:
                 # When both flanks and the original ray are occupied, try

@@ -107,6 +107,10 @@ def test_check_layout_reports_overlapping_notes_without_mutating_source(
         "bond-bond-overlap": 0,
         "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
+        "coincident-atoms": 0,
+        "hidden-carbon": 0,
+        "invisible-bond": 0,
+        "zero-length-bond": 0,
         "outside-sheet": 0,
         "text-arrow-overlap": 0,
         "text-bond-overlap": 0,
@@ -131,7 +135,7 @@ def test_child_cli_uses_this_checkout_instead_of_ambient_pythonpath(tmp_path):
     result = _run("check-layout", str(source), env_updates={"PYTHONPATH": str(foreign)})
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["coverage"]["ok_meaning"] == (
-        "No warnings in the checked collision and sheet-boundary classes."
+        "No warnings in the checked geometry, visibility, collision and sheet-boundary classes."
     )
 
 
@@ -194,7 +198,7 @@ def test_check_layout_ignores_notes_without_visible_glyphs(tmp_path: Path) -> No
     coverage = report["coverage"]
     assert (
         coverage["ok_meaning"]
-        == "No warnings in the checked collision and sheet-boundary classes."
+        == "No warnings in the checked geometry, visibility, collision and sheet-boundary classes."
     )
     assert (
         "Aesthetic quality, semantic label ownership, chemical correctness or stereochemical meaning."
@@ -364,6 +368,10 @@ def test_check_layout_reports_text_crossing_shape_border(tmp_path: Path) -> None
         "bond-bond-overlap": 0,
         "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
+        "coincident-atoms": 0,
+        "hidden-carbon": 0,
+        "invisible-bond": 0,
+        "zero-length-bond": 0,
         "outside-sheet": 0,
         "text-arrow-overlap": 0,
         "text-bond-overlap": 0,
@@ -393,6 +401,10 @@ def test_check_layout_reports_note_outside_sheet(tmp_path: Path) -> None:
         "bond-bond-overlap": 0,
         "charge-atom-overlap": 0,
         "charge-bond-overlap": 0,
+        "coincident-atoms": 0,
+        "hidden-carbon": 0,
+        "invisible-bond": 0,
+        "zero-length-bond": 0,
         "outside-sheet": 1,
         "text-arrow-overlap": 0,
         "text-bond-overlap": 0,

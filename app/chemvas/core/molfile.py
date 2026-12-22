@@ -5,7 +5,7 @@ from itertools import batched
 from pathlib import Path
 from typing import TYPE_CHECKING
 
-from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
+from chemvas.domain.atom_aliases import AMBIGUOUS_ELEMENT_LABELS, ATOM_ALIAS_DEFINITIONS
 from chemvas.domain.document import Bond, MoleculeModel
 from chemvas.domain.elements import ELEMENT_SYMBOLS
 
@@ -144,6 +144,11 @@ def write_molfile(
             "Export a smaller selection instead."
         )
     for bond in bonds:
+        if bond.style == "wavy":
+            raise MolfileError(
+                "Cannot export a wavy bond as a plain single bond. "
+                "Save as CDXML to keep unspecified stereochemistry."
+            )
         if bond.style == "double_either" and bond.order != 2:
             raise MolfileError(
                 "Cannot export to MOL: double_either requires bond order 2."
@@ -183,9 +188,15 @@ def write_molfile(
 
 
 def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) -> None:
-    unsupported = sorted(
-        {model.atoms[atom_id].element for atom_id in atom_ids} - _UNAMBIGUOUS_ELEMENTS
-    )
+    labels = {model.atoms[atom_id].element for atom_id in atom_ids}
+    # The canvas has no element binding to distinguish a generic aryl label
+    # from argon. A V2000 atom block would always assign atomic number 18.
+    if ambiguous := labels & AMBIGUOUS_ELEMENT_LABELS:
+        raise MolfileError(
+            f"Cannot export {', '.join(sorted(ambiguous))} to MOL: ambiguous atom label. "
+            "Draw the group explicitly or save as CDXML."
+        )
+    unsupported = sorted(labels - _UNAMBIGUOUS_ELEMENTS)
     if unsupported:
         raise MolfileError(
             "Cannot export these atom labels to MOL: "

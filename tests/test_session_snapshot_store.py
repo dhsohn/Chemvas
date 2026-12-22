@@ -89,6 +89,99 @@ def test_oversized_snapshot_preserves_recovery_and_can_be_retried(
     assert not snapshot.exists()
 
 
+@pytest.mark.parametrize("phase", ["second_snapshot", "manifest"])
+def test_failed_generation_removes_only_its_new_files(tmp_path, monkeypatch, phase):
+    store = _store(tmp_path, "current")
+    store.begin()
+    docs = [
+        DocDescriptor(_valid_state(name), None, name, True, key=name) for name in "AB"
+    ]
+    store.save_documents(docs)
+    directory = store.session_dir
+    # Only files this attempt successfully created belong to its rollback.
+    (directory / "doc-77-0.json").write_bytes(b"unrelated")
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    for doc in docs:
+        doc.state["notes"][0]["text"] += " edited"
+    write = store._write_snapshot
+
+    def fail_second(name, state):
+        if state is docs[1].state:
+            raise OSError("write failed")
+        write(name, state)
+
+    if phase == "second_snapshot":
+        monkeypatch.setattr(store, "_write_snapshot", fail_second)
+    else:
+        monkeypatch.setattr(
+            store, "_write_manifest", Mock(side_effect=OSError("write failed"))
+        )
+    for _ in range(3):
+        with pytest.raises(OSError, match="write failed"):
+            store.save_documents(docs)
+        assert {p.name: p.read_bytes() for p in directory.iterdir()} == before
+
+
+def test_first_manifest_failure_leaves_no_unreferenced_snapshots(tmp_path, monkeypatch):
+    store = _store(tmp_path, "current")
+    monkeypatch.setattr(
+        store, "_write_manifest", Mock(side_effect=OSError("disk full"))
+    )
+    store.begin()
+    for _ in range(3):
+        with pytest.raises(OSError, match="disk full"):
+            store.save_documents([DocDescriptor(_valid_state(), None, "Draft", True)])
+        assert not list(store.session_dir.glob("doc-*.json"))
+
+
+def test_late_failure_preserves_the_published_generation_and_retries_after_undo(
+    tmp_path, monkeypatch
+):
+    store = _store(tmp_path, "current")
+    store.begin()
+    original = DocDescriptor(_valid_state("old"), None, "A", True)
+    store.save_documents([original])
+    publish = store._write_manifest
+
+    def fail_after_publish(manifest):
+        publish(manifest)
+        raise OSError("late failure")
+
+    with monkeypatch.context() as failure:
+        failure.setattr(store, "_write_manifest", fail_after_publish)
+        with pytest.raises(OSError, match="late failure"):
+            store.save_documents([DocDescriptor(_valid_state("new"), None, "A", True)])
+    _dead_pids(monkeypatch)
+    reader = _store(tmp_path, "reader")
+    assert reader.consume_previous_sessions().docs[0].state["notes"][0]["text"] == "new"
+    store.save_documents([original])
+    assert reader.consume_previous_sessions().docs[0].state["notes"][0]["text"] == "old"
+    assert len(list(store.session_dir.glob("doc-*.json"))) == 1
+
+
+def test_failed_generation_retries_locked_cleanup_even_after_undo(
+    tmp_path, monkeypatch
+):
+    store = _store(tmp_path, "current")
+    store.begin()
+    original = DocDescriptor(_valid_state("old"), None, "A", True)
+    store.save_documents([original])
+    directory = store.session_dir
+    before = {p.name: p.read_bytes() for p in directory.iterdir()}
+    with monkeypatch.context() as failure:
+        failure.setattr(
+            store, "_write_manifest", Mock(side_effect=OSError("disk full"))
+        )
+        failure.setattr(
+            type(directory), "unlink", Mock(side_effect=PermissionError("locked"))
+        )
+        with pytest.raises(OSError, match="disk full"):
+            store.save_documents([DocDescriptor(_valid_state("new"), None, "A", True)])
+    assert len(list(directory.glob("doc-*.json"))) == 2
+    store.save_documents([original])
+    assert {p.name: p.read_bytes() for p in directory.iterdir()} == before
+
+
 @pytest.mark.parametrize(
     "alive,clean,identity,expected",
     [

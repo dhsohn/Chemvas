@@ -178,3 +178,11 @@ def test_transform_composition_requires_v2_preserving_v1(collection, item):
         request, image_source_reader=lambda _: image.getvalue()
     )
     assert field not in legacy[collection][0]
+
+
+def test_composition_rejects_zero_length_bond_with_distinct_atom_ids():
+    data = _composition()
+    data["atoms"].append({"id": 1, "element": "C", "x": 0, "y": 0})
+    data["bonds"] = [{"a": 1, "b": 0, "order": 1}]
+    with pytest.raises(ValueError, match="zero-length bond.*0.*1"):
+        compose_document_state(data)

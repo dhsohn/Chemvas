@@ -129,6 +129,20 @@ class MolfileWriterTest(unittest.TestCase):
                     with self.assertRaisesRegex(MolfileError, "double_either.*order 2"):
                         write_molfile(model)
 
+    def test_ambiguous_ar_cannot_silently_become_argon(self) -> None:
+        model = MoleculeModel()
+        model.add_atom("C", 0, 0)
+        model.add_atom("Ar", 20, 0)
+        model.add_bond(0, 1, 1)
+        with self.assertRaisesRegex(MolfileError, "Ar.*ambiguous"):
+            write_molfile(model)
+
+    def test_wavy_bond_does_not_silently_become_plain(self) -> None:
+        model = _ethanol()
+        model.bonds[0].style = "wavy"
+        with self.assertRaisesRegex(MolfileError, "wavy"):
+            write_molfile(model)
+
     def test_unsupported_label_raises(self) -> None:
         # Every abbreviation label is rejected because its atoms are not explicit.
         # fallback runs. "Ts" (tosyl) and "Ac" (acetyl) are also the symbols for

@@ -7,6 +7,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep short stereobonds visible beside isotope labels. Preserve hydroxyl
+  oxygen masses and show missing native charges and radical dots in figures.
+- Reject newly collapsed bonds in composition and graph patches. Full
+  `check-layout` also flags coincident atoms, missing bond ink, overlapping
+  bonds on the same ray and hidden carbons in straight single-bond chains.
+- Refuse ambiguous `Ar` labels and wavy bonds on MOL export to avoid
+  silently changing the molecule.
+- Keep autosaving other drawings when one snapshot cannot be serialized or
+  exceeds its size limit. Keep its last recovery copy and clean up failed writes.
+
 ## [0.33.0] - 2026-12-14
 
 ### Added

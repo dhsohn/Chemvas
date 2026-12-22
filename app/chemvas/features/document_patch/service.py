@@ -25,6 +25,10 @@ from chemvas.domain.document import (
     serialize_model_state,
     validate_calculation_plan,
 )
+from chemvas.domain.document.graph import (
+    reject_new_zero_length_bonds,
+    zero_length_bonds,
+)
 from chemvas.domain.document.inspection import (
     inspect_component_inventory,
     inspect_components,
@@ -178,6 +182,7 @@ def apply_document_patch(
     # A structurally valid drawing may need this patch to repair an invalid
     # alias attachment. Count topology without interpreting source chemistry.
     before = _counts(model, candidate)
+    collapsed = zero_length_bonds(model)
     evidence: list[dict[str, object]] = []
     conflicts = (
         native_label_conflicts(candidate)
@@ -191,6 +196,7 @@ def apply_document_patch(
             raise ValueError(f"operation {index} failed: {exc}") from exc
         evidence.append({"index": index, **item})
 
+    reject_new_zero_length_bonds(model, existing=collapsed)
     translate_linked_charge_images(candidate, model)
     candidate["model"] = serialize_model_state(model)
     try:

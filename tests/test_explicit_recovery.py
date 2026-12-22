@@ -478,14 +478,19 @@ def test_recovered_copy_is_not_offered_again_beside_an_unreadable_one(
     assert later.unrestored_snapshot_directories() == [previous.session_dir]
 
 
+@pytest.mark.parametrize("failure", ["collection", "serialization"])
 def test_recovered_originals_stay_while_autosave_withholds_a_drawing(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, failure
 ):
     previous = _crashed_session(tmp_path, "Draft")
     monkeypatch.setattr(store_module, "_pid_alive", lambda pid: False)
     first = _FakeWindow("first")
     current = SessionSnapshotStore(tmp_path, session_id="current", pid=4243)
-    withheld = [WithheldDoc(key="stale", display_name="Stale", reason="Plan is stale.")]
+    withheld = [
+        WithheldDoc(key="stale", display_name="Stale", reason="Plan is stale.")
+        if failure == "collection"
+        else DocDescriptor({}, None, "Stale", True, key="stale")
+    ]
     service, owner, status = _handoff_service(current, first, withheld)
 
     assert service.restore_previous(first) == 1
