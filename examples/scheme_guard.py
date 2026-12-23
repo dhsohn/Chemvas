@@ -8,9 +8,12 @@ import math
 import xml.etree.ElementTree as ET
 from copy import deepcopy
 from pathlib import Path
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from chemvas.features.cdxml_document import parse_cdxml_document
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _STATE_TOL = 1e-9
 _XML_TOL = 2e-9
@@ -734,6 +737,60 @@ def _check_native_arrow(
     raise ValueError("Native arrow translation does not match verified arrow state")
 
 
+def _arrow_group_points(group: ET.Element) -> list[Point]:
+    if len(group) != 3 or any(el.tag != "arrow" or len(el) for el in group):
+        raise ValueError("Expected three native arrow segments")
+    points: list[Point] = []
+    for segment in group:
+        for attr in ("Tail3D", "Head3D"):
+            x, y, z = _parse_3d_attr(segment.get(attr, ""), f"arrow segment {attr}")
+            if z != 0:
+                raise ValueError("Expected planar native arrow segments")
+            points.append((x, y))
+    # The two head strokes can meet the tip at opposite ends.
+    tip = points[1]
+    if tip not in points[2:4] or tip not in points[4:] or len(set(points)) != 4:
+        raise ValueError("Invalid native arrow group geometry")
+    return points
+
+
+def _shaft_matches(points: list[Point], shaft: list[Point], delta: Point) -> bool:
+    return all(
+        math.isclose(actual, expected + shift, rel_tol=0.0, abs_tol=_XML_TOL)
+        for endpoint, reference in zip(points[:2], shaft, strict=True)
+        for actual, expected, shift in zip(endpoint, reference, delta, strict=True)
+    )
+
+
+def _check_native_arrow_group(
+    old_el: ET.Element,
+    new_el: ET.Element,
+    shifted_arrows: list[Entity],
+    used_arrows: set[int],
+) -> None:
+    before = _arrow_group_points(old_el)
+    after = _arrow_group_points(new_el)
+    for idx, (shaft, delta) in enumerate(shifted_arrows):
+        if idx in used_arrows or len(shaft) != 2:
+            continue
+        if not (
+            _shaft_matches(before, shaft, (0.0, 0.0))
+            and _shaft_matches(after, shaft, delta)
+        ):
+            continue
+        try:
+            for start, end in zip(before, after, strict=True):
+                _check_native_point(start, end, delta, "arrow segment")
+        except ValueError:
+            continue
+        for group in (old_el, new_el):
+            for segment in group:
+                del segment.attrib["Tail3D"], segment.attrib["Head3D"]
+        used_arrows.add(idx)
+        return
+    raise ValueError("Native arrow group does not match verified arrow state")
+
+
 def _match_embedded_objects(
     embedded_pairs: list[tuple[Box, Box]],
     required_entities: list[Entity],
@@ -872,6 +929,8 @@ def _check_native_xml(
             embedded_pairs.append((old_bb, new_bb))
         elif old_el.tag in {"arrow", "graphic"}:
             _check_native_arrow(old_el, new_el, shifted_arrows, used_arrows)
+        elif old_el.tag == "group" and old_el.find("arrow") is not None:
+            _check_native_arrow_group(old_el, new_el, shifted_arrows, used_arrows)
 
     required_entities: list[Entity] = []
     for comp in components:
@@ -894,11 +953,39 @@ def _check_native_xml(
     return old_xml
 
 
-def verify_scheme(before: Path, after: Path, placements: list[dict[str, Any]]) -> str:
+def _check_route_notes(old, new, old_root, new_root):
+    from repair_guard import _check_position, _position
+
+    # Strip only verified coordinates. All rich text and native markup remain
+    # in the ordinary scheme comparisons and the invariant digest.
+    pairs = zip(
+        old["notes"],
+        new["notes"],
+        old_root.findall("./page/t"),
+        new_root.findall("./page/t"),
+        strict=True,
+    )
+    for index, (note, saved, caption, revised) in enumerate(pairs):
+        start = _as_point([note.pop("x"), note.pop("y")], "source note")
+        end = _as_point([saved.pop("x"), saved.pop("y")], "saved note")
+        _check_position(index, start, end, _position(caption), _position(revised))
+
+
+def verify_scheme(
+    before: Path,
+    after: Path,
+    placements: list[dict[str, Any]],
+    *,
+    _route_check: Callable[[dict[str, Any]], None] | None = None,
+) -> str:
     """Return a position-independent invariant digest for verified scheme layouts."""
     try:
         old, old_root = _load(before)
         new, new_root = _load(after)
+
+        if _route_check is not None:
+            _route_check(new)
+            _check_route_notes(old, new, old_root, new_root)
 
         old_model = old["model"]
         new_model = new["model"]
