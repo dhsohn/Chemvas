@@ -1,10 +1,10 @@
 """Document-wide note appearance agrees in the canvas, history and saved file."""
 
 import pytest
-from PyQt6.QtCore import QDeadlineTimer, QPoint, Qt, QTimer
+from PyQt6.QtCore import QDeadlineTimer, QPoint, QSize, Qt, QTimer
 from PyQt6.QtGui import QAction, QColor, QTextOption
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QDialog, QDialogButtonBox, QMessageBox
+from PyQt6.QtWidgets import QColorDialog, QDialog, QDialogButtonBox, QMessageBox
 
 from chemvas.ui.canvas.canvas_text_style_state import set_text_style_for
 from chemvas.ui.dialogs.note_appearance_dialog import NoteAppearanceDialog
@@ -500,3 +500,62 @@ def test_real_note_appearance_dialog_input_and_no_false_followup_edit(
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
     history.undo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
+
+
+def _swatch(button):
+    """Return the (center, edge) colors of the button's swatch icon."""
+    image = button.icon().pixmap(QSize(16, 16)).toImage()
+    middle = image.pixelColor(image.width() // 2, image.height() // 2)
+    return middle, image.pixelColor(0, 0)
+
+
+@pytest.mark.parametrize("color", ["#ffffff", "#000000", "#224466"])
+def test_color_buttons_show_swatch_with_visible_outline(app, color):
+    dialog = NoteAppearanceDialog(
+        {
+            "note_box_enabled": True,
+            "note_border_enabled": True,
+            "note_box_color": color,
+            "note_border_color": color,
+            "note_box_alpha": 0.5,
+            "note_border_width": 1.0,
+            "note_padding": 4.0,
+            "text_line_spacing": 1.0,
+        }
+    )
+    for button in dialog.colors.values():
+        center, edge = _swatch(button)
+        assert button.text() == color
+        assert center == QColor(color)
+        assert edge != center
+        assert 40 < edge.lightness() < 210
+    dialog.close()
+
+
+@pytest.mark.parametrize("accept", [True, False])
+def test_color_swatch_updates_on_choice_and_ignores_cancel(app, monkeypatch, accept):
+    values = {
+        "note_box_enabled": True,
+        "note_border_enabled": True,
+        "note_box_color": "#ffffff",
+        "note_border_color": "#000000",
+        "note_box_alpha": 0.5,
+        "note_border_width": 1.0,
+        "note_padding": 4.0,
+        "text_line_spacing": 1.0,
+    }
+    dialog = NoteAppearanceDialog(values)
+    monkeypatch.setattr(
+        QColorDialog,
+        "getColor",
+        lambda *args: QColor("#336699") if accept else QColor(),
+    )
+    dialog.colors["note_box_color"].click()
+    button = dialog.colors["note_box_color"]
+    expected = "#336699" if accept else "#ffffff"
+    assert button.text() == expected
+    assert _swatch(button)[0] == QColor(expected)
+    assert dialog.appearance_values()["note_box_color"] == expected
+    assert dialog.colors["note_border_color"].text() == "#000000"
+    assert _swatch(dialog.colors["note_border_color"])[0] == QColor("#000000")
+    dialog.close()

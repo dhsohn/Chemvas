@@ -178,23 +178,6 @@ def _build_file_menu(
     _add_action(
         file_menu,
         window,
-        "Insert Image...",
-        status_tip="Embed an original PNG or JPEG image in the current drawing",
-        triggered=lambda: insert_image_for_window(window),
-    )
-    _add_action(
-        file_menu,
-        window,
-        "Insert Structure Template...",
-        status_tip=(
-            "Insert a named heterocycle, ligand or protecting group reagent "
-            "at the center of the view"
-        ),
-        triggered=lambda: insert_structure_template_for_window(window),
-    )
-    _add_action(
-        file_menu,
-        window,
         "Canvas Size...",
         status_tip="Change the canvas sheet size and orientation",
         triggered=lambda: run_sheet_setup_dialog(window),
@@ -388,6 +371,30 @@ def _build_edit_menu(
     return undo_action, redo_action, edit_actions
 
 
+def _build_insert_menu(
+    menu_bar: QMenuBar,
+    window: MainWindowLike,
+) -> None:
+    insert_menu = _add_menu(menu_bar, "Insert")
+    _add_action(
+        insert_menu,
+        window,
+        "Insert Image...",
+        status_tip="Embed an original PNG or JPEG image in the current drawing",
+        triggered=lambda: insert_image_for_window(window),
+    )
+    _add_action(
+        insert_menu,
+        window,
+        "Insert Structure Template...",
+        status_tip=(
+            "Insert a named heterocycle, ligand or protecting group reagent "
+            "at the center of the view"
+        ),
+        triggered=lambda: insert_structure_template_for_window(window),
+    )
+
+
 def _build_view_menu(
     menu_bar: QMenuBar,
     window: MainWindowLike,
@@ -495,7 +502,7 @@ def _build_help_menu(menu_bar: QMenuBar, window: MainWindowLike) -> None:
 def build_menu_bar(
     window: MainWindowLike, *, callbacks: MainWindowPanelToolbarCallbacks
 ) -> MainWindowMenuBarAssembly:
-    """Attach the File/Edit/View/Help menus to ``window``'s menu bar.
+    """Attach the File/Edit/Insert/View/Help menus to ``window``'s menu bar.
 
     The About/About-Qt entries carry the standard menu roles, so on macOS Qt
     relocates them into the application menu (the native home for "About"),
@@ -508,6 +515,7 @@ def build_menu_bar(
     undo_action, redo_action, edit_actions = _build_edit_menu(
         menu_bar, window, callbacks
     )
+    _build_insert_menu(menu_bar, window)
     grid_snap_action = _build_view_menu(menu_bar, window)
     _build_help_menu(menu_bar, window)
     return MainWindowMenuBarAssembly(

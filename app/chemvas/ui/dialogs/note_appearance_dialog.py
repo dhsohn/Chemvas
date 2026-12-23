@@ -5,7 +5,8 @@ from __future__ import annotations
 from functools import partial
 from typing import cast
 
-from PyQt6.QtGui import QColor
+from PyQt6.QtCore import QSize
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -16,6 +17,10 @@ from PyQt6.QtWidgets import (
     QLabel,
     QPushButton,
 )
+
+from chemvas.shell.palette import PALETTE
+
+_SWATCH_SIZE = 16
 
 
 class NoteAppearanceDialog(QDialog):
@@ -28,6 +33,7 @@ class NoteAppearanceDialog(QDialog):
         self.numbers: dict[str, QDoubleSpinBox] = {}
         self.colors: dict[str, QPushButton] = {}
         layout = QFormLayout(self)
+        layout.setVerticalSpacing(8)
         layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
         notice = QLabel(
             "Applies to every note in this document, including new notes.\n"
@@ -43,12 +49,15 @@ class NoteAppearanceDialog(QDialog):
             check = QCheckBox(label, self)
             check.setChecked(cast("bool", values[name]))
             self.checks[name] = check
-            layout.addRow(check)
+            check.setStyleSheet("QCheckBox { spacing: 6px; }")
+            layout.addRow("", check)
         for name, label in (
             ("note_box_color", "Fill color"),
             ("note_border_color", "Border color"),
         ):
             button = QPushButton(str(values[name]), self)
+            button.setIconSize(QSize(_SWATCH_SIZE, _SWATCH_SIZE))
+            button.setIcon(self._swatch_icon(button, str(values[name])))
             button.clicked.connect(partial(self._choose_color, name, label))
             self.colors[name] = button
             layout.addRow(label, button)
@@ -80,7 +89,21 @@ class NoteAppearanceDialog(QDialog):
         color = QColorDialog.getColor(QColor(str(self._values[name])), self, title)
         if color.isValid():
             self._values[name] = color.name()
-            self.colors[name].setText(color.name())
+            button = self.colors[name]
+            button.setText(color.name())
+            button.setIcon(self._swatch_icon(button, color.name()))
+
+    @staticmethod
+    def _swatch_icon(button: QPushButton, color_name: str) -> QIcon:
+        """Draw the color with a neutral outline so white and dark stay visible."""
+        ratio = button.devicePixelRatioF()
+        pixmap = QPixmap(round(_SWATCH_SIZE * ratio), round(_SWATCH_SIZE * ratio))
+        pixmap.setDevicePixelRatio(ratio)
+        pixmap.fill(QColor(PALETTE["text_faint"]))
+        painter = QPainter(pixmap)
+        painter.fillRect(1, 1, _SWATCH_SIZE - 2, _SWATCH_SIZE - 2, QColor(color_name))
+        painter.end()
+        return QIcon(pixmap)
 
     def appearance_values(self) -> dict[str, object]:
         values = dict(self._values)

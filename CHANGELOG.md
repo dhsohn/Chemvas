@@ -11,19 +11,26 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Draw wavy single bonds with the Bond tool. Shift-drag with Single to grow a
   zigzag chain. Alt-drag on empty canvas with Select to draw a freehand lasso.
-- Insert 31 named structures from **File ▸ Insert Structure Template**. Secondary
-  ring nitrogens show their N–H bonds explicitly.
+- Insert 31 named structures from **Insert ▸ Insert Structure Template…**,
+  with a template search and a preview. Secondary ring nitrogens show their N–H
+  bonds explicitly.
 - Edit one page of a multipage CDXML file at a time. **File ▸ Multipage CDXML**
   extracts a page into a single-page file and replaces it in a new multipage
   file, and `examples/cdxml_pages.py` provides `list`, `extract` and `replace`
   for scripts. Source files are never changed, existing outputs are never
-  overwritten, and Chemvas still opens only one page per document.
+  overwritten, and Chemvas still opens only one page per document. The page
+  dialogs preview the current page, with a fallback, and after a successful
+  replacement you can open the containing folder.
 - Export 20 verified group labels, including `Et`, `Boc`, `OAc`, `OTf` and
   `PPh3`, to CDXML as expandable nicknames. `Ac`, `Ts` and `Ns` are still
   refused on export. Save single wavy bonds as native CDXML wavy bonds.
 
 ### Changed
 
+- Move **Insert Image…** and **Insert Structure Template…** from the File menu
+  to a top-level **Insert** menu. The action labels are unchanged.
+- Show fill and border swatches in Note Appearance and use consistent arrow label format
+  buttons.
 - Draw inward-pointing branches outside the ring when space permits. Rotate
   crowded terminal bonds to separate labels and center ordinary non-ring
   double bonds to heteroatoms by default. These display adjustments preserve

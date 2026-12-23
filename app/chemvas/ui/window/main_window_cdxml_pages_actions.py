@@ -9,9 +9,12 @@ file. Every failure is reported in a dialog.
 
 from __future__ import annotations
 
+from functools import partial
 from pathlib import Path
 from typing import TYPE_CHECKING, Protocol
 
+from PyQt6.QtCore import Qt, QUrl
+from PyQt6.QtGui import QDesktopServices
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from chemvas.core.document_io import validate_output_path_text
@@ -38,6 +41,7 @@ if TYPE_CHECKING:
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 _CDXML_FILTER = "ChemDraw XML (*.cdxml);;All Files (*)"
+_SHOW_IN_FOLDER = "Show in Folder"
 
 
 class PageChooser(Protocol):
@@ -112,6 +116,41 @@ def _read_pages(
         return None
 
 
+def _confirm_replaced_file(
+    window: MainWindowLike,
+    message_box: type[QMessageBox],
+    open_url: Callable[[QUrl], bool],
+    *,
+    title: str,
+    saved: str,
+) -> None:
+    """Confirm the new file; open its folder only if the user asks for it."""
+    box = message_box(window)
+    box.setIcon(QMessageBox.Icon.Information)
+    box.setWindowTitle(title)
+    box.setTextFormat(Qt.TextFormat.PlainText)
+    box.setText(f"Saved {Path(saved).name}.")
+    box.setInformativeText("The original multipage file was not changed.")
+    accept = box.addButton(QMessageBox.StandardButton.Ok)
+    reveal = box.addButton(_SHOW_IN_FOLDER, QMessageBox.ButtonRole.ActionRole)
+    box.setDefaultButton(accept)
+    box.setEscapeButton(accept)
+    try:
+        box.exec()
+        requested = box.clickedButton() is reveal
+    finally:
+        box.deleteLater()
+    if not requested:
+        return
+    folder = QUrl.fromLocalFile(str(Path(saved).absolute().parent))
+    if not open_url(folder):
+        message_box.warning(
+            window,
+            f"{title} Error",
+            "Could not open the folder. Open it from your file manager instead.",
+        )
+
+
 def extract_page_for_window(
     window: MainWindowLike,
     *,
@@ -130,7 +169,6 @@ def extract_page_for_window(
     """
     file_dialog = QFileDialog if file_dialog is None else file_dialog
     message_box = QMessageBox if message_box is None else message_box
-    choose_page = prompt_cdxml_page if choose_page is None else choose_page
     title = "Extract Page"
 
     if source_path is None:
@@ -153,6 +191,8 @@ def extract_page_for_window(
         )
         return False
 
+    if choose_page is None:
+        choose_page = partial(prompt_cdxml_page, pages=pages)
     index = choose_page(
         window,
         title=title,
@@ -192,15 +232,18 @@ def replace_page_for_window(
     file_dialog: type[QFileDialog] | None = None,
     message_box: type[QMessageBox] | None = None,
     choose_page: PageChooser | None = None,
+    open_url: Callable[[QUrl], bool] | None = None,
 ) -> bool:
     """Put an edited single-page file into a page of a multipage file.
 
     The result is written to a new file; the multipage source and the edited
-    page file are only read. Returns whether the new file was written.
+    page file are only read. Once it is written, a confirmation offers to show
+    the new file's folder; ``open_url`` replaces the desktop opener. Returns
+    whether the new file was written.
     """
     file_dialog = QFileDialog if file_dialog is None else file_dialog
     message_box = QMessageBox if message_box is None else message_box
-    choose_page = prompt_cdxml_page if choose_page is None else choose_page
+    open_url = QDesktopServices.openUrl if open_url is None else open_url
     title = "Replace Page"
     error_title = f"{title} Error"
 
@@ -213,6 +256,8 @@ def replace_page_for_window(
     raw, pages = loaded
     name = Path(source_path).name
 
+    if choose_page is None:
+        choose_page = partial(prompt_cdxml_page, pages=pages)
     index = choose_page(
         window,
         title=title,
@@ -268,6 +313,7 @@ def replace_page_for_window(
     status_bar_for(window).showMessage(
         f"Replaced page {index + 1}; saved {saved}", 6000
     )
+    _confirm_replaced_file(window, message_box, open_url, title=title, saved=saved)
     return True
 
 
