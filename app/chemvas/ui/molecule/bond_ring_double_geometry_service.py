@@ -195,10 +195,13 @@ class BondRingDoubleGeometryService:
         tuple[float, float, float, float],
         tuple[float, float],
     ]:
+        positions = getattr(self.context.state, "display_atom_positions", None)
+        rotated = bool(positions and a_id in positions and b_id in positions)
         # An explicit CDXML side is relative to the projected page axis.
         # The 3D inward vector can point in the opposite direction.
         if (
-            center_3d is not None
+            not rotated
+            and center_3d is not None
             and a_id is not None
             and b_id is not None
             and not self.renderer.line_geometry._has_directed_side(a_id, b_id)
@@ -221,7 +224,15 @@ class BondRingDoubleGeometryService:
         nx = -dy / length
         ny = dx / length
         offset_unit = None
-        if a_id is not None and b_id is not None:
+        if rotated and a_id is not None and b_id is not None:
+            # Rigid rotation preserves which side contains the ring center.
+            # The cached center and 3D projection are in model space.
+            start, end = self.context.model.atoms[a_id], self.context.model.atoms[b_id]
+            if (end.x - start.x) * (center.y() - start.y) < (end.y - start.y) * (
+                center.x() - start.x
+            ):
+                nx, ny = -nx, -ny
+        elif a_id is not None and b_id is not None:
             offset_unit = self.renderer.bond_offset_unit_3d(
                 a_id,
                 b_id,
@@ -237,7 +248,7 @@ class BondRingDoubleGeometryService:
                 if nx * to_cx + ny * to_cy < 0:
                     nx = -nx
                     ny = -ny
-        else:
+        elif not rotated:
             mid_x = (a.x + b.x) / 2.0
             mid_y = (a.y + b.y) / 2.0
             to_cx = center.x() - mid_x

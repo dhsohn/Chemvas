@@ -105,7 +105,9 @@ def assert_aligned(source, revised, work_dir, gap, *, expect_compact=True):
     if expect_compact:
         assert ar[1] - al[0] < br[1] - bl[0]
     assert math.isclose(al[2], ay0, abs_tol=1e-6)
-    assert math.isclose(ar[2], ay0, abs_tol=1e-6)
+    # Layout centers the painted bounds. The centered carbonyl label can
+    # extend above the product's atoms, so compare its offset with the CLI.
+    assert math.isclose(ar[2] - ay0, rr[2] - r_arr["start"][1], abs_tol=1e-6)
     assert math.isclose(ax0 - al[1], r_arr["start"][0] - rl[1], abs_tol=1e-6)
     assert math.isclose(ar[0] - ax1, rr[0] - r_arr["end"][0], abs_tol=1e-6)
 

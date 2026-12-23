@@ -22,6 +22,12 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
 
+@dataclass(frozen=True, slots=True)
+class _DisplayPoint:
+    x: float
+    y: float
+
+
 @dataclass(frozen=True)
 class BondLinePrimitive:
     segment: LineSegment
@@ -353,6 +359,18 @@ class BondGeometryPlanService:
             ),
         )
 
+    def _display_endpoints(self, bond, a, b):
+        positions = getattr(self.context.state, "display_atom_positions", None)
+        if not positions:
+            return a, b
+        override_a = positions.get(bond.a)
+        override_b = positions.get(bond.b)
+        if override_a is not None:
+            a = _DisplayPoint(override_a[0], override_a[1])
+        if override_b is not None:
+            b = _DisplayPoint(override_b[0], override_b[1])
+        return a, b
+
     def primitives_for_bond(
         self,
         bond,
@@ -361,6 +379,7 @@ class BondGeometryPlanService:
         *,
         topology_count: int | None = None,
     ) -> tuple[BondPrimitive, ...]:
+        a, b = self._display_endpoints(bond, a, b)
         if bond.style in {"wavy", "hash_plain"}:
             return self._native_uncertain_primitives(
                 bond, a, b, topology_count=topology_count

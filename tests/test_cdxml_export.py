@@ -2639,7 +2639,7 @@ def test_charged_heteroatoms_keep_element_and_charge():
     assert _chemical_atom(by_id[nodes[3]]).get("Charge") == "-1"
     (double,) = [bond for bond in _top_bonds(root) if bond.get("Order") == "2"]
     assert {double.get("B"), double.get("E")} == {nodes[1], nodes[2]}
-    assert double.get("DoublePosition") in {"Right", "Left"}
+    assert double.get("DoublePosition") == "Center"
 
 
 @pytest.mark.parametrize("ring_color", ["#f4d06f", "#ff0000"])

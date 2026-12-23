@@ -7,6 +7,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Draw inward-pointing branches outside the ring when space permits. Rotate
+  crowded terminal bonds to separate labels and center ordinary non-ring
+  double bonds to heteroatoms by default. These display adjustments preserve
+  the molecular coordinates used for MOL export.
+
 ## [0.33.1] - 2026-12-23
 
 ### Fixed
