@@ -50,6 +50,8 @@ class BondTool(Tool):
         self._preview_signature: str | None = None
         self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
         self._chain_anchor: tuple[float, float] | None = None
+        # Whether the last live preview was a chain (None: nothing moved yet).
+        self._previewed_chain: bool | None = None
 
     @property
     @override
@@ -75,6 +77,7 @@ class BondTool(Tool):
         self._start_atom_id = None
         self._press_scene_pos = None
         self._chain_anchor = None
+        self._previewed_chain = None
 
     def _clear_preview_items(self) -> None:
         if self._angle_guide is not None:
@@ -238,6 +241,7 @@ class BondTool(Tool):
         if press_bond_id is not None:
             return self._apply_active_style_to_bond(press_bond_id)
         self._press_scene_pos = press_pos
+        self._previewed_chain = None
         self._start_pos = self._snap_to_atom(self._press_scene_pos)
         self._chain_anchor = chain_anchor_neighbor(
             self.canvas.model, self._start_atom_id
@@ -253,6 +257,7 @@ class BondTool(Tool):
             chain = self._zigzag_chain(self.context.scene_pos_from_event(event))
             if chain is not None:
                 self._set_chain_preview(chain)
+                self._previewed_chain = True
                 self.canvas.viewport().update()
                 return True
         current_pos = self._snap_to_atom(
@@ -267,6 +272,7 @@ class BondTool(Tool):
             bond_endpoint_tolerance(self.canvas),
         )
         self._set_preview_items(self._start_pos, snapped, target_atom)
+        self._previewed_chain = False
         self._angle_guide = (
             ((self._start_pos.x(), self._start_pos.y()), (snapped.x(), snapped.y()))
             if target_atom is None and snapped != self._start_pos
@@ -291,7 +297,14 @@ class BondTool(Tool):
             (release_pos.x(), release_pos.y()),
             self.canvas.renderer.style.bond_length_px,
         )
-        if not short_gesture and self._chain_mode(event):
+        # Commit what the last preview showed: Shift may change after the final
+        # move (no event follows), and the release's modifiers must not win.
+        commit_chain = (
+            self._previewed_chain
+            if self._previewed_chain is not None
+            else self._chain_mode(event)
+        )
+        if not short_gesture and commit_chain:
             try:
                 self._commit_chain(release_pos)
             finally:

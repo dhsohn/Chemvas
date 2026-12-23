@@ -29,6 +29,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   double bonds to heteroatoms by default. These display adjustments preserve
   the molecular coordinates used for MOL export.
 
+### Fixed
+
+- Decide a Shift-drag chain by the last visible drag preview. Changing Shift
+  without another mouse move before release no longer switches the result.
+- Polish the interface. Show the selected template and page as visible
+  selections, disable inputs that do not apply, and keep menu items available
+  only when they can act. Order native dialog buttons by platform convention,
+  show shortcut hints, and keep the status bar readable in narrow windows.
+
 ## [0.33.1] - 2026-12-23
 
 ### Fixed

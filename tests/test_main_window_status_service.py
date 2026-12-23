@@ -243,3 +243,82 @@ def test_empty_status_tip_and_expired_feedback_restore_current_tool_hint(
         )
     )
     window.close()
+
+
+def test_hint_fits_before_context_and_restores_on_widening(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    service = _service(monkeypatch, active_tool_name_for_window=lambda _: "select")
+    window = _qt_window()
+    try:
+        service.init_status_bar(window)
+        bar = window.statusBar()
+        hint = TOOL_HINTS["select"]
+        metrics = bar.fontMetrics()
+        window.resize(1600, 240)
+        window.show()
+        qapp.processEvents()
+        wide = bar.sizeHint().width() + metrics.horizontalAdvance(hint) + 80
+        window.resize(wide, 240)
+        qapp.processEvents()
+        caption = service.zoom_caption
+        selection = service.selection_label
+        assert caption is not None and selection is not None
+        assert caption.isVisible() and selection.isVisible()
+        assert bar.currentMessage() == hint
+        assert not bar.toolTip()
+
+        window.resize(bar.sizeHint().width() + 20, 240)
+        _wait_until(lambda: bar.toolTip() == hint and not caption.isVisible())
+        assert selection.isVisible()
+        assert bar.currentMessage().endswith("…")
+        first = next(
+            label
+            for label in (service.tool_label, service.sheet_label, selection)
+            if label is not None and label.isVisible()
+        )
+        _wait_until(
+            lambda: metrics.horizontalAdvance(bar.currentMessage()) <= first.x()
+        )
+
+        window.resize(wide, 240)
+        _wait_until(lambda: caption.isVisible() and bar.currentMessage() == hint)
+        assert not bar.toolTip()
+    finally:
+        window.close()
+
+
+def test_feedback_survives_refresh_and_restores_latest_clipped_hint(
+    qapp: QApplication, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    tool = mock.Mock(return_value="select")
+    service = _service(monkeypatch, active_tool_name_for_window=tool)
+    window = _qt_window()
+    try:
+        service.init_status_bar(window)
+        bar = window.statusBar()
+        window.resize(1600, 240)
+        window.show()
+        qapp.processEvents()
+        # Leave space for a shortened message and the selection count.
+        window.resize(bar.sizeHint().width() + 30, 240)
+        _wait_until(lambda: bar.toolTip() == TOOL_HINTS["select"])
+        bar.showMessage("Saved")
+        tool.return_value = "bond"
+        service.refresh_status_context(window)
+        service.set_autosave_error(window, "Autosave paused: disk full")
+        qapp.processEvents()
+        assert bar.currentMessage() == "Saved"
+        assert not bar.toolTip()
+        assert service.selection_label is not None
+        assert service.selection_label.isHidden()
+        assert service.autosave_error_label is not None
+        assert service.autosave_error_label.isVisible()
+
+        service.set_autosave_error(window, None)
+        bar.clearMessage()
+        _wait_until(lambda: bar.toolTip() == TOOL_HINTS["bond"])
+        assert bar.currentMessage().startswith("Bond:")
+        assert service.selection_label.isVisible()
+    finally:
+        window.close()

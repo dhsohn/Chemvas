@@ -217,13 +217,21 @@ class ImagePropertiesDialog(QDialog):
         return state
 
 
-def image_properties_for_window(window: MainWindowLike) -> None:
-    canvas = active_canvas_for_window(window)
-    items = [
+def selected_images_for(canvas) -> list[ImageItem]:
+    return [
         item
         for item in document_item_lists_for(canvas)["images"]
         if item is not None and item.isSelected()
     ]
+
+
+def has_selected_image(canvas) -> bool:
+    return bool(selected_images_for(canvas))
+
+
+def image_properties_for_window(window: MainWindowLike) -> None:
+    canvas = active_canvas_for_window(window)
+    items = selected_images_for(canvas)
     if not items:
         QMessageBox.information(
             window,

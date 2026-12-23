@@ -8,6 +8,7 @@ from chemvas.ui.window import main_window_action_availability_service as module
 from chemvas.ui.window.main_window_action_availability_service import (
     MainWindowActionAvailabilityService,
 )
+from chemvas.ui.window.main_window_ports import EditCommandAvailability
 
 if TYPE_CHECKING:
     import pytest
@@ -41,6 +42,8 @@ def test_update_action_availability_sets_history_actions(
             undo_action=undo_action,
             redo_action=redo_action,
             grid_snap_action=None,
+            edit_actions={},
+            transform_buttons=[],
             layout_controls=[],
         )
     )
@@ -69,6 +72,8 @@ def test_update_action_availability_handles_missing_canvas_and_actions(
             undo_action=None,
             redo_action=None,
             grid_snap_action=None,
+            edit_actions={},
+            transform_buttons=[],
             layout_controls=[],
         )
     )
@@ -83,3 +88,80 @@ def test_update_action_availability_handles_missing_canvas_and_actions(
 
     active_canvas_or_none_for_window.assert_called_once_with(window)
     history_service_for_window.assert_not_called()
+
+
+def test_update_action_availability_applies_edit_command_availability(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    keys = (
+        "group",
+        "ungroup",
+        "flip_horizontal",
+        "flip_vertical",
+        "rotate",
+        "bring_to_front",
+        "send_to_back",
+        "image_properties",
+    )
+    actions = {key: _action() for key in keys}
+    window = SimpleNamespace(
+        ui_references=SimpleNamespace(
+            undo_action=None,
+            redo_action=None,
+            grid_snap_action=None,
+            edit_actions=actions,
+            transform_buttons=[],
+            layout_controls=[],
+        )
+    )
+    availability = mock.Mock(
+        return_value=EditCommandAvailability(
+            ungroup=True, transform=True, image_properties=True
+        )
+    )
+    _patch_ports(
+        monkeypatch,
+        active_canvas_or_none_for_window=mock.Mock(return_value=None),
+        edit_command_availability_for_window=availability,
+    )
+
+    MainWindowActionAvailabilityService().update_action_availability(window)
+
+    availability.assert_called_once_with(window)
+    enabled = {
+        key for key, action in actions.items() if action.setEnabled.call_args.args[0]
+    }
+    assert enabled == {
+        "ungroup",
+        "flip_horizontal",
+        "flip_vertical",
+        "rotate",
+        "image_properties",
+    }
+    for action in actions.values():
+        action.setEnabled.assert_called_once()
+
+
+def test_update_action_availability_skips_edit_commands_without_actions(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    window = SimpleNamespace(
+        ui_references=SimpleNamespace(
+            undo_action=None,
+            redo_action=None,
+            grid_snap_action=None,
+            edit_actions={},
+            transform_buttons=[],
+            layout_controls=[],
+        )
+    )
+    availability = mock.Mock()
+    _patch_ports(
+        monkeypatch,
+        active_canvas_or_none_for_window=mock.Mock(return_value=None),
+        edit_command_availability_for_window=availability,
+    )
+
+    MainWindowActionAvailabilityService().update_action_availability(window)
+
+    availability.assert_not_called()

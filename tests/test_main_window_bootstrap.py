@@ -53,7 +53,7 @@ def test_bootstrap_main_window_initializes_runtime_references_and_services() -> 
     services = SimpleNamespace(
         ui_assembly_service=SimpleNamespace(
             init_toolbars=mock.Mock(return_value=toolbar_assembly),
-            init_menu_bar=mock.Mock(),
+            init_menu_bar=mock.Mock(return_value=mock.Mock(edit_actions={})),
             apply_theme=mock.Mock(),
         ),
         context_bar_service=SimpleNamespace(

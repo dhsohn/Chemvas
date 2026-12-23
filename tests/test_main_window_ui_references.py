@@ -50,6 +50,7 @@ def test_main_window_ui_references_apply_toolbar_and_menu_bar_assemblies() -> No
             undo_action=undo_action,
             redo_action=redo_action,
             grid_snap_action=grid_snap_action,
+            edit_actions={},
         )
     )
 

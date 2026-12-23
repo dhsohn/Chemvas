@@ -177,6 +177,7 @@ def build_select_page(
         tooltip = f"{label} ({QKeySequence(shortcut).toString(QKeySequence.SequenceFormat.NativeText)})"
         button = icon_button(icon, tooltip)
         button.setObjectName(object_name)
+        window.ui_references.transform_buttons.append(button)
         button.setStatusTip(tooltip)
         button.clicked.connect(
             lambda _checked=False, h=horizontal: flip_selection(window, horizontal=h)
@@ -192,10 +193,11 @@ def build_select_page(
 
     apply_button = action_button("Rotate", "Rotate the selection by the entered angle")
     apply_button.setObjectName("rotateApplyButton")
-    apply_button.clicked.connect(lambda _checked=False: apply_rotation())
+    window.ui_references.transform_buttons.append(apply_button)
+    apply_button.clicked.connect(apply_rotation)
     line_edit = angle_input.lineEdit()
     if line_edit is not None:
-        line_edit.returnPressed.connect(apply_rotation)
+        line_edit.returnPressed.connect(apply_button.click)
     layout.addWidget(apply_button)
 
     layout.addWidget(divider())

@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QGuiApplication, QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor, QGuiApplication, QIcon, QPainter, QPixmap
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable
@@ -45,17 +45,26 @@ class MainWindowIconPixmapFactory:
         return pixmap
 
     @staticmethod
-    def _icon_from_pixmaps(pixmaps: list[QPixmap]) -> QIcon:
+    def _disabled_pixmap(source: QPixmap) -> QPixmap:
+        # Keep the source ink and antialiased edges at 60% opacity.
+        disabled = QPixmap(source)
+        painter = QPainter(disabled)
+        painter.setCompositionMode(
+            QPainter.CompositionMode.CompositionMode_DestinationIn
+        )
+        painter.fillRect(disabled.rect(), QColor(0, 0, 0, 153))
+        painter.end()
+        return disabled
+
+    @classmethod
+    def _icon_from_pixmaps(cls, pixmaps: list[QPixmap]) -> QIcon:
         icon = QIcon()
         for pixmap in pixmaps:
-            for mode in (
-                QIcon.Mode.Normal,
-                QIcon.Mode.Active,
-                QIcon.Mode.Selected,
-                QIcon.Mode.Disabled,
-            ):
-                for state in (QIcon.State.Off, QIcon.State.On):
+            disabled = cls._disabled_pixmap(pixmap)
+            for state in (QIcon.State.Off, QIcon.State.On):
+                for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
                     icon.addPixmap(pixmap, mode, state)
+                icon.addPixmap(disabled, QIcon.Mode.Disabled, state)
         return icon
 
     def make_icon(
@@ -93,6 +102,9 @@ class MainWindowIconPixmapFactory:
                 pixmap = render_at(size, checked_painter_fn)
                 for mode in (QIcon.Mode.Normal, QIcon.Mode.Active, QIcon.Mode.Selected):
                     icon.addPixmap(pixmap, mode, QIcon.State.On)
+                icon.addPixmap(
+                    self._disabled_pixmap(pixmap), QIcon.Mode.Disabled, QIcon.State.On
+                )
         return icon
 
 

@@ -6,12 +6,16 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
+    QGraphicsRectItem,
     QPushButton,
 )
 
@@ -22,6 +26,7 @@ from chemvas.ui.window.main_window_document_dialogs import (
     SheetSetupSelection,
     prompt_export_options,
     prompt_sheet_setup,
+    prompt_zoom_percent,
 )
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
@@ -393,3 +398,126 @@ class MainWindowDocumentDialogsTest(unittest.TestCase):
                 self.assertEqual(
                     options.fmt if options else None, choice if accepted else None
                 )
+
+    def _action_prompts(self):
+        return (
+            ("Export", "exportFormatCombo", self._prompt_export),
+            ("OK", "sheetOrientationCombo", self._prompt_sheet),
+            ("OK", None, self._prompt_zoom),
+        )
+
+    def _prompt_export(self) -> FigureExportOptions | None:
+        scene = active_canvas_for_window(self.window).render_context.scene
+        item = QGraphicsRectItem(0, 0, 100, 50)
+        item.setData(0, "shape")
+        scene.addItem(item)
+        try:
+            return prompt_export_options(self.window)
+        finally:
+            scene.removeItem(item)
+
+    def _prompt_sheet(self):
+        return prompt_sheet_setup(
+            self.window, current_size="A4", current_orientation="landscape"
+        )
+
+    def _prompt_zoom(self):
+        return prompt_zoom_percent(self.window, 100)
+
+    @staticmethod
+    def _drive(prompt, drive):
+        with mock.patch(
+            "chemvas.ui.window.main_window_document_dialogs.QDialog.exec", new=drive
+        ):
+            return prompt()
+
+    @staticmethod
+    def _button_roles(box: QDialogButtonBox):
+        layout = box.layout()
+        widgets = [layout.itemAt(index).widget() for index in range(layout.count())]
+        return [box.buttonRole(w) for w in widgets if isinstance(w, QPushButton)]
+
+    def test_action_buttons_use_native_button_box_order_labels_and_default(self):
+        reference = QDialogButtonBox(
+            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+        )
+        native_roles = self._button_roles(reference)
+        self.assertEqual(len(native_roles), 2)
+
+        for accept_label, _focus, prompt in self._action_prompts():
+            with self.subTest(accept_label=accept_label, prompt=prompt.__name__):
+
+                def drive_dialog(dialog: QDialog, accept_label=accept_label):
+                    boxes = dialog.findChildren(QDialogButtonBox)
+                    self.assertEqual(len(boxes), 1)
+                    box = boxes[0]
+                    self.assertEqual(self._button_roles(box), native_roles)
+                    by_text = {button.text(): button for button in box.buttons()}
+                    self.assertEqual(set(by_text), {accept_label, "Cancel"})
+                    self.assertEqual(
+                        box.buttonRole(by_text[accept_label]),
+                        QDialogButtonBox.ButtonRole.AcceptRole,
+                    )
+                    self.assertEqual(
+                        box.buttonRole(by_text["Cancel"]),
+                        QDialogButtonBox.ButtonRole.RejectRole,
+                    )
+                    self.assertTrue(by_text[accept_label].isDefault())
+                    self.assertFalse(by_text["Cancel"].isDefault())
+                    return QDialog.DialogCode.Rejected
+
+                self.assertIsNone(self._drive(prompt, drive_dialog))
+
+    def test_action_buttons_accept_and_cancel_through_the_button_box(self):
+        for accept_label, _focus, prompt in self._action_prompts():
+            for accepted in (True, False):
+                with self.subTest(prompt=prompt.__name__, accepted=accepted):
+
+                    def drive_dialog(
+                        dialog: QDialog, accept_label=accept_label, accepted=accepted
+                    ):
+                        box = dialog.findChild(QDialogButtonBox)
+                        label = accept_label if accepted else "Cancel"
+                        next(b for b in box.buttons() if b.text() == label).click()
+                        return QDialog.DialogCode(dialog.result())
+
+                    result = self._drive(prompt, drive_dialog)
+                    self.assertEqual(result is not None, accepted)
+
+    def test_cancel_button_does_not_remember_export_options(self):
+        runtime_state = self.window.runtime_state
+        before = (runtime_state.last_export_format, runtime_state.last_export_options)
+
+        def drive_dialog(dialog: QDialog):
+            combo = dialog.findChild(QComboBox, "exportFormatCombo")
+            combo.setCurrentIndex(combo.findData("png"))
+            box = dialog.findChild(QDialogButtonBox)
+            next(b for b in box.buttons() if b.text() == "Cancel").click()
+            return QDialog.DialogCode(dialog.result())
+
+        self.assertIsNone(self._drive(self._prompt_export, drive_dialog))
+        self.assertEqual(
+            (runtime_state.last_export_format, runtime_state.last_export_options),
+            before,
+        )
+
+    def test_enter_accepts_and_escape_cancels_through_default_button(self):
+        for _label, focus_name, prompt in self._action_prompts():
+            if focus_name is None:
+                continue
+            for key, accepted in (
+                (Qt.Key.Key_Return, True),
+                (Qt.Key.Key_Enter, True),
+                (Qt.Key.Key_Escape, False),
+            ):
+                with self.subTest(prompt=prompt.__name__, key=key.name):
+
+                    def drive_dialog(dialog: QDialog, focus_name=focus_name, key=key):
+                        dialog.show()
+                        combo = dialog.findChild(QComboBox, focus_name)
+                        combo.setFocus()
+                        QTest.keyClick(combo, key)
+                        return QDialog.DialogCode(dialog.result())
+
+                    result = self._drive(prompt, drive_dialog)
+                    self.assertEqual(result is not None, accepted)

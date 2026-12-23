@@ -5,8 +5,8 @@ import unittest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QIcon, QPainter
+from PyQt6.QtCore import QSize, Qt
+from PyQt6.QtGui import QColor, QIcon, QPainter
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.shell.icon_pixmap_factory import MainWindowIconPixmapFactory
@@ -44,6 +44,38 @@ class MainWindowIconPixmapFactoryTest(unittest.TestCase):
         )
         self.assertFalse(pixmap.isNull())
         self.assertGreater(_opaque_pixel_count(pixmap.toImage()), 0)
+
+    def test_disabled_only_dims_each_states_own_hidpi_artwork(self) -> None:
+        factory = MainWindowIconPixmapFactory(
+            default_size=16, device_pixel_ratio=lambda: 2.0
+        )
+        ink = QColor(20, 40, 60)
+        checked = QColor(80, 30, 10)
+
+        def draw(painter: QPainter) -> None:
+            painter.fillRect(2, 2, 8, 8, ink)
+
+        plain = factory.make_icon(draw)
+        sized = factory.make_sized_icon(
+            lambda painter, size: draw(painter),
+            (16, 30),
+            checked_painter_fn=lambda painter, size: painter.fillRect(
+                2, 2, 8, 8, checked
+            ),
+        )
+        for icon, on_ink in ((plain, ink), (sized, checked)):
+            for state, color in ((QIcon.State.Off, ink), (QIcon.State.On, on_ink)):
+                for mode in QIcon.Mode:
+                    with self.subTest(icon=icon, mode=mode.name, state=state.name):
+                        pixmap = icon.pixmap(QSize(16, 16), 2.0, mode, state)
+                        self.assertEqual(pixmap.devicePixelRatio(), 2.0)
+                        self.assertEqual(pixmap.size(), QSize(32, 32))
+                        image = pixmap.toImage()
+                        self.assertEqual(image.pixelColor(0, 0).alpha(), 0)
+                        expected = QColor(color)
+                        if mode == QIcon.Mode.Disabled:
+                            expected.setAlpha(153)
+                        self.assertEqual(image.pixelColor(8, 8), expected)
 
     def test_make_icon_accepts_size_override(self) -> None:
         factory = MainWindowIconPixmapFactory(

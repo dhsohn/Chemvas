@@ -343,6 +343,13 @@ class SceneTransformController:
             )
         return [set(component) for component in self.graph.selection_component_cache]
 
+    def has_transformable_selection(self) -> bool:
+        """Whether flip has atoms or scene items to act on."""
+        return bool(
+            selected_atom_ids_for_transform_for(self.canvas)
+            or selected_items_for_transform_for(self.canvas)
+        )
+
     def flip_selected_items(self, horizontal: bool) -> None:
         items = selected_items_for_transform_for(self.canvas)
         atom_ids = selected_atom_ids_for_transform_for(self.canvas)

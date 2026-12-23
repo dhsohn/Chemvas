@@ -165,6 +165,15 @@ def test_notices_take_only_the_context_space_they_need(drawing, app):
             )
     status.set_recovery_notice(window, None)
     _settle(app)
+    # At the narrowest width the tool hint can still need context space.
+    assert not label.isVisible()
+    assert status.selection_label.isVisible()
+    window.resize(
+        roomy
+        + bar.fontMetrics().horizontalAdvance(status.active_tool_hint_text(window)),
+        542,
+    )
+    _settle(app)
     assert all(context_label.isVisible() for context_label in context)
 
 

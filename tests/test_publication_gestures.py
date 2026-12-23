@@ -16,7 +16,12 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
-from PyQt6.QtWidgets import QApplication, QToolBar, QToolButton
+from PyQt6.QtWidgets import (
+    QApplication,
+    QGraphicsSimpleTextItem,
+    QToolBar,
+    QToolButton,
+)
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.domain.document import Atom
@@ -284,3 +289,67 @@ def test_chain_and_wavy_bond_through_the_real_window(window) -> None:
     assert len(canvas.model.atoms) == chain_atoms + 2
     assert len(_live_bonds(canvas)) == chain_bonds + 1
     assert len(history.state.history) == depth + 1
+
+
+# ── Shift changes after the last mouse move ──────────────────────────
+
+
+def _chain_count_labels(canvas: CanvasView) -> list[str]:
+    return [
+        item.text()
+        for item in canvas.scene().items()
+        if isinstance(item, QGraphicsSimpleTextItem) and item.text().isdigit()
+    ]
+
+
+def _drag_then_release(
+    canvas: CanvasView,
+    start: QPointF,
+    *,
+    drag: Qt.KeyboardModifier,
+    release: Qt.KeyboardModifier,
+) -> bool:
+    """Drag with ``drag``, release with ``release`` and no move in between.
+
+    Returns whether the last live preview was a chain.
+    """
+    end = start + QPointF(CHAIN_DRAG_BOND_LENGTHS * _bond_length(canvas), 0.0)
+    _require_on_sheet(canvas, start, end)
+    _press(canvas, start, drag)
+    for point in _drag_path(start, end):
+        _move(canvas, point, drag)
+    chain_previewed = bool(_chain_count_labels(canvas))
+    _release(canvas, end, release)
+    assert not canvas.services.tool_controller.active.has_active_gesture
+    assert _chain_count_labels(canvas) == []
+    return chain_previewed
+
+
+def test_shift_released_before_mouse_release_still_commits_the_chain(window) -> None:
+    canvas = active_canvas_for_window(window)
+    session = canvas.services.canvas_document_session_service
+    empty = session.snapshot_state()
+    _choose_single_bond(window, canvas)
+    start = canvas.mapToScene(canvas.viewport().rect().center())
+
+    assert _drag_then_release(canvas, start, drag=SHIFT, release=NO_MODIFIER)
+
+    _assert_carbon_chain(canvas)
+    undo_for_window(window)
+    assert session.snapshot_state() == empty
+
+
+def test_shift_pressed_before_mouse_release_still_commits_one_bond(window) -> None:
+    canvas = active_canvas_for_window(window)
+    session = canvas.services.canvas_document_session_service
+    empty = session.snapshot_state()
+    _choose_single_bond(window, canvas)
+    start = canvas.mapToScene(canvas.viewport().rect().center())
+
+    assert not _drag_then_release(canvas, start, drag=NO_MODIFIER, release=SHIFT)
+
+    (bond,) = _live_bonds(canvas)
+    assert (bond.style, bond.order) == ("single", 1)
+    assert len(canvas.model.atoms) == 2
+    undo_for_window(window)
+    assert session.snapshot_state() == empty

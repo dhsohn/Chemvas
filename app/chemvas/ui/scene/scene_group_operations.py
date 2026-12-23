@@ -148,17 +148,35 @@ def _selected_group_members_for(canvas) -> tuple[set[int], list]:
     return atom_ids, items
 
 
+def _grouping_plan_for(canvas):
+    atom_ids, items = _selected_group_members_for(canvas)
+    return grouping_plan(
+        canvas.runtime_state.group_state.groups,
+        canvas.model.bonds,
+        atom_ids,
+        [require_scene_record_id(item) for item in items],
+    )
+
+
+def can_group_selection_for(canvas) -> bool:
+    """Whether Group would act on the current selection (it never mutates)."""
+    try:
+        return _grouping_plan_for(canvas) is not None
+    except ValueError:
+        # Keep the command reachable so that running it explains the refusal.
+        return True
+
+
+def can_ungroup_selection_for(canvas) -> bool:
+    atom_ids, items = _selected_group_members_for(canvas)
+    return bool(group_ids_for_members_for(canvas, atom_ids, items))
+
+
 @_atomic_group_change
 def group_selection_for(canvas) -> bool:
-    atom_ids, items = _selected_group_members_for(canvas)
     state = canvas.runtime_state.group_state
     try:
-        plan = grouping_plan(
-            state.groups,
-            canvas.model.bonds,
-            atom_ids,
-            [require_scene_record_id(item) for item in items],
-        )
+        plan = _grouping_plan_for(canvas)
     except ValueError as error:
         notify_error_for(canvas, str(error))
         return False
@@ -365,6 +383,8 @@ def notes_only_group_member_notes_for(canvas, note) -> list:
 
 __all__ = [
     "GROUPABLE_STANDALONE_KINDS",
+    "can_group_selection_for",
+    "can_ungroup_selection_for",
     "group_connection_allowed_for",
     "group_extensions_for_added_bonds",
     "group_selection_for",
