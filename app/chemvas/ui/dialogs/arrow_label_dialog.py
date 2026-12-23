@@ -17,34 +17,68 @@ from PyQt6.QtWidgets import (
 
 from chemvas.domain.document import MAX_ARROW_LABEL_CHARS
 from chemvas.shell.palette import PALETTE
+from chemvas.shell.toolbar_styles import (
+    CONTEXT_ACTION_BUTTON_STYLE,
+    CONTEXT_BAR_BUTTON_HEIGHT,
+)
 from chemvas.ui.dialogs.arrow_label_editor import ArrowLabelEditor
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+_FORMAT_BUTTON_HEIGHT = CONTEXT_BAR_BUTTON_HEIGHT
+_SCRIPT_BUTTON_WIDTH = 34
+_FORMAT_BUTTON_SPACING = 4
+# Outlined context-bar button, so the three controls share one visual family.
+_FORMAT_BUTTON_STYLE = CONTEXT_ACTION_BUTTON_STYLE + (
+    "QToolButton { padding: 0px 10px; }"
+    'QToolButton[scriptButton="true"] { padding: 0px; font-size: 15px; }'
+    'QToolButton[symbolsButton="true"] { padding-right: 22px; }'
+    "QToolButton::menu-indicator { subcontrol-origin: padding;"
+    " subcontrol-position: right center; right: 6px; }"
+)
+
+
+def _format_button(
+    text: str, object_name: str, accessible_name: str, kind: str
+) -> QToolButton:
+    button = QToolButton()
+    button.setProperty(kind, True)
+    button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+    button.setText(text)
+    button.setObjectName(object_name)
+    button.setAccessibleName(accessible_name)
+    button.setFixedHeight(_FORMAT_BUTTON_HEIGHT)
+    button.setStyleSheet(_FORMAT_BUTTON_STYLE)
+    return button
+
+
 def _label_format_controls(
     layout: QVBoxLayout, active_field: Callable[[], ArrowLabelEditor]
 ) -> None:
     format_row = QHBoxLayout()
+    format_row.setContentsMargins(0, 0, 0, 0)
+    format_row.setSpacing(_FORMAT_BUTTON_SPACING)
 
     def insert_symbol(symbol: str) -> None:
         field = active_field()
         field.insertPlainText(symbol)
         field.setFocus(Qt.FocusReason.OtherFocusReason)
 
-    for title, role, key in (
-        ("Subscript x₂", "sub", "Subscript"),
-        ("Superscript x²", "super", "Superscript"),
+    for glyph, role, key in (
+        ("x₂", "sub", "Subscript"),
+        ("x²", "super", "Superscript"),
     ):
-        button = QToolButton()
-        button.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-        button.setText(title)
-        button.setObjectName(f"arrowLabel{key}")
-        button.setAccessibleName(f"Label {key.lower()}")
-        button.setToolTip(f"Toggle {key.lower()}")
+        button = _format_button(
+            glyph, f"arrowLabel{key}", f"Label {key.lower()}", "scriptButton"
+        )
+        button.setFixedWidth(_SCRIPT_BUTTON_WIDTH)
+        button.setToolTip(f"Toggle {key.lower()} ({glyph})")
+        button.setAccessibleDescription(f"Toggle {key.lower()} on the selected text")
 
-        def toggle(checked=False, role=role) -> None:
+        def toggle(checked: bool = False, role: str = role) -> None:
             field = active_field()
             field.toggle_script(role)
             field.setFocus(Qt.FocusReason.OtherFocusReason)
@@ -52,16 +86,11 @@ def _label_format_controls(
         button.clicked.connect(toggle)
         format_row.addWidget(button)
 
-    symbols = QToolButton()
-    symbols.setFocusPolicy(Qt.FocusPolicy.StrongFocus)
-    symbols.setText("Symbols")
-    symbols.setObjectName("arrowLabelSymbols")
-    symbols.setAccessibleName("Label symbols")
-    symbols.setStyleSheet(
-        "QToolButton { padding-right: 22px; }"
-        "QToolButton::menu-indicator { subcontrol-origin: padding;"
-        " subcontrol-position: right center; right: 6px; }"
+    symbols = _format_button(
+        "Symbols", "arrowLabelSymbols", "Label symbols", "symbolsButton"
     )
+    symbols.setToolTip("Insert a symbol")
+    symbols.setAccessibleDescription("Insert a chemistry symbol into the label")
     symbols.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     menu = QMenu(symbols)
     for symbol, description in (

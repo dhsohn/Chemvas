@@ -105,7 +105,7 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
     def _menu_action(self, menu: QMenu, text: str) -> QAction:
         return next(action for action in menu.actions() if action.text() == text)
 
-    def test_init_menu_bar_builds_file_edit_view_help_menus(self) -> None:
+    def test_init_menu_bar_builds_file_edit_insert_view_help_menus(self) -> None:
         window = _HarnessWindow()
         self.addCleanup(window.close)
 
@@ -118,7 +118,7 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 for action in menu_bar.actions()
                 if action.menu() is not None
             ],
-            ["File", "Edit", "View", "Help"],
+            ["File", "Edit", "Insert", "View", "Help"],
         )
 
         file_menu = self._menu(menu_bar, "File")
@@ -135,8 +135,6 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 "Recover Unsaved Work...",
                 "Save",
                 "Save As...",
-                "Insert Image...",
-                "Insert Structure Template...",
                 "Canvas Size...",
                 "Export Figure...",
                 "Export MOL...",
@@ -285,6 +283,30 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
             [mock.call(window, "left"), mock.call(window, "bottom")],
         )
         distribute_port.assert_called_once_with(window, "horizontal")
+
+        insert_menu = self._menu(menu_bar, "Insert")
+        self.assertEqual(
+            [
+                action.text()
+                for action in insert_menu.actions()
+                if not action.isSeparator()
+            ],
+            ["Insert Image...", "Insert Structure Template..."],
+        )
+        for text in ("Insert Image...", "Insert Structure Template..."):
+            self.assertTrue(self._menu_action(insert_menu, text).shortcut().isEmpty())
+        with (
+            mock.patch(
+                "chemvas.ui.window.main_window_menu_bar.insert_image_for_window"
+            ) as insert_image_port,
+            mock.patch(
+                "chemvas.ui.window.main_window_menu_bar.insert_structure_template_for_window"
+            ) as insert_template_port,
+        ):
+            self._menu_action(insert_menu, "Insert Image...").trigger()
+            self._menu_action(insert_menu, "Insert Structure Template...").trigger()
+        insert_image_port.assert_called_once_with(window)
+        insert_template_port.assert_called_once_with(window)
 
         view_menu = self._menu(menu_bar, "View")
         view_texts = [

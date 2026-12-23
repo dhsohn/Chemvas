@@ -154,7 +154,7 @@ def arrows(w: Walkthrough) -> None:
         above.setTextCursor(cursor)
         w.capture(
             title,
-            "Double-click the arrow. Select text, then Subscript or Superscript.",
+            "Double-click the arrow. Select text, then x₂ or x².",
             2400,
         )
         QTest.mouseClick(subscript, Qt.MouseButton.LeftButton)
@@ -373,7 +373,7 @@ def images(w: Walkthrough) -> None:
     title = "Embedded images"
     w.capture(
         title,
-        "File ▸ Insert Image… puts a PNG or JPEG panel beside native objects.",
+        "Insert ▸ Insert Image… puts a PNG or JPEG panel beside native objects.",
         1200,
     )
     item = insert_image_bytes(w.canvas, _synthetic_spectrum_png())

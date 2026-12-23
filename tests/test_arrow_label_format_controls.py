@@ -322,6 +322,56 @@ def test_shared_toolbar_defaults_to_above_editor(app, monkeypatch):
     assert _run(monkeypatch, drive) == {"above": "^{2}", "below": ""}
 
 
+def test_format_buttons_share_height_alignment_and_describe_themselves(
+    app, monkeypatch
+):
+    def drive(dialog):
+        buttons = [
+            _button(dialog, "Above", name)
+            for name in ("Subscript", "Superscript", "Symbols")
+        ]
+        assert len({b.height() for b in buttons}) == 1
+        assert len({b.mapTo(dialog, b.rect().topLeft()).y() for b in buttons}) == 1
+        sub, sup, symbols = buttons
+        assert (sub.text(), sup.text()) == ("x₂", "x²")
+        assert sub.width() == sup.width()
+        assert symbols.text() == "Symbols"
+        for button in buttons:
+            assert button.toolTip()
+            assert button.accessibleDescription()
+            assert button.focusPolicy() == Qt.FocusPolicy.StrongFocus
+        assert "subscript" in sub.toolTip().lower()
+        assert "superscript" in sup.toolTip().lower()
+
+    _run(monkeypatch, drive)
+
+
+@pytest.mark.parametrize(
+    "control,alignment",
+    [
+        ("Subscript", QTextCharFormat.VerticalAlignment.AlignSubScript),
+        ("Superscript", QTextCharFormat.VerticalAlignment.AlignSuperScript),
+    ],
+)
+def test_script_buttons_activate_from_keyboard(app, monkeypatch, control, alignment):
+    def drive(dialog):
+        field = _field(dialog, "Above")
+        field.setFocus()
+        field.setPlainText("H2O")
+        cursor = field.textCursor()
+        cursor.setPosition(1)
+        cursor.setPosition(2, QTextCursor.MoveMode.KeepAnchor)
+        field.setTextCursor(cursor)
+        button = _button(dialog, "Above", control)
+        button.setFocus()
+        QTest.keyClick(button, Qt.Key.Key_Space)
+        assert field.hasFocus()
+        assert field.textCursor().selectedText() == "2"
+        assert field.textCursor().charFormat().verticalAlignment() == alignment
+
+    _run(monkeypatch, drive)
+
+
 def _button_box(dialog):
     boxes = dialog.findChildren(QDialogButtonBox)
     assert len(boxes) == 1

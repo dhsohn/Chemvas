@@ -8,7 +8,7 @@ Chemvas는 화학 구조, 텍스트 노트, 화살표와 함께 PNG 및 JPEG 래
 
 ![Embedded images walkthrough: insert a PNG, drag it with Select, resize and lighten it in Image Properties](images/walkthrough-images.gif)
 
-- **이미지 삽입**: **File ▸ Insert Image…**를 선택하고 `.png`, `.jpg`, `.jpeg` 파일을 선택합니다.
+- **이미지 삽입**: **Insert ▸ Insert Image…**를 선택하고 `.png`, `.jpg`, `.jpeg` 파일을 선택합니다.
 - **이동 및 선택**: **Select** 도구(`Space`)를 사용하여 캔버스 위에서 이미지를 원하는 위치로 드래그합니다.
 - **이미지 속성 편집**: 이미지를 선택하고 **Edit ▸ Image Properties…**를 열어 다음 항목을 설정합니다:
   - 위치(X, Y) 및 크기(너비, 높이 - 캔버스 단위).

@@ -7,6 +7,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import QUrl
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -245,6 +246,7 @@ class ReplacePageTest(_PageActionTestCase):
         self.edited = self.directory / "edited.cdxml"
         self.edited.write_bytes(b"<CDXML><page>7</page></CDXML>")
         self.result = self.directory / "set (edited).cdxml"
+        self.open_url = mock.Mock(return_value=True)
 
     def replace(self, chooser: mock.Mock) -> bool:
         return replace_page_for_window(
@@ -252,7 +254,28 @@ class ReplacePageTest(_PageActionTestCase):
             file_dialog=self.file_dialog,
             message_box=self.message_box,
             choose_page=chooser,
+            open_url=self.open_url,
         )
+
+    def confirmation(self, click: str | None) -> mock.Mock:
+        """Stand in for the confirmation box; ``click`` names the button pressed."""
+        box = mock.Mock()
+        buttons: dict[str, mock.Mock] = {}
+
+        def add_button(*args: Any) -> mock.Mock:
+            name = args[0] if isinstance(args[0], str) else "OK"
+            buttons[name] = mock.Mock()
+            return buttons[name]
+
+        box.addButton.side_effect = add_button
+        box.clickedButton.side_effect = lambda: buttons.get(click or "")
+        self.message_box.return_value = box
+        return box
+
+    def replace_successfully(self) -> bool:
+        self.pick_open(self.source, self.edited)
+        self.pick_save(self.result)
+        return self.replace(self.choose(1))
 
     def test_writes_a_new_multipage_file_and_preserves_both_inputs(self) -> None:
         edited_bytes = self.edited.read_bytes()
@@ -297,6 +320,74 @@ class ReplacePageTest(_PageActionTestCase):
         self.assertEqual(
             sorted(os.listdir(self.directory)), ["edited.cdxml", "set.cdxml"]
         )
+        self.message_box.assert_not_called()
+        self.open_url.assert_not_called()
+
+    def test_success_confirmation_names_the_file_and_offers_the_folder(self) -> None:
+        box = self.confirmation("OK")
+
+        self.assertTrue(self.replace_successfully())
+
+        self.message_box.assert_called_once_with(self.window)
+        box.setText.assert_called_once_with("Saved set (edited).cdxml.")
+        box.exec.assert_called_once_with()
+        labels = [
+            call.args[0]
+            for call in box.addButton.call_args_list
+            if isinstance(call.args[0], str)
+        ]
+        self.assertEqual(labels, ["Show in Folder"])
+        self.assertEqual(len(box.addButton.call_args_list), 2)
+        for text in (box.setText, box.setInformativeText, box.setWindowTitle):
+            self.assertNotIn(str(self.directory), str(text.call_args))
+        self.assertEqual(self.warnings(), [])
+
+    def test_dismissing_the_confirmation_does_not_open_the_folder(self) -> None:
+        for click in ("OK", None):
+            with self.subTest(click=click):
+                self.confirmation(click)
+                self.result.unlink(missing_ok=True)
+
+                self.assertTrue(self.replace_successfully())
+
+                self.open_url.assert_not_called()
+                self.assertEqual(self.warnings(), [])
+
+    def test_show_in_folder_opens_the_parent_folder_of_the_new_file(self) -> None:
+        self.confirmation("Show in Folder")
+
+        self.assertTrue(self.replace_successfully())
+
+        self.open_url.assert_called_once()
+        url = self.open_url.call_args.args[0]
+        self.assertIsInstance(url, QUrl)
+        self.assertTrue(url.isLocalFile())
+        self.assertEqual(Path(url.toLocalFile()), self.directory)
+        self.assertEqual(self.warnings(), [])
+        self.assertEqual(self.source.read_bytes(), MULTIPAGE)
+
+    def test_folder_that_cannot_be_opened_is_reported_separately(self) -> None:
+        self.confirmation("Show in Folder")
+        self.open_url.return_value = False
+
+        self.assertTrue(self.replace_successfully())
+
+        self.assertTrue(self.result.exists())
+        self.assertEqual(len(self.warnings()), 1)
+        self.assertIn("Could not open the folder", self.warnings()[0])
+        self.assertNotIn(str(self.directory), self.warnings()[0])
+
+    def test_failed_save_shows_no_confirmation_and_opens_nothing(self) -> None:
+        self.confirmation("Show in Folder")
+        existing = self.directory / "taken.cdxml"
+        existing.write_bytes(b"precious")
+        self.pick_open(self.source, self.edited)
+        self.pick_save(existing)
+
+        self.assertFalse(self.replace(self.choose(0)))
+
+        self.message_box.assert_not_called()
+        self.open_url.assert_not_called()
 
     def test_refuses_to_overwrite_an_existing_file(self) -> None:
         self.pick_open(self.source, self.edited)

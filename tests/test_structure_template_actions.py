@@ -8,6 +8,8 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
 from chemvas.bootstrap.document_cli_shared import offscreen_canvas
@@ -25,10 +27,12 @@ from chemvas.ui.canvas.canvas_document_state import snapshot_canvas_document_sta
 from chemvas.ui.scene import structure_template_actions
 from chemvas.ui.scene.scene_clipboard_transaction_logic import clipboard_paste_offset
 from chemvas.ui.scene.structure_template_actions import (
+    TEMPLATE_ALIASES,
     StructureTemplateDialog,
     insert_structure_template,
     insert_structure_template_for_window,
     structure_template_payload,
+    template_matches,
     viewport_center_for,
 )
 from chemvas.ui.selection.selection_queries import selected_ids_for
@@ -202,6 +206,183 @@ def test_dialog_lists_categories_and_only_accepts_a_template():
     dialog.close()
 
 
+def _rows(dialog):
+    """Template rows by key, across all categories."""
+    return {
+        item.data(0, Qt.ItemDataRole.UserRole): item
+        for index in range(dialog.tree.topLevelItemCount())
+        for item in (
+            dialog.tree.topLevelItem(index).child(child)
+            for child in range(dialog.tree.topLevelItem(index).childCount())
+        )
+    }
+
+
+def _visible_keys(dialog):
+    return {key for key, item in _rows(dialog).items() if not item.isHidden()}
+
+
+def _category(dialog, name):
+    for index in range(dialog.tree.topLevelItemCount()):
+        item = dialog.tree.topLevelItem(index)
+        if item.text(0).startswith(name):
+            return item
+    raise AssertionError(name)
+
+
+def _keys_matching(query):
+    return {t.key for t in STRUCTURE_TEMPLATES if template_matches(t, query)}
+
+
+def test_aliases_name_real_templates():
+    keys = {template.key for template in STRUCTURE_TEMPLATES}
+    assert set(TEMPLATE_ALIASES) <= keys
+    assert all(aliases for aliases in TEMPLATE_ALIASES.values())
+
+
+@pytest.mark.parametrize(
+    ("query", "expected"),
+    [
+        ("pyridine", {"pyridine", "bipyridine"}),
+        ("PYRIDINE", {"pyridine", "bipyridine"}),
+        ("c5h5n", {"pyridine"}),
+        ("C4H4N2", {"pyrimidine", "pyrazine"}),
+        ("thf", {"tetrahydrofuran"}),
+        ("oxolane", {"tetrahydrofuran"}),
+        ("PPh\u2083", {"pph3"}),
+        ("2,2'-bipyridyl", {"bipyridine"}),
+        ("TBDMS", {"tbscl"}),
+        ("boc anhydride", {"boc2o"}),
+        ("tosyl", {"tscl"}),
+        ("azine", {"pyridine", "pyrimidine", "pyrazine", "piperazine"}),
+        ("zzz", set()),
+    ],
+)
+def test_template_search_matches_name_formula_and_alias(query, expected):
+    assert _keys_matching(query) == expected
+
+
+def test_blank_search_matches_everything():
+    assert _keys_matching("") == {t.key for t in STRUCTURE_TEMPLATES}
+    assert _keys_matching("  \t ") == {t.key for t in STRUCTURE_TEMPLATES}
+    assert _keys_matching("-") == {t.key for t in STRUCTURE_TEMPLATES}
+
+
+def test_dialog_search_hides_and_disables_filtered_rows():
+    dialog = StructureTemplateDialog()
+    ok_button = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert dialog.select_template("pyridine")
+    dialog.search.setText("thf")
+    assert _visible_keys(dialog) == {"tetrahydrofuran"}
+    # The filtered-out selection is dropped; the first hit takes its place.
+    assert dialog.selected_template() == structure_template("tetrahydrofuran")
+    assert ok_button.isEnabled()
+    pyridine = _rows(dialog)["pyridine"]
+    assert pyridine.isHidden()
+    assert not pyridine.flags() & Qt.ItemFlag.ItemIsSelectable
+    assert not pyridine.flags() & Qt.ItemFlag.ItemIsEnabled
+    assert not dialog.select_template("pyridine")
+    assert dialog.selected_template() == structure_template("tetrahydrofuran")
+    assert _category(dialog, "Ligands").isHidden()
+    assert not _category(dialog, "Saturated heterocycles").isHidden()
+    assert "1 of" in dialog.status.text()
+
+    dialog.search.clear()
+    assert len(_visible_keys(dialog)) == len(STRUCTURE_TEMPLATES)
+    assert pyridine.flags() & Qt.ItemFlag.ItemIsSelectable
+    assert dialog.selected_template() == structure_template("tetrahydrofuran")
+    assert dialog.select_template("pyridine")
+    dialog.close()
+
+
+def test_dialog_without_matches_has_no_selection():
+    dialog = StructureTemplateDialog()
+    ok_button = dialog.buttons.button(QDialogButtonBox.StandardButton.Ok)
+    assert dialog.select_template("furan")
+    dialog.search.setText("zzz")
+    assert _visible_keys(dialog) == set()
+    assert dialog.selected_template() is None
+    assert not ok_button.isEnabled()
+    assert dialog.preview.template() is None
+    assert "No structures match" in dialog.status.text()
+    ok_button.click()
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    dialog.close()
+
+
+def test_dialog_categories_are_distinct_collapsible_headings():
+    dialog = StructureTemplateDialog()
+    headings = [
+        dialog.tree.topLevelItem(index)
+        for index in range(dialog.tree.topLevelItemCount())
+    ]
+    colors = {heading.background(0).color().name() for heading in headings}
+    assert len(colors) == len(headings)
+    assert all(not item.icon(0).isNull() for item in _rows(dialog).values())
+    for heading in headings:
+        assert heading.font(0).bold()
+        assert not heading.icon(0).isNull()
+        assert heading.isFirstColumnSpanned()
+        assert heading.text(0).endswith(f"({heading.childCount()})")
+        assert heading.isExpanded()
+
+    ligands = _category(dialog, "Ligands")
+    assert dialog.select_template("tmeda")
+    ligands.setExpanded(False)
+    # Folding a heading hides its rows, so a row inside cannot stay chosen.
+    assert dialog.selected_template() is None
+    dialog.search.setText("bpy")
+    assert ligands.isExpanded()
+    assert dialog.selected_template() == structure_template("bipyridine")
+    dialog.search.clear()
+    assert not ligands.isExpanded()
+    assert dialog.selected_template() is None
+    assert dialog.select_template("tmeda")
+    assert ligands.isExpanded()
+    dialog.close()
+
+
+def test_dialog_preview_follows_selection():
+    dialog = StructureTemplateDialog()
+    assert dialog.preview.template() is None
+    assert dialog.preview_name.text() == "No structure selected"
+    assert dialog.select_template("pyridine")
+    assert dialog.preview.template() == structure_template("pyridine")
+    assert dialog.preview_name.text() == "Pyridine"
+    assert "C\u2085H\u2085N" in dialog.preview_detail.text()
+    dialog.tree.setCurrentItem(dialog.tree.topLevelItem(0))
+    dialog.tree.clearSelection()
+    assert dialog.preview.template() is None
+    dialog.close()
+
+
+def test_double_click_accepts_a_row_but_not_a_heading():
+    dialog = StructureTemplateDialog()
+    assert dialog.select_template("pyridine")
+    dialog.tree.itemDoubleClicked.emit(dialog.tree.topLevelItem(0), 0)
+    assert dialog.result() != QDialog.DialogCode.Accepted
+    dialog.tree.itemDoubleClicked.emit(_rows(dialog)["pyridine"], 0)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    dialog.close()
+
+
+def test_search_box_keys_move_through_results_and_accept():
+    dialog = StructureTemplateDialog()
+    dialog.show()
+    dialog.search.setText("azine")
+    assert dialog.selected_template() == structure_template("pyridine")
+    QTest.keyClick(dialog.search, Qt.Key.Key_Down)
+    assert dialog.selected_template() == structure_template("pyrimidine")
+    QTest.keyClick(dialog.search, Qt.Key.Key_Up)
+    assert dialog.selected_template() == structure_template("pyridine")
+    assert dialog.search.text() == "azine"
+    QTest.keyClick(dialog.search, Qt.Key.Key_Down)
+    QTest.keyClick(dialog.search, Qt.Key.Key_Return)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selected_template() == structure_template("pyrimidine")
+    dialog.close()
+
+
 def _window_for(canvas):
     return SimpleNamespace(
         tab_references=SimpleNamespace(active_canvas_or_none=lambda _index: canvas),
@@ -212,6 +393,9 @@ def _window_for(canvas):
 def _scripted_dialog(key, result):
     class ScriptedDialog:
         def __init__(self, _parent) -> None:
+            pass
+
+        def deleteLater(self):
             pass
 
         def exec(self):
@@ -284,3 +468,13 @@ def test_window_action_without_canvas_does_nothing(monkeypatch):
     )
     insert_structure_template_for_window(_window_for(None))
     assert opened == []
+
+
+def test_exact_abbreviation_wins_over_earlier_partial_match():
+    dialog = StructureTemplateDialog()
+    dialog.select_template("cbzcl")
+    dialog.search.setText("BzCl")
+    assert _visible_keys(dialog) == {"bzcl", "cbzcl"}
+    assert dialog.selected_template() == structure_template("bzcl")
+    assert dialog.preview.template() == structure_template("bzcl")
+    dialog.close()
