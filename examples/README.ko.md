@@ -83,6 +83,27 @@ python examples/repair_scheme.py demo/source.cdxml --layout demo/layout.json --o
 매 시도마다 `rows`를 그대로 `layout-document`에 전달해 화살표 순서를 유지하고 열 수가 같은 행끼리 열을 맞춥니다. 반응을 추측하지 않습니다. 기존 `verify_scheme` 검사와 고정된 폭·높이·글자 크기 기준을 그대로 적용합니다.
 `--layout`을 사용할 때만 행 간격을 추가로 조절할 수 있습니다. `--row-gap`(기본 `30`)과 `--min-row-gap`(기본 `6`)은 도면 단위로 양수를 지정하세요. 이때만 `--proposer`의 표준 출력 JSON `{"source_sha256":"<sha256>","gap":8}`에 `"row_gap":24`를 추가할 수 있습니다. 간격 변경만 제안할 수 있습니다.
 
+## 분기와 합류가 있는 반응 경로
+
+분기와 합류, 연속 단계, 독립된 여러 행이 있는 반응식에는 `repair_route.py`를 사용하세요. 지정한 경로를 배치하며 합성 경로를 예측하지 않습니다. 출력 폴더는 각각 새로 지정하세요.
+
+```sh
+python examples/branching_example.py --output-dir demo-route
+python examples/repair_route.py demo-route/source.cdxml --layout demo-route/route.json --output-dir checked-route --width-mm 160 --min-font-pt 6
+```
+
+예제에서 생성한 `route.json`은 `chemvas-route-layout` 버전 1을 사용합니다. `source_sha256`에는 원본 CDXML 파일의 바이트 전체로 계산한 SHA-256을 넣으세요. 모든 인덱스는 0부터 시작합니다.
+`blocks`에서는 각 연결 성분의 전체 원자를 `atoms`에 넣고 `column`과 `row`로 정한 서로 다른 칸에 한 번씩 배정하세요. 열 번호는 0부터 연속이어야 하며 행 번호는 0 이상이면 중간에 건너뛸 수 있습니다.
+`edges`에서는 저장된 각 `arrow`에 출발 블록과 도착 블록의 인덱스를 `from`과 `to`로 한 번씩 지정하세요. 공유 구조에는 같은 블록 인덱스를 재사용하세요.
+오른쪽을 향한 직선 화살표는 바로 다음 열로 이어져야 합니다. 같은 행이면 수평으로, 행 번호가 커지면 오른쪽 아래로, 작아지면 오른쪽 위로 향해야 합니다.
+
+`notes`에서는 자유 주석마다 `note`를 한 번씩 지정하세요. `block` 또는 `arrow`에 연결하고 `side`를 `above`나 `below`로 정하거나 저장된 도면 좌표계의 절대 좌표 `x`, `y`를 넣으세요. 같은 대상의 같은 쪽에 붙인 주석은 위아래로 쌓입니다.
+라벨이 없는 단일 화살표를 사용하고 반응 조건은 자유 주석으로 지정하세요. 편집용 중간 파일 `revised.cdxml`은 평행 이동으로 분자 구조와 주석 서식, 화살표 벡터를 보존합니다. 출판용 `publication.svg`와 교환용 `publication.cdxml`에는 공통 줄기와 둥근 90도 호, 끝의 채운 화살촉을 사용합니다. 한 지점에서 위아래로 각각 한 갈래씩 분기할 수 있습니다. 교환용 파일은 원래의 분자 표현(일부는 내장 이미지)을 유지하며 Chemvas 스냅샷은 포함하지 않습니다. 재편집용 원본을 보관하세요. 두 배치 모두 출판 전 검사를 통과해야 합니다.
+Chemvas 네이티브 스냅샷이 필요합니다. 추가 기호, 도형, 오비탈, 괄호, 원근 표현, 계산 계획은 지원하지 않습니다.
+
+각 라운드에서 불변성을 검증한 뒤 출판 전 점검을 실행합니다. 폭, 최소 글자 크기, 선택 사항인 `--max-height-mm` 기준을 유지하면서 점검 결과에 따라 간격을 조정하세요. 기본값은 `--gap 16 --row-gap 24 --max-rounds 4`입니다.
+`--proposer`에는 신뢰할 수 있는 실행 파일만 지정하세요. 각 라운드의 점검 결과를 표준 입력으로 받고 표준 출력에는 `{"source_sha256":"<sha256>","gap":16,"row_gap":24}` 형식의 JSON만 반환해야 합니다.
+
 ## 출판 그림 갤러리
 
 모든 샘플 PNG 그림은 600 DPI로 출력되었습니다.

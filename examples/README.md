@@ -83,6 +83,27 @@ Each row needs at least two blocks, each containing one complete connected compo
 Each trial passes `rows` unchanged to `layout-document`, preserves arrow order and aligns rows with the same column count. It never guesses chemistry. The same `verify_scheme` checks and fixed width, height and font limits apply.
 Only `--layout` adds row spacing controls. Set `--row-gap` (default `30`) and `--min-row-gap` (default `6`) in positive drawing units. The `--proposer` stdout JSON `{"source_sha256":"<sha256>","gap":8}` may also include `"row_gap":24` in this mode. Proposals can adjust spacing only.
 
+## Branching and Converging Routes
+
+Use `repair_route.py` for forks, joins, continuing chains and independent rows. It lays out the route you specify and never predicts a synthesis. Choose new output directories.
+
+```sh
+python examples/branching_example.py --output-dir demo-route
+python examples/repair_route.py demo-route/source.cdxml --layout demo-route/route.json --output-dir checked-route --width-mm 160 --min-font-pt 6
+```
+
+The generated `route.json` uses `chemvas-route-layout` version 1. Set `source_sha256` to the SHA-256 of the exact source CDXML bytes. All indices start at zero.
+In `blocks`, bind each complete connected component once by its `atoms` to a distinct `column`, `row` cell. Columns must be consecutive from zero. Nonnegative rows may have gaps.
+In `edges`, bind each saved `arrow` once to `from` and `to` block indices. Reuse the same block index for a shared structure.
+Each straight rightward arrow must lead to the next column. It must be horizontal within a row, slope down toward a larger row number or slope up toward a smaller one.
+
+In `notes`, assign each free `note` once. Set `block` or `arrow` with `side` set to `above` or `below`, or give absolute `x` and `y` in saved drawing coordinates. Notes on the same side of an anchor stack.
+Use single, unlabelled Chemvas arrows. Place conditions as free notes. The editable intermediate `revised.cdxml` retains arrow vectors, chemistry and rich text by translation. For publication, open `publication.svg` or the native interchange file `publication.cdxml`. These use shared stems, tangent quarter circles and solid terminal heads. Each branch can peel off once in each vertical direction. The native projection retains the existing molecular representation (which can include embedded images) and has no Chemvas snapshot. Keep the source for further edits. Both layouts must pass preflight.
+A native Chemvas snapshot is required. Extra marks, shapes, orbitals, brackets, perspective and calculation plans are unsupported.
+
+Each round checks invariants before preflight. Use the feedback to adjust spacing within fixed width, minimum font and optional `--max-height-mm` limits. Defaults are `--gap 16 --row-gap 24 --max-rounds 4`.
+Use only a trusted executable for `--proposer`. It receives round feedback on stdin and must return only JSON such as `{"source_sha256":"<sha256>","gap":16,"row_gap":24}` on stdout.
+
 ## Publication Figure Gallery
 
 All sample PNG figures are exported at 600 DPI.
