@@ -17,6 +17,7 @@ from chemvas.ui.annotations.state import scene_item_state_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.history.history_commands import UpdateSceneItemCommand
 from chemvas.ui.selection.selection_drag_tool import SelectionDragMixin
+from chemvas.ui.selection.selection_lasso import SelectionLasso
 from chemvas.ui.selection.selection_queries import selection_snapshot_for
 from chemvas.ui.tools.tool_base import Tool
 from chemvas.ui.window.main_window_config import ROTATION_HANDLE_TYPE
@@ -34,6 +35,7 @@ class SelectTool(SelectionDragMixin, Tool):
         self._pending_arrow_handle_action: str | None = None
         self._pending_object_handle_item = None
         self._pending_object_handle_action: str | None = None
+        self._lasso: SelectionLasso | None = None
         self._reset_selection_drag_state()
         self._drag_interval = 1.0 / 60.0
         self._last_drag_time = 0.0
@@ -132,7 +134,57 @@ class SelectTool(SelectionDragMixin, Tool):
             if self._drag_transaction is None:
                 self._rotation_session = None
 
+    def _begin_lasso(self, press_pos, *, additive: bool) -> None:
+        self._lasso = SelectionLasso(
+            self.canvas,
+            press_pos,
+            additive=additive,
+            color=self.canvas.runtime_state.selection_state.color,
+        )
+
+    def _cancel_lasso(self) -> None:
+        # A lasso changes nothing until release, so cancelling only has to
+        # remove its preview.
+        lasso = self._lasso
+        self._lasso = None
+        if lasso is not None:
+            lasso.dispose()
+
+    def _finish_lasso(self, scene_pos) -> None:
+        lasso = self._lasso
+        if lasso is None:
+            return
+        self._lasso = None
+        try:
+            lasso.extend(scene_pos, force=True)
+            path = lasso.path()
+        finally:
+            # The preview must leave the scene before membership is resolved.
+            lasso.dispose()
+        self.context.select_scene_path(path, additive=lasso.additive)
+
+    def _press_empty_canvas(self, event, press_pos, *, clear_notes: bool) -> bool:
+        """Start a lasso, or leave the press to Qt's marquee by returning False.
+
+        Alt/Option+drag from empty canvas draws a freehand lasso; with Shift or
+        Ctrl/Cmd as well it adds to the current selection instead of replacing it.
+        """
+        modifiers = event.modifiers()
+        additive = bool(
+            modifiers
+            & (Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier)
+        )
+        if modifiers & Qt.KeyboardModifier.AltModifier:
+            self._begin_lasso(press_pos, additive=additive)
+            return True
+        if clear_notes and not additive:
+            self.canvas.services.selection.clear_note_selection()
+        return False
+
     def _cancel_active_interaction(self) -> None:
+        if self._lasso is not None:
+            self._cancel_lasso()
+            return
         if self._rotation_session is not None:
             self._cancel_rotation_drag()
             return
@@ -371,7 +423,7 @@ class SelectTool(SelectionDragMixin, Tool):
         if snapshot is None:
             preferred = self.context.preferred_structure_item_at_scene_pos(press_pos)
             if preferred is None or preferred.data(0) not in {"atom", "bond", "ring"}:
-                return False
+                return self._press_empty_canvas(event, press_pos, clear_notes=False)
             if not self._select_structure_item(preferred):
                 return False
             item = preferred
@@ -391,11 +443,7 @@ class SelectTool(SelectionDragMixin, Tool):
             )
         )
         if decision.action == "ignore":
-            if not event.modifiers() & (
-                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier
-            ):
-                self.canvas.services.selection.clear_note_selection()
-            return False
+            return self._press_empty_canvas(event, press_pos, clear_notes=True)
         if decision.action == "reselect_preferred_and_drag":
             if preferred is None or preferred.data(0) not in {"atom", "bond", "ring"}:
                 return False
@@ -410,6 +458,9 @@ class SelectTool(SelectionDragMixin, Tool):
 
     @override
     def on_mouse_move(self, event) -> bool:
+        if self._lasso is not None:
+            self._lasso.extend(self.context.scene_pos_from_event(event))
+            return True
         if self._rotation_session is not None:
             scene_pos = self.context.scene_pos_from_event(event)
             token = self._require_drag_token()
@@ -486,6 +537,12 @@ class SelectTool(SelectionDragMixin, Tool):
 
     @override
     def on_mouse_release(self, event) -> bool:
+        if self._lasso is not None:
+            # Other buttons pressed mid-lasso were never ours; only the left
+            # release that began it closes the polygon.
+            if event.button() == Qt.MouseButton.LeftButton:
+                self._finish_lasso(self.context.scene_pos_from_event(event))
+            return True
         if self._rotation_session is not None:
             self._commit_rotation_drag()
             return True

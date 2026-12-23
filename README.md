@@ -64,9 +64,10 @@ Patch validation checks document structure. Element symbols, valence and the che
 ## File formats
 
 - **Editable source:** supported single-page `.cdxml`. Imported files use Chemvas drawing styles while native fragments, reaction references and vector objects retain their source XML. Edits that cannot preserve them are rejected before saving.
+- **Multipage CDXML:** a file with several pages does not open as one document. Extract one page, edit it as a single-page file and put it back into a new multipage file, from **File ▸ Multipage CDXML** or `examples/cdxml_pages.py`. See [Multipage CDXML](https://github.com/dhsohn/Chemvas/blob/main/docs/REFERENCE.md#multipage-cdxml) for the commands and limits.
 - **Structure import:** supported 2D MOL V2000 with bond orders 1–3, wedge and hash bonds, charges and radicals.
 - **Figure output:** SVG, PDF and PNG. SVG is an output format; it cannot be reopened for editing. [CDXML export](https://github.com/dhsohn/Chemvas/blob/main/docs/CDXML_EXPORT.md) is also available.
-- **Unsupported input:** binary CDX, multipage CDXML, SDF, RXN, and MOL files with 3D coordinates, isotopes, aromatic bond type 4 or V3000.
+- **Unsupported input:** binary CDX, SDF, RXN, and MOL files with 3D coordinates, isotopes, aromatic bond type 4 or V3000.
 
 See the [document compatibility policy](https://github.com/dhsohn/Chemvas/blob/main/docs/DOCUMENT_COMPATIBILITY.md) and [CDXML format scope](https://github.com/dhsohn/Chemvas/blob/main/docs/adr/0058-desktop-cdxml-documents.md) for preservation details.
 

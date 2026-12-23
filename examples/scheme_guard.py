@@ -459,27 +459,69 @@ def _check_fragment_node(
     aid = matches[0]
     delta = atom_deltas.get(aid, (0.0, 0.0))
     _check_native_point(old_p, new_p, delta, f"native atom {aid}")
+    _check_native_node_children(old_node, new_node, delta, f"atom {aid}")
+    return aid, delta
+
+
+def _check_native_label(
+    old_label: ET.Element, new_label: ET.Element, delta: Point, label: str
+) -> None:
+    old_tp = _parse_point_attr(old_label.attrib.pop("p"), label)
+    new_tp = _parse_point_attr(new_label.attrib.pop("p"), label)
+    _check_native_point(old_tp, new_tp, delta, label)
+    if "BoundingBox" in old_label.attrib and "BoundingBox" in new_label.attrib:
+        _check_native_box(
+            _parse_box_attr(old_label.attrib.pop("BoundingBox"), f"{label} box"),
+            _parse_box_attr(new_label.attrib.pop("BoundingBox"), f"{label} box"),
+            delta,
+            f"{label} box",
+        )
+
+
+def _check_native_node_children(
+    old_node: ET.Element, new_node: ET.Element, delta: Point, label: str
+) -> None:
     if len(old_node) != len(new_node):
-        raise ValueError(f"Native atom {aid} label structure changed")
+        raise ValueError(f"Native {label} label structure changed")
+    nickname = old_node.get("NodeType") == "Nickname"
     for old_sub, new_sub in zip(old_node, new_node, strict=True):
         if old_sub.tag != new_sub.tag:
-            raise ValueError(f"Native atom {aid} child tag changed")
+            raise ValueError(f"Native {label} child tag changed")
         if old_sub.tag == "t":
-            old_tp = _parse_point_attr(old_sub.attrib.pop("p"), f"atom {aid} label")
-            new_tp = _parse_point_attr(new_sub.attrib.pop("p"), f"atom {aid} label")
-            _check_native_point(old_tp, new_tp, delta, f"atom {aid} label")
-            if "BoundingBox" in old_sub.attrib and "BoundingBox" in new_sub.attrib:
-                _check_native_box(
-                    _parse_box_attr(
-                        old_sub.attrib.pop("BoundingBox"), f"atom {aid} label box"
-                    ),
-                    _parse_box_attr(
-                        new_sub.attrib.pop("BoundingBox"), f"atom {aid} label box"
-                    ),
-                    delta,
-                    f"atom {aid} label box",
-                )
-    return aid, delta
+            _check_native_label(old_sub, new_sub, delta, f"{label} label")
+        elif old_sub.tag == "fragment" and nickname:
+            _check_nickname_fragment(old_sub, new_sub, delta, f"{label} nickname")
+
+
+def _check_nickname_fragment(
+    old_frag: ET.Element, new_frag: ET.Element, delta: Point, label: str
+) -> None:
+    # An expanded nickname moves rigidly with its owning atom. Only coordinates
+    # are stripped here; ids, elements, charges, bonds and Z stay in the final
+    # canonical comparison.
+    if len(old_frag) != len(new_frag):
+        raise ValueError(f"Native {label} element count changed")
+    if "BoundingBox" in old_frag.attrib and "BoundingBox" in new_frag.attrib:
+        _check_native_box(
+            _parse_box_attr(old_frag.attrib.pop("BoundingBox"), f"{label} box"),
+            _parse_box_attr(new_frag.attrib.pop("BoundingBox"), f"{label} box"),
+            delta,
+            f"{label} box",
+        )
+    node_count = 0
+    for old_child, new_child in zip(old_frag, new_frag, strict=True):
+        if old_child.tag != new_child.tag:
+            raise ValueError(f"Native {label} child tags changed")
+        if old_child.tag != "n":
+            continue
+        node_label = f"{label} node {old_child.get('id')!r}"
+        old_p = _parse_point_attr(old_child.attrib.pop("p"), node_label)
+        new_p = _parse_point_attr(new_child.attrib.pop("p"), node_label)
+        _check_native_point(old_p, new_p, delta, node_label)
+        _check_native_node_children(old_child, new_child, delta, node_label)
+        node_count += 1
+    if not node_count:
+        raise ValueError(f"Native {label} has no atoms")
 
 
 def _parse_bond_z(raw: str | None) -> int | None:

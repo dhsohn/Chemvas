@@ -15,7 +15,11 @@ from chemvas.ui.scene.image_actions import (
     insert_image_for_window,
 )
 from chemvas.ui.scene.stacking_actions import stack_selection_for_window
+from chemvas.ui.scene.structure_template_actions import (
+    insert_structure_template_for_window,
+)
 from chemvas.ui.session.session_recovery_service import recover_unsaved_work_for_window
+from chemvas.ui.window.cdxml_pages_menu import build_multipage_cdxml_menu
 from chemvas.ui.window.main_window_about_dialog import GITHUB_URL, show_about_dialog
 from chemvas.ui.window.main_window_config import ALIGN_MENU_SPECS, DISTRIBUTE_MENU_SPECS
 from chemvas.ui.window.main_window_document_dialogs import prompt_sheet_setup
@@ -135,6 +139,11 @@ def _build_file_menu(
             open_path=lambda path: callbacks.open_recent_path(window, path),
         )
     )
+    file_menu.addMenu(
+        build_multipage_cdxml_menu(
+            window, open_path=lambda path: callbacks.open_recent_path(window, path)
+        )
+    )
     _add_action(
         file_menu,
         window,
@@ -166,6 +175,16 @@ def _build_file_menu(
         "Insert Image...",
         status_tip="Embed an original PNG or JPEG image in the current drawing",
         triggered=lambda: insert_image_for_window(window),
+    )
+    _add_action(
+        file_menu,
+        window,
+        "Insert Structure Template...",
+        status_tip=(
+            "Insert a named heterocycle, ligand or protecting group reagent "
+            "at the center of the view"
+        ),
+        triggered=lambda: insert_structure_template_for_window(window),
     )
     _add_action(
         file_menu,

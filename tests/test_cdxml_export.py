@@ -9,12 +9,14 @@ from __future__ import annotations
 import math
 import os
 import xml.etree.ElementTree as ET
+from collections import Counter
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from chemvas.bootstrap.document_cli_shared import offscreen_document_scene
+from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
 from chemvas.domain.document import (
     CANVAS_FILE_VERSION,
     Atom,
@@ -507,8 +509,9 @@ def test_unique_ids():
 
 
 def test_refuse_alias_label():
+    # Ns names no ring position for its nitro group, so it has no graph.
     state = _simple_state(
-        atoms={0: Atom("CO2Me", 0.0, 0.0), 1: Atom("C", 20.0, 0.0)},
+        atoms={0: Atom("Ns", 0.0, 0.0), 1: Atom("C", 20.0, 0.0)},
         bonds=[Bond(0, 1)],
     )
     with pytest.raises(CdxmlUnsupportedObjectError, match="pure element"):
@@ -960,7 +963,8 @@ def test_color_table_indices():
 def test_no_file_on_unsupported_object(tmp_path):
     dest = tmp_path / "should_not_exist.cdxml"
     state = _simple_state(
-        atoms={0: Atom("CO2Me", 0.0, 0.0), 1: Atom("C", 20.0, 0.0)},
+        # Ns stays refused: it names no ring position for its nitro group.
+        atoms={0: Atom("Ns", 0.0, 0.0), 1: Atom("C", 20.0, 0.0)},
         bonds=[Bond(0, 1)],
     )
     with offscreen_document_scene(state, command="test-cdxml") as context:
@@ -981,7 +985,8 @@ def test_existing_file_preserved_on_failure(tmp_path):
     original_content = b"original content"
     dest.write_bytes(original_content)
     state = _simple_state(
-        atoms={0: Atom("CO2Me", 0.0, 0.0), 1: Atom("C", 20.0, 0.0)},
+        # Ns stays refused: it names no ring position for its nitro group.
+        atoms={0: Atom("Ns", 0.0, 0.0), 1: Atom("C", 20.0, 0.0)},
         bonds=[Bond(0, 1)],
     )
     with offscreen_document_scene(state, command="test-cdxml") as context:
@@ -2804,6 +2809,80 @@ _LABEL_NODE_TYPES = {
 # Independent expectations (not read from the exporter): carbons, hydrogens.
 _GROUP_FORMULAS = {"Me": (1, 3), "Ph": (6, 5), "tBu": (4, 9)}
 
+# Independent per-group graphs, written from the structures rather than read
+# from the exporter: heavy atoms by atomic number, attached hydrogens, the
+# atomic number of the attachment atom, bonds as (lower Z, higher Z, order)
+# counts, and formal charges by atomic number.
+_ALIAS_GRAPHS = {
+    "Et": ({6: 2}, 5, 6, {(6, 6, 1): 1}, {}),
+    "t-Bu": ({6: 4}, 9, 6, {(6, 6, 1): 3}, {}),
+    "i-Pr": ({6: 3}, 7, 6, {(6, 6, 1): 2}, {}),
+    "OH": ({8: 1}, 1, 8, {}, {}),
+    "NH2": ({7: 1}, 2, 7, {}, {}),
+    "SH": ({16: 1}, 1, 16, {}, {}),
+    "OMe": ({6: 1, 8: 1}, 3, 8, {(6, 8, 1): 1}, {}),
+    "CF3": ({6: 1, 9: 3}, 0, 6, {(6, 9, 1): 3}, {}),
+    "CO2Me": ({6: 2, 8: 2}, 3, 6, {(6, 8, 2): 1, (6, 8, 1): 2}, {}),
+    "Boc": (
+        {6: 5, 8: 2},
+        9,
+        6,
+        {(6, 8, 2): 1, (6, 8, 1): 2, (6, 6, 1): 3},
+        {},
+    ),
+    "OAc": ({6: 2, 8: 2}, 3, 8, {(6, 8, 1): 1, (6, 8, 2): 1, (6, 6, 1): 1}, {}),
+    "Ms": ({6: 1, 8: 2, 16: 1}, 3, 16, {(8, 16, 2): 2, (6, 16, 1): 1}, {}),
+    "OMs": (
+        {6: 1, 8: 3, 16: 1},
+        3,
+        8,
+        {(8, 16, 1): 1, (8, 16, 2): 2, (6, 16, 1): 1},
+        {},
+    ),
+    "Tf": (
+        {6: 1, 8: 2, 9: 3, 16: 1},
+        0,
+        16,
+        {(8, 16, 2): 2, (6, 16, 1): 1, (6, 9, 1): 3},
+        {},
+    ),
+    "OTf": (
+        {6: 1, 8: 3, 9: 3, 16: 1},
+        0,
+        8,
+        {(8, 16, 1): 1, (8, 16, 2): 2, (6, 16, 1): 1, (6, 9, 1): 3},
+        {},
+    ),
+    "OTs": (
+        {6: 7, 8: 3, 16: 1},
+        7,
+        8,
+        {(8, 16, 1): 1, (8, 16, 2): 2, (6, 16, 1): 1, (6, 6, 2): 3, (6, 6, 1): 4},
+        {},
+    ),
+    "PPh3": (
+        {6: 18, 15: 1},
+        15,
+        15,
+        {(6, 15, 1): 3, (6, 6, 2): 9, (6, 6, 1): 9},
+        {15: 1},
+    ),
+}
+
+# Registered aliases that keep refusing: Ac and Ts are also element symbols,
+# and Ns does not say where its nitro group sits.
+_REFUSED_ALIASES = frozenset({"Ac", "Ts", "Ns"})
+
+# Bonds plus attached hydrogens accepted by (atomic number, formal charge).
+_INNER_VALENCES = {
+    (6, 0): {4},
+    (7, 0): {3},
+    (8, 0): {2},
+    (9, 0): {1},
+    (15, 1): {4},
+    (16, 0): {2, 6},
+}
+
 
 def _label_state(label, *, bonds=None, annotations=None, extra_atoms=None):
     atoms = {
@@ -2957,7 +3036,7 @@ def test_bound_hydrogen_identifier_rejects_non_identifier_suffixes(label):
 # 2. Verified group labels: native nickname with the full internal graph.
 
 
-@pytest.mark.parametrize("label", ["Me", "Ph", "tBu"])
+@pytest.mark.parametrize("label", ["Me", "Ph", "tBu", "CF3", "Boc", "OTs"])
 def test_nickname_node_z_block_keeps_its_contents_together(label):
     xml_bytes, _plan = _export_cdxml(_label_state(label))
     root = ET.fromstring(xml_bytes)
@@ -3058,10 +3137,244 @@ def test_group_label_attachment_refusals(label, bonds, annotations, match):
         _export_cdxml(state)
 
 
-@pytest.mark.parametrize("label", ["Et", "t-Bu", "OMe", "CO2Me", "PPh3"])
+@pytest.mark.parametrize("label", sorted(_REFUSED_ALIASES))
 def test_unverified_alias_labels_still_refuse(label):
     with pytest.raises(CdxmlUnsupportedObjectError, match="without a verified"):
         _export_cdxml(_label_state(label))
+
+
+def _alias_state(label, *, bonds=None, annotations=None, neighbor="C"):
+    """The group on one neighbour; a third atom only when a bond needs it."""
+    bonds = [Bond(0, 1)] if bonds is None else bonds
+    atoms = {
+        0: Atom(neighbor, 0.0, 0.0, explicit_label=neighbor != "C"),
+        1: Atom(label, 25.0, 0.0, explicit_label=True),
+    }
+    if any(2 in (bond.a, bond.b) for bond in bonds):
+        atoms[2] = Atom("C", 50.0, 25.0)
+    return _simple_state(atoms=atoms, bonds=bonds, atom_annotations=annotations)
+
+
+def _inner_z(node):
+    return int(node.get("Element", "6"))
+
+
+def _nickname_graph(group):
+    """The group's own atoms, their adjacency, the head atom and the port."""
+    (inner,) = group.findall("fragment")
+    (connection,) = [n for n in inner.findall("n") if n.get("NodeType") is not None]
+    assert connection.get("NodeType") == "ExternalConnectionPoint"
+    members = {n.get("id"): n for n in inner.findall("n") if n is not connection}
+    assert all(n.get("NodeType") is None for n in members.values())
+    inner_bonds = inner.findall("b")
+    (attachment,) = [
+        b for b in inner_bonds if connection.get("id") in (b.get("B"), b.get("E"))
+    ]
+    assert attachment.get("E") == connection.get("id")
+    assert attachment.get("Order") is None and attachment.get("Display") is None
+    adjacency = {identity: {} for identity in members}
+    for bond in inner_bonds:
+        if bond is attachment:
+            continue
+        begin, end = bond.get("B"), bond.get("E")
+        assert begin in members and end in members and begin != end
+        assert end not in adjacency[begin], "duplicate inner bond"
+        assert bond.get("Display") is None
+        order = int(bond.get("Order", "1"))
+        adjacency[begin][end] = adjacency[end][begin] = order
+    return members, adjacency, attachment.get("B"), connection
+
+
+def _connected(adjacency, start, allowed):
+    reached, pending = {start}, [start]
+    while pending:
+        for neighbor in adjacency[pending.pop()]:
+            if neighbor in allowed and neighbor not in reached:
+                reached.add(neighbor)
+                pending.append(neighbor)
+    return reached
+
+
+def _alias_group(root):
+    nodes = _top_nodes(root)
+    assert len(nodes) == 2
+    (group,) = [n for n in nodes if n.get("NodeType") == "Nickname"]
+    return group
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("label", sorted(_ALIAS_GRAPHS))
+def test_alias_label_exports_its_full_nickname_graph(label, reverse):
+    state = _alias_state(label, bonds=[Bond(1, 0) if reverse else Bond(0, 1)])
+    xml_bytes, plan = _export_cdxml(state)
+    root = ET.fromstring(xml_bytes)
+    _assert_label_vocabulary_and_ids(root)
+
+    group = _alias_group(root)
+    (outer,) = _top_bonds(root)
+    (carbon,) = [n for n in _top_nodes(root) if n is not group]
+    for attr in ("Element", "Charge", "NumHydrogens", "GenericNickname"):
+        assert attr not in group.attrib
+        assert attr not in carbon.attrib
+    assert _label_text(group) == label
+    # Only the native-witnessed Me/tBu spellings may be reparsed by a reader;
+    # every other group is defined by its inner graph alone.
+    assert group.find("t").get("InterpretChemically") == "no"
+    first, second = (group, carbon) if reverse else (carbon, group)
+    assert (outer.get("B"), outer.get("E")) == (first.get("id"), second.get("id"))
+    assert outer.get("Order") is None and outer.get("Display") is None
+    atoms = deserialize_model_state(state["model"]).atoms
+    assert _point(group) == pytest.approx(_expected_point(plan, atoms[1]))
+    assert _point(carbon) == pytest.approx(_expected_point(plan, atoms[0]))
+
+    members, adjacency, head, connection = _nickname_graph(group)
+    elements, hydrogens, head_z, bond_counts, charges = _ALIAS_GRAPHS[label]
+    assert Counter(_inner_z(n) for n in members.values()) == Counter(elements)
+    assert all(n.get("NumHydrogens") is not None for n in members.values())
+    assert sum(int(n.get("NumHydrogens")) for n in members.values()) == hydrogens
+    assert {
+        _inner_z(n): int(n.get("Charge"))
+        for n in members.values()
+        if n.get("Charge") is not None
+    } == charges
+    assert _inner_z(members[head]) == head_z
+    assert _point(members[head]) == pytest.approx(_point(group))
+    assert _point(connection) == pytest.approx(_point(carbon))
+
+    observed = Counter()
+    for begin, neighbors in adjacency.items():
+        for end, order in neighbors.items():
+            if begin < end:
+                low, high = sorted((_inner_z(members[begin]), _inner_z(members[end])))
+                observed[(low, high, order)] += 1
+    assert observed == Counter(bond_counts)
+    for identity, node in members.items():
+        total = int(node.get("NumHydrogens")) + sum(adjacency[identity].values())
+        if identity == head:
+            total += 1
+        key = (_inner_z(node), int(node.get("Charge", "0")))
+        assert total in _INNER_VALENCES[key], (label, key, total)
+    assert _connected(adjacency, head, members) == set(members)
+
+    outer_length = math.dist(_point(carbon), _point(group))
+    for begin, neighbors in adjacency.items():
+        for end in neighbors:
+            length = math.dist(_point(members[begin]), _point(members[end]))
+            assert length == pytest.approx(outer_length, rel=1e-9)
+    points = [_point(n) for n in members.values()] + [_point(connection)]
+    for index, point in enumerate(points):
+        for other in points[index + 1 :]:
+            assert math.dist(point, other) > 0.4 * outer_length
+
+
+def test_tosylate_ring_is_para_toluenesulfonyl():
+    root = ET.fromstring(_export_cdxml(_alias_state("OTs"))[0])
+    members, adjacency, head, _ = _nickname_graph(_alias_group(root))
+    assert _inner_z(members[head]) == 8
+    (sulfur,) = [i for i, n in members.items() if _inner_z(n) == 16]
+    assert head in adjacency[sulfur]
+    (ipso,) = [i for i in adjacency[sulfur] if _inner_z(members[i]) == 6]
+    (methyl,) = [
+        i
+        for i, n in members.items()
+        if _inner_z(n) == 6 and n.get("NumHydrogens") == "3"
+    ]
+    ring = {i for i, n in members.items() if _inner_z(n) == 6 and i != methyl}
+    assert _connected(adjacency, ipso, ring) == ring and len(ring) == 6
+    assert all(len([j for j in adjacency[i] if j in ring]) == 2 for i in ring)
+    orders = [adjacency[i][j] for i in ring for j in adjacency[i] if j in ring]
+    assert sorted(orders) == [1, 1, 1, 1, 1, 1, 2, 2, 2, 2, 2, 2]
+    (para,) = adjacency[methyl]
+    # Shortest ring path from ipso: ortho 1, meta 2, para 3.
+    distance, frontier = 0, {ipso}
+    seen = {ipso}
+    while para not in frontier:
+        assert frontier, "para carbon is not on the ring"
+        frontier = {j for i in frontier for j in adjacency[i] if j in ring} - seen
+        seen |= frontier
+        distance += 1
+    assert distance == 3
+    assert members[para].get("NumHydrogens") == "0"
+    assert members[ipso].get("NumHydrogens") == "0"
+
+
+def test_triphenylphosphonium_carries_its_charge_on_phosphorus():
+    root = ET.fromstring(_export_cdxml(_alias_state("PPh3"))[0])
+    group = _alias_group(root)
+    members, adjacency, head, _ = _nickname_graph(group)
+    phosphorus = members[head]
+    assert _inner_z(phosphorus) == 15
+    assert phosphorus.get("Charge") == "1"
+    assert phosphorus.get("NumHydrogens") == "0"
+    # The phosphonium charge is defined once, inside the group.
+    charged = [n for n in root.iter("n") if n.get("Charge") is not None]
+    assert charged == [phosphorus]
+    carbons = set(members) - {head}
+    rings = []
+    for ipso in adjacency[head]:
+        assert adjacency[head][ipso] == 1
+        ring = _connected(adjacency, ipso, carbons)
+        assert len(ring) == 6
+        assert sum(int(members[i].get("NumHydrogens")) for i in ring) == 5
+        rings.append(frozenset(ring))
+    assert len(set(rings)) == 3 and set().union(*rings) == carbons
+
+
+@pytest.mark.parametrize("label", ["PPh3", "OTs", "Boc"])
+def test_alias_graph_export_is_deterministic(label):
+    state = _alias_state(label)
+    assert _export_cdxml(state)[0] == _export_cdxml(state)[0]
+
+
+@pytest.mark.parametrize(
+    ("label", "bonds", "annotations", "neighbor", "match"),
+    [
+        # The registry defines PPh3 as a phosphonium on one carbon only.
+        ("PPh3", None, None, "O", "to carbon"),
+        ("PPh3", None, None, "N", "to carbon"),
+        ("PPh3", [Bond(0, 1, style="wedge")], None, "C", "style 'wedge'"),
+        ("PPh3", [Bond(0, 1), Bond(1, 2)], None, "C", "found 2"),
+        ("PPh3", None, {1: {"formal_charge": 1}}, "C", "charge or radical"),
+        ("PPh3", None, {1: {"formal_charge": -1}}, "C", "charge or radical"),
+        ("OMe", [Bond(0, 1, order=2, style="double")], None, "C", "order 2"),
+        ("t-Bu", [Bond(0, 1, order=3, style="triple")], None, "C", "order 3"),
+        ("CF3", [], None, "C", "found 0"),
+        ("Boc", [Bond(0, 1), Bond(2, 1)], None, "C", "found 2"),
+        ("OTs", [Bond(0, 1, style="hash")], None, "C", "style 'hash'"),
+        ("Et", [Bond(0, 1, style="wedge")], None, "C", "style 'wedge'"),
+        ("i-Pr", [Bond(0, 1, style="dotted")], None, "C", "style 'dotted'"),
+        ("OAc", [Bond(0, 1, style="bold_in")], None, "C", "style 'bold_in'"),
+        ("Boc", None, {1: {"radical_electrons": 1}}, "C", "charge or radical"),
+        ("NH2", None, {1: {"formal_charge": 1}}, "C", "charge or radical"),
+        ("OTf", None, {1: {"formal_charge": -1}}, "C", "charge or radical"),
+    ],
+)
+def test_alias_graph_attachment_refusals(label, bonds, annotations, neighbor, match):
+    state = _alias_state(label, bonds=bonds, annotations=annotations, neighbor=neighbor)
+    with pytest.raises(CdxmlUnsupportedObjectError, match=match):
+        _export_cdxml(state)
+
+
+def test_alias_registry_is_fully_classified_for_cdxml():
+    # A new registry alias must either gain a tested graph or a refusal here.
+    verified = set(_ALIAS_GRAPHS) | set(_GROUP_FORMULAS)
+    assert not verified & _REFUSED_ALIASES
+    assert verified | _REFUSED_ALIASES == set(ATOM_ALIAS_DEFINITIONS)
+
+
+@pytest.mark.parametrize("label", sorted(ATOM_ALIAS_DEFINITIONS))
+def test_every_registered_alias_exports_a_graph_or_refuses(label):
+    state = _alias_state(label)
+    if label in _REFUSED_ALIASES:
+        with pytest.raises(CdxmlUnsupportedObjectError, match="without a verified"):
+            _export_cdxml(state)
+        return
+    root = ET.fromstring(_export_cdxml(state)[0])
+    _assert_label_vocabulary_and_ids(root)
+    group = _alias_group(root)
+    assert _label_text(group) == label
+    members, adjacency, head, _ = _nickname_graph(group)
+    assert _connected(adjacency, head, members) == set(members)
 
 
 # 3. Literal Ar is a drawn unexpanded placeholder; explicit argon stays distinct.
@@ -3493,7 +3806,7 @@ def test_well_formed_bindings_still_export_unchanged(label, factory, explicit):
 # 5. Document contract: source and model unchanged, atomic refusal.
 
 
-@pytest.mark.parametrize("label", ["Ar", _H_A, "Et"])
+@pytest.mark.parametrize("label", ["Ar", _H_A, "Ns"])
 def test_label_refusal_keeps_destination_and_writes_nothing(tmp_path, label):
     existing = tmp_path / "existing.cdxml"
     existing.write_bytes(b"previous export")

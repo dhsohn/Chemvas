@@ -90,11 +90,11 @@ def alias_attachment_inventory(model: MoleculeModel) -> AliasAttachmentInventory
         if bond is None:
             continue
         present_bonds.append(bond)
-        first = _alias_attachment_for_bond(model, bond.a, bond)
+        first = alias_attachment_for_bond(model, bond.a, bond)
         if first is not None:
             attachments.setdefault(bond.a, []).append(first)
         if bond.b != bond.a:
-            second = _alias_attachment_for_bond(model, bond.b, bond)
+            second = alias_attachment_for_bond(model, bond.b, bond)
             if second is not None:
                 attachments.setdefault(bond.b, []).append(second)
     return AliasAttachmentInventory(
@@ -106,11 +106,16 @@ def alias_attachment_inventory(model: MoleculeModel) -> AliasAttachmentInventory
     )
 
 
-def _alias_attachment_for_bond(
+def alias_attachment_for_bond(
     model: MoleculeModel,
     atom_id: int,
     bond: Bond | None,
 ) -> AliasAttachment | None:
+    """The attachment ``atom_id`` has through ``bond``, or None if it has none.
+
+    Single-atom counterpart of :func:`alias_attachment_inventory`; use it when
+    the caller already holds the bond so no model-wide inventory is built.
+    """
     if bond is None or (atom_id != bond.a and atom_id != bond.b):
         return None
     neighbor_id = bond.b if bond.a == atom_id else bond.a
@@ -218,6 +223,7 @@ __all__ = [
     "AliasAttachmentInventory",
     "AtomAliasDefinition",
     "alias_attachment_error",
+    "alias_attachment_for_bond",
     "alias_attachment_inventory",
     "modeled_atom_formal_charge",
 ]

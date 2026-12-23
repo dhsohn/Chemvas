@@ -14,7 +14,7 @@ chemvas --version     # package version without starting Qt
 ```
 
 - **Drawing**: Select a tool from the toolbar and click/drag on the canvas.
-- **Templates**: Select a ring or structure template and click on the canvas to insert.
+- **Templates**: Click the canvas to place a ring. Use File ▸ Insert Structure Template for a complete molecule.
 - **Sample Files**: Open pre-built examples via **File ▸ Open** from [`examples/`](../examples/) (see [examples README](../examples/README.md)).
 - **New Canvas (`Ctrl+N`)**: Opens a fresh canvas inheriting page size, orientation, bond length, and styling from the active document.
 
@@ -27,16 +27,23 @@ chemvas --version     # package version without starting Qt
 ![Select, move, rotate, align: move, rotate knob, flip, align middle, distribute](images/walkthrough-editing.gif)
 
 - **Bonds**
-  - **Types**: Single, Double, Triple, Bold, Wedge, Hash, and Dotted.
+  - **Types**: Single, Double, Triple, Bold, Wedge, Hash, Dotted, and Wavy.
   - **Bold editing**: Clicking a bond or dragging along it preserves its order and double-bond alignment. Crossed unspecified double bonds cannot be changed with Bold.
   - **Snapping**: 30° angle snapping with standardized default bond lengths.
   - **Shortcuts**: Hover over a bond and press `1` (single), `2` (double), `3` (triple), `w` (wedge), `h` (hash), or `d` (dotted).
   - **Length Adjustment**: Changing bond length rescales the molecular framework, ring fills, and bound marks proportionally around the molecule center.
+  - **Wavy bond**: Choose **Wavy** ("Wavy bond (unknown stereochemistry)") among the Bond tool's style buttons, then drag to draw one or click an existing bond to convert it. A wavy bond is always a single bond; clicking one that is already wavy changes nothing. It has no keyboard shortcut, and it is separate from the Line tool's wavy line. Wavy bonds are saved as native CDXML wavy bonds. MOL interchange does not support them.
+  - **Chain**: With the plain **Single** bond selected, hold `Shift` and drag to draw a zig-zag chain of standard bonds with 120° angles. The drag direction snaps like a single bond, and a live count shows the number of bonds (1–50, set by how far you drag along that direction). Starting from a terminal atom continues the zig-zag from its neighbor. Keep `Shift` held on release. Other bond styles, including Double and Triple, do not draw chains.
 
 - **Rings & templates**
   - **Quick Insertion**: Benzene, cycloalkanes (3- to 8-membered), and chair conformations.
   - **Ring Fusion**: Drag from an existing bond or press `a` (benzene), `4`–`8` (4- to 8-membered regular ring), `9` (chair), or `0` (mirrored chair) over a bond to fuse a ring.
   - **Ring Fill**: Select a completed ring cycle and open the Ring Fill palette to apply colored fills.
+  - **Structure template library**: **File ▸ Insert Structure Template…** opens a list of named molecules grouped by category, each with its formula. Select one and click **OK** (or double-click it) to insert it at the center of the view, scaled to the document bond length. It is inserted like a paste: one Undo step, the result is selected, and the Select tool becomes active so you can drag it into place. Inserting the same template again offsets the copy instead of stacking it. Templates are neutral, complete molecules drawn as plain atoms with explicit single and double bonds (aromatic rings in one Kekulé form) and no attachment points. Secondary ring nitrogens show N–H explicitly. Other hydrogens are implicit.
+    - **Aromatic heterocycles**: Pyridine, Pyrimidine, Pyrazine, Pyrrole, Furan, Thiophene, Imidazole, Oxazole, Thiazole.
+    - **Saturated heterocycles**: Piperidine, Piperazine, Morpholine, Tetrahydropyran, 1,4-Dioxane, Pyrrolidine, Tetrahydrofuran (THF).
+    - **Ligands**: Triphenylphosphine (PPh3), Tricyclohexylphosphine (PCy3), 2,2'-Bipyridine (bpy), TMEDA.
+    - **Protecting group reagents**: Boc2O, CbzCl, Ac2O, BzCl, BnBr, PMBCl, MOMCl, DHP, TMSCl, TBSCl, TsCl.
 
 - **Arrows**
   - **Styles**: Reaction arrows, equilibrium (balanced or biased), resonance, curved, dashed, and circular arc arrows (90°, 180°, 270°; hold `Shift` to invert arc direction).
@@ -89,6 +96,7 @@ chemvas --version     # package version without starting Qt
 - **Editing & transformation**
   - **Selection feedback**: The status bar counts layout objects by kind. A molecule or group counts as one; partial molecular selections follow the same units as alignment. Align requires at least two objects, and Distribute at least three. Disabled controls explain the required count.
   - **Selection**: Click individual atoms/bonds or drag a marquee box. Group/ungroup elements using `Ctrl+G` / `Ctrl+Shift+G`.
+  - **Lasso**: With the Select tool, hold `Alt` (`Option` on macOS) and drag from empty canvas to draw a freehand loop. Releasing selects the objects inside the loop, not everything in its bounding box; touching one member of a group selects the whole group. The loop replaces the current selection; add `Shift` or `Ctrl`/`Cmd` to add to it instead. A plain drag still draws the rectangular marquee, and `Alt`+press on an object selects it as usual. Switching tools mid-drag cancels the lasso and leaves the selection unchanged.
   - **Delete**: Press `Backspace` or `Delete` to remove the selection. With nothing selected, point to an atom or bond and press either key. On a labeled atom with a bond, the first press clears the label. Removing the last bond from an unlabeled carbon also removes the residual atom.
   - **Transformation**: Flip horizontally (`Ctrl+Shift+H`), flip vertically (`Ctrl+Shift+V`), or rotate (`Alt+Up/Down` for 15°, `Alt+Left/Right` for 1°).
   - **Alignment**: Align structures (left, center, right, top, middle, bottom) and distribute them evenly via the **Edit** menu.
@@ -99,10 +107,80 @@ Chemvas saves working documents as CDXML. Supported structures and graphics use
 native CDXML objects; a verified snapshot preserves full Chemvas editing state.
 Drawing styles without a native mapping also carry a PNG visual projection.
 
+Wavy bonds are saved as native CDXML wavy bonds.
+
 Existing `.chemvas` files are unsupported. Internal JSON schema versions belong
 to undo, clipboard, recovery and embedded editing state, not a separate working
 file format. See [document compatibility](DOCUMENT_COMPATIBILITY.md) for the
 limits of editing the same file in another application.
+
+## Multipage CDXML
+
+File ▸ Open and the document reader accept one page per file. A CDXML file with
+several pages is not opened as one document, and Chemvas has no multipage
+editing session or tabs for the pages of one file. Instead, one page at a time
+is extracted into an ordinary single-page file, edited there, and put back into
+a **new** multipage file. The multipage source is only read.
+
+Keep the extracted file’s `ChemvasPageSource` attribute. It records the original file digest and page number. If the source changes or another editor strips this attribute, extract the page again before editing.
+
+### In the app
+
+- **File ▸ Multipage CDXML ▸ Extract Page and Edit…** Choose the multipage
+  file, the page, and a new file name (suggested: `<name> - page N.cdxml`). The
+  page is saved as a standalone single-page file that carries the document's
+  shared settings, fonts and colors, then opened. File ▸ Open on a multipage
+  file offers the same extraction.
+- Edit and save that file as usual.
+- **File ▸ Multipage CDXML ▸ Replace Page from Edited File…** Choose the
+  multipage file, the page to replace, the edited single-page file, and a new
+  file name (suggested: `<name> (edited).cdxml`). The result is written to the
+  new file. Neither input is changed and an existing file is never overwritten.
+
+### From the command line
+
+`examples/cdxml_pages.py` does the same without the window. It needs the
+`chemvas` package to be importable (installed, or `PYTHONPATH=app` in a checkout).
+
+```bash
+digest=$(python examples/cdxml_pages.py list figures.cdxml | python -c 'import json,sys; print(json.load(sys.stdin)["source_sha256"])')
+python examples/cdxml_pages.py extract figures.cdxml --page 2 --output page2.cdxml
+# edit page2.cdxml in Chemvas and save it
+python examples/cdxml_pages.py replace figures.cdxml --page 2 \
+  --edited page2.cdxml --source-sha256 "$digest" \
+  --output figures-edited.cdxml
+```
+
+Pages are numbered from 1. `list` prints the page count and a SHA-256 for the
+file and each page. `replace` requires the digest of the multipage file you
+extracted from, and refuses a stale one. Each command prints a JSON report on
+stdout and exits 0, or exits 2 on an error and writes nothing. Output paths must
+not exist.
+
+### Limits
+
+- Replacement is refused, leaving the document unchanged, when the edited file
+  is not a single-page native document, has a different page ID than the chosen
+  page, or changed document settings, shared objects, or existing fonts and
+  colors. Fonts and colors the edit appended are merged.
+- Pages must not reference each other's objects. IDs the edit added that collide
+  with another page are renumbered only where every reference to them is
+  understood; otherwise the replacement is refused.
+- Entity declarations and internal DTDs, non-UTF-8 text, a page nested inside
+  another object, more than 1000 pages and very deep nesting are refused, as is
+  a source or result over the document byte limit. Shared resources are copied
+  into every extracted page, and the split is refused if that would exceed twice
+  the limit.
+- Chemvas snapshot comments are not carried into extracted pages or the merged
+  file, and the merged file is re-serialized, so formatting is not preserved
+  byte for byte. Other pages keep their content.
+- Pages cannot be added, removed or reordered, and the source cannot be updated
+  in place.
+- Single-page behavior is unchanged: a multipage file is still refused by the
+  single-page reader, and binary CDX is still unsupported. The merged file has
+  been checked with Chemvas's own reader only, not in ChemDraw.
+
+See [ADR 0093](adr/0093-multipage-cdxml.md).
 
 ## Autosave & recovery
 
@@ -136,6 +214,7 @@ Export publication-grade figures in plain SVG, PDF, PNG, or TIFF formats:
 - The canvas and exported figures can show branches outside a ring and rotate terminal bonds to separate labels. Each branch moves as a unit. Protected stereobonds and blocked placements can prevent adjustment. MOL export keeps the underlying coordinates.
 - Ordinary double bonds to heteroatoms such as C=O and C=N are centered by default when the bond itself is outside a ring.
 - Charges, radicals, and `double_either` flags in that V2000 subset are kept. 3D coordinates, isotopes, aromatic bond type 4, and V3000 are refused.
+- Wavy bonds are not supported in MOL interchange.
 - A drawn abbreviation such as `Ph` or `CF3` is not an MDL element. Export stops instead of inventing the group's atoms. There is no SMILES field, Molecule Info inspector, 3D preview, or XYZ export.
 
 ## Keyboard shortcuts

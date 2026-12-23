@@ -80,7 +80,7 @@ def build_bond_preview_items(
         style in BOLD_BOND_STYLES
         or is_plain_double_bond_style(style, order)
         or is_dotted_double_bond_style(style, order)
-        or style == "double_either"
+        or style in {"double_either", "wavy"}
         or (style == "single" and order == 1)
     ):
         primitives = _planned_preview(
@@ -146,7 +146,7 @@ def update_bond_preview_items(
         style in BOLD_BOND_STYLES
         or is_plain_double_bond_style(style, order)
         or is_dotted_double_bond_style(style, order)
-        or style == "double_either"
+        or style in {"double_either", "wavy"}
         or (style == "single" and order == 1)
     ):
         primitives = _planned_preview(

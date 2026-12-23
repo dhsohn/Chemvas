@@ -16,7 +16,12 @@ def add_bond_between_points_for(
     )
 
 
+def add_bond_chain_for(canvas, points, style: str, order: int):
+    return canvas.services.structure_build_service.add_bond_chain(points, style, order)
+
+
 __all__ = [
     "add_bond_between_points_for",
+    "add_bond_chain_for",
     "add_bond_for",
 ]

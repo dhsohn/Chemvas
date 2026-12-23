@@ -6,6 +6,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QPainterPath
 
     from chemvas.core.history import HistoryCommand
     from chemvas.ui.canvas.canvas_move_controller import CanvasMoveController
@@ -100,6 +101,11 @@ class ToolContext:
 
     def select_single_structure_item(self, item) -> bool:
         return bool(self.selection_controller.select_single_structure_item(item))
+
+    def select_scene_path(self, path: QPainterPath, *, additive: bool) -> bool:
+        return bool(
+            self.selection_controller.select_scene_path(path, additive=additive)
+        )
 
     def create_text_note(self, pos: QPointF, text: str):
         return self.note_controller.create_text_note(pos, text)

@@ -435,3 +435,54 @@ class CanvasViewDeleteAndBondStyleTest(unittest.TestCase):
             view.bond_renderer.add_bond_graphics.call_args_list[-1], mock.call(1)
         )
         self.assertEqual(record_bond_update.call_count, 2)
+
+    def test_scene_ops_apply_wavy_bond_style_redraws_and_records_update(self) -> None:
+        scene = _FakeScene()
+        bond = Bond(1, 2, 2, style="double")
+        replacement = _FakeSelectableItem()
+        move_controller = SimpleNamespace(redraw_connected_bonds=mock.Mock())
+        record_bond_update = mock.Mock()
+        view = SimpleNamespace(
+            model=MoleculeModel(bonds=[bond]),
+            scene=lambda: scene,
+            runtime_state=canvas_runtime_state(
+                mark_registry=CanvasMarkRegistry(),
+                graph_state=CanvasGraphState(),
+                bond_graphics_state=CanvasBondGraphicsState(),
+            ),
+            _bond_state_dict=mock.Mock(
+                side_effect=lambda recorded: {
+                    "a": recorded.a,
+                    "b": recorded.b,
+                    "style": recorded.style,
+                    "order": recorded.order,
+                }
+            ),
+            services=canvas_runtime_services(
+                history_service=SimpleNamespace(push=mock.Mock()),
+                move_controller=move_controller,
+                canvas_history_recording_service=SimpleNamespace(
+                    record_bond_update=record_bond_update
+                ),
+            ),
+        )
+        set_bond_items_for(view, {0: [_FakeSelectableItem(selected=True)]})
+        view.bond_renderer = SimpleNamespace(
+            add_bond_graphics=mock.Mock(
+                side_effect=lambda bond_id: (
+                    view.runtime_state.bond_graphics_state.bond_items.__setitem__(
+                        bond_id, [replacement]
+                    )
+                )
+            )
+        )
+        controller = _scene_transform_controller_for(view)
+
+        controller.apply_bond_style(0, "wavy", 1)
+
+        self.assertEqual((bond.style, bond.order), ("wavy", 1))
+        self.assertEqual(
+            view.runtime_state.bond_graphics_state.bond_items[0], [replacement]
+        )
+        view.bond_renderer.add_bond_graphics.assert_called_once_with(0)
+        record_bond_update.assert_called_once()

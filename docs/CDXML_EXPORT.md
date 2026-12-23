@@ -18,8 +18,8 @@ The `.cdxml` format remains the default working-document format.
 
 | Area   | What is emitted                                          |
 |--------|----------------------------------------------------------|
-| Atoms  | Pure elements (periodic table), colour, explicit C, Charge annotation; the group labels `Me`, `Ph`, `tBu` as `Nickname` nodes with their full internal graph (see Atom labels) |
-| Bonds  | single/1, double_center/2 (`Center`), side-placed double/2 and double_outer/2 (`Left`/`Right` chosen from drawn lines, including benzene and ring doubles), triple/3, legacy order-2/3 bonds stored with single style, wedge/1 (`WedgeBegin`), hash/1 (`WedgedHashBegin`) with narrow end at begin atom; bold_in/1 and bold_out/1 (`Bold`, see Native bold bonds) |
+| Atoms  | Pure elements (periodic table), colour, explicit C, Charge annotation; the 20 verified group labels (`Me`, `Et`, `Ph`, `tBu`, `t-Bu`, `i-Pr`, `OH`, `NH2`, `SH`, `OMe`, `CF3`, `CO2Me`, `Boc`, `OAc`, `Ms`, `OMs`, `Tf`, `OTf`, `OTs`, `PPh3`) as `Nickname` nodes with their full internal graph (see Atom labels) |
+| Bonds  | single/1, double_center/2 (`Center`), side-placed double/2 and double_outer/2 (`Left`/`Right` chosen from drawn lines, including benzene and ring doubles), triple/3, legacy order-2/3 bonds stored with single style, wedge/1 (`WedgeBegin`), hash/1 (`WedgedHashBegin`) with narrow end at begin atom; bold_in/1 and bold_out/1 (`Bold`, see Native bold bonds); wavy/1 (`Wavy`, see Native wavy bonds) |
 | Lines  | Headless solid, bold and dashed lines (`LineType="Dashed"`, consumer dash pattern), endpoint-order BoundingBox |
 | Arrows | Arrow as grouped line components (shaft + head), M/L path commands only |
 | TS brackets | `square_pair`, `square_left` as grouped unheaded arrows on the drawn M/L vertices; `dagger`, `double_dagger` as one `<t>` with the exact glyph (see Dashed lines and TS brackets) |
@@ -31,9 +31,9 @@ The `.cdxml` format remains the default working-document format.
 
 | Area     | What is refused                                         |
 |----------|---------------------------------------------------------|
-| Atoms    | Other aliases (incl. Ac/Ts, `t-Bu`, `Et`, `OMe`), identifier hydrogens such as `Hᵃ` without a typed binding, fixed-fragment group labels without exactly one plain single attachment, generic aryl with unsupported connections, or labels with a charge/radical, radicals, unsupported or standalone scene marks; hidden atoms are excluded and bonds to them are refused |
+| Atoms    | Aliases without a verified graph (`Ac`, `Ts`, `Ns`), identifier hydrogens such as `Hᵃ` without a typed binding, fixed-fragment group labels without exactly one plain single attachment, generic aryl with unsupported connections, or labels with a charge/radical, radicals, unsupported or standalone scene marks; hidden atoms are excluded and bonds to them are refused |
 | Bonds    | bold_center, non-single bold, chemical dotted with an order other than the exact integer 1, double_either; bonds where drawn side line or narrow begin orientation cannot be confirmed; mismatched style/order |
-| Lines    | Wavy; mirrored                                    |
+| Lines    | Wavy lines (the `wavy` bond style is supported); mirrored |
 | TS brackets | Parentheses, braces; transformed, translucent or outlined items; items not painting their record; dagger glyph fallback |
 | Arrows   | Curved, double, other kinds, labels, mirrored           |
 | Shapes   | Ellipse, rounded_rect, dashed/dotted stroke, translucent fill, mixed colours |
@@ -51,14 +51,39 @@ Leading/trailing facing-glyph anchors use explicit Left/Right justification;
 see ADR 0048. Native baseline and font-face differences remain possible.
 
 - **Pure element symbols** become `<n Element=Z>` as before.
-- **`Me`, `Ph`, `tBu`** become `NodeType="Nickname"` nodes. Each holds an
-  inner `<fragment>` with the group's carbons (`NumHydrogens` 3 for methyl,
-  Kekulé phenyl with one ipso carbon, tert-butyl with a central carbon and
-  three methyls) and one `ExternalConnectionPoint` placed on the outside
-  neighbour. The outside bond keeps its native `B`/`E` order and ends on the
+- **The 20 verified group labels** (table below) become `NodeType="Nickname"`
+  nodes. Each holds an inner `<fragment>` with the group's own atoms
+  (`NumHydrogens` on every atom, `Element` for non-carbon atoms, `Charge` on the
+  inner atom that carries it, Kekulé rings) and one `ExternalConnectionPoint`
+  placed on the outside neighbour. The outside bond keeps its native `B`/`E` order and ends on the
   nickname node. The group needs exactly one ordinary single attachment; zero
   or several attachments, a double/triple/wedge/hash attachment, and a charge
-  or radical annotation on the group are refused. Other aliases are refused.
+  or radical annotation on the group are refused. `Ac` and `Ts` are also
+  element symbols and `Ns` does not say where its nitro group sits, so these
+  three aliases stay refused. Only `Me` and `tBu` label text may be re-read
+  chemically; every other group is defined by its inner graph alone.
+| Label | Group | Attached through |
+|-------|-------|------------------|
+| `Me` | CH3– | C |
+| `Et` | CH3CH2– | C |
+| `Ph` | C6H5– | ipso C |
+| `tBu`, `t-Bu` | (CH3)3C– | central C |
+| `i-Pr` | (CH3)2CH– | CH |
+| `OH`, `NH2`, `SH` | HO–, H2N–, HS– | O, N, S |
+| `OMe` | CH3O– | O |
+| `CF3` | F3C– | C |
+| `CO2Me` | CH3OC(=O)– | carbonyl C |
+| `Boc` | (CH3)3COC(=O)– | carbonyl C |
+| `OAc` | CH3C(=O)O– | O |
+| `Ms`, `OMs` | CH3SO2–, CH3SO2O– | S, O |
+| `Tf`, `OTf` | CF3SO2–, CF3SO2O– | S, O |
+| `OTs` | 4-CH3C6H4SO2O– | O |
+| `PPh3` | (C6H5)3P+– | P, with the +1 charge on the inner phosphorus |
+
+Every graph is checked when the module loads: it belongs to a registered alias,
+is connected, satisfies each atom's valence, and matches the alias's hydrogen
+count (when the alias defines one) and net charge.
+
 - **Literal `Ar`** is ambiguous without a typed binding and is refused. An
   explicit `generic_aryl()` retains the visible `Ar` as a `Nickname` containing
   a native `GenericNickname="ARY"` query. Explicit `element_identity("Ar")`
@@ -355,6 +380,16 @@ fragment's actual page rank; a contacting stroke whose order would reverse refus
 
 Note and fragment overlap checks use the existing Qt painted-ink bounds, rather
 than text hit-box margins; actual overlapping interleaved paint still refuses.
+
+### Native wavy bonds
+
+A `Bond.style="wavy"` bond with order exactly integer 1 exports as a chemical
+`<b Order="1" Display="Wavy">`. It keeps the stored begin/end nodes, so reversing
+`bond.a` and `bond.b` reverses `B` and `E`, and no `<graphic>` is added. Any
+other order, including `True` and `1.0`, is refused with the same exact-integer
+rule as dotted and bold bonds. Chemvas's own CDXML reader returns the bond as
+`wavy`, including after a desktop save and reopen. ChemDraw display of the new
+`Wavy` bonds is not verified.
 
 ### Native bold bonds
 

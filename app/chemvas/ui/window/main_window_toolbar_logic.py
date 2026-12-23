@@ -10,6 +10,7 @@ BOND_STYLE_BY_LABEL: dict[str, tuple[str, int]] = {
     "Wedge": ("wedge", 1),
     "Hash": ("hash", 1),
     "Dotted": ("dotted", 1),
+    "Wavy": ("wavy", 1),
 }
 
 ORBITAL_TYPE_BY_LABEL: dict[str, str] = {
