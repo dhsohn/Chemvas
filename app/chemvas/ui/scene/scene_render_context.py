@@ -94,6 +94,9 @@ class SceneRenderState:
     native_caption_placements: dict[int, tuple[float, float, str, float]] = field(
         default_factory=dict
     )
+    # Display-only rotated endpoints for terminal bonds clearing label glyph
+    # collisions; derived from canonical model coordinates and never persisted.
+    display_atom_positions: dict[int, tuple[float, float]] = field(default_factory=dict)
     arrow_state: AnnotationCollection[Arrow] = field(
         default_factory=AnnotationCollection
     )

@@ -7,7 +7,10 @@ from chemvas.domain.document.bond_line_offsets import (
     CANVAS_DOUBLE_SPACING_FACTOR,
     bond_line_offsets,
 )
+from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.features.rendering import (
+    DOUBLE_STYLE_CENTER,
+    DOUBLE_STYLE_DEFAULT,
     dotted_bond_dot_centers,
     dotted_radius,
     dotted_spacing,
@@ -99,8 +102,12 @@ class BondLineGeometryService:
         dx = x2 - x1
         dy = y2 - y1
         length = math.hypot(dx, dy) or 1.0
+        positions = getattr(self.context.state, "display_atom_positions", None)
+        has_display_override = bool(
+            positions and (a_id in positions or b_id in positions)
+        )
         offset_unit = None
-        if a_id is not None and b_id is not None:
+        if a_id is not None and b_id is not None and not has_display_override:
             offset_unit = self.context.geometry.bond_offset_unit_3d(a_id, b_id)
         if offset_unit is not None:
             nx, ny = offset_unit[0], offset_unit[1]
@@ -140,8 +147,47 @@ class BondLineGeometryService:
         )
         return first, second
 
+    def _source_bond_style(self, a_id: int, b_id: int) -> str | None:
+        painting = self.context.state.bond_graphics_state.painting_style
+        if painting and painting[:2] == (a_id, b_id):
+            return painting[2]
+        for bond_id in self.graph.atom_bond_ids.get(a_id, ()):
+            if bond_id in self.graph.atom_bond_ids.get(b_id, ()):
+                bond = self.context.model.bond_for_id(bond_id)
+                return bond.style if bond is not None else None
+        return None
+
+    def _acyclic_double_position(
+        self, style: str, a_id: int | None, b_id: int | None
+    ) -> str:
+        """Resolve default placement for non-ring strokes and terminal labels."""
+        if style != DOUBLE_STYLE_DEFAULT or a_id is None or b_id is None:
+            return style
+        # Bold and dotted variants also pass a normalized plain position here.
+        # Keep the original family and explicit side tokens authoritative.
+        if self._source_bond_style(a_id, b_id) not in ("single", DOUBLE_STYLE_DEFAULT):
+            return style
+        if self._has_directed_side(a_id, b_id):
+            return style
+        for atom_id in (a_id, b_id):
+            atom = self.context.model.atoms.get(atom_id)
+            if atom is None or atom.element in ("H", "C"):
+                continue
+            if atom.element in ATOMIC_NUMBERS:
+                return DOUBLE_STYLE_CENTER
+        return style
+
     def terminal_label_offset(self, atom_id: int) -> tuple[float, float]:
         """Center a terminal label between the same two painted bond axes."""
+        return self.terminal_label_offset_for(atom_id)
+
+    def terminal_label_offset_for(
+        self,
+        atom_id: int,
+        *,
+        display_positions: dict[int, tuple[float, float]] | None = None,
+    ) -> tuple[float, float]:
+        """Center a terminal label using canonical or candidate display coordinates."""
         bond_ids = self.graph.atom_bond_ids.get(atom_id, ())
         if len(bond_ids) != 1:
             return 0.0, 0.0
@@ -150,11 +196,24 @@ class BondLineGeometryService:
             bond.style, bond.order
         ):
             return 0.0, 0.0
-        a, b = self.context.model.atoms[bond.a], self.context.model.atoms[bond.b]
-        nx, ny = self._plain_double_normal(a.x, a.y, b.x, b.y, bond.a, bond.b)
-        distances = self._native_double_distances(
-            double_position_for_style(bond.style, bond.order)
+        a = self.context.model.atoms.get(bond.a)
+        b = self.context.model.atoms.get(bond.b)
+        if a is None or b is None:
+            return 0.0, 0.0
+        positions = (
+            getattr(self.context.state, "display_atom_positions", None)
+            if display_positions is None
+            else display_positions
         )
+        ax, ay = positions.get(bond.a, (a.x, a.y)) if positions else (a.x, a.y)
+        bx, by = positions.get(bond.b, (b.x, b.y)) if positions else (b.x, b.y)
+        nx, ny = self._plain_double_normal(
+            ax, ay, bx, by, bond.a, bond.b, display_positions=positions
+        )
+        position = self._acyclic_double_position(
+            double_position_for_style(bond.style, bond.order), bond.a, bond.b
+        )
+        distances = self._native_double_distances(position)
         shift = sum(distances) / 2.0
         return nx * shift, ny * shift
 
@@ -164,9 +223,16 @@ class BondLineGeometryService:
         b_id: int | None,
         origin_x: float,
         origin_y: float,
+        *,
+        display_positions: dict[int, tuple[float, float]] | None = None,
     ) -> QPointF | None:
         if a_id is None or b_id is None:
             return None
+        positions = (
+            getattr(self.context.state, "display_atom_positions", None)
+            if display_positions is None
+            else display_positions
+        )
         points: list[tuple[float, float]] = []
         candidate_bond_ids = set(self.graph.atom_bond_ids.get(a_id, ())) | set(
             self.graph.atom_bond_ids.get(b_id, ())
@@ -176,18 +242,24 @@ class BondLineGeometryService:
             if bond is None:
                 continue
             if bond.a == a_id and bond.b != b_id:
-                other = self.context.model.atoms.get(bond.b)
+                other_id = bond.b
             elif bond.b == a_id and bond.a != b_id:
-                other = self.context.model.atoms.get(bond.a)
+                other_id = bond.a
             elif bond.a == b_id and bond.b != a_id:
-                other = self.context.model.atoms.get(bond.b)
+                other_id = bond.b
             elif bond.b == b_id and bond.a != a_id:
-                other = self.context.model.atoms.get(bond.a)
+                other_id = bond.a
             else:
-                other = None
+                continue
+            other = self.context.model.atoms.get(other_id)
             if other is None:
                 continue
-            points.append((other.x - origin_x, other.y - origin_y))
+            ox, oy = (
+                positions.get(other_id, (other.x, other.y))
+                if positions
+                else (other.x, other.y)
+            )
+            points.append((ox - origin_x, oy - origin_y))
         if not points:
             return None
         point_factory = self._point_factory
@@ -213,14 +285,8 @@ class BondLineGeometryService:
         )
         if original is None:
             return True
-        painting = self.context.state.bond_graphics_state.painting_style
-        if painting and painting[:2] == (a_id, b_id):
-            return painting[2] != original
-        for bond_id in self.graph.atom_bond_ids.get(a_id, ()):
-            if bond_id in self.graph.atom_bond_ids.get(b_id, ()):
-                bond = self.context.model.bond_for_id(bond_id)
-                return bond is not None and bond.style != original
-        return False
+        source = self._source_bond_style(a_id, b_id)
+        return source is not None and source != original
 
     def _plain_double_normal(
         self,
@@ -230,13 +296,25 @@ class BondLineGeometryService:
         y2: float,
         a_id: int | None = None,
         b_id: int | None = None,
+        *,
+        display_positions: dict[int, tuple[float, float]] | None = None,
     ) -> tuple[float, float]:
         if self._has_directed_side(a_id, b_id):
             return self.context.geometry.line_normal(x1, y1, x2, y2, None)
-        target = self._double_neighbor_target(a_id, b_id, x1, y1)
+        target = self._double_neighbor_target(
+            a_id, b_id, x1, y1, display_positions=display_positions
+        )
         if target is not None:
             return self.context.geometry.line_normal(0, 0, x2 - x1, y2 - y1, target)
-        if a_id is not None and b_id is not None:
+        positions = (
+            getattr(self.context.state, "display_atom_positions", None)
+            if display_positions is None
+            else display_positions
+        )
+        has_display_override = bool(
+            positions and (a_id in positions or b_id in positions)
+        )
+        if a_id is not None and b_id is not None and not has_display_override:
             offset_unit = self.context.geometry.bond_offset_unit_3d(a_id, b_id)
             if offset_unit is not None:
                 return offset_unit[0], offset_unit[1]
@@ -263,7 +341,7 @@ class BondLineGeometryService:
             y1,
             x2,
             y2,
-            style=style,
+            style=self._acyclic_double_position(style, a_id, b_id),
             normal=(inner_nx, inner_ny),
             a_id=a_id,
             b_id=b_id,
@@ -290,6 +368,10 @@ class BondLineGeometryService:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return ()
+        positions = getattr(self.context.state, "display_atom_positions", None)
+        ax, ay = (
+            positions.get(atom_id, (atom.x, atom.y)) if positions else (atom.x, atom.y)
+        )
         values = []
         for bond_id in self.graph.atom_bond_ids.get(atom_id, ()):
             bond = self.context.model.bond_for_id(bond_id)
@@ -301,8 +383,63 @@ class BondLineGeometryService:
             peer = self.context.model.atoms.get(peer_id)
             if peer is None:
                 continue
-            values.append((peer.x - atom.x, peer.y - atom.y))
+            px, py = (
+                positions.get(peer_id, (peer.x, peer.y))
+                if positions
+                else (peer.x, peer.y)
+            )
+            values.append((px - ax, py - ay))
         return tuple(values)
+
+    def _stroke_endpoint_cotangent(
+        self,
+        atom_id: int | None,
+        other_id: int | None,
+        vx: float,
+        vy: float,
+        nx: float,
+        ny: float,
+    ) -> float:
+        """Outer-perimeter miter cotangent at one stroke endpoint.
+
+        Multi-bond junctions with neighbors on both sides of the stroke have no
+        exposed reflex outer corner and end flat so acute pairs cannot shoot a
+        spike past the vertex. When all neighbors lie on one side, the outer
+        edge meets the furthest perimeter neighbor (smallest cotangent).
+        """
+        length = math.hypot(vx, vy)
+        if length <= 1e-9:
+            return 0.0
+        vectors = self._neighbor_vectors(atom_id, other_id)
+        if not vectors:
+            return 0.0
+        pos_min: float | None = None
+        neg_min: float | None = None
+        for ux, uy in vectors:
+            dist = math.hypot(ux, uy)
+            if dist <= 1e-9:
+                continue
+            side = ux * nx + uy * ny
+            cosine = max(-1.0, min(1.0, (vx * ux + vy * uy) / (length * dist)))
+            if abs(side) <= 1e-9 * dist:
+                if cosine < 0.0:
+                    return 0.0
+                continue
+            if cosine >= 1.0 - 1e-9:
+                continue
+            cot = math.sqrt((1.0 + cosine) / (1.0 - cosine))
+            if side > 0.0:
+                if pos_min is None or cot < pos_min:
+                    pos_min = cot
+            elif neg_min is None or cot < neg_min:
+                neg_min = cot
+            if pos_min is not None and neg_min is not None:
+                return 0.0
+        if pos_min is not None:
+            return pos_min
+        if neg_min is not None:
+            return -neg_min
+        return 0.0
 
     def native_double_segments(
         self, x1, y1, x2, y2, *, style, normal, a_id=None, b_id=None
@@ -347,29 +484,33 @@ class BondLineGeometryService:
         )
         half = self.context.renderer.bond_line_width() / 2.0
         on_axis = abs((x1 - a.x) * nx + (y1 - a.y) * ny) < 1e-7
+        max_shift = min(6.0 * half, 0.45 * length)
+        cot_a = (
+            self._stroke_endpoint_cotangent(a_id, b_id, dx, dy, nx, ny)
+            if on_axis and math.hypot(x1 - a.x, y1 - a.y) < 1e-7
+            else 0.0
+        )
+        cot_b = (
+            self._stroke_endpoint_cotangent(b_id, a_id, -dx, -dy, nx, ny)
+            if on_axis and math.hypot(x2 - b.x, y2 - b.y) < 1e-7
+            else 0.0
+        )
+        ux, uy = dx / length, dy / length
 
-        def endpoint(x, y, atom, first, second, vx, vy, off):
-            shift = 0.0
-            if on_axis and math.hypot(x - atom.x, y - atom.y) < 1e-7:
-                cot = self._double_endpoint_cotangent(first, second, vx, vy, nx, ny)
-                if cot is None:
-                    opposite = self._double_endpoint_cotangent(
-                        first, second, vx, vy, -nx, -ny
-                    )
-                    cot = -opposite if opposite is not None else 0.0
-                shift = off * cot
-                if abs(shift) > 6 * half:
-                    shift = 0.0
+        def endpoint(x, y, dir_x, dir_y, cot, off):
+            shift = off * cot
+            if abs(shift) > max_shift:
+                shift = 0.0
             return (
-                x + nx * off + vx / length * shift,
-                y + ny * off + vy / length * shift,
+                x + nx * off + dir_x * shift,
+                y + ny * off + dir_y * shift,
             )
 
         return [
-            endpoint(x1, y1, a, a_id, b_id, dx, dy, -half),
-            endpoint(x2, y2, b, b_id, a_id, -dx, -dy, -half),
-            endpoint(x2, y2, b, b_id, a_id, -dx, -dy, half),
-            endpoint(x1, y1, a, a_id, b_id, dx, dy, half),
+            endpoint(x1, y1, ux, uy, cot_a, -half),
+            endpoint(x2, y2, -ux, -uy, cot_b, -half),
+            endpoint(x2, y2, -ux, -uy, cot_b, half),
+            endpoint(x1, y1, ux, uy, cot_a, half),
         ]
 
     def _stereo_label_trim(self, a_id, b_id, x1, y1, x2, y2):

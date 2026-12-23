@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any, Protocol
 
@@ -23,6 +24,7 @@ _MOVE_BY_ITEM_KINDS = frozenset(
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
+    from contextlib import AbstractContextManager
 
     from chemvas.domain.document import MoleculeModel, Shape, TSBracket
     from chemvas.domain.points import PointLike
@@ -54,6 +56,7 @@ class MovePorts:
     bond_items: Callable[[int], Iterable[Any]]
     update_bond_geometry: Callable[[int, bool], object]
     redraw_bond: Callable[[int], bool]
+    defer_layout: Callable[[], AbstractContextManager[None]] = nullcontext
     redraw_connected_bonds: Callable[[int, int | None], object]
     ring_items: Callable[[], Sequence[Any]]
     update_ring_fills_for_atoms: Callable[[set[int]], object]
@@ -80,6 +83,15 @@ class MovePorts:
     def for_canvas(cls, canvas: CanvasView) -> MovePorts:
         runtime = lambda: canvas.runtime_state  # noqa: E731 - late-bound accessor
         services = lambda: canvas.services  # noqa: E731 - late-bound accessor
+
+        def defer_layout():
+            context = getattr(canvas, "render_context", None)
+            labels = getattr(context, "atom_labels", None)
+            return (
+                labels.defer_collision_resolution()
+                if labels is not None
+                else nullcontext()
+            )
 
         def handles_for(item: Any) -> Iterable[Any]:
             handles = runtime().handle_state
@@ -114,6 +126,7 @@ class MovePorts:
             update_bond_geometry=lambda bond_id, rebuild: update_bond_geometry_for(
                 canvas, bond_id, allow_topology_rebuild=rebuild
             ),
+            defer_layout=defer_layout,
             redraw_bond=lambda bond_id: canvas.bond_renderer.redraw_bond(bond_id),
             redraw_connected_bonds=lambda atom_id, skip: (
                 canvas.bond_renderer.redraw_connected_bonds(atom_id, skip_bond_id=skip)
@@ -308,8 +321,9 @@ class CanvasMoveController:
 
     def redraw_bonds_for_atoms(self, atom_ids: set[int]) -> None:
         internal, dependent = self.geometry_bond_sets_for_atom_ids(atom_ids)
-        for bond_id in internal | dependent:
-            self.redraw_bond(bond_id)
+        with self.ports.defer_layout():
+            for bond_id in internal | dependent:
+                self.redraw_bond(bond_id)
 
     def update_bond_geometries_for_atoms(
         self, atom_ids: set[int], *, rebuild_stale_bond_topology: bool = False
@@ -323,8 +337,9 @@ class CanvasMoveController:
         """
 
         internal, dependent = self.geometry_bond_sets_for_atom_ids(atom_ids)
-        for bond_id in internal | dependent:
-            self.ports.update_bond_geometry(bond_id, rebuild_stale_bond_topology)
+        with self.ports.defer_layout():
+            for bond_id in internal | dependent:
+                self.ports.update_bond_geometry(bond_id, rebuild_stale_bond_topology)
 
     def redraw_bond(self, bond_id: int) -> bool:
         return self.ports.redraw_bond(bond_id)

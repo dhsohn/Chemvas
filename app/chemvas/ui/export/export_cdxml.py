@@ -511,15 +511,18 @@ def _bond_axis(
     model: MoleculeModel,
     bond: Bond,
     bond_id: int,
+    positions: dict[int, tuple[float, float]] | None = None,
 ) -> tuple[float, float, float, float]:
     a = model.atoms[bond.a]
     b = model.atoms[bond.b]
-    length = math.hypot(b.x - a.x, b.y - a.y)
+    ax, ay = positions.get(bond.a, (a.x, a.y)) if positions else (a.x, a.y)
+    bx, by = positions.get(bond.b, (b.x, b.y)) if positions else (b.x, b.y)
+    length = math.hypot(bx - ax, by - ay)
     if length <= 1e-9:
         raise CdxmlUnsupportedObjectError(
             "bond", str(bond_id), "a zero-length bond has no drawable direction"
         )
-    return a.x, a.y, (b.x - a.x) / length, (b.y - a.y) / length
+    return ax, ay, (bx - ax) / length, (by - ay) / length
 
 
 def _axis_coords(
@@ -548,12 +551,7 @@ def _rendered_double_position(
     bond: Bond,
     bond_id: int,
 ) -> str:
-    """CDXML side of a side-placed double's second line, as actually drawn.
-
-    The renderer keeps one line on the bond axis and offsets the other toward
-    the ring centre or the substituents. CDX defines ``Right``/``Left`` as
-    seen looking from the begin atom to the end atom.
-    """
+    """Measure default double strokes against their displayed bond axis."""
     from PyQt6.QtWidgets import QGraphicsLineItem
 
     items = context.state.bond_graphics_state.bond_items.get(bond_id) or []
@@ -563,12 +561,16 @@ def _rendered_double_position(
         raise CdxmlUnsupportedObjectError(
             "bond", str(bond_id), "the drawn double bond lines could not be read"
         )
-    axis = _bond_axis(context.model, bond, bond_id)
+    axis = _bond_axis(
+        context.model, bond, bond_id, context.state.display_atom_positions
+    )
     offsets: list[float] = []
     for item in items:
         x1, y1, x2, y2 = _scene_line(item)
         offsets.append(_axis_coords(axis, (x1 + x2) / 2, (y1 + y2) / 2)[1])
     on_axis, beside = sorted(offsets, key=abs)
+    if abs(beside) > 1e-6 and math.isclose(on_axis, -beside, abs_tol=1e-6):
+        return "Center"
     if abs(beside) <= 1e-6 or abs(on_axis) > abs(beside) * 0.25:
         raise CdxmlUnsupportedObjectError(
             "bond",

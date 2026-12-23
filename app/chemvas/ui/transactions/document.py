@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
@@ -384,24 +384,27 @@ class DocumentSavepoint:
             if context is not None:
                 context.geometry.invalidate_ring_cache()
             bonds = getattr(self.canvas_model, "bonds", ()) or ()
-            for bond_id, bond in enumerate(cast("Any", bonds)):
-                if bond is None:
-                    continue
-                if (
-                    self.move_scope is not None
-                    and bond_id not in self.move_scope.bond_ids
-                ):
-                    # A canonical redraw of a bond outside the gesture's
-                    # footprint would be a terminal writer with no exact
-                    # snapshot to stay authoritative over it — it must not
-                    # rewrite graphics the gesture never touched (a prior
-                    # drag legitimately leaves interior bond items translated
-                    # via moveBy rather than in canonical form).
-                    continue
-                try:
-                    renderer.update_bond_geometry(bond_id)
-                except Exception as exc:
-                    secondary_errors.append(exc)
+            labels = getattr(context, "atom_labels", None)
+            defer = getattr(labels, "defer_collision_resolution", None)
+            with defer() if callable(defer) else nullcontext():
+                for bond_id, bond in enumerate(cast("Any", bonds)):
+                    if bond is None:
+                        continue
+                    if (
+                        self.move_scope is not None
+                        and bond_id not in self.move_scope.bond_ids
+                    ):
+                        # A canonical redraw of a bond outside the gesture's
+                        # footprint would be a terminal writer with no exact
+                        # snapshot to stay authoritative over it — it must not
+                        # rewrite graphics the gesture never touched (a prior
+                        # drag legitimately leaves interior bond items translated
+                        # via moveBy rather than in canonical form).
+                        continue
+                    try:
+                        renderer.update_bond_geometry(bond_id)
+                    except Exception as exc:
+                        secondary_errors.append(exc)
         except Exception as exc:
             secondary_errors.append(exc)
 

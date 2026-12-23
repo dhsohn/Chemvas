@@ -115,8 +115,9 @@ class CanvasBondMutationService:
         self.graph_service.rebuild_bond_adjacency()
         # Refreshes labels and surviving neighbours; undrawn bonds are skipped.
         self._relayout_atom_labels(atom_ids, refresh_ring_bonds=True)
-        for bond_id in bond_states:
-            self.context.bonds.redraw_bond(bond_id)
+        with self.context.atom_labels.defer_collision_resolution():
+            for bond_id in bond_states:
+                self.context.bonds.redraw_bond(bond_id)
         self.hit_testing_service.mark_spatial_index_dirty()
 
     def remove_appended_bonds(self, start: int) -> None:
