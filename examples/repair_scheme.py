@@ -1,11 +1,13 @@
-"""Standardize simple two-component reaction schemes in a new directory.
+"""Standardize reaction schemes in a new directory.
 
 Run python examples/repair_scheme.py SOURCE.cdxml --output-dir NEW.
 A trusted --proposer executable reads one JSON request and writes one
-{source_sha256, gap} object per round. Exit 0 pass, 1 review, or 2 error.
+{source_sha256, gap} object per round. With --layout PLAN, explicit rows
+are fixed and proposals may also specify row_gap. Exit 0 pass, 1 review, or 2 error.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import os
@@ -217,10 +219,31 @@ def default_gap(history, args):
     return gap
 
 
+def _default_spacing(history, args, rows):
+    row_gap = args.row_gap
+    if history:
+        last = history[-1]
+        row_gap = last["row_gap"]
+        if (
+            len(rows) > 1
+            and row_gap - args.min_row_gap > GAP_TOL
+            and any(issue["code"] == "too-tall" for issue in last["rejected_issues"])
+        ):
+            return last["gap"], args.min_row_gap
+    # Height constraints from wider row spacing may no longer apply.
+    current = [entry for entry in history if entry["row_gap"] == row_gap]
+    gap = default_gap(current, args)
+    return None if gap is None else (gap, row_gap)
+
+
 def validate_proposal(proposal, source_sha256, args, tried):
+    layout = getattr(args, "layout", None) is not None
+    keys = {"source_sha256", "gap"}
+    if layout and isinstance(proposal, dict) and "row_gap" in proposal:
+        keys.add("row_gap")
     if (
         not isinstance(proposal, dict)
-        or proposal.keys() != {"source_sha256", "gap"}
+        or proposal.keys() != keys
         or proposal["source_sha256"] != source_sha256
     ):
         raise ValueError("Expected {source_sha256, gap} bound to current source")
@@ -230,6 +253,15 @@ def validate_proposal(proposal, source_sha256, args, tried):
     gap = float(gap)
     if not (args.min_gap <= gap <= args.max_gap):
         raise ValueError("Proposed gap is outside [min_gap, max_gap]")
+    if layout:
+        row_gap = proposal.get("row_gap", args.row_gap)
+        if not _finite(row_gap) or not args.min_row_gap <= row_gap <= args.row_gap:
+            raise ValueError("Expected finite row_gap in [min_row_gap, row_gap]")
+        if any(
+            abs(gap - g) <= GAP_TOL and abs(row_gap - r) <= GAP_TOL for g, r in tried
+        ):
+            raise ValueError("Proposed spacing pair was already tried")
+        return gap, float(row_gap)
     if _already_tried(gap, tried):
         raise ValueError("Proposed gap was already tried")
     return gap
@@ -297,13 +329,19 @@ def _check_arrow_alignment(after_state, axis, scheme):
 
 
 def _max_move(placements, before_arrow, after_arrow):
-    block_move = max(max(abs(p["dx"]), abs(p["dy"])) for p in placements)
-    arrow_move = max(
+    return max(_block_move(placements), _arrow_move(before_arrow, after_arrow))
+
+
+def _block_move(placements):
+    return max(max(abs(p["dx"]), abs(p["dy"])) for p in placements)
+
+
+def _arrow_move(before_arrow, after_arrow):
+    return max(
         abs(after_arrow[k][i] - before_arrow[k][i])
         for k in ("start", "end")
         for i in (0, 1)
     )
-    return max(block_move, arrow_move)
 
 
 def build_candidate(source, directory, scheme, gap, tracked, entry):
@@ -315,7 +353,11 @@ def build_candidate(source, directory, scheme, gap, tracked, entry):
         "version": 1,
         "source_sha256": digest,
         "gap": gap,
-        "rows": [
+    }
+    if "rows" in scheme:
+        spec.update(rows=scheme["rows"], row_gap=entry["row_gap"])
+    else:
+        spec["rows"] = [
             {
                 "blocks": [
                     {"atoms": scheme["left_atoms"]},
@@ -323,8 +365,7 @@ def build_candidate(source, directory, scheme, gap, tracked, entry):
                 ],
                 "arrows": [0],
             }
-        ],
-    }
+        ]
     layout_file = directory / "layout.json"
     with layout_file.open("x", encoding="utf-8") as stream:
         json.dump(spec, stream, allow_nan=False)
@@ -357,8 +398,8 @@ def build_candidate(source, directory, scheme, gap, tracked, entry):
         or out.get("source_sha256") != digest
         or out.get("layout_sha256") != layout_hash
         or out.get("written") is not True
-        or out.get("row_count") != 1
-        or out.get("block_count") != 2
+        or out.get("row_count") != len(spec["rows"])
+        or out.get("block_count") != sum(len(row["blocks"]) for row in spec["rows"])
     ):
         raise ValueError("Invalid layout-document report")
     out_hash = out.get("output_sha256")
@@ -371,7 +412,12 @@ def build_candidate(source, directory, scheme, gap, tracked, entry):
     ):
         raise ValueError("Invalid or mismatched candidate document hash")
     placements = out.get("placements")
-    axis = _check_placements(placements, scheme)
+    if "rows" in scheme:
+        from scheme_rows import placement_axes, retain_source_pngs
+
+        axis = placement_axes(placements, scheme["rows"])
+    else:
+        axis = _check_placements(placements, scheme)
     tracked[candidate] = out_hash
     w, h = out.get("layout_width"), out.get("layout_height")
     entry.update(
@@ -379,6 +425,19 @@ def build_candidate(source, directory, scheme, gap, tracked, entry):
         layout_width=w if _finite(w) else None,
         layout_height=h if _finite(h) else None,
     )
+    if "rows" in scheme:
+        with checked(tracked):
+            data = retain_source_pngs(source, candidate)
+            if data is not None:
+                candidate = directory / "translated.cdxml"
+                with candidate.open("xb") as stream:
+                    stream.write(data)
+                tracked[candidate] = hashlib.sha256(data).hexdigest()
+                entry.update(
+                    cli_candidate_sha256=out_hash,
+                    candidate_sha256=tracked[candidate],
+                    source_pngs_retained=True,
+                )
     return candidate, placements, axis
 
 
@@ -386,6 +445,8 @@ def _propose(
     args, number, inspection, initial, history, report, scheme, digest, expected, tried
 ):
     if not args.proposer:
+        if "rows" in scheme:
+            return _default_spacing(history, args, scheme["rows"]), None
         return default_gap(history, args), None
     request = {
         "round": number,
@@ -396,6 +457,8 @@ def _propose(
         "source_sha256": digest,
         "scheme": scheme,
     }
+    if "rows" in scheme:
+        request["arrow_labels"] = report["arrow_labels"]
     check_files(expected)
     try:
         proposal = command([args.proposer], request)
@@ -414,6 +477,11 @@ def _verify_candidate(source, candidate, placements, axis, scheme, report, track
         raise ValueError("Invalid structure digest")
     if report.setdefault("invariant_sha256", invariant) != invariant:
         raise ValueError("Structure digest changed")
+    if "rows" in scheme:
+        from scheme_rows import verify_rows
+
+        verify_rows(after_state, axis, scheme["rows"])
+        return after_state["arrows"]
     return _check_arrow_alignment(after_state, axis, scheme)
 
 
@@ -442,14 +510,23 @@ def repair(args, report, expected, preflight_settings):
         or doc.source_sha256 != digest
     ):
         raise ValueError("Invalid inspection or source hash")
-    scheme, unsupported = _check_scheme(
-        doc.state, inspection.get("components"), doc.has_snapshot
-    )
-    if unsupported:
-        report["unsupported_reason"] = unsupported
-        return source, "unsupported", "review"
+    components = inspection.get("components")
+    if getattr(args, "layout", None) is not None:
+        from scheme_rows import read_rows
+
+        with checked(expected):
+            rows = read_rows(
+                args.layout, digest, doc.state, components, doc.has_snapshot
+            )
+        scheme = {"rows": rows}
+        report["arrow_labels"] = [a.get("labels") or {} for a in doc.state["arrows"]]
+    else:
+        scheme, unsupported = _check_scheme(doc.state, components, doc.has_snapshot)
+        if unsupported:
+            report["unsupported_reason"] = unsupported
+            return source, "unsupported", "review"
     report["scheme"] = scheme
-    before_arrow = doc.state["arrows"][0]
+    before_arrows = doc.state["arrows"]
     before_counts = counts(initial)
     tried = []
 
@@ -462,7 +539,7 @@ def repair(args, report, expected, preflight_settings):
             "status": "rejected",
             "rejected_issues": [],
         }
-        gap, error = _propose(
+        spacing, error = _propose(
             args,
             number,
             inspection,
@@ -478,9 +555,13 @@ def repair(args, report, expected, preflight_settings):
             entry["reason"] = error
             history.append(entry)
             continue
-        if gap is None:
+        if spacing is None:
             break
-        tried.append(gap)
+        tried.append(spacing)
+        if "rows" in scheme:
+            gap, entry["row_gap"] = spacing
+        else:
+            gap = spacing
         entry.update(gap=gap, status="error")
         history.append(entry)
 
@@ -491,10 +572,18 @@ def repair(args, report, expected, preflight_settings):
         )
         if candidate is None:
             continue
-        after_arrow = _verify_candidate(
+        verified_arrows = _verify_candidate(
             source, candidate, placements, axis, scheme, report, tracked
         )
-        move = _max_move(placements, before_arrow, after_arrow)
+        if "rows" in scheme:
+            moves = [
+                _arrow_move(old, new)
+                for old, new in zip(before_arrows, verified_arrows, strict=True)
+            ]
+            entry["arrow_displacements"] = moves
+            move = max(max(moves), _block_move(placements))
+        else:
+            move = _max_move(placements, before_arrows[0], verified_arrows)
         entry["max_displacement"] = move
         after = assess(candidate, directory / "preflight", preflight_settings, tracked)
         entry.update(
@@ -542,6 +631,10 @@ def run(args, report, stream, preflight_settings):
         args.output_dir / "report.json": os.fstat(stream.fileno()),
         source: report["source_sha256"],
     }
+    if getattr(args, "layout", None) is not None:
+        if args.layout.is_symlink() or not args.layout.is_file():
+            raise ValueError("Expected a regular layout file")
+        expected[args.layout] = report["layout_sha256"] = sha256(args.layout)
     with checked(expected):
         current, reason, status = repair(args, report, expected, preflight_settings)
     verified = reason != "unsupported" and bool(report.get("invariant_sha256"))
@@ -563,6 +656,9 @@ def main():
     for name, opts in (
         ("source", {"type": Path}),
         ("--output-dir", {"required": True, "type": Path}),
+        ("--layout", {"type": Path, "metavar": "PLAN"}),
+        ("--row-gap", {"type": positive, "default": 30.0}),
+        ("--min-row-gap", {"type": positive, "default": 6.0}),
         ("--proposer", {}),
         ("--max-rounds", {"type": int, "default": 4}),
         ("--width-mm", {"type": positive, "default": DEFAULT_WIDTH_MM}),
@@ -587,6 +683,10 @@ def main():
         p.error("--max-rounds must be positive")
     if args.min_gap > args.gap:
         p.error("--min-gap must not exceed --gap")
+    if args.layout is not None:
+        args.layout = args.layout.absolute()
+        if args.min_row_gap > args.row_gap:
+            p.error("--min-row-gap must not exceed --row-gap")
     if args.max_gap is None:
         args.max_gap = max(DEFAULT_MAX_GAP, args.gap)
     elif args.max_gap < args.gap:
@@ -604,6 +704,8 @@ def main():
         "max_gap": args.max_gap,
         "max_rounds": args.max_rounds,
     }
+    if args.layout is not None:
+        settings.update(row_gap=args.row_gap, min_row_gap=args.min_row_gap)
     report = {
         "status": "error",
         "structure_verified": False,

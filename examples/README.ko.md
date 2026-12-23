@@ -65,6 +65,24 @@ python examples/repair_scheme.py examples/first-scheme.cdxml --output-dir scheme
 
 다른 종류의 화살표, 추가 성분, 자유 주석, 도형, 오비탈, 괄호 또는 Chemvas 스냅샷이 없는 문서는 `review`로 중단됩니다. 실행 파일에 점검 결과, 그림 정보, 구조가 전달되므로 신뢰할 수 있는 코드만 사용하고 화학적 정확성, 조건 표기, 가독성, 외관은 별도로 검토하세요.
 
+## 다단계 반응식과 독립된 여러 행
+
+A → B → C처럼 여러 단계가 이어지거나 여러 행이 독립된 반응식에는 기존 명령에 `--layout PLAN.json`을 추가하세요. 생략하면 기존 단일 행 처리 방식이 유지됩니다.
+
+```sh
+python examples/multistep_example.py --output-dir demo
+python examples/repair_scheme.py demo/source.cdxml --layout demo/layout.json --output-dir checked --width-mm 160 --min-font-pt 6
+```
+
+사용자가 직접 작성한 신뢰할 수 있는 행만 사용하세요. 원자 ID는 `inspect-document`에서 복사하고 저장된 화살표 인덱스는 반응 순서대로 나열하세요. `source_sha256`에는 원본 CDXML 파일의 바이트 전체로 계산한 SHA-256을 넣으세요. 추가 필드는 허용되지 않습니다.
+
+`{"format":"chemvas-scheme-layout","version":1,"source_sha256":"<sha256>","rows":[{"blocks":[{"atoms":[0,1]},{"atoms":[2,3]},{"atoms":[4,5]}],"arrows":[0,1]}]}`
+
+각 행에는 블록이 두 개 이상 필요합니다. 블록마다 연결 성분 하나를 통째로 넣고 인접한 블록 사이에 화살표를 하나씩 지정하세요. 전체 행을 통틀어 모든 원자와 화살표를 정확히 한 번씩 사용하세요. 라벨이 연결된 일반 수평 오른쪽 단일 화살표만 지원합니다. Chemvas 스냅샷이 필요하며 자유 주석, 도형, 오비탈, 괄호는 지원하지 않습니다.
+
+매 시도마다 `rows`를 그대로 `layout-document`에 전달해 화살표 순서를 유지하고 열 수가 같은 행끼리 열을 맞춥니다. 반응을 추측하지 않습니다. 기존 `verify_scheme` 검사와 고정된 폭·높이·글자 크기 기준을 그대로 적용합니다.
+`--layout`을 사용할 때만 행 간격을 추가로 조절할 수 있습니다. `--row-gap`(기본 `30`)과 `--min-row-gap`(기본 `6`)은 도면 단위로 양수를 지정하세요. 이때만 `--proposer`의 표준 출력 JSON `{"source_sha256":"<sha256>","gap":8}`에 `"row_gap":24`를 추가할 수 있습니다. 간격 변경만 제안할 수 있습니다.
+
 ## 출판 그림 갤러리
 
 모든 샘플 PNG 그림은 600 DPI로 출력되었습니다.
