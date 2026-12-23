@@ -65,6 +65,24 @@ With `--proposer`, supply a trusted local executable run directly without a shel
 
 Unsupported arrows, extra components, free notes, shapes, orbitals, brackets, or files without a Chemvas snapshot stop as `review`. Treat `--proposer` as trusted code because it receives the inspection, figure data, and structure, and review chemistry, conditions, and appearance manually.
 
+## Multi-step Schemes and Independent Rows
+
+Add `--layout PLAN.json` to the same command for A → B → C or multiple independent rows. Omit it to keep the existing single-row behavior.
+
+```sh
+python examples/multistep_example.py --output-dir demo
+python examples/repair_scheme.py demo/source.cdxml --layout demo/layout.json --output-dir checked --width-mm 160 --min-font-pt 6
+```
+
+Use only trusted, user-authored rows. Copy atom IDs from `inspect-document`, use saved arrow indices in reaction order, and set `source_sha256` to the SHA-256 of the exact native CDXML bytes. No extra fields are allowed.
+
+`{"format":"chemvas-scheme-layout","version":1,"source_sha256":"<sha256>","rows":[{"blocks":[{"atoms":[0,1]},{"atoms":[2,3]},{"atoms":[4,5]}],"arrows":[0,1]}]}`
+
+Each row needs at least two blocks, each containing one complete connected component, and exactly one arrow per transition. Use every atom and arrow exactly once across all rows. Only plain horizontal right-pointing single arrows with attached labels are supported. A Chemvas snapshot is required. Free notes, shapes, orbitals and brackets remain unsupported.
+
+Each trial passes `rows` unchanged to `layout-document`, preserves arrow order and aligns rows with the same column count. It never guesses chemistry. The same `verify_scheme` checks and fixed width, height and font limits apply.
+Only `--layout` adds row spacing controls. Set `--row-gap` (default `30`) and `--min-row-gap` (default `6`) in positive drawing units. The `--proposer` stdout JSON `{"source_sha256":"<sha256>","gap":8}` may also include `"row_gap":24` in this mode. Proposals can adjust spacing only.
+
 ## Publication Figure Gallery
 
 All sample PNG figures are exported at 600 DPI.
