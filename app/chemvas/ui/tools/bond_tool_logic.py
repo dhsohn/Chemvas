@@ -25,12 +25,114 @@ if TYPE_CHECKING:
 
 BOND_PICK_RADIUS_RATIO = 0.35
 BOND_SNAP_RADIUS_RATIO = 0.2
+# Shift+drag with the plain single bond draws a zig-zag chain: every bond
+# leans this far off the drag axis, giving the standard 120 degree angle.
+CHAIN_ZIGZAG_HALF_ANGLE = 30.0
+CHAIN_MAX_BONDS = 50
+CHAIN_STYLE = ("single", 1)
 
 
 @dataclass(frozen=True)
 class BondSnapTarget:
     pos: tuple[float, float]
     start_atom_id: int | None
+
+
+@dataclass(frozen=True)
+class ZigzagChain:
+    """A previewed or committed chain: ``points`` holds one more than its bonds."""
+
+    points: tuple[tuple[float, float], ...]
+    axis_end: tuple[float, float]
+
+    @property
+    def bond_count(self) -> int:
+        return len(self.points) - 1
+
+
+def is_chain_bond_style(style: str, order: int) -> bool:
+    """Chains are alkyl chains, so only the plain single bond draws them."""
+    return (style, order) == CHAIN_STYLE
+
+
+def chain_anchor_neighbor(
+    model: MoleculeModel, atom_id: int | None
+) -> tuple[float, float] | None:
+    """The lone neighbour of a terminal anchor atom, which a chain continues."""
+    if atom_id is None or atom_id not in model.atoms:
+        return None
+    neighbour: tuple[float, float] | None = None
+    for bond in model.bonds:
+        if bond is None or atom_id not in (bond.a, bond.b):
+            continue
+        if neighbour is not None:
+            return None
+        other = model.atoms.get(bond.b if bond.a == atom_id else bond.a)
+        if other is None:
+            return None
+        neighbour = (other.x, other.y)
+    return neighbour
+
+
+def _chain_side(
+    start: tuple[float, float],
+    axis: float,
+    offset: float,
+    bond_length: float,
+    anchor_neighbor: tuple[float, float] | None,
+) -> float:
+    """``-1`` or ``1``: which side of the axis the first bond leans to."""
+    if abs(offset) > bond_length / 4.0 or anchor_neighbor is None:
+        return 1.0 if offset > 0 else -1.0
+    back = math.atan2(anchor_neighbor[1] - start[1], anchor_neighbor[0] - start[0])
+
+    def bend(side: float) -> float:
+        lean = axis + side * math.radians(CHAIN_ZIGZAG_HALF_ANGLE)
+        turn = abs((lean - back + math.pi) % (2.0 * math.pi) - math.pi)
+        return abs(turn - math.radians(120.0))
+
+    minus, plus = bend(-1.0), bend(1.0)
+    if math.isclose(minus, plus, abs_tol=1e-9):
+        return 1.0 if offset > 0 else -1.0
+    return -1.0 if minus < plus else 1.0
+
+
+def zigzag_chain(
+    start: tuple[float, float],
+    end: tuple[float, float],
+    *,
+    bond_length: float,
+    snap_angle_step: int | float | None,
+    anchor_neighbor: tuple[float, float] | None = None,
+) -> ZigzagChain | None:
+    """Fit a zig-zag of standard bonds from ``start`` toward ``end``.
+
+    The drag direction snaps like a single bond; the bond count follows how
+    far the pointer has travelled along that axis, from one bond up to
+    ``CHAIN_MAX_BONDS``.
+    """
+    dx = end[0] - start[0]
+    dy = end[1] - start[1]
+    if bond_length <= 0 or (dx == 0 and dy == 0):
+        return None
+    step = snap_angle_step or 30
+    axis = math.radians(round(math.degrees(math.atan2(dy, dx)) / step) * step)
+    ux, uy = math.cos(axis), math.sin(axis)
+    along = dx * ux + dy * uy
+    offset = -dx * uy + dy * ux
+    advance = bond_length * math.cos(math.radians(CHAIN_ZIGZAG_HALF_ANGLE))
+    rise = bond_length * math.sin(math.radians(CHAIN_ZIGZAG_HALF_ANGLE))
+    count = max(1, min(CHAIN_MAX_BONDS, round(along / advance)))
+    side = _chain_side(start, axis, offset, bond_length, anchor_neighbor)
+    points = tuple(
+        (
+            start[0] + index * advance * ux - (index % 2) * side * rise * uy,
+            start[1] + index * advance * uy + (index % 2) * side * rise * ux,
+        )
+        for index in range(count + 1)
+    )
+    axis_end = (start[0] + count * advance * ux, start[1] + count * advance * uy)
+    return ZigzagChain(points=points, axis_end=axis_end)
 
 
 def is_short_bond_gesture(
@@ -173,6 +275,12 @@ def apply_active_bond_style(
     if active_bond_style in {"wedge", "hash"}:
         _apply_compatible_style(active_bond_style, 1, apply_style, notify_error)
         return True
+    if active_bond_style == "wavy":
+        # Unknown stereo is a single bond; re-clicking one leaves it unchanged
+        # instead of recording an empty edit.
+        if (bond.style, bond.order) != ("wavy", 1):
+            _apply_compatible_style("wavy", 1, apply_style, notify_error)
+        return True
     if active_bond_style in BOLD_BOND_STYLES:
         next_style, next_order = style_for_existing_bond_overlay(
             bond.style, bond.order, active_bond_style, active_bond_order
@@ -262,11 +370,18 @@ __all__ = [
     "BOND_SHORTCUT_KEYS",
     "BOND_SNAP_RADIUS_RATIO",
     "BOND_STYLE_HOTKEYS",
+    "CHAIN_MAX_BONDS",
+    "CHAIN_STYLE",
+    "CHAIN_ZIGZAG_HALF_ANGLE",
     "BondSnapTarget",
+    "ZigzagChain",
     "apply_active_bond_style",
     "bond_shortcut_style",
+    "chain_anchor_neighbor",
+    "is_chain_bond_style",
     "is_short_bond_gesture",
     "resolve_bond_endpoint_target",
     "resolve_bond_press_target",
     "resolve_bond_snap_target",
+    "zigzag_chain",
 ]

@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from itertools import pairwise
 from typing import override
 
 from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtWidgets import QGraphicsItem, QGraphicsSimpleTextItem
 
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items
@@ -15,16 +17,24 @@ from chemvas.ui.molecule.structure_geometry_access import (
     bond_endpoint_tolerance,
     default_bond_endpoint_for,
 )
-from chemvas.ui.molecule.structure_mutation_access import add_bond_between_points_for
+from chemvas.ui.molecule.structure_mutation_access import (
+    add_bond_between_points_for,
+    add_bond_chain_for,
+)
 from chemvas.ui.selection.selection_queries import scene_selected_items_for
 from chemvas.ui.tools.bond_tool_logic import (
     BOND_PICK_RADIUS_RATIO,
     BOND_SNAP_RADIUS_RATIO,
+    CHAIN_STYLE,
+    ZigzagChain,
     apply_active_bond_style,
+    chain_anchor_neighbor,
+    is_chain_bond_style,
     is_short_bond_gesture,
     resolve_bond_endpoint_target,
     resolve_bond_press_target,
     resolve_bond_snap_target,
+    zigzag_chain,
 )
 from chemvas.ui.tools.tool_base import Tool
 from chemvas.ui.tools.tool_overlay_logic import activate_tool_no_drag
@@ -39,6 +49,7 @@ class BondTool(Tool):
         self._preview_items: list = []
         self._preview_signature: str | None = None
         self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
+        self._chain_anchor: tuple[float, float] | None = None
 
     @property
     @override
@@ -57,9 +68,13 @@ class BondTool(Tool):
     @override
     def deactivate(self) -> None:
         self._clear_preview_items()
+        self._reset_gesture()
+
+    def _reset_gesture(self) -> None:
         self._start_pos = None
         self._start_atom_id = None
         self._press_scene_pos = None
+        self._chain_anchor = None
 
     def _clear_preview_items(self) -> None:
         if self._angle_guide is not None:
@@ -100,6 +115,73 @@ class BondTool(Tool):
             return
         self._preview_items = add_bond_preview_items_for(self.canvas, items)
         self._preview_signature = signature
+
+    def _chain_mode(self, event) -> bool:
+        """Shift+drag with the plain single bond draws a zig-zag alkyl chain."""
+        settings = self.canvas.runtime_state.tool_settings_state
+        return is_chain_bond_style(
+            settings.active_bond_style, settings.active_bond_order
+        ) and bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+
+    def _zigzag_chain(self, pos: QPointF) -> ZigzagChain | None:
+        if self._start_pos is None:
+            return None
+        settings = self.canvas.runtime_state.tool_settings_state
+        return zigzag_chain(
+            (self._start_pos.x(), self._start_pos.y()),
+            (pos.x(), pos.y()),
+            bond_length=self.canvas.renderer.style.bond_length_px,
+            snap_angle_step=settings.snap_angle_step,
+            anchor_neighbor=self._chain_anchor,
+        )
+
+    def _set_chain_preview(self, chain: ZigzagChain) -> None:
+        signature = f"chain:{chain.points}"
+        if self._preview_items and self._preview_signature == signature:
+            return
+        self._clear_preview_items()
+        points = [QPointF(x, y) for x, y in chain.points]
+        end_atom = self.context.find_atom_near(
+            points[-1].x(), points[-1].y(), bond_endpoint_tolerance(self.canvas)
+        )
+        last = chain.bond_count - 1
+        items: list = []
+        for index, (start, end) in enumerate(pairwise(points)):
+            segment = build_bond_preview_items_for(
+                self.canvas,
+                start,
+                end,
+                self._start_atom_id if index == 0 else None,
+                end_atom if index == last else None,
+            )
+            if segment:
+                items.extend(segment)
+        added = list(add_bond_preview_items_for(self.canvas, items)) if items else []
+        self._preview_items = [*added, self._chain_count_label(chain)]
+        self._preview_signature = signature
+        self._angle_guide = (chain.points[0], chain.axis_end)
+
+    def _chain_count_label(self, chain: ZigzagChain) -> QGraphicsSimpleTextItem:
+        """The live bond count, kept at screen size beside the chain's end."""
+        label = QGraphicsSimpleTextItem(str(chain.bond_count))
+        label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
+        label.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        label.setZValue(1_000_000)
+        gap = self.canvas.renderer.style.bond_length_px * 0.3
+        end_x, end_y = chain.points[-1]
+        label.setPos(end_x + gap, end_y + gap)
+        self.canvas.scene().addItem(label)
+        return label
+
+    def _commit_chain(self, release_pos: QPointF) -> None:
+        chain = self._zigzag_chain(release_pos)
+        self._clear_preview_items()
+        if chain is None:
+            return
+        style, order = CHAIN_STYLE
+        add_bond_chain_for(
+            self.canvas, [QPointF(x, y) for x, y in chain.points], style, order
+        )
 
     def _apply_active_style_to_bond(self, bond_id: int) -> bool:
         settings = self.canvas.runtime_state.tool_settings_state
@@ -157,6 +239,9 @@ class BondTool(Tool):
             return self._apply_active_style_to_bond(press_bond_id)
         self._press_scene_pos = press_pos
         self._start_pos = self._snap_to_atom(self._press_scene_pos)
+        self._chain_anchor = chain_anchor_neighbor(
+            self.canvas.model, self._start_atom_id
+        )
         self._set_preview_items(self._start_pos, self._start_pos)
         return True
 
@@ -164,6 +249,12 @@ class BondTool(Tool):
     def on_mouse_move(self, event) -> bool:
         if self._start_pos is None:
             return False
+        if self._chain_mode(event):
+            chain = self._zigzag_chain(self.context.scene_pos_from_event(event))
+            if chain is not None:
+                self._set_chain_preview(chain)
+                self.canvas.viewport().update()
+                return True
         current_pos = self._snap_to_atom(
             self.context.scene_pos_from_event(event),
             ignore_start=True,
@@ -188,16 +279,27 @@ class BondTool(Tool):
     def on_mouse_release(self, event) -> bool:
         if self._start_pos is None:
             return False
+        if event.button() != Qt.MouseButton.LeftButton:
+            # Only the left release that began the gesture ends it; another
+            # button released mid-drag must not commit the unfinished bond.
+            return False
         release_pos = self.context.scene_pos_from_event(event)
-        end_pos = self._snap_to_atom(release_pos, ignore_start=True)
-        end_pos = self._snap_endpoint(self._start_pos, end_pos)
-        if is_short_bond_gesture(
+        short_gesture = is_short_bond_gesture(
             (self._press_scene_pos.x(), self._press_scene_pos.y())
             if self._press_scene_pos is not None
             else None,
             (release_pos.x(), release_pos.y()),
             self.canvas.renderer.style.bond_length_px,
-        ):
+        )
+        if not short_gesture and self._chain_mode(event):
+            try:
+                self._commit_chain(release_pos)
+            finally:
+                self._reset_gesture()
+            return True
+        end_pos = self._snap_to_atom(release_pos, ignore_start=True)
+        end_pos = self._snap_endpoint(self._start_pos, end_pos)
+        if short_gesture:
             end_pos = default_bond_endpoint_for(
                 self.canvas, self._start_pos, self._start_atom_id
             )
@@ -210,9 +312,7 @@ class BondTool(Tool):
             style=settings.active_bond_style,
             order=settings.active_bond_order,
         )
-        self._start_pos = None
-        self._start_atom_id = None
-        self._press_scene_pos = None
+        self._reset_gesture()
         return True
 
     def _snap_to_atom(self, pos, ignore_start: bool = False):

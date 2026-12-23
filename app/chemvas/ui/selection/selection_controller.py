@@ -61,10 +61,19 @@ from chemvas.ui.selection.selection_structure_targets import (
 )
 from chemvas.ui.selection.selection_update_batch import batch_selection_updates
 
+# A lasso resolves membership by item shape whatever the marquee is set to:
+# a bounding-rect test would select everything near the polygon, not in it.
+_SelectionMode = Qt.ItemSelectionMode
+_SHAPE_SELECTION_MODES = {
+    _SelectionMode.IntersectsItemBoundingRect: _SelectionMode.IntersectsItemShape,
+    _SelectionMode.ContainsItemBoundingRect: _SelectionMode.ContainsItemShape,
+}
+
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from PyQt6.QtCore import QPointF
+    from PyQt6.QtGui import QPainterPath
 
     from chemvas.ui.canvas.canvas_graph_service import CanvasGraphService
     from chemvas.ui.canvas.canvas_hit_testing_service import CanvasHitTestingService
@@ -177,6 +186,34 @@ class SelectionController:
     def clear(self) -> None:
         self.clear_scene_selection()
         self.clear_note_selection()
+
+    def select_scene_path(self, path: QPainterPath, *, additive: bool) -> bool:
+        """Select what a closed scene path encloses, as the marquee would.
+
+        Qt's marquee resolves membership through the scene selection area with
+        the view's rubber-band mode. The lasso shares that rule and the
+        selectionChanged consequences, so both gestures expand groups and mirror
+        notes identically. An empty path selects nothing: it only clears the
+        selection, exactly as an empty-canvas click does, unless ``additive``.
+        """
+        scene_obj = selection_scene_for(self.canvas, strict=True)
+        if scene_obj is None:
+            return False
+        mode = self.canvas.rubberBandSelectionMode()
+        mode = _SHAPE_SELECTION_MODES.get(mode, mode)
+        operation = (
+            Qt.ItemSelectionOperation.AddToSelection
+            if additive
+            else Qt.ItemSelectionOperation.ReplaceSelection
+        )
+        if not additive:
+            self.clear_note_selection()
+        scene_obj.setSelectionArea(
+            path, operation, mode, self.canvas.viewportTransform()
+        )
+        self.expand_selection_to_groups()
+        self.update_selection_outline()
+        return True
 
     def select_single_structure_item(self, item) -> bool:
         targets = self.selection_targets_for_item(item)

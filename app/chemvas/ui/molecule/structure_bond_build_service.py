@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from chemvas.features.rendering import (
@@ -17,6 +18,8 @@ from chemvas.ui.molecule.native_edit_guard import require_savable_native_edit
 from chemvas.ui.molecule.structure_geometry_access import bond_endpoint_tolerance
 
 if TYPE_CHECKING:
+    from collections.abc import Sequence
+
     from chemvas.domain.points import PointLike
     from chemvas.ui.molecule.structure_build_committer import StructureBuildCommitter
 
@@ -128,6 +131,67 @@ class StructureBondBuildService:
         if not record:
             return build(None)
         return self.committer.run_recorded_change(build, subject="connection")
+
+    def add_bond_chain(
+        self, points: Sequence[PointLike], style: str, order: int
+    ) -> list[int] | None:
+        """Build a connected run of new bonds through ``points`` as one edit.
+
+        Points landing on existing atoms reuse them. A chain that would retrace
+        an existing bond or meet one atom twice is refused whole, so the edit
+        only ever adds atoms and bonds and undoes as a single step.
+        """
+        if len(points) < 2 or not self._accept_bond_style(style, order):
+            return None
+        snap_tol = bond_endpoint_tolerance(self.canvas)
+        if any(
+            math.hypot(a.x() - b.x(), a.y() - b.y()) <= snap_tol
+            for a, b in pairwise(points)
+        ):
+            return None
+        found = [
+            self.hit_testing_service.find_atom_near(point.x(), point.y(), snap_tol)
+            for point in points
+        ]
+        anchors = [atom_id for atom_id in found if atom_id is not None]
+        retraces = any(
+            a is not None
+            and b is not None
+            and self.graph_service.bond_id_between(a, b) is not None
+            for a, b in pairwise(found)
+        )
+        if retraces or len(set(anchors)) != len(anchors):
+            notify_error_for(
+                self.canvas,
+                "Cannot draw this chain: it would retrace an existing bond "
+                "or meet the same atom twice.",
+            )
+            return None
+        if anchors and not self._connection_allowed(set(anchors)):
+            return None
+
+        def build(snapshot):
+            atom_ids: list[int] = []
+            for point, atom_id in zip(points, found, strict=True):
+                if atom_id is None:
+                    atom_id = self.committer.add_atom("C", point.x(), point.y())
+                atom_ids.append(atom_id)
+            for a, b in pairwise(atom_ids):
+                if self._add_new_bond(None, a, b, style, order) is None:
+                    return None
+            self.committer.record_additions(snapshot)
+            return atom_ids
+
+        return self.committer.run_recorded_change(build, subject="connection")
+
+    def _connection_allowed(self, anchors: set[int]) -> bool:
+        if self.connection_allowed is not None:
+            return bool(self.connection_allowed(anchors))
+        from chemvas.ui.scene.scene_group_operations import (
+            group_connection_allowed_for,
+        )
+
+        return bool(group_connection_allowed_for(self.canvas, anchors))
 
     def _update_existing_bond(
         self,

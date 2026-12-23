@@ -63,9 +63,10 @@ chemvas render-document revised.cdxml --output scheme.svg --width-mm 174
 ## 파일 형식
 
 - **편집 원본:** 지원되는 단일 페이지 `.cdxml`. 외부 파일은 Chemvas 스타일로 표시하며, 중첩 축약 구조·반응 참조·벡터 객체는 원본 XML로 보존합니다. 보존할 수 없는 수정은 저장 전에 거부합니다.
+- **여러 페이지 CDXML:** 페이지가 여러 개인 파일은 하나의 문서로 열지 않습니다. 한 페이지를 추출해 단일 페이지 파일로 편집한 뒤 새 여러 페이지 파일로 되돌려 넣습니다. **File ▸ Multipage CDXML** 메뉴나 `examples/cdxml_pages.py`를 사용하며, 명령과 제한은 [여러 페이지 CDXML](https://github.com/dhsohn/Chemvas/blob/main/docs/REFERENCE.ko.md#여러-페이지-cdxml)에 있습니다.
 - **구조 가져오기:** 결합 차수 1–3, 쐐기·해시 결합, 전하·라디칼을 포함한 지원 범위의 2D MOL V2000.
 - **그림 출력:** SVG·PDF·PNG. SVG는 출력용이며 다시 열어 편집하는 형식은 아닙니다. [CDXML 내보내기](https://github.com/dhsohn/Chemvas/blob/main/docs/CDXML_EXPORT.ko.md)도 지원합니다.
-- **미지원 입력:** 바이너리 CDX, 여러 페이지 CDXML, SDF, RXN, 3D 좌표·동위원소·방향족 결합 유형 4·V3000을 쓴 MOL.
+- **미지원 입력:** 바이너리 CDX, SDF, RXN, 3D 좌표·동위원소·방향족 결합 유형 4·V3000을 쓴 MOL.
 
 자세한 보존 범위는 [문서 호환성](https://github.com/dhsohn/Chemvas/blob/main/docs/DOCUMENT_COMPATIBILITY.ko.md)과 [CDXML 지원 범위](https://github.com/dhsohn/Chemvas/blob/main/docs/adr/0058-desktop-cdxml-documents.md)에 정리되어 있습니다.
 

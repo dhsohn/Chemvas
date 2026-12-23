@@ -30,7 +30,7 @@ from chemvas.ui.molecule.structure_growth_geometry import resolve_bond_placement
 from chemvas.ui.scene.scene_group_operations import group_connection_allowed_for
 
 if TYPE_CHECKING:
-    from collections.abc import Callable
+    from collections.abc import Callable, Sequence
 
     from PyQt6.QtCore import QPointF
 
@@ -183,6 +183,11 @@ class StructureBuildService:
         order: int,
     ) -> tuple[int, int] | None:
         return self.bond_builder.add_bond_between_points(start, end, style, order)
+
+    def add_bond_chain(
+        self, points: Sequence[QPointF], style: str, order: int
+    ) -> list[int] | None:
+        return self.bond_builder.add_bond_chain(points, style, order)
 
     def benzene_ring_points(
         self,

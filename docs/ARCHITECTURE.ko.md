@@ -436,3 +436,5 @@ ADR을 언제 쓰는지, 작성 규칙과 템플릿은 [ADR 안내](adr/README.m
 - [ADR 0089: Space attached marks around multicharacter atom labels](adr/0089-cli-attached-annotation-spacing.md)
 - [ADR 0090: Represent isotopes as explicit atom labels](adr/0090-isotope-labels.md)
 - [ADR 0091: Check molecular geometry against visible bonds](adr/0091-visible-bond-checks.md)
+- [ADR 0092: Export verified group labels and wavy bonds to CDXML](adr/0092-cdxml-group-and-wavy-export.md)
+- [ADR 0093: Edit multipage CDXML one page at a time](adr/0093-multipage-cdxml.md)

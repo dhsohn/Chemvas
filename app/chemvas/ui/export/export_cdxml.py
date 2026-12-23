@@ -22,6 +22,8 @@ from typing import TYPE_CHECKING
 from chemvas.domain.atom_aliases import (
     AMBIGUOUS_ELEMENT_LABELS,
     ATOM_ALIAS_DEFINITIONS,
+    alias_attachment_error,
+    alias_attachment_for_bond,
 )
 from chemvas.domain.document import Bond, MoleculeModel, connected_atom_components
 from chemvas.domain.document.cdxml_source import parse_native_xml
@@ -89,6 +91,7 @@ if TYPE_CHECKING:
     from PyQt6.QtGui import QTransform
     from PyQt6.QtWidgets import QGraphicsItem, QGraphicsLineItem, QGraphicsTextItem
 
+    from chemvas.domain.atom_aliases import AtomAliasDefinition
     from chemvas.domain.document.groups import SceneGroup
     from chemvas.features.export import ExportPlan
     from chemvas.ui.export.cdxml_graphics import _Rect
@@ -135,12 +138,68 @@ class _FragmentDefinition:
     bond-length units: ``along`` points from the outside neighbour through
     the label position, ``side`` is perpendicular to it; atom 0 sits at the
     label position and the connection point at the neighbour position.
+    ``charges`` holds ``(atom index, formal charge)`` for charged atoms only.
     """
 
     atoms: tuple[tuple[int, int], ...]
     bonds: tuple[tuple[int, int, int], ...]
     layout: tuple[tuple[float, float], ...]
     aryl: bool = False
+    charges: tuple[tuple[int, int], ...] = ()
+
+
+class _FragmentBuilder:
+    """Lay out a contracted group with unit bonds, atom 0 at the origin.
+
+    Angles are degrees in the ``(along, side)`` frame of _FragmentDefinition,
+    so 0 points away from the outside neighbour.
+    """
+
+    def __init__(self, atomic_number: int, hydrogens: int, charge: int = 0) -> None:
+        self._atoms: list[tuple[int, int]] = [(atomic_number, hydrogens)]
+        self._bonds: list[tuple[int, int, int]] = []
+        self._layout: list[tuple[float, float]] = [(0.0, 0.0)]
+        self._charges: list[tuple[int, int]] = [(0, charge)] if charge else []
+
+    def add(
+        self,
+        parent: int,
+        atomic_number: int,
+        hydrogens: int,
+        angle: float,
+        order: int = 1,
+    ) -> int:
+        along, side = self._layout[parent]
+        radians = math.radians(angle)
+        self._layout.append((along + math.cos(radians), side + math.sin(radians)))
+        self._atoms.append((atomic_number, hydrogens))
+        index = len(self._atoms) - 1
+        self._bonds.append((parent, index, order))
+        return index
+
+    def benzene_ring(self, parent: int, angle: float, *, para_hydrogens: int) -> int:
+        """Bond a Kekule C6 ring to ``parent`` at ``angle``; return its para carbon."""
+        ring = [self.add(parent, 6, 0, angle)]
+        for step in range(1, 6):
+            ring.append(
+                self.add(
+                    ring[-1],
+                    6,
+                    para_hydrogens if step == 3 else 1,
+                    angle - 60.0 + 60.0 * (step - 1),
+                    order=2 if step % 2 else 1,
+                )
+            )
+        self._bonds.append((ring[5], ring[0], 1))
+        return ring[3]
+
+    def build(self) -> _FragmentDefinition:
+        return _FragmentDefinition(
+            atoms=tuple(self._atoms),
+            bonds=tuple(self._bonds),
+            layout=tuple(self._layout),
+            charges=tuple(self._charges),
+        )
 
 
 def _phenyl_layout() -> tuple[tuple[float, float], ...]:
@@ -167,9 +226,113 @@ def _para_fluorophenyl_layout() -> tuple[tuple[float, float], ...]:
     return (*ring, (c3_x + ux, c3_y + uy))
 
 
+def _add_sulfonyl_oxygens(builder: _FragmentBuilder, sulfur: int, angle: float) -> None:
+    builder.add(sulfur, 8, 0, angle + 90.0, order=2)
+    builder.add(sulfur, 8, 0, angle - 90.0, order=2)
+
+
+def _add_fluorines(builder: _FragmentBuilder, carbon: int, angle: float) -> None:
+    for offset in (90.0, 0.0, -90.0):
+        builder.add(carbon, 9, 0, angle + offset)
+
+
+def _single_atom_group(atomic_number: int, hydrogens: int) -> _FragmentDefinition:
+    return _FragmentBuilder(atomic_number, hydrogens).build()
+
+
+def _ethyl() -> _FragmentDefinition:
+    builder = _FragmentBuilder(6, 2)
+    builder.add(0, 6, 3, 60.0)
+    return builder.build()
+
+
+def _isopropyl() -> _FragmentDefinition:
+    builder = _FragmentBuilder(6, 1)
+    builder.add(0, 6, 3, 60.0)
+    builder.add(0, 6, 3, -60.0)
+    return builder.build()
+
+
+def _methoxy() -> _FragmentDefinition:
+    builder = _FragmentBuilder(8, 0)
+    builder.add(0, 6, 3, 60.0)
+    return builder.build()
+
+
+def _trifluoromethyl() -> _FragmentDefinition:
+    builder = _FragmentBuilder(6, 0)
+    _add_fluorines(builder, 0, 0.0)
+    return builder.build()
+
+
+def _methoxycarbonyl() -> _FragmentDefinition:
+    builder = _FragmentBuilder(6, 0)
+    builder.add(0, 8, 0, 60.0, order=2)
+    ester_oxygen = builder.add(0, 8, 0, -60.0)
+    builder.add(ester_oxygen, 6, 3, 0.0)
+    return builder.build()
+
+
+def _tert_butoxycarbonyl() -> _FragmentDefinition:
+    builder = _FragmentBuilder(6, 0)
+    builder.add(0, 8, 0, -60.0, order=2)
+    ester_oxygen = builder.add(0, 8, 0, 60.0)
+    quaternary = builder.add(ester_oxygen, 6, 0, 0.0)
+    for angle in (90.0, 0.0, -90.0):
+        builder.add(quaternary, 6, 3, angle)
+    return builder.build()
+
+
+def _acetoxy() -> _FragmentDefinition:
+    builder = _FragmentBuilder(8, 0)
+    carbonyl = builder.add(0, 6, 0, 60.0)
+    builder.add(carbonyl, 8, 0, 120.0, order=2)
+    builder.add(carbonyl, 6, 3, 0.0)
+    return builder.build()
+
+
+def _sulfonyl(*, oxy: bool, carbon_group: str) -> _FragmentDefinition:
+    """``R-SO2-`` or ``R-SO2-O-`` with R methyl, trifluoromethyl or p-tolyl."""
+    if oxy:
+        builder = _FragmentBuilder(8, 0)
+        sulfur, angle = builder.add(0, 16, 0, 60.0), 60.0
+    else:
+        builder = _FragmentBuilder(16, 0)
+        sulfur, angle = 0, 0.0
+    _add_sulfonyl_oxygens(builder, sulfur, angle)
+    if carbon_group == "methyl":
+        builder.add(sulfur, 6, 3, angle)
+    elif carbon_group == "trifluoromethyl":
+        _add_fluorines(builder, builder.add(sulfur, 6, 0, angle), angle)
+    elif carbon_group == "p-tolyl":
+        para = builder.benzene_ring(sulfur, angle, para_hydrogens=0)
+        builder.add(para, 6, 3, angle)
+    else:
+        raise RuntimeError(f"unknown sulfonyl carbon group {carbon_group!r}")
+    return builder.build()
+
+
+def _triphenylphosphonio() -> _FragmentDefinition:
+    builder = _FragmentBuilder(15, 0, charge=1)
+    for angle in (-90.0, 0.0, 90.0):
+        builder.benzene_ring(0, angle, para_hydrogens=1)
+    return builder.build()
+
+
+_TERT_BUTYL = _FragmentDefinition(
+    atoms=((6, 0), (6, 3), (6, 3), (6, 3)),
+    bonds=((0, 1, 1), (0, 2, 1), (0, 3, 1)),
+    layout=((0.0, 0.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0)),
+)
+
+# Registered aliases deliberately left without a graph, so they keep refusing:
+# ``Ac`` and ``Ts`` are also element symbols (actinium, tennessine), and
+# ``Ns`` does not say whether the nitro group is ortho or para.
 _VERIFIED_FRAGMENTS: Mapping[str, _FragmentDefinition] = {
     # CH3-
     "Me": _FragmentDefinition(atoms=((6, 3),), bonds=(), layout=((0.0, 0.0),)),
+    # CH3CH2-
+    "Et": _ethyl(),
     # C6H5- (Kekule ring, ipso carbon first)
     "Ph": _FragmentDefinition(
         atoms=((6, 0), (6, 1), (6, 1), (6, 1), (6, 1), (6, 1)),
@@ -178,35 +341,141 @@ _VERIFIED_FRAGMENTS: Mapping[str, _FragmentDefinition] = {
         aryl=True,
     ),
     # (CH3)3C-
-    "tBu": _FragmentDefinition(
-        atoms=((6, 0), (6, 3), (6, 3), (6, 3)),
-        bonds=((0, 1, 1), (0, 2, 1), (0, 3, 1)),
-        layout=((0.0, 0.0), (0.0, -1.0), (1.0, 0.0), (0.0, 1.0)),
-    ),
+    "tBu": _TERT_BUTYL,
+    "t-Bu": _TERT_BUTYL,
+    # (CH3)2CH-
+    "i-Pr": _isopropyl(),
+    # HO-, H2N-, HS-
+    "OH": _single_atom_group(8, 1),
+    "NH2": _single_atom_group(7, 2),
+    "SH": _single_atom_group(16, 1),
+    # CH3O-
+    "OMe": _methoxy(),
+    # F3C-
+    "CF3": _trifluoromethyl(),
+    # CH3OC(=O)-
+    "CO2Me": _methoxycarbonyl(),
+    # (CH3)3COC(=O)-
+    "Boc": _tert_butoxycarbonyl(),
+    # CH3C(=O)O-
+    "OAc": _acetoxy(),
+    # CH3SO2-, CH3SO2O-
+    "Ms": _sulfonyl(oxy=False, carbon_group="methyl"),
+    "OMs": _sulfonyl(oxy=True, carbon_group="methyl"),
+    # CF3SO2-, CF3SO2O-
+    "Tf": _sulfonyl(oxy=False, carbon_group="trifluoromethyl"),
+    "OTf": _sulfonyl(oxy=True, carbon_group="trifluoromethyl"),
+    # 4-CH3C6H4SO2O-
+    "OTs": _sulfonyl(oxy=True, carbon_group="p-tolyl"),
+    # (C6H5)3P+- : the alias registry makes PPh3 a phosphonium on carbon.
+    "PPh3": _triphenylphosphonio(),
 }
 
 _CARBON_VALENCE = 4
 
+# Accepted bonds plus attached hydrogens, by (atomic number, formal charge).
+_FRAGMENT_VALENCES: Mapping[tuple[int, int], frozenset[int]] = {
+    (6, 0): frozenset({4}),
+    (7, 0): frozenset({3}),
+    (8, 0): frozenset({2}),
+    (9, 0): frozenset({1}),
+    (15, 1): frozenset({4}),
+    (16, 0): frozenset({2, 6}),
+}
+
+# Smallest drawn distance, in bond lengths, between two atoms of a group or
+# between an atom and the connection point.
+_MIN_FRAGMENT_SEPARATION = 0.5
+
+
+def _fragment_bond_sums(name: str, definition: _FragmentDefinition) -> list[int]:
+    """Validate bonds and connectivity; return each atom's bond-order sum."""
+    count = len(definition.atoms)
+    bond_sums = [0] * count
+    bond_sums[0] += 1  # the single external attachment
+    adjacency: list[set[int]] = [set() for _ in range(count)]
+    for first, second, order in definition.bonds:
+        if (
+            not (0 <= first < count and 0 <= second < count)
+            or first == second
+            or order not in (1, 2, 3)
+            or second in adjacency[first]
+        ):
+            raise RuntimeError(f"fragment '{name}' has an invalid bond")
+        length = math.dist(definition.layout[first], definition.layout[second])
+        if not math.isclose(length, 1.0, abs_tol=1e-9):
+            raise RuntimeError(f"fragment '{name}' layout bond is not one bond length")
+        adjacency[first].add(second)
+        adjacency[second].add(first)
+        bond_sums[first] += order
+        bond_sums[second] += order
+    reached, pending = {0}, [0]
+    while pending:
+        for neighbor in adjacency[pending.pop()] - reached:
+            reached.add(neighbor)
+            pending.append(neighbor)
+    if len(reached) != count:
+        raise RuntimeError(f"fragment '{name}' is not one connected group")
+    return bond_sums
+
+
+def _check_fragment_layout(name: str, definition: _FragmentDefinition) -> None:
+    if len(definition.layout) != len(definition.atoms):
+        raise RuntimeError(f"fragment '{name}' layout does not match its atoms")
+    if math.dist(definition.layout[0], (0.0, 0.0)) > 1e-9:
+        raise RuntimeError(f"fragment '{name}' atom 0 is not at the label position")
+    points = (*definition.layout, (-1.0, 0.0))
+    for index, point in enumerate(points):
+        if not all(math.isfinite(value) for value in point):
+            raise RuntimeError(f"fragment '{name}' layout is not finite")
+        for other in points[index + 1 :]:
+            if math.dist(point, other) < _MIN_FRAGMENT_SEPARATION:
+                raise RuntimeError(f"fragment '{name}' layout has crowded atoms")
+
+
+def _check_fragment_definition(
+    name: str,
+    definition: _FragmentDefinition,
+    alias: AtomAliasDefinition,
+) -> None:
+    """Hold one group graph to valence, connectivity, charge and the alias."""
+    if not definition.atoms:
+        raise RuntimeError(f"fragment '{name}' has no atoms")
+    _check_fragment_layout(name, definition)
+    bond_sums = _fragment_bond_sums(name, definition)
+    count = len(definition.atoms)
+    charges = dict(definition.charges)
+    invalid = [i for i, value in definition.charges if not 0 <= i < count or not value]
+    if invalid or len(charges) != len(definition.charges):
+        raise RuntimeError(f"fragment '{name}' has invalid atom charges")
+    if sum(charges.values()) != alias.intrinsic_formal_charge:
+        raise RuntimeError(
+            f"fragment '{name}' net charge does not match its alias definition"
+        )
+    hydrogens = sum(count for _, count in definition.atoms)
+    if alias.terminal_hydrogens is not None and hydrogens != alias.terminal_hydrogens:
+        raise RuntimeError(
+            f"fragment '{name}' hydrogens do not match its alias definition"
+        )
+    for index, (atomic_number, atom_hydrogens) in enumerate(definition.atoms):
+        valences = _FRAGMENT_VALENCES.get((atomic_number, charges.get(index, 0)))
+        if (
+            valences is None
+            or atom_hydrogens < 0
+            or bond_sums[index] + atom_hydrogens not in valences
+        ):
+            raise RuntimeError(
+                f"fragment '{name}' atom {index} does not satisfy its valence"
+            )
+
 
 def _check_fragment_definitions() -> None:
-    """Every internal carbon must have exactly four bonds or hydrogens."""
+    """Every group graph must belong to a registered alias and be chemically whole."""
     for name, definition in _VERIFIED_FRAGMENTS.items():
-        if name not in ATOM_ALIAS_DEFINITIONS:
+        alias = ATOM_ALIAS_DEFINITIONS.get(name)
+        if alias is None:
             raise RuntimeError(f"fragment '{name}' is not a registered atom alias")
-        if len(definition.layout) != len(definition.atoms):
-            raise RuntimeError(f"fragment '{name}' layout does not match its atoms")
-        bond_sums = [0] * len(definition.atoms)
-        bond_sums[0] += 1  # the single external attachment
-        for first, second, order in definition.bonds:
-            if first == second or order not in (1, 2, 3):
-                raise RuntimeError(f"fragment '{name}' has an invalid bond")
-            bond_sums[first] += order
-            bond_sums[second] += order
-        for index, (atomic_number, hydrogens) in enumerate(definition.atoms):
-            if atomic_number != 6 or bond_sums[index] + hydrogens != _CARBON_VALENCE:
-                raise RuntimeError(
-                    f"fragment '{name}' atom {index} does not satisfy carbon valence"
-                )
+        _check_fragment_definition(name, definition, alias)
 
 
 _check_fragment_definitions()
@@ -401,6 +670,7 @@ _SUPPORTED_BOND_STYLES = frozenset(
         "wedge",
         "hash",
         "dotted",
+        "wavy",
         "bold_in",
         "bold_out",
     }
@@ -416,6 +686,7 @@ _STYLE_ORDER: dict[str, int] = {
     "wedge": 1,
     "hash": 1,
     "dotted": 1,
+    "wavy": 1,
     "bold_in": 1,
     "bold_out": 1,
 }
@@ -456,7 +727,7 @@ def _bond_encoding(bond: Bond, bond_id: int) -> tuple[str | None, str | None]:
 
     A ``_DOUBLE_SIDE`` position still has to be read from the scene.
     """
-    if bond.style in {"dotted", "bold_in", "bold_out"} and (
+    if bond.style in {"dotted", "wavy", "bold_in", "bold_out"} and (
         type(bond.order) is not int or bond.order != 1
     ):
         raise CdxmlUnsupportedObjectError(
@@ -488,6 +759,8 @@ def _bond_encoding(bond: Bond, bond_id: int) -> tuple[str | None, str | None]:
         return None, "Center" if bond.style == "double_center" else _DOUBLE_SIDE
     if bond.style in {"bold_in", "bold_out"}:
         return "Bold", None
+    if bond.style == "wavy":
+        return "Wavy", None
     return "Dash" if bond.style == "dotted" else _STEREO_DISPLAY.get(bond.style), None
 
 
@@ -885,9 +1158,12 @@ def _group_label_attachment(
     Unbound ``Ph`` and bound ``Ar`` with ``aryl_fragment('4-F-Ph')`` may attach
     through one order-1 wedge or hash bond only at the wide end (``bond.b``);
     the narrow stereocentre at ``bond.a`` must be an unbound supported pure
-    element (no typed label binding on ``bond.a``). Other fixed ``Ar`` fragments,
-    ``Me`` and ``tBu`` still require a plain single bond. Generic aryl uses
-    _check_generic_aryl_connections instead; it is a query, not a fixed fragment.
+    element (no typed label binding on ``bond.a``). Other fixed ``Ar`` fragments
+    and every other verified alias still require a plain single bond. The alias
+    registry's own attachment contract is enforced last, so ``PPh3`` (a
+    phosphonium) also needs a carbon neighbour and no charge or radical record.
+    Generic aryl uses _check_generic_aryl_connections instead; it is a query,
+    not a fixed fragment.
     """
     attached = [
         (bond_id, bond)
@@ -937,8 +1213,10 @@ def _group_label_attachment(
         neighbor_id = bond.b if bond.a == atom_id else bond.a
 
     atom, neighbor = model.atoms[atom_id], model.atoms.get(neighbor_id)
+    attachment = alias_attachment_for_bond(model, atom_id, bond)
     if (
-        neighbor is None
+        attachment is None
+        or neighbor is None
         or neighbor_id == atom_id
         or math.hypot(atom.x - neighbor.x, atom.y - neighbor.y) <= 1e-9
     ):
@@ -950,6 +1228,14 @@ def _group_label_attachment(
         _require_supported_element_neighbor(
             model, neighbor_id, atom_id, label, label_bindings
         )
+    contract_error = alias_attachment_error(
+        label,
+        atom_id=atom_id,
+        attachments=(attachment,),
+        annotation=model.atom_annotation_for(atom_id),
+    )
+    if contract_error is not None:
+        raise _refuse_atom(atom_id, contract_error)
     return neighbor_id
 
 
@@ -2196,7 +2482,12 @@ def _serialize_fragments(
             b_el.set("B", str(atom_cdxml_ids[bond.a]))
             b_el.set("E", str(atom_cdxml_ids[bond.b]))
 
-            if bond.order != 1 or bond.style in {"dotted", "bold_in", "bold_out"}:
+            if bond.order != 1 or bond.style in {
+                "dotted",
+                "wavy",
+                "bold_in",
+                "bold_out",
+            }:
                 b_el.set("Order", str(bond.order))
 
             if display is not None:
@@ -2618,6 +2909,8 @@ def _add_nickname_fragment(
 
     The connection point sits on the outside neighbour, so the outside bond
     and the internal attachment bond share one direction and one length.
+    A group's formal charge (the PPh3 phosphonium) lives on its inner atom;
+    the nickname node itself carries none.
     """
     px, py = label_point
     qx, qy = neighbor_point
@@ -2628,8 +2921,9 @@ def _add_nickname_fragment(
     inner = ET.SubElement(n, "fragment")
     inner.set("id", str(ids.next()))
     inner_ids: list[int] = []
-    for (atomic_number, hydrogens), (along, side) in zip(
-        definition.atoms, definition.layout, strict=True
+    charges = dict(definition.charges)
+    for index, ((atomic_number, hydrogens), (along, side)) in enumerate(
+        zip(definition.atoms, definition.layout, strict=True)
     ):
         node_id = ids.next()
         inner_ids.append(node_id)
@@ -2644,6 +2938,8 @@ def _add_nickname_fragment(
         )
         if atomic_number != 6:
             node.set("Element", str(atomic_number))
+        if charges.get(index, 0):
+            node.set("Charge", str(charges[index]))
         node.set("NumHydrogens", str(hydrogens))
     connection_id = ids.next()
     connection = ET.SubElement(inner, "n")

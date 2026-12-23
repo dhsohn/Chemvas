@@ -391,6 +391,7 @@ BOND_MODIFIERS = [
     ("Wedge", "icon_bond_wedge", "Wedge bond (W)"),
     ("Hash", "icon_bond_hash", "Hash bond (Shift+H)"),
     ("Dotted", "icon_bond_dotted", "Dotted bond"),
+    ("Wavy", "icon_bond_wavy", "Wavy bond (unknown stereochemistry)"),
 ]
 
 

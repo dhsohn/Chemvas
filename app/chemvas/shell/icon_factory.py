@@ -130,6 +130,9 @@ class MainWindowIconFactory:
     def icon_bond_dotted(self) -> QIcon:
         return self.make_design_icon(DESIGN_ICON_NAMES["icon_bond_dotted"])
 
+    def icon_bond_wavy(self) -> QIcon:
+        return self.make_design_icon(DESIGN_ICON_NAMES["icon_bond_wavy"])
+
     def icon_arrow_preview(self, kind: str) -> QIcon:
         return self._design_icon(f"arrow_{kind}", "arrow_reaction")
 

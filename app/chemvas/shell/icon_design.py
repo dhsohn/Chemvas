@@ -49,6 +49,7 @@ DESIGN_ICON_NAMES: dict[str, str] = {
     "icon_bond_wedge": "wedge",
     "icon_bond_hash": "hash",
     "icon_bond_dotted": "bond_dotted",
+    "icon_bond_wavy": "bond_wavy",
     "icon_arrow_width": "arrow_width",
     "icon_arrow_head_scale": "arrow_head_scale",
     "icon_flip_h": "flip_h",
@@ -171,6 +172,12 @@ _SVG_BY_NAME: dict[str, str] = {
     ),
     "bond_bold": '<line x1="5" y1="17" x2="19" y2="7" stroke-width="3.6"/>',
     "bond_dotted": '<line x1="5" y1="17" x2="19" y2="7" stroke-dasharray="0.1 3.4"/>',
+    # The wavy (unknown stereo) bond lies on the plain bond's diagonal, so it
+    # reads as a bond rather than as the Line tool's horizontal wavy stroke.
+    "bond_wavy": (
+        '<path transform="rotate(-41 12 12)" d="M1.5 12 C3.25 8.5 5 8.5 6.75 12 '
+        'S10.25 15.5 12 12 S15.5 8.5 17.25 12 S20.75 15.5 22.5 12"/>'
+    ),
     # --- Arrow previews ---
     "arrow_reaction": '<line x1="0" y1="12" x2="24" y2="12"/><line x1="19.92" y1="13.9" x2="24" y2="12"/><line x1="19.92" y1="10.1" x2="24" y2="12"/>',
     # Equilibrium keeps one barb per line, on the outside of the pair, so the

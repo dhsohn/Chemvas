@@ -54,6 +54,7 @@ from chemvas.ui.session.open_document_lookup import (
     find_open_document,
     paths_refer_to_same_document,
 )
+from chemvas.ui.window.main_window_cdxml_pages_actions import offer_multipage_open
 from chemvas.ui.window.main_window_document_dialogs import (
     prompt_export_options,
 )
@@ -654,6 +655,9 @@ class MainWindowDocumentActionService:
                 "Unsupported file type. Open a .cdxml or .mol file.",
             )
             return False
+        # Only the built-in reader is routed through the multipage offer; a
+        # caller that supplies its own reader controls how the file is read.
+        offer_multipage = read_document is None
         read_document = (
             read_desktop_cdxml_document if read_document is None else read_document
         )
@@ -692,6 +696,7 @@ class MainWindowDocumentActionService:
                 message_box=message_box,
                 read_document=read_document,
                 target_provider=target_provider,
+                offer_multipage=offer_multipage,
             )
         finally:
             _OPENING_PATHS.remove(path)
@@ -704,6 +709,7 @@ class MainWindowDocumentActionService:
         message_box,
         read_document,
         target_provider,
+        offer_multipage: bool = False,
     ) -> bool:
         # Resolve the destination window only after the file reads successfully so
         # a missing or unreadable file never spawns an empty window.
@@ -727,6 +733,22 @@ class MainWindowDocumentActionService:
                 status_bar_for(target).showMessage(f"Imported MOL: {path}", 4000)
                 request_snapshot()
                 return True
+            if offer_multipage:
+                # A multipage file cannot be edited whole; offer to extract one
+                # page. ``None`` means "not multipage": open normally.
+                handled = offer_multipage_open(
+                    window,
+                    path,
+                    open_path=lambda page_path: self.load_canvas_from_path(
+                        window,
+                        page_path,
+                        message_box=message_box,
+                        target_provider=target_provider,
+                    ),
+                    message_box=message_box,
+                )
+                if handled is not None:
+                    return handled
             loaded = read_document(path)
             protected = getattr(loaded, "protected_import_source_path", None)
             if protected:
