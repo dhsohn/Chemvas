@@ -49,6 +49,22 @@ python examples/repair_figure.py drawing.cdxml --output-dir repair-out
 
 `{"format":"chemvas-graph-patch","version":1,"source_sha256":"<sha256>","operations":[{"op":"move_note","note_index":0,"x":120,"y":80}]}`
 
+## 반응식 레이아웃 표준화
+
+저장소 루트에서 새 출력 폴더를 지정해 단순한 Chemvas 스냅샷 반응식에 `examples/repair_scheme.py`를 실행합니다. 직선 수평 오른쪽 화살표 하나(위·아래에 연결된 조건은 함께 이동)와 양쪽의 분자 성분 두 개만 있으며 자유 주석이나 다른 도형이 없는 반응식을 지원합니다.
+
+```sh
+python examples/repair_scheme.py examples/first-scheme.cdxml --output-dir scheme-out --width-mm 60 --min-font-pt 6
+```
+
+선택 옵션은 `--width-mm`(`84`), `--min-font-pt`(`6`), `--max-height-mm`, `--gap`(`12`), `--min-gap`(`4`), `--max-gap`(`24`와 `--gap` 중 큰 값), `--max-rounds`(`4`), `--proposer`입니다. 간격은 도면 단위이며 글자 크기는 편집하지 않고 고정된 폭·글자 크기·높이 기준은 완화하지 않습니다. 매 시도는 변경되지 않은 원본에서 `layout-document`로 화살표와 연결된 조건을 가운데 두고 간격 균형, 구조 정렬, 실제 글자 크기에 맞춘 조밀한 배치를 적용한 뒤 구조 불변성과 원래 기준을 검증합니다. 기본 탐색은 지정한 간격으로 시작해 글자가 너무 작으면 `--min-gap` 쪽으로 줄이고 너무 높으면 `--max-gap` 쪽으로 넓힙니다.
+
+종료 코드는 `0`(`pass`), `1`(`review`), `2`(`error`)이며, 표준 출력에 JSON을 표시하고 `status`, `structure_verified`, `initial`, `final`, `history`를 담은 `report.json`을 저장합니다. 검증을 통과한 결과에만 새 출력 폴더에 `revised.cdxml`을 저장하며 원본 파일은 덮어쓰지 않습니다.
+
+`--proposer`에는 셸 없이 제한 시간 안에 직접 실행되는 신뢰할 수 있는 로컬 실행 파일을 지정하세요. 각 라운드의 표준 입력으로 `round`, `inspection`, `figure`, `scheme`, `history`, `settings`, `source_sha256`을 담은 JSON이 전달되며, 표준 출력은 현재 해시와 일치하고 지정 범위 안의 유한한 간격을 담은 `{"source_sha256":"<sha256>","gap":8}`만 허용하고 오래되거나 잘못된 응답은 거부합니다.
+
+다른 종류의 화살표, 추가 성분, 자유 주석, 도형, 오비탈, 괄호 또는 Chemvas 스냅샷이 없는 문서는 `review`로 중단됩니다. 실행 파일에 점검 결과, 그림 정보, 구조가 전달되므로 신뢰할 수 있는 코드만 사용하고 화학적 정확성, 조건 표기, 가독성, 외관은 별도로 검토하세요.
+
 ## 출판 그림 갤러리
 
 모든 샘플 PNG 그림은 600 DPI로 출력되었습니다.
