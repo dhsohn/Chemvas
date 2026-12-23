@@ -49,6 +49,22 @@ It must print one `chemvas-graph-patch` JSON object on stdout bound to the curre
 
 `{"format":"chemvas-graph-patch","version":1,"source_sha256":"<sha256>","operations":[{"op":"move_note","note_index":0,"x":120,"y":80}]}`
 
+## Reaction Scheme Standardization
+
+Run `examples/repair_scheme.py` from the repository root with a new output directory on simple Chemvas-snapshot schemes. Supported schemes have one straight horizontal rightward arrow (attached conditions above or below move with the arrow), two molecular components on opposite sides, and no free notes or extra drawings.
+
+```sh
+python examples/repair_scheme.py examples/first-scheme.cdxml --output-dir scheme-out --width-mm 60 --min-font-pt 6
+```
+
+Optional flags are `--width-mm` (`84`), `--min-font-pt` (`6`), `--max-height-mm`, `--gap` (`12`), `--min-gap` (`4`), `--max-gap` (`24` or `--gap`, whichever is larger), `--max-rounds` (`4`), and `--proposer`. Gaps use drawing units, font sizes are never edited, and the fixed width, font, and height limits are never relaxed. Each trial starts from the unchanged source, calls `layout-document` to center the arrow with attached conditions, balance gaps, align the structures, and pack spacing for the actual font size, then checks structure invariants and verifies against the original thresholds. Default search tries the requested gap, narrows toward `--min-gap` when text is too small, and widens toward `--max-gap` when too tall.
+
+The run exits `0` (`pass`), `1` (`review`), or `2` (`error`), prints JSON to stdout, and writes `report.json` with `status`, `structure_verified`, `initial`, `final`, and `history`. It saves `revised.cdxml` in the new output directory only for a passing, verified result and never overwrites the source.
+
+With `--proposer`, supply a trusted local executable run directly without a shell and with a timeout. Each round sends JSON with `round`, `inspection`, `figure`, `scheme`, `history`, `settings`, and `source_sha256` on stdin, and accepts only `{"source_sha256":"<sha256>","gap":8}` on stdout with a finite gap inside the configured bounds and the current source hash, rejecting stale or invalid output.
+
+Unsupported arrows, extra components, free notes, shapes, orbitals, brackets, or files without a Chemvas snapshot stop as `review`. Treat `--proposer` as trusted code because it receives the inspection, figure data, and structure, and review chemistry, conditions, and appearance manually.
+
 ## Publication Figure Gallery
 
 All sample PNG figures are exported at 600 DPI.
