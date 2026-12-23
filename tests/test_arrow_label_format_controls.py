@@ -7,6 +7,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
+    QDialogButtonBox,
     QLabel,
     QPushButton,
     QTextEdit,
@@ -319,3 +320,60 @@ def test_shared_toolbar_defaults_to_above_editor(app, monkeypatch):
         assert _field(dialog, "Below").toPlainText() == ""
 
     assert _run(monkeypatch, drive) == {"above": "^{2}", "below": ""}
+
+
+def _button_box(dialog):
+    boxes = dialog.findChildren(QDialogButtonBox)
+    assert len(boxes) == 1
+    return boxes[0]
+
+
+def _button_roles(box):
+    layout = box.layout()
+    widgets = [layout.itemAt(index).widget() for index in range(layout.count())]
+    return [box.buttonRole(w) for w in widgets if isinstance(w, QPushButton)]
+
+
+def test_action_buttons_use_native_button_box_order_labels_and_default(
+    app, monkeypatch
+):
+    reference = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel
+    )
+
+    def drive(dialog):
+        box = _button_box(dialog)
+        assert _button_roles(box) == _button_roles(reference)
+        by_text = {button.text(): button for button in box.buttons()}
+        assert set(by_text) == {"OK", "Cancel"}
+        assert box.buttonRole(by_text["OK"]) == QDialogButtonBox.ButtonRole.AcceptRole
+        assert (
+            box.buttonRole(by_text["Cancel"]) == QDialogButtonBox.ButtonRole.RejectRole
+        )
+        assert by_text["OK"].isDefault()
+        assert not by_text["Cancel"].isDefault()
+        assert _field(dialog, "Above").hasFocus()
+
+    _run(monkeypatch, drive)
+
+
+@pytest.mark.parametrize("label,expected", [("OK", 1), ("Cancel", 0)])
+def test_action_buttons_accept_and_reject_the_dialog(app, monkeypatch, label, expected):
+    def drive(dialog):
+        button = next(b for b in _button_box(dialog).buttons() if b.text() == label)
+        button.click()
+        assert dialog.result() == expected
+
+    _run(monkeypatch, drive)
+
+
+def test_over_limit_label_disables_the_default_ok_button(app, monkeypatch):
+    def drive(dialog):
+        ok = next(b for b in _button_box(dialog).buttons() if b.text() == "OK")
+        assert ok.isDefault()
+        _field(dialog, "Above").setPlainText("x" * (MAX_ARROW_LABEL_CHARS + 1))
+        assert not ok.isEnabled()
+        ok.click()
+        assert dialog.result() == 0
+
+    _run(monkeypatch, drive)

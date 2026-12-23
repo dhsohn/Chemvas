@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from chemvas.ui.window.main_window_ports import (
     active_canvas_or_none_for_window,
+    edit_command_availability_for_window,
     history_service_for_window,
     text_history_availability_for_window,
 )
@@ -35,6 +36,25 @@ class MainWindowActionAvailabilityService:
         ):
             if action is not None:
                 action.setEnabled(enabled)
+
+        edit_actions = window.ui_references.edit_actions
+        transform_buttons = window.ui_references.transform_buttons
+        if edit_actions or transform_buttons:
+            availability = edit_command_availability_for_window(window)
+            states = {
+                "group": availability.group,
+                "ungroup": availability.ungroup,
+                "flip_horizontal": availability.transform,
+                "flip_vertical": availability.transform,
+                "rotate": availability.transform,
+                "bring_to_front": availability.stack,
+                "send_to_back": availability.stack,
+                "image_properties": availability.image_properties,
+            }
+            for key, action in edit_actions.items():
+                action.setEnabled(states[key])
+            for button in transform_buttons:
+                button.setEnabled(availability.transform)
 
         controls = window.ui_references.layout_controls
         if controls:

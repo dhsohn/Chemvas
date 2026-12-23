@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import os
 import shutil
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QProcess, QUrl
@@ -63,6 +63,12 @@ class MainWindowMenuBarAssembly:
     undo_action: QAction
     redo_action: QAction
     grid_snap_action: QAction
+    edit_actions: dict[str, QAction] = field(default_factory=dict)
+
+
+def _shortcut_tip(description: str, key: QKeySequence.StandardKey | str) -> str:
+    shortcut = QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
+    return f"{description} ({shortcut})"
 
 
 def _add_menu(menu_bar: QMenuBar, title: str) -> QMenu:
@@ -224,11 +230,8 @@ def _build_edit_menu(
     menu_bar: QMenuBar,
     window: MainWindowLike,
     callbacks: MainWindowPanelToolbarCallbacks,
-) -> tuple[QAction, QAction]:
-    def text_action_tip(description: str, key: QKeySequence.StandardKey) -> str:
-        shortcut = QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
-        return f"{description} ({shortcut})"
-
+) -> tuple[QAction, QAction, dict[str, QAction]]:
+    edit_actions: dict[str, QAction] = {}
     edit_menu = _add_menu(menu_bar, "Edit")
     edit_menu.aboutToShow.connect(
         lambda: window.services.action_availability_service.update_action_availability(
@@ -261,7 +264,7 @@ def _build_edit_menu(
         edit_menu,
         window,
         "Cut",
-        status_tip=text_action_tip(
+        status_tip=_shortcut_tip(
             "Cut selected text or objects", QKeySequence.StandardKey.Cut
         ),
         triggered=lambda: cut_selection_for_window(window),
@@ -270,7 +273,7 @@ def _build_edit_menu(
         edit_menu,
         window,
         "Copy",
-        status_tip=text_action_tip(
+        status_tip=_shortcut_tip(
             "Copy selected text or objects", QKeySequence.StandardKey.Copy
         ),
         triggered=lambda: copy_selection_for_window(window),
@@ -279,7 +282,7 @@ def _build_edit_menu(
         edit_menu,
         window,
         "Paste",
-        status_tip=text_action_tip(
+        status_tip=_shortcut_tip(
             "Paste into the text editor or canvas", QKeySequence.StandardKey.Paste
         ),
         triggered=lambda: paste_selection_for_window(window),
@@ -289,24 +292,24 @@ def _build_edit_menu(
         edit_menu,
         window,
         "Select All",
-        status_tip=text_action_tip(
+        status_tip=_shortcut_tip(
             "Select all text or canvas objects", QKeySequence.StandardKey.SelectAll
         ),
         triggered=lambda: select_all_for_window(window),
     )
     edit_menu.addSeparator()
-    _add_action(
+    edit_actions["group"] = _add_action(
         edit_menu,
         window,
         "Group",
-        status_tip="Group the selected items (Ctrl+G)",
+        status_tip=_shortcut_tip("Group the selected items", "Ctrl+G"),
         triggered=lambda: group_selection_for_window(window),
     )
-    _add_action(
+    edit_actions["ungroup"] = _add_action(
         edit_menu,
         window,
         "Ungroup",
-        status_tip="Ungroup the selected group (Ctrl+Shift+G)",
+        status_tip=_shortcut_tip("Ungroup the selected group", "Ctrl+Shift+G"),
         triggered=lambda: ungroup_selection_for_window(window),
     )
     _add_action(
@@ -316,7 +319,7 @@ def _build_edit_menu(
         status_tip="Set document-wide note backgrounds, borders, padding and line spacing",
         triggered=lambda: note_appearance_for_window(window),
     )
-    _add_action(
+    edit_actions["image_properties"] = _add_action(
         edit_menu,
         window,
         "Image Properties...",
@@ -324,29 +327,36 @@ def _build_edit_menu(
         triggered=lambda: image_properties_for_window(window),
     )
     edit_menu.addSeparator()
-    _add_action(
+    edit_actions["flip_horizontal"] = _add_action(
         edit_menu,
         window,
         "Flip Horizontal",
-        status_tip=f"Flip the current selection horizontally ({QKeySequence('Ctrl+Shift+H').toString(QKeySequence.SequenceFormat.NativeText)})",
+        status_tip=_shortcut_tip(
+            "Flip the current selection horizontally", "Ctrl+Shift+H"
+        ),
         triggered=lambda: flip_selection_for_window(window, horizontal=True),
     )
-    _add_action(
+    edit_actions["flip_vertical"] = _add_action(
         edit_menu,
         window,
         "Flip Vertical",
-        status_tip=f"Flip the current selection vertically ({QKeySequence('Ctrl+Shift+V').toString(QKeySequence.SequenceFormat.NativeText)})",
+        status_tip=_shortcut_tip(
+            "Flip the current selection vertically", "Ctrl+Shift+V"
+        ),
         triggered=lambda: flip_selection_for_window(window, horizontal=False),
     )
-    _add_action(
+    edit_actions["rotate"] = _add_action(
         edit_menu,
         window,
         "Rotate...",
         status_tip="Enter an angle to rotate the current selection",
         triggered=lambda: callbacks.show_rotate_options(window),
     )
-    for label, front in (("Bring to Front", True), ("Send to Back", False)):
-        _add_action(
+    for key, label, front in (
+        ("bring_to_front", "Bring to Front", True),
+        ("send_to_back", "Send to Back", False),
+    ):
+        edit_actions[key] = _add_action(
             edit_menu,
             window,
             label,
@@ -375,7 +385,7 @@ def _build_edit_menu(
             triggered=lambda axis=axis: distribute_selection_for_window(window, axis),
         )
         window.ui_references.layout_controls.append((action, 3, action.statusTip()))
-    return undo_action, redo_action
+    return undo_action, redo_action, edit_actions
 
 
 def _build_view_menu(
@@ -495,7 +505,9 @@ def build_menu_bar(
     if menu_bar is None:
         raise RuntimeError("Main window has no menu bar.")
     _build_file_menu(menu_bar, window, callbacks)
-    undo_action, redo_action = _build_edit_menu(menu_bar, window, callbacks)
+    undo_action, redo_action, edit_actions = _build_edit_menu(
+        menu_bar, window, callbacks
+    )
     grid_snap_action = _build_view_menu(menu_bar, window)
     _build_help_menu(menu_bar, window)
     return MainWindowMenuBarAssembly(
@@ -503,6 +515,7 @@ def build_menu_bar(
         undo_action=undo_action,
         redo_action=redo_action,
         grid_snap_action=grid_snap_action,
+        edit_actions=edit_actions,
     )
 
 

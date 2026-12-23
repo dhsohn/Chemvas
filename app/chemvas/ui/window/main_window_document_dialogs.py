@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QFrame,
@@ -134,16 +135,24 @@ class SheetSetupSelection:
 
 
 def _add_action_row(
-    layout: QVBoxLayout, *, accept_label: str
-) -> tuple[QPushButton, QPushButton]:
-    action_row = QHBoxLayout()
-    action_row.addStretch(1)
+    dialog: QDialog, layout: QVBoxLayout, *, accept_label: str
+) -> QPushButton:
+    """Add accept/cancel buttons in the platform's native order.
+
+    The labels stay explicit so a platform theme cannot rename or add
+    mnemonics to them; the roles let ``QDialogButtonBox`` place them and wire
+    Enter/Escape. The accept button is the dialog default regardless of where
+    the platform lays it out.
+    """
+    buttons = QDialogButtonBox()
     accept_btn = QPushButton(accept_label)
-    cancel_btn = QPushButton("Cancel")
-    action_row.addWidget(accept_btn)
-    action_row.addWidget(cancel_btn)
-    layout.addLayout(action_row)
-    return accept_btn, cancel_btn
+    buttons.addButton(accept_btn, QDialogButtonBox.ButtonRole.AcceptRole)
+    buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
+    accept_btn.setDefault(True)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
+    return accept_btn
 
 
 def _export_columns(
@@ -244,7 +253,7 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
     limits.font_check.toggled.connect(sync_format_controls)
     sync_format_controls()
 
-    export_btn, cancel_btn = _add_action_row(root, accept_label="Export")
+    export_btn = _add_action_row(dialog, root, accept_label="Export")
 
     def update_preview() -> None:
         export_btn.setEnabled(
@@ -272,8 +281,6 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
     for check in (limits.height_check, limits.font_check):
         check.toggled.connect(update_preview)
     update_preview()
-    export_btn.clicked.connect(dialog.accept)
-    cancel_btn.clicked.connect(dialog.reject)
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -336,7 +343,7 @@ def prompt_zoom_percent(
 
     layout.addWidget(frame)
 
-    ok_btn, cancel_btn = _add_action_row(layout, accept_label="OK")
+    _add_action_row(dialog, layout, accept_label="OK")
 
     up_btn.clicked.connect(
         lambda: spin.setValue(min(maximum, spin.value() + spin.singleStep()))
@@ -344,8 +351,6 @@ def prompt_zoom_percent(
     down_btn.clicked.connect(
         lambda: spin.setValue(max(minimum, spin.value() - spin.singleStep()))
     )
-    ok_btn.clicked.connect(dialog.accept)
-    cancel_btn.clicked.connect(dialog.reject)
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -423,9 +428,7 @@ def prompt_sheet_setup(
     if current_size == CUSTOM_SHEET_SIZE and current_custom_size_mm is not None:
         width.setValue(current_custom_size_mm[0])
         height.setValue(current_custom_size_mm[1])
-    ok_btn, cancel_btn = _add_action_row(layout, accept_label="OK")
-    ok_btn.clicked.connect(dialog.accept)
-    cancel_btn.clicked.connect(dialog.reject)
+    _add_action_row(dialog, layout, accept_label="OK")
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None

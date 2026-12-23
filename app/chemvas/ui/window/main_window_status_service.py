@@ -132,6 +132,10 @@ class _ZoomPercentButton(QToolButton):
 _NOTICE_ORDER = ("quit", "autosave", "recovery", "fonts")
 # QStatusBar places this much space between two visible items.
 _STATUS_ITEM_SPACING = 6
+# QStatusBar insets its message from the bar's left edge and from the first
+# permanent widget by a few pixels of its own. Reserving more than that keeps a
+# fitted message from ever being clipped, whatever the platform style adds.
+_MESSAGE_INSET = 16
 
 
 def font_notice_text(missing: tuple[str, ...]) -> str | None:
@@ -185,10 +189,10 @@ class _StatusBarSpaceFilter(QObject):
 
     @override
     def eventFilter(self, watched: QObject | None, event: QEvent | None) -> bool:
-        # The bar's layout has applied the event before event filters see it.
         if event is not None and event.type() in (
             QEvent.Type.Resize,
             QEvent.Type.LayoutRequest,
+            QEvent.Type.Show,
         ):
             self._on_change()
         return False
@@ -202,6 +206,8 @@ class MainWindowStatusService:
         self.autosave_error_label: _NoticeLabel | None = None
         self.recovery_button: QToolButton | None = None
         self._persistent_notices: dict[str, str] = {}
+        # Track the displayed hint even when the active tool subsequently changes.
+        self._shown_hint: str | None = None
         self.zoom_caption: QLabel | None = None
         self.zoom_out_button: QToolButton | None = None
         self.zoom_in_button: QToolButton | None = None
@@ -310,7 +316,6 @@ class MainWindowStatusService:
             bar, lambda: self._sync_feedback_space(window, bar.currentMessage())
         )
         self.refresh_status_context(window)
-        self.show_active_tool_hint(window)
 
     def _context_labels(self) -> list[QLabel]:
         """The context labels in the order they give up space.
@@ -331,39 +336,58 @@ class MainWindowStatusService:
         ]
 
     def _sync_feedback_space(self, window: MainWindowLike, message: str) -> None:
-        if not message:
+        if not message or message == self._shown_hint:
             self.show_active_tool_hint(window)
             return
-        # Temporary feedback takes every context label's space until it
-        # expires. A persistent notice, which recovery guidance can be for a
-        # whole session, takes only the labels it needs for its compact width.
-        feedback = message != self.active_tool_hint_text(window)
-        shortfall = self._notice_shortfall(window)
-        for label in self._context_labels():
-            gives_way = feedback or shortfall > 0
-            label.setVisible(not gives_way)
-            if gives_way:
-                shortfall -= label.sizeHint().width() + _STATUS_ITEM_SPACING
 
-    def _notice_shortfall(self, window: MainWindowLike) -> int:
-        """How much narrower than its compact width the notice is with every
-        context label shown."""
+        # Leave temporary feedback and its expiry timer under Qt's control.
+        self._shown_hint = None
+        status_bar_for(window).setToolTip("")
+        for label in self._context_labels():
+            label.hide()
+
+    def _fit_hint(self, bar: QStatusBar, hint: str) -> str:
+        """Budget from all labels so a wider bar can restore hidden context."""
         notice = self.autosave_error_label
-        if notice is None or not self._persistent_notices:
-            return 0
-        bar = status_bar_for(window)
+        if notice is None:
+            return hint
+
+        labels = self._context_labels()
+        if not bar.isVisible():
+            for label in labels:
+                label.show()
+            bar.setToolTip("")
+            return hint
+
         layout = bar.layout()
         if layout is not None:
-            # A label hidden in this same pass still counts in the bar's size
-            # hint until its layout runs.
             layout.activate()
-        # The notice's Ignored width policy adds nothing to the bar's hint. A
-        # hidden context label adds its own width and one item spacing.
-        needed = bar.sizeHint().width() + notice.compact_width()
-        for label in self._context_labels():
-            if label.isHidden():
-                needed += label.sizeHint().width() + _STATUS_ITEM_SPACING
-        return needed - bar.width()
+        # Ignored notices contribute spacing but no width to the size hint.
+        free = bar.width() - bar.sizeHint().width()
+        free -= sum(_label_span(label) for label in labels if label.isHidden())
+        metrics = bar.fontMetrics()
+        hint_width = metrics.horizontalAdvance(hint)
+        has_notice = not notice.isHidden()
+        # A persistent warning takes priority. Otherwise retain enough of the
+        # hint to be useful, keeping the selection count visible.
+        target = notice.compact_width() if has_notice else hint_width + _MESSAGE_INSET
+        for label in labels:
+            hide = free < target and (has_notice or label is not self.selection_label)
+            if hide:
+                free += _label_span(label)
+            label.setVisible(not hide)
+
+        # A stretching notice can consume its maximum even for short text.
+        room = max(
+            0, free - _MESSAGE_INSET - (notice.maximumWidth() if has_notice else 0)
+        )
+        clipped = hint_width > room
+        bar.setToolTip(hint if clipped else "")
+        if not clipped or has_notice:
+            # Keep the original status message alongside persistent warnings.
+            return hint
+        # An empty message would trigger restoration via messageChanged.
+        return metrics.elidedText(hint, Qt.TextElideMode.ElideRight, room) or "…"
 
     def _build_grid_control(self, window: MainWindowLike) -> QToolButton:
         button = CornerMenuButton()
@@ -490,7 +514,7 @@ class MainWindowStatusService:
         if update_zoom:
             self.update_zoom_label(current_zoom_percent_for_window(window))
         self.update_font_notice(window)
-        self.show_active_tool_hint(window)
+        self._sync_feedback_space(window, status_bar_for(window).currentMessage())
 
     def update_tool_status_label(self, window: MainWindowLike) -> None:
         if self.tool_label is not None:
@@ -529,6 +553,8 @@ class MainWindowStatusService:
                 if marks
                 else ""
             )
+            # A collapsed selection count returns once its shorter text fits.
+            self._sync_feedback_space(window, status_bar_for(window).currentMessage())
 
     def update_zoom_label(self, zoom_percent: int) -> None:
         if self.zoom_label is None:
@@ -662,7 +688,11 @@ class MainWindowStatusService:
         return tool_hint_text(key, color=color)
 
     def show_active_tool_hint(self, window: MainWindowLike) -> None:
-        status_bar_for(window).showMessage(self.active_tool_hint_text(window))
+        bar = status_bar_for(window)
+        shown = self._fit_hint(bar, self.active_tool_hint_text(window))
+        self._shown_hint = shown
+        if bar.currentMessage() != shown:
+            bar.showMessage(shown)
 
     def active_sheet_status_text(self, window: MainWindowLike) -> str:
         canvas_count = window.tab_references.canvas_count()
@@ -676,6 +706,11 @@ class MainWindowStatusService:
         if canvas is None:
             return 0
         return selection_status_count_for(canvas)
+
+
+def _label_span(label: QLabel) -> int:
+    """The bar width a context label frees when it collapses."""
+    return label.sizeHint().width() + _STATUS_ITEM_SPACING
 
 
 def _repolish(bar: QStatusBar) -> None:

@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import sys
 from typing import Any
+
+from PyQt6.QtGui import QKeySequence
 
 from chemvas.features.annotations import BRACKET_MENU_SPECS
 from chemvas.features.rendering import (
@@ -8,6 +11,16 @@ from chemvas.features.rendering import (
     DOUBLE_STYLE_DEFAULT,
     DOUBLE_STYLE_OUTER,
 )
+
+
+def shortcut_text(portable: str) -> str:
+    """A portable key sequence such as ``Alt+D`` as this platform writes it."""
+    return QKeySequence(portable).toString(QKeySequence.SequenceFormat.NativeText)
+
+
+# Modifier names for drag hints; macOS calls Alt the Option key.
+SHIFT_DRAG = "Shift+drag"
+ALT_DRAG = "Option+drag" if sys.platform == "darwin" else "Alt+drag"
 
 FLIP_ACTION_SPECS = (
     ("flip_horizontal_button", "icon_flip_h", "Flip Horizontal", "Ctrl+Shift+H", True),
@@ -266,8 +279,24 @@ TEMPLATE_ENTRY_SPECS: list[tuple[str, int, str]] = [
 ]
 
 TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
-    ("select", "Select", "select", "icon_select", "Select / Marquee (Shortcut: Space)"),
-    ("bond", "Bond", "bond", "icon_bond", "Bond (Shortcut: X)"),
+    (
+        "select",
+        "Select",
+        "select",
+        "icon_select",
+        (
+            f"Select / Marquee (Shortcut: Space; {ALT_DRAG} lasso). "
+            "Backspace or Delete removes the selection; "
+            "double-click arrows/lines for labels."
+        ),
+    ),
+    (
+        "bond",
+        "Bond",
+        "bond",
+        "icon_bond",
+        f"Bond (Shortcut: X; {SHIFT_DRAG} chains, Single only)",
+    ),
     ("benzene", "Ring", "benzene", "icon_ring", "Ring / Benzene (Shortcut: J)"),
     ("arrow", "Arrow", "arrow", "icon_arrow", "Arrow (Shortcut: E)"),
     (
@@ -285,7 +314,7 @@ TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
         "Brackets",
         "ts_bracket",
         "icon_ts_bracket",
-        "Brackets (Shortcut: Shift+T)",
+        f"Brackets (Shortcut: {shortcut_text('Shift+T')})",
     ),
     (
         "shape",
@@ -307,7 +336,10 @@ TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
         "Rotate",
         "perspective",
         "icon_perspective",
-        "Perspective Rotation (Shortcut: Alt+D, Shift+drag locks X/Y)",
+        (
+            f"Perspective Rotation (Shortcut: {shortcut_text('Alt+D')}, "
+            f"{SHIFT_DRAG} locks X/Y)"
+        ),
     ),
     ("color", "Color", "color", "icon_color", "Color"),
 ]
@@ -363,8 +395,8 @@ TEXT_FONT_FAMILY_CHOICES: tuple[str, ...] = (
 
 
 TOOL_HINTS: dict[str, str] = {
-    "select": "Backspace or Delete removes the selection. Double-click arrows/lines for labels.",
-    "bond": "Bond: click-drag to draw",
+    "select": f"{ALT_DRAG} lasso · Backspace/Delete · double-click labels",
+    "bond": f"Bond: click-drag to draw; {SHIFT_DRAG} chains (Single)",
     "text": "Atom / Text: click to place label",
     "mark": "Mark: click atom or label",
     "benzene": "Ring: click to place template",
@@ -380,7 +412,7 @@ TOOL_HINTS: dict[str, str] = {
 
 
 BOND_ORDER_SEGMENTS = [
-    ("Single", "icon_bond", "Single bond (1)"),
+    ("Single", "icon_bond", f"Single bond (1) · {SHIFT_DRAG} chains"),
     ("Double", "icon_bond_double", "Double bond (2)"),
     ("Triple", "icon_bond_triple", "Triple bond (3)"),
 ]
@@ -389,7 +421,7 @@ BOND_ORDER_SEGMENTS = [
 BOND_MODIFIERS = [
     ("Bold", "icon_bond_bold", "Bold bond (B)"),
     ("Wedge", "icon_bond_wedge", "Wedge bond (W)"),
-    ("Hash", "icon_bond_hash", "Hash bond (Shift+H)"),
+    ("Hash", "icon_bond_hash", f"Hash bond ({shortcut_text('Shift+H')})"),
     ("Dotted", "icon_bond_dotted", "Dotted bond"),
     ("Wavy", "icon_bond_wavy", "Wavy bond (unknown stereochemistry)"),
 ]
@@ -474,6 +506,7 @@ DISTRIBUTE_MENU_SPECS: tuple[tuple[str, str], ...] = (
 
 
 __all__ = [
+    "ALT_DRAG",
     "ARROW_KEY_NUDGE",
     "ARROW_KEY_ROTATION_DEGREES",
     "ARROW_MENU_SPECS",
@@ -502,6 +535,7 @@ __all__ = [
     "SELECTION_FRAME_RADIUS",
     "SHAPE_KIND_SPECS",
     "SHAPE_STROKE_SPECS",
+    "SHIFT_DRAG",
     "TEMPLATE_ENTRY_SPECS",
     "TEXT_FONT_FAMILY_CHOICES",
     "TEXT_FORMAT_ACTION_GROUPS",
@@ -516,4 +550,5 @@ __all__ = [
     "TOOL_HINTS",
     "VIEW_FUNCTION_KEY_ACTIONS",
     "ZOOM_KEY_ACTIONS",
+    "shortcut_text",
 ]

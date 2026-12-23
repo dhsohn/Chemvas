@@ -446,6 +446,73 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
         )
         qt_open_url.assert_not_called()
 
+    def test_edit_menu_registers_selection_dependent_actions(self) -> None:
+        window = _HarnessWindow()
+        self.addCleanup(window.close)
+
+        assembly = self.service.init_menu_bar(window)
+        edit_menu = self._menu(assembly.menu_bar, "Edit")
+
+        expected = {
+            "group": "Group",
+            "ungroup": "Ungroup",
+            "flip_horizontal": "Flip Horizontal",
+            "flip_vertical": "Flip Vertical",
+            "rotate": "Rotate...",
+            "bring_to_front": "Bring to Front",
+            "send_to_back": "Send to Back",
+            "image_properties": "Image Properties...",
+        }
+        self.assertEqual(set(assembly.edit_actions), set(expected))
+        for key, text in expected.items():
+            action = self._menu_action(edit_menu, text)
+            self.assertIs(assembly.edit_actions[key], action)
+            # Availability is refreshed on selection change and menu open;
+            # a freshly built menu stays usable until the first refresh.
+            self.assertTrue(action.isEnabled(), key)
+
+        window.ui_references.apply_menu_bar_assembly(assembly)
+        self.assertEqual(window.ui_references.edit_actions, assembly.edit_actions)
+
+    def test_edit_menu_status_tips_name_the_native_shortcut_text(self) -> None:
+        window = _HarnessWindow()
+        self.addCleanup(window.close)
+
+        assembly = self.service.init_menu_bar(window)
+        edit_menu = self._menu(assembly.menu_bar, "Edit")
+
+        def native(sequence: QKeySequence | QKeySequence.StandardKey | str) -> str:
+            return QKeySequence(sequence).toString(
+                QKeySequence.SequenceFormat.NativeText
+            )
+
+        for text, description, sequence in (
+            ("Cut", "Cut selected text or objects", QKeySequence.StandardKey.Cut),
+            ("Copy", "Copy selected text or objects", QKeySequence.StandardKey.Copy),
+            (
+                "Paste",
+                "Paste into the text editor or canvas",
+                QKeySequence.StandardKey.Paste,
+            ),
+            ("Group", "Group the selected items", "Ctrl+G"),
+            ("Ungroup", "Ungroup the selected group", "Ctrl+Shift+G"),
+            (
+                "Flip Horizontal",
+                "Flip the current selection horizontally",
+                "Ctrl+Shift+H",
+            ),
+            (
+                "Flip Vertical",
+                "Flip the current selection vertically",
+                "Ctrl+Shift+V",
+            ),
+        ):
+            self.assertEqual(
+                self._menu_action(edit_menu, text).statusTip(),
+                f"{description} ({native(sequence)})",
+                text,
+            )
+
     def test_apply_theme_sets_stylesheet(self) -> None:
         window = QMainWindow()
         self.addCleanup(window.close)

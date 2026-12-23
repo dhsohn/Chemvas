@@ -22,6 +22,8 @@ class MainWindowUiReferences:
     undo_action: QAction | None = None
     redo_action: QAction | None = None
     grid_snap_action: QAction | None = None
+    edit_actions: dict[str, QAction] = field(default_factory=dict)
+    transform_buttons: list[QToolButton] = field(default_factory=list)
     layout_controls: list[tuple[QAction | QToolButton, int, str]] = field(
         default_factory=list
     )
@@ -38,6 +40,7 @@ class MainWindowUiReferences:
         self.undo_action = assembly.undo_action
         self.redo_action = assembly.redo_action
         self.grid_snap_action = assembly.grid_snap_action
+        self.edit_actions = dict(assembly.edit_actions)
 
     def set_atom_input(self, atom_input: QLineEdit | None) -> None:
         self.atom_input = atom_input

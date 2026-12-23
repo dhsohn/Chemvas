@@ -6,6 +6,7 @@ from PyQt6.QtGui import QTextCursor
 from PyQt6.QtWidgets import QToolButton
 
 from chemvas.bootstrap.main_window import build_main_window
+from chemvas.ui.window.main_window_config import shortcut_text
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from tests.gui_workflow_support import _tool
 from tests.gui_workflow_support import app as app
@@ -44,7 +45,7 @@ def test_toolbar_and_context_bond_buttons_each_publish_one_update(window):
     assert bond_button is not None
     group = bond_action.actionGroup()
     assert group is not None
-    hash_button = _tool_button_by_tip(window, "Hash bond (Shift+H)")
+    hash_button = _tool_button_by_tip(window, f"Hash bond ({shortcut_text('Shift+H')})")
     with patch.object(
         services.context_bar_service,
         "refresh_window",

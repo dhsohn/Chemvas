@@ -37,7 +37,7 @@ def _button(window, tooltip):
     button = next(
         button
         for button in window.findChildren(QToolButton)
-        if button.toolTip() == tooltip
+        if button.toolTip().partition(" · ")[0] == tooltip
     )
     assert button.isVisible() and button.isEnabled()
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)

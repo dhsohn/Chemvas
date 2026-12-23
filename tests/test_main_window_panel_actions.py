@@ -251,6 +251,7 @@ class MainWindowPanelActionsTest(unittest.TestCase):
         scene_transform = active_canvas_for_window(
             self.window
         ).services.scene_transform_controller
+        scene_transform.has_transformable_selection = mock.Mock(return_value=True)
         scene_transform.flip_selected_items = mock.Mock()
         self.assertFalse(undo_action.isEnabled())
         self.assertFalse(redo_action.isEnabled())

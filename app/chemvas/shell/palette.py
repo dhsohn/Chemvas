@@ -33,6 +33,17 @@ PALETTE = {
     "checked_bg": "#d6ece7",
     "checked_border": "#5fb3a6",
     "checked_text": "#0b5750",
+    # Item-view row selection: a solid accent row while the window is active and
+    # a visibly tinted row (never the plain surface) once it loses focus.
+    "selection_bg": "#0f766e",
+    "selection_text": "#ffffff",
+    "selection_inactive_bg": "#bfdcd6",
+    "selection_inactive_text": "#0b5750",
+    # Disabled form controls: a recessed fill with a soft border and faint text
+    # so they never read as editable inputs or clickable buttons.
+    "disabled_bg": "#ebebe8",
+    "disabled_border": "#dcdcd8",
+    "disabled_text": "#9b9b96",
     # Status semantics used by shell chrome and preview surfaces.
     "danger_bg": "#f6eded",
     "danger_border": "#dbbcbc",

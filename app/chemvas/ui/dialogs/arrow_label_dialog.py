@@ -6,6 +6,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QAction
 from PyQt6.QtWidgets import (
     QDialog,
+    QDialogButtonBox,
     QHBoxLayout,
     QLabel,
     QMenu,
@@ -145,15 +146,14 @@ def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | N
     _label_format_controls(layout, lambda: active_input)
     QDialog.setTabOrder(above_input, below_input)
 
-    action_row = QHBoxLayout()
-    action_row.addStretch(1)
+    buttons = QDialogButtonBox()
     ok_btn = QPushButton("OK")
-    cancel_btn = QPushButton("Cancel")
-    action_row.addWidget(ok_btn)
-    action_row.addWidget(cancel_btn)
-    layout.addLayout(action_row)
-    ok_btn.clicked.connect(dialog.accept)
-    cancel_btn.clicked.connect(dialog.reject)
+    buttons.addButton(ok_btn, QDialogButtonBox.ButtonRole.AcceptRole)
+    buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
+    ok_btn.setDefault(True)
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    layout.addWidget(buttons)
 
     def label_values() -> dict[str, str]:
         return {"above": above_input.label_value(), "below": below_input.label_value()}

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
@@ -160,6 +161,39 @@ def text_history_availability_for_window(
         assert document is not None
         return document.isUndoAvailable(), document.isRedoAvailable()
     return None
+
+
+@dataclass(frozen=True, slots=True)
+class EditCommandAvailability:
+    """Which selection-dependent Edit commands currently have something to do."""
+
+    group: bool = False
+    ungroup: bool = False
+    transform: bool = False
+    stack: bool = False
+    image_properties: bool = False
+
+
+def edit_command_availability_for_window(
+    window: MainWindowLike,
+) -> EditCommandAvailability:
+    from chemvas.ui.scene.image_actions import has_selected_image
+    from chemvas.ui.scene.scene_group_operations import (
+        can_group_selection_for,
+        can_ungroup_selection_for,
+    )
+    from chemvas.ui.scene.stacking_actions import has_stackable_selection
+
+    canvas = active_canvas_or_none_for_window(window)
+    if canvas is None:
+        return EditCommandAvailability()
+    return EditCommandAvailability(
+        group=can_group_selection_for(canvas),
+        ungroup=can_ungroup_selection_for(canvas),
+        transform=canvas.services.scene_transform_controller.has_transformable_selection(),
+        stack=has_stackable_selection(canvas),
+        image_properties=has_selected_image(canvas),
+    )
 
 
 def _edit_text_for_window(window: MainWindowLike, operation: str) -> bool:
@@ -438,6 +472,7 @@ def selected_scene_items_for_window(window: MainWindowLike, *, excluded_kinds):
 
 
 __all__ = [
+    "EditCommandAvailability",
     "active_canvas_for_window",
     "active_canvas_index_for_window",
     "active_canvas_name_for_window",
@@ -452,6 +487,7 @@ __all__ = [
     "cut_selection_for_window",
     "distribute_selection_for_window",
     "document_session_service_for_window",
+    "edit_command_availability_for_window",
     "fit_canvas_to_view_for_window",
     "flip_selection_for_window",
     "geometry_controller_for_window",

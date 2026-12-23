@@ -345,9 +345,41 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
                 color: {palette["text"]};
                 border: 1px solid {palette["border_strong"]};
             }}
+            QAbstractItemView {{
+                selection-background-color: {palette["selection_bg"]};
+                selection-color: {palette["selection_text"]};
+            }}
             QAbstractItemView::item {{
-                background: {palette["surface_input"]};
+                background: transparent;
                 color: {palette["text"]};
+            }}
+            QAbstractItemView::item:hover:!selected {{
+                background: {palette["hover"]};
+            }}
+            QAbstractItemView::item:selected {{
+                background: {palette["selection_bg"]};
+                color: {palette["selection_text"]};
+            }}
+            QAbstractItemView::item:selected:!active {{
+                background: {palette["selection_inactive_bg"]};
+                color: {palette["selection_inactive_text"]};
+            }}
+            QTreeView {{
+                show-decoration-selected: 1;
+            }}
+            QTreeView::branch:selected {{
+                background: {palette["selection_bg"]};
+            }}
+            QTreeView::branch:selected:!active {{
+                background: {palette["selection_inactive_bg"]};
+            }}
+            QComboBox QAbstractItemView::item:hover:!selected {{
+                background: {palette["hover"]};
+            }}
+            QComboBox QAbstractItemView::item:selected,
+            QComboBox QAbstractItemView::item:selected:!active {{
+                background: {palette["checked_bg"]};
+                color: {palette["checked_text"]};
             }}
             QPushButton {{
                 color: {palette["text"]};
@@ -373,7 +405,10 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
                 padding: 6px 24px 6px 12px;
                 color: {palette["text"]};
             }}
-            QMenu::item:selected {{
+            QMenu::item:disabled {{
+                color: {palette["disabled_text"]};
+            }}
+            QMenu::item:selected:enabled {{
                 background: {palette["hover"]};
                 border-radius: 4px;
             }}
@@ -417,6 +452,23 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             }}
             QDialog QPushButton:pressed, QMessageBox QPushButton:pressed {{
                 background: {palette["pressed"]};
+            }}
+            QLabel:disabled, QCheckBox:disabled, QGroupBox:disabled,
+            QDialog QLabel:disabled, QMessageBox QLabel:disabled {{
+                color: {palette["disabled_text"]};
+            }}
+            QLineEdit:disabled, QPlainTextEdit:disabled, QComboBox:disabled,
+            QSpinBox:disabled, QDoubleSpinBox:disabled,
+            QDialog QLineEdit:disabled, QMessageBox QLineEdit:disabled {{
+                background: {palette["disabled_bg"]};
+                border-color: {palette["disabled_border"]};
+                color: {palette["disabled_text"]};
+            }}
+            QPushButton:disabled, QDialog QPushButton:disabled,
+            QMessageBox QPushButton:disabled {{
+                background: {palette["disabled_bg"]};
+                border-color: {palette["disabled_border"]};
+                color: {palette["disabled_text"]};
             }}
             QSlider::groove:horizontal {{
                 height: 4px;

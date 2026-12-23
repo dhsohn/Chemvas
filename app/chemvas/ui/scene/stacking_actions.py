@@ -32,9 +32,20 @@ def stacked_depths(
     ]
 
 
+def _stackable_objects(canvas) -> list:
+    from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
+
+    lists = document_item_lists_for(canvas)
+    return [*lists["images"], *lists["shapes"]]
+
+
+def has_stackable_selection(canvas) -> bool:
+    """Whether a selected image or shape can change its stacking order."""
+    return any(item.isSelected() for item in _stackable_objects(canvas))
+
+
 def stack_selection(canvas, *, front: bool) -> bool:
     from chemvas.ui.annotations.state import scene_item_state_for
-    from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
     from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
     from chemvas.ui.history.history_commands import (
         SetSceneGeometryCommand,
@@ -42,8 +53,7 @@ def stack_selection(canvas, *, front: bool) -> bool:
     )
     from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 
-    lists = document_item_lists_for(canvas)
-    objects = [*lists["images"], *lists["shapes"]]
+    objects = _stackable_objects(canvas)
     depths = stacked_depths(
         [item.zValue() for item in objects],
         {index for index, item in enumerate(objects) if item.isSelected()},
