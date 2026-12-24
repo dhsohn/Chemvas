@@ -51,6 +51,7 @@ def test_draw_canvas_background_paints_workspace_shadow_and_sheet(monkeypatch) -
     ]
     # The shadow layers only widen, and never reach past the page by much.
     layers = [call.args[0] for call in painter.drawRoundedRect.call_args_list]
+    assert len(layers) > 2
     assert all(outer.contains(inner) for inner, outer in itertools.pairwise(layers))
     assert 5.0 < sheet_rect.left() - layers[-1].left() < 15.0
     assert painter.setBrush.call_args.args == (Qt.BrushStyle.NoBrush,)

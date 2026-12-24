@@ -122,6 +122,7 @@ def test_an_opened_document_is_fitted_to_its_own_page(app, window):
 
     assert sheet_rect_for(canvas).height() > sheet_rect_for(canvas).width()
     assert _sheet_is_in_view(canvas)
+    assert current_zoom_percent_for_window(window) <= 100
 
 
 def _page_ink(canvas) -> int:
@@ -145,6 +146,7 @@ def test_an_empty_page_says_how_to_begin_until_something_is_drawn(app, window):
 
 def test_the_hint_is_not_part_of_the_drawing(app, window):
     canvas = active_canvas_for_window(window)
+    assert _page_ink(canvas) > 0
     image = QImage(400, 280, QImage.Format.Format_ARGB32)
     image.fill(Qt.GlobalColor.white)
     painter = QPainter(image)

@@ -54,8 +54,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- On macOS, pressing Enter in the Export Figure or Arrow Labels dialog cancelled
-  it. Enter now chooses Export or OK.
+- On macOS, pressing Enter in the Export Figure dialog cancelled it. Enter now
+  chooses Export. The Arrow Labels dialog had Cancel as its default button; it is
+  now OK, and Enter still starts a new line in a label.
 - The selection outline no longer cuts through labels of more than one letter,
   such as `OH`, `Cl` or a stacked `O` over `H`.
 - Branches drawn outside a ring no longer change how a double bond reads. In a

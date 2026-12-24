@@ -152,6 +152,8 @@ def test_a_notice_takes_the_selection_space_only_when_short_of_room(drawing, app
                 width,
                 label.painted_text(),
             )
+    # At the narrowest width the notice did need the selection's space.
+    assert not was_shown
     status.set_recovery_notice(window, None)
     _settle(app)
     assert not label.isVisible()

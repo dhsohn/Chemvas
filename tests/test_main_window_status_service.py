@@ -241,7 +241,7 @@ def test_hint_fits_beside_the_selection_and_restores_on_widening(
         window.close()
 
 
-def test_feedback_survives_a_new_notice_and_restores_latest_clipped_hint(
+def test_feedback_survives_refresh_and_restores_latest_clipped_hint(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     tool = mock.Mock(return_value="select")
@@ -262,6 +262,10 @@ def test_feedback_survives_a_new_notice_and_restores_latest_clipped_hint(
         _wait_until(lambda: bar.toolTip() == TOOL_HINTS["select"])
         bar.showMessage("Saved")
         tool.return_value = "bond"
+        service.refresh_status_context(window)
+        assert bar.currentMessage() == "Saved"
+        # The refresh reads the real selection, which this window has none of.
+        service.selection_label.setText("Selection: 1 molecule")
         service.set_autosave_error(window, "Autosave paused: disk full")
         qapp.processEvents()
         assert bar.currentMessage() == "Saved"
