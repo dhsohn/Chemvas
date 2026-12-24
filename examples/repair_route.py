@@ -15,7 +15,14 @@ import sys
 from pathlib import Path
 
 from preview_patch import sha256
-from repair_figure import assess, checked, command, positive, promote
+from repair_figure import (
+    assess,
+    checked,
+    command,
+    positive,
+    promote,
+    structure_issues,
+)
 from repair_scheme import NEGLIGIBLE_MOVE, _arrow_move, _block_move
 from route_geometry import arrange_route
 from route_guard import verify_route
@@ -143,6 +150,9 @@ def repair(args, report, expected, limits):
     report["initial"] = report["final"] = initial
     if initial["status"] == "error":
         raise ValueError(initial.get("message", "Initial preflight failed"))
+    if fixed := structure_issues(initial):
+        report["unsupported_reason"] = "Spacing cannot change: " + ", ".join(fixed)
+        return None, "unsupported"
 
     history, tried = report["history"], set()
     for number in range(1, args.max_rounds + 1):
@@ -259,7 +269,7 @@ def run(args, report, stream, limits):
         promote(path, args.output_dir, expected)
         report.update(revised="revised.cdxml", revised_sha256=expected[path])
     report.update(
-        status="review" if reason == "exhausted" else "pass",
+        status="pass" if reason in ("pass", "already_aligned") else "review",
         stop_reason=reason,
         structure_verified=bool(report.get("invariant_sha256")),
     )

@@ -334,3 +334,62 @@ def test_publication_preflight_extreme_min_font_pt_reviews_without_crash(
     )
     assert "estimated_width_mm" in font_issue
     assert font_issue["estimated_width_mm"] is None
+
+
+def test_publication_preflight_reviews_drawing_warnings_with_guidance(
+    tmp_path: Path,
+) -> None:
+    request = tmp_path / "request.json"
+    request.write_text(
+        json.dumps(
+            {
+                "format": "chemvas-document-composition",
+                "version": 1,
+                "atoms": [
+                    {"id": 0, "element": "C", "x": 0, "y": 0},
+                    {
+                        "id": 1,
+                        "element": "NH2",
+                        "x": -17.32,
+                        "y": -10,
+                        "explicit_label": True,
+                    },
+                    {"id": 2, "element": "C", "x": 0, "y": 20},
+                ],
+                "bonds": [
+                    {"a": 0, "b": 1, "order": 1, "style": "wedge"},
+                    {"a": 0, "b": 2, "order": 1},
+                ],
+            }
+        ),
+        encoding="utf-8",
+    )
+    source = tmp_path / "obscured.cdxml"
+    composed = subprocess.run(
+        [sys.executable, "-m", "chemvas", "compose-document", str(request)]
+        + ["--output", str(source)],
+        cwd=ROOT,
+        env=_cli_env(),
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    assert composed.returncode == 0, composed.stderr
+    output_dir = tmp_path / "drawing-out"
+
+    result = _run_preflight(source, "--output-dir", output_dir, "--min-font-pt", "1")
+
+    assert result.returncode == 1, result.stderr
+    report = _assert_report_envelope(output_dir, result)
+    assert report["counts"] == {"pass": 0, "review": 1, "error": 0}
+    (figure,) = report["figures"]
+    assert figure["status"] == "review"
+    (issue,) = figure["issues"]
+    assert issue["code"] == "obscured-bond"
+    assert issue["items"] == [
+        {"kind": "atom", "id": 1},
+        {"kind": "bond", "atom_ids": [0, 1]},
+    ]
+    assert "H2N or HO" in issue["guidance"]
+    assert issue["guidance"].endswith("Re-run check-layout after editing.")

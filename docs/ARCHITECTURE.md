@@ -295,7 +295,11 @@ explicit content/style replacement; movement preserves existing saved HTML
 ([ADR 0056](adr/0056-snapshot-bound-note-patches.md)). Shared layout diagnostics
 use bounded spatial candidates followed by exact painted-path intersections,
 including standalone notes against arrow and line strokes
-([ADR 0057](adr/0057-bounded-spatial-layout-checks.md)).
+([ADR 0057](adr/0057-bounded-spatial-layout-checks.md)). The same owner measures
+how much of each bond axis its own labels leave painted, reuses the editor's
+valence policy from `features.rendering.valence`, and compares bond lengths with
+the median of their structure through `domain.document.graph`
+([ADR 0095](adr/0095-obscured-bond-valence-and-length-checks.md)).
 
 ### Native CDXML provenance
 `domain.document.cdxml_source` (`CdxmlSource`) owns persisted native CDXML
@@ -466,3 +470,5 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0091: Check molecular geometry against visible bonds](adr/0091-visible-bond-checks.md)
 - [ADR 0092: Export verified group labels and wavy bonds to CDXML](adr/0092-cdxml-group-and-wavy-export.md)
 - [ADR 0093: Edit multipage CDXML one page at a time](adr/0093-multipage-cdxml.md)
+- [ADR 0094: SMILES molecules in compositions](adr/0094-smiles-molecules-in-compositions.md)
+- [ADR 0095: Check obscured bonds, valence and bond lengths](adr/0095-obscured-bond-valence-and-length-checks.md)

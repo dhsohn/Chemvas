@@ -584,3 +584,59 @@ def test_unsafe_new_crossing_or_label_overlap_skips_projection(make_context):
     ctx = make_context(label_blocking)
     render_molecule(ctx)
     assert ctx.state.display_atom_positions == {}
+
+
+def _reflex_ring_model(order: int) -> MoleculeModel:
+    """A ring whose methyl points inward at a corner of 240 degrees."""
+    points = [
+        (0.0, 0.0),
+        (17.0, 10.0),
+        (40.0, 0.0),
+        (40.0, -40.0),
+        (-40.0, -40.0),
+        (-40.0, 0.0),
+        (-17.0, 10.0),
+        (0.0, -20.0),
+    ]
+    model = MoleculeModel(
+        atoms={index: Atom("C", x, y) for index, (x, y) in enumerate(points)},
+        bonds=[Bond(0, 1, order, "double" if order == 2 else "single")]
+        + [Bond(index, (index + 1) % 7, 1) for index in range(1, 7)]
+        + [Bond(0, 7, 1)],
+    )
+    return model
+
+
+def test_branch_does_not_cross_the_axis_of_a_ring_double_bond(make_context):
+    single = make_context(_reflex_ring_model(1))
+    render_molecule(single)
+    double = make_context(_reflex_ring_model(2))
+    render_molecule(double)
+
+    assert 7 in single.state.display_atom_positions
+    assert double.state.display_atom_positions == {}
+
+
+@pytest.mark.parametrize(
+    ("far_ends", "moves"), [((), True), ((7,), False), ((7, 8), True)]
+)
+def test_exocyclic_double_bond_keeps_its_geometry(make_context, far_ends, moves):
+    atoms = {
+        index: Atom(
+            "C",
+            60 * math.cos(math.radians(60 * index)),
+            60 * math.sin(math.radians(60 * index)),
+        )
+        for index in range(6)
+    }
+    atoms[6] = Atom("C", 40.0, 0.0)
+    bonds = [Bond(index, (index + 1) % 6, 1) for index in range(6)]
+    bonds.append(Bond(0, 6, 2, "double"))
+    # Two equal far substituents leave no geometry to protect.
+    for atom_id in far_ends:
+        atoms[atom_id] = Atom("C", 30.0, 17.0 if atom_id == 7 else -17.0)
+        bonds.append(Bond(6, atom_id, 1))
+    context = make_context(MoleculeModel(atoms=atoms, bonds=bonds))
+    render_molecule(context)
+
+    assert (6 in context.state.display_atom_positions) is moves

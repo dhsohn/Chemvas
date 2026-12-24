@@ -217,7 +217,7 @@ Export publication-grade figures in plain SVG, PDF, PNG, or TIFF formats:
 ### MOL interchange
 
 - **File ▸ Open** reads a 2D MDL Molfile (`.mol`, V2000) as a new drawing. **File ▸ Export MOL…** writes the selected explicit atoms, or the whole drawing after Select All.
-- The canvas and exported figures can show branches outside a ring and rotate terminal bonds to separate labels. Each branch moves as a unit. Protected stereobonds and blocked placements can prevent adjustment. MOL export keeps the underlying coordinates.
+- The canvas and exported figures can show branches outside a ring and rotate terminal bonds to separate labels. Each branch moves as a unit. Protected stereobonds, blocked placements and moves that would change the E/Z geometry of a double bond prevent adjustment. MOL export keeps the underlying coordinates.
 - Ordinary double bonds to heteroatoms such as C=O and C=N are centered by default when the bond itself is outside a ring.
 - Charges, radicals, and `double_either` flags in that V2000 subset are kept. 3D coordinates, isotopes, aromatic bond type 4, and V3000 are refused.
 - Wavy bonds are not supported in MOL interchange.

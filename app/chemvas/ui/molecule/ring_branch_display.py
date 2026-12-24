@@ -858,9 +858,71 @@ class _RingBranchDisplaySolver:
                         px + dx * cos_d - dy * sin_d,
                         py + dx * sin_d + dy * cos_d,
                     )
-            if self._placement_is_safe(candidate, cand_positions, resolved):
+            if self._keeps_double_bond_geometry(
+                candidate.pivot_id, cand_positions, resolved
+            ) and self._placement_is_safe(candidate, cand_positions, resolved):
                 return cand_positions
         return None
+
+    def _keeps_double_bond_geometry(
+        self, pivot_id: int, cand_positions: _Positions, resolved: _Positions
+    ) -> bool:
+        """Whether E/Z at the pivot's double bonds reads as in the stored drawing.
+
+        A branch turned about its pivot can cross the axis of a ring double
+        bond, or carry an exocyclic double bond to the other side of the ring.
+        Geometry that the stored drawing leaves open may change.
+        """
+        shown = ChainMap(cand_positions, resolved)
+        for other_id, bond_id in self._full_adj[pivot_id]:
+            bond = self.model.bonds[bond_id]
+            if (
+                bond is None
+                or bond.order != 2
+                or self._has_equal_leaves(pivot_id, other_id)
+                or self._has_equal_leaves(other_id, pivot_id)
+            ):
+                continue
+            stored = self._double_bond_side(pivot_id, other_id, {})
+            if stored and stored != self._double_bond_side(pivot_id, other_id, shown):
+                return False
+        return True
+
+    def _has_equal_leaves(self, end_id: int, far_id: int) -> bool:
+        """Whether a double-bond end holds two equal terminal atoms, as in C(CH3)2."""
+        leaves = [
+            (
+                self.model.atoms[atom_id].element,
+                self.model.atom_annotations.get(atom_id),
+            )
+            for atom_id, _ in self._full_adj[end_id]
+            if atom_id != far_id and len(self._full_adj[atom_id]) == 1
+        ]
+        return len(leaves) == 2 and leaves[0] == leaves[1]
+
+    def _double_bond_side(
+        self, a_id: int, b_id: int, positions: Mapping[int, _Point]
+    ) -> int:
+        """Return 1 or -1 for the two geometries of a-b, or 0 when undefined.
+
+        The first neighbour at each end is the reference. An end is undefined
+        without neighbours, or when two lie on the same side or on the axis.
+        """
+        ax, ay = self._atom_xy(a_id, positions)
+        bx, by = self._atom_xy(b_id, positions)
+        geometry = 1
+        for end_id, far_id in ((a_id, b_id), (b_id, a_id)):
+            sides = []
+            for atom_id, _ in self._full_adj[end_id]:
+                if atom_id == far_id:
+                    continue
+                x, y = self._atom_xy(atom_id, positions)
+                cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
+                sides.append((cross > 1e-6) - (cross < -1e-6))
+            if not sides or 0 in sides or len(set(sides)) != len(sides):
+                return 0
+            geometry *= sides[0]
+        return geometry
 
     def _label_obstacle_for(
         self,
@@ -914,7 +976,7 @@ class _RingBranchDisplaySolver:
         gap = min(self.bond_line_width, span * 0.12) if span > 0.0 else 0.0
         return _LabelObstacle(atom_id, rect, probe, pos, gap)
 
-    def _atom_xy(self, atom_id: int, positions: _Positions) -> _Point:
+    def _atom_xy(self, atom_id: int, positions: Mapping[int, _Point]) -> _Point:
         override = positions.get(atom_id)
         if override is not None:
             return override

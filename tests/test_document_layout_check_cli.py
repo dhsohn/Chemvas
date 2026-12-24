@@ -110,6 +110,9 @@ def test_check_layout_reports_overlapping_notes_without_mutating_source(
         "coincident-atoms": 0,
         "hidden-carbon": 0,
         "invisible-bond": 0,
+        "obscured-bond": 0,
+        "overvalent-atom": 0,
+        "uneven-bond-length": 0,
         "zero-length-bond": 0,
         "outside-sheet": 0,
         "text-arrow-overlap": 0,
@@ -135,7 +138,7 @@ def test_child_cli_uses_this_checkout_instead_of_ambient_pythonpath(tmp_path):
     result = _run("check-layout", str(source), env_updates={"PYTHONPATH": str(foreign)})
     assert result.returncode == 0, result.stderr
     assert json.loads(result.stdout)["coverage"]["ok_meaning"] == (
-        "No warnings in the checked geometry, visibility, collision and sheet-boundary classes."
+        "No warnings in the checked geometry, visibility, valence, bond-length, collision and sheet-boundary classes."
     )
 
 
@@ -198,7 +201,7 @@ def test_check_layout_ignores_notes_without_visible_glyphs(tmp_path: Path) -> No
     coverage = report["coverage"]
     assert (
         coverage["ok_meaning"]
-        == "No warnings in the checked geometry, visibility, collision and sheet-boundary classes."
+        == "No warnings in the checked geometry, visibility, valence, bond-length, collision and sheet-boundary classes."
     )
     assert (
         "Aesthetic quality, semantic label ownership, chemical correctness or stereochemical meaning."
@@ -371,6 +374,9 @@ def test_check_layout_reports_text_crossing_shape_border(tmp_path: Path) -> None
         "coincident-atoms": 0,
         "hidden-carbon": 0,
         "invisible-bond": 0,
+        "obscured-bond": 0,
+        "overvalent-atom": 0,
+        "uneven-bond-length": 0,
         "zero-length-bond": 0,
         "outside-sheet": 0,
         "text-arrow-overlap": 0,
@@ -404,6 +410,9 @@ def test_check_layout_reports_note_outside_sheet(tmp_path: Path) -> None:
         "coincident-atoms": 0,
         "hidden-carbon": 0,
         "invisible-bond": 0,
+        "obscured-bond": 0,
+        "overvalent-atom": 0,
+        "uneven-bond-length": 0,
         "zero-length-bond": 0,
         "outside-sheet": 1,
         "text-arrow-overlap": 0,
@@ -621,3 +630,95 @@ def test_check_layout_reports_attached_charge_index_without_mutation(
     ]
     assert report["source_sha256"] == hashlib.sha256(before).hexdigest()
     assert source.read_bytes() == before
+
+
+def test_check_layout_reports_drawing_warnings_only_in_full_mode(
+    tmp_path: Path,
+) -> None:
+    # An explicit left-hand NH2 that hides its wedge, a carbon with bond orders
+    # summing to seven, and one 47-unit bond in a 20-unit chain.
+    chain = [(40.0 + 17.32 * i, 60.0 + (10.0 if i % 2 else 0.0)) for i in range(4)]
+    chain.append((chain[-1][0] + 47.0 * 0.866, chain[-1][1] - 23.5))
+    chain += [(chain[-1][0] + 17.32, chain[-1][1] + 10.0)]
+    chain += [(chain[-1][0] + 17.32, chain[-1][1] - 10.0)]
+    atoms = [
+        {"id": 0, "element": "C", "x": 0.0, "y": 0.0},
+        {"id": 1, "element": "NH2", "x": -17.32, "y": -10.0, "explicit_label": True},
+        {"id": 2, "element": "C", "x": 0.0, "y": 20.0},
+        {"id": 3, "element": "C", "x": -80.0, "y": 60.0},
+        {"id": 4, "element": "O", "x": -60.0, "y": 60.0},
+        {"id": 5, "element": "O", "x": -100.0, "y": 60.0},
+        {"id": 6, "element": "N", "x": -80.0, "y": 80.0},
+    ]
+    atoms += [
+        {"id": 7 + i, "element": "C", "x": x, "y": y} for i, (x, y) in enumerate(chain)
+    ]
+    bonds = [
+        {"a": 1, "b": 0, "order": 1, "style": "wedge"},
+        {"a": 0, "b": 2, "order": 1},
+        {"a": 3, "b": 4, "order": 2},
+        {"a": 3, "b": 5, "order": 2},
+        {"a": 3, "b": 6, "order": 3},
+    ]
+    bonds += [{"a": 7 + i, "b": 8 + i, "order": 1} for i in range(len(chain) - 1)]
+    source = _compose(tmp_path, notes=[], atoms=atoms, bonds=bonds)
+    before = source.read_bytes()
+
+    first = _run("check-layout", str(source))
+    second = _run("check-layout", str(source))
+    assert first.returncode == second.returncode == 1, first.stderr
+    assert first.stdout == second.stdout
+    report = json.loads(first.stdout)
+    assert [(w["code"], w["items"]) for w in report["warnings"]] == [
+        (
+            "obscured-bond",
+            [{"kind": "atom", "id": 1}, {"kind": "bond", "atom_ids": [0, 1]}],
+        ),
+        ("overvalent-atom", [{"kind": "atom", "id": 3}]),
+        ("uneven-bond-length", [{"kind": "bond", "atom_ids": [10, 11]}]),
+    ]
+    assert report["warning_count"] == 3
+    checked = " ".join(report["coverage"]["checked"])
+    assert "less than 30% of the axis" in checked
+    assert "valence limits" in checked
+    assert "longer than 2 times the median" in checked
+    assert (
+        "Aesthetic quality, semantic label ownership, chemical correctness or stereochemical meaning."
+        in report["coverage"]["not_checked"]
+    )
+
+    sheet = _run("check-layout", str(source), "--sheet-only")
+    assert sheet.returncode == 0, sheet.stderr
+    sheet_report = json.loads(sheet.stdout)
+    assert sheet_report["counts"] == {"outside-sheet": 0}
+    assert (
+        "Molecular geometry, bond visibility, valence and bond lengths."
+        in sheet_report["coverage"]["not_checked"]
+    )
+    assert source.read_bytes() == before
+
+
+_ROOT = Path(__file__).resolve().parents[1]
+_CORPUS = sorted(
+    [
+        *(_ROOT / "examples").glob("*.cdxml"),
+        *(_ROOT / "examples" / "release-validation").glob("*.cdxml"),
+        *(_ROOT / "tests" / "fixtures").glob("**/*.cdxml"),
+    ]
+)
+_CLEAN_SOURCES = {"examples", "release-validation"}
+
+
+@pytest.mark.parametrize(
+    "source", _CORPUS, ids=[str(p.relative_to(_ROOT)) for p in _CORPUS]
+)
+def test_existing_documents_gain_no_drawing_warnings(
+    source: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    assert len(_CORPUS) >= 6
+    code = document_layout_check.run(["check-layout", str(source)])
+    report = json.loads(capsys.readouterr().out)
+    for name in ("obscured-bond", "overvalent-atom", "uneven-bond-length"):
+        assert report["counts"][name] == 0, report["warnings"]
+    if source.parent.name in _CLEAN_SOURCES:
+        assert code == 0 and report["ok"], report["warnings"]

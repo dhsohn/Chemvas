@@ -149,6 +149,14 @@ def test_non_bootstrap_layers_do_not_depend_on_legacy_core_or_ui() -> None:
     assert violations == []
 
 
+# The only modules that may call RDKit, each lazily inside its functions.
+RDKIT_DEPICTION_MODULES = frozenset(
+    (
+        "chemvas.features.cdxml_standard_depiction",
+        "chemvas.features.smiles_depiction",
+    )
+)
+
 RETIRED_OPERATION_MODULES = (
     "chemvas.features.calculation_bundle",
     "chemvas.bootstrap.calculation_bundle",
@@ -167,7 +175,7 @@ def test_no_module_depends_on_retired_operations() -> None:
             for retired in RETIRED_OPERATION_MODULES
         )
         or (
-            edge.source != "chemvas.features.cdxml_standard_depiction"
+            edge.source not in RDKIT_DEPICTION_MODULES
             and (edge.dependency == "rdkit" or edge.dependency.startswith("rdkit."))
         )
     ]
@@ -213,12 +221,64 @@ def test_features_are_qt_and_adapter_free() -> None:
             edge.dependency.startswith(("PyQt6", "chemvas.adapters"))
             or (
                 edge.dependency.startswith("rdkit")
-                and edge.source != "chemvas.features.cdxml_standard_depiction"
+                and edge.source not in RDKIT_DEPICTION_MODULES
             )
         )
     ]
 
     assert violations == []
+
+
+@pytest.mark.parametrize("source", sorted(RDKIT_DEPICTION_MODULES))
+def test_rdkit_guards_admit_the_depiction_modules(monkeypatch, source):
+    edge = ImportEdge(source, "rdkit.Chem", CHEMVAS_ROOT / "injected.py", 1)
+    monkeypatch.setattr(sys.modules[__name__], "_import_edges", lambda: (edge,))
+
+    test_no_module_depends_on_retired_operations()
+    test_features_are_qt_and_adapter_free()
+
+
+@pytest.mark.parametrize(
+    "source",
+    [
+        "chemvas.features.document_composition.service",
+        "chemvas.features.smiles_depiction_helpers",
+        "chemvas.bootstrap.document_composition",
+    ],
+)
+def test_rdkit_guards_reject_other_modules(monkeypatch, source):
+    edge = ImportEdge(source, "rdkit.Chem", CHEMVAS_ROOT / "injected.py", 1)
+    monkeypatch.setattr(sys.modules[__name__], "_import_edges", lambda: (edge,))
+
+    with pytest.raises(AssertionError):
+        test_no_module_depends_on_retired_operations()
+
+
+def test_smiles_depiction_and_composition_import_neither_qt_nor_rdkit() -> None:
+    env = os.environ.copy()
+    pythonpath = env.get("PYTHONPATH")
+    env["PYTHONPATH"] = os.pathsep.join(
+        import_path for import_path in (str(APP_ROOT), pythonpath) if import_path
+    )
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            (
+                "import sys; "
+                "import chemvas.features.smiles_depiction; "
+                "import chemvas.features.document_composition; "
+                "assert not any(name.split('.')[0] in {'PyQt6', 'rdkit'} "
+                "for name in sys.modules)"
+            ),
+        ],
+        check=False,
+        capture_output=True,
+        env=env,
+        text=True,
+    )
+
+    assert result.returncode == 0, result.stderr
 
 
 def test_hover_feature_import_does_not_load_qt() -> None:

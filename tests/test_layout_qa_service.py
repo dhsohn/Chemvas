@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import copy
+import math
 import os
 from types import SimpleNamespace
 
@@ -1160,4 +1161,399 @@ def test_fully_clipped_bond_polygons_have_no_visible_area(style, x, y):
     with offscreen_canvas(state, command="test-polygon") as (canvas, _):
         counts = check_canvas_layout(canvas)["counts"]
         assert counts["invisible-bond"] == 1
+        assert counts["obscured-bond"] == 0
         assert counts["outside-sheet"] == 0
+
+
+def _composed(atoms, bonds):
+    from chemvas.features.document_composition import compose_document_state
+
+    return compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": atoms,
+            "bonds": bonds,
+        }
+    )
+
+
+def _report(state, command):
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+
+    with offscreen_canvas(state, command=command) as (canvas, _):
+        return check_canvas_layout(canvas), check_canvas_layout(canvas, sheet_only=True)
+
+
+def _assert_shape(warning):
+    assert warning["severity"] == "warning"
+    assert len(warning["bounds"]) == 4
+    assert all(isinstance(v, float) and math.isfinite(v) for v in warning["bounds"])
+    for item in warning["items"]:
+        assert item["kind"] in {"atom", "bond"}
+        ids = [item["id"]] if item["kind"] == "atom" else item["atom_ids"]
+        assert all(type(i) is int for i in ids)
+        if item["kind"] == "bond":
+            assert ids == sorted(ids) and len(ids) == 2
+
+
+def _labelled_bond(label, side, style="single", *, reverse=False, explicit=True):
+    """The reported case: C(0,0), a label at 30 degrees, and C(0,20)."""
+    x = 17.32 if side == "right" else -17.32
+    label_atom = {"id": 1, "element": label, "x": x, "y": -10.0}
+    if explicit:
+        label_atom["explicit_label"] = True
+    atoms = [
+        {"id": 0, "element": "C", "x": 0.0, "y": 0.0},
+        label_atom,
+        {"id": 2, "element": "C", "x": 0.0, "y": 20.0},
+    ]
+    a, b = (1, 0) if reverse else (0, 1)
+    bonds = [
+        {"a": a, "b": b, "order": 1, "style": style},
+        {"a": 0, "b": 2, "order": 1},
+    ]
+    return _composed(atoms, bonds)
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("side", "style"),
+    [
+        ("left", "wedge"),
+        ("left", "hash"),
+        ("left", "single"),
+        ("left", "hash_plain"),
+        ("left", "wavy"),
+        ("right", "wedge"),
+        ("right", "hash"),
+    ],
+)
+def test_label_that_hides_its_own_bond_is_obscured(side, style, reverse):
+    report, sheet = _report(
+        _labelled_bond("NH2", side, style, reverse=reverse), "test-obscured"
+    )
+    assert report["counts"]["obscured-bond"] == report["warning_count"] == 1
+    assert report["counts"]["invisible-bond"] == 0
+    (warning,) = report["warnings"]
+    assert warning["items"] == [
+        {"kind": "atom", "id": 1},
+        {"kind": "bond", "atom_ids": [0, 1]},
+    ]
+    _assert_shape(warning)
+    left = -17.32 if side == "left" else 0.0
+    assert warning["bounds"] == pytest.approx([left, -10.0, 17.32, 10.0])
+    assert "H2N or HO" in warning["message"] and "lengthen" in warning["message"]
+    assert sheet["ok"] and sheet["counts"] == {"outside-sheet": 0}
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("style", ["single", "wedge"])
+@pytest.mark.parametrize("label", ["OMe", "MeO", "HO", "H2N", "CF3", "CO2H"])
+def test_anchored_labels_at_default_length_are_not_obscured(
+    label, style, side, reverse
+):
+    report, _ = _report(
+        _labelled_bond(label, side, style, reverse=reverse), "test-anchored"
+    )
+    assert report["ok"], report["warnings"]
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+@pytest.mark.parametrize("label", ["NH2", "OH"])
+def test_automatic_hydride_labels_are_not_obscured(label, side):
+    report, _ = _report(
+        _labelled_bond(label, side, "wedge", explicit=False), "test-hydride"
+    )
+    assert report["ok"], report["warnings"]
+
+
+def test_label_painted_outside_its_ring_is_not_obscured():
+    from chemvas.features.document_composition import compose_document_state
+
+    radius = 10 / math.sin(math.pi / 8)
+    atoms = [
+        {
+            "id": index,
+            "element": "C",
+            "x": radius * math.cos(index * math.pi / 4),
+            "y": radius * math.sin(index * math.pi / 4),
+        }
+        for index in range(8)
+    ]
+    atoms.append({"id": 8, "element": "OH", "x": radius - 20, "y": 0})
+    bonds = [{"a": index, "b": (index + 1) % 8, "order": 1} for index in range(8)]
+    bonds.append({"a": 0, "b": 8, "order": 1})
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 2,
+            "atoms": atoms,
+            "bonds": bonds,
+        }
+    )
+    report, _ = _report(state, "test-moved")
+    assert report["counts"]["obscured-bond"] == 0, report["warnings"]
+
+
+@pytest.mark.parametrize("side", ["left", "right"])
+def test_dotted_bond_under_a_label_is_not_obscured(side):
+    report, _ = _report(_labelled_bond("NH2", side, "dotted"), "test-dotted")
+    assert report["ok"], report["warnings"]
+
+
+@pytest.mark.parametrize("angle", [0, 30, 90])
+@pytest.mark.parametrize(
+    ("first", "second", "order"),
+    [
+        ({"element": "N"}, {"element": "O"}, 1),
+        ({"element": "S"}, {"element": "O"}, 2),
+        ({"element": "C", "isotope": 13}, {"element": "O", "isotope": 18}, 2),
+        ({"element": "N"}, {"element": "N"}, 1),
+        ({"element": "N"}, {"element": "N"}, 3),
+        ({"element": "P"}, {"element": "O"}, 1),
+        ({"element": "C", "isotope": 13}, {"element": "C"}, 1),
+        ({"element": "D"}, {"element": "C"}, 1),
+    ],
+)
+def test_bonds_between_two_labels_are_not_obscured(first, second, order, angle):
+    radians = math.radians(angle)
+    atoms = [
+        {"id": 0, "x": 0.0, "y": 0.0, "explicit_label": True, **first},
+        {
+            "id": 1,
+            "x": 20 * math.cos(radians),
+            "y": -20 * math.sin(radians),
+            "explicit_label": True,
+            **second,
+        },
+    ]
+    report, _ = _report(
+        _composed(atoms, [{"a": 0, "b": 1, "order": order}]), "test-two-labels"
+    )
+    assert report["ok"], report["warnings"]
+
+
+def _star(element, orders, *, styles=None, center=None, ligands=None):
+    atoms = [{"id": 0, "element": element, "x": 0.0, "y": 0.0, **(center or {})}]
+    bonds = []
+    for index, order in enumerate(orders, start=1):
+        angle = 2 * math.pi * index / len(orders)
+        ligand = (ligands or {}).get(index, {"element": "C"})
+        atoms.append(
+            {
+                "id": index,
+                "x": 20 * math.cos(angle),
+                "y": 20 * math.sin(angle),
+                **ligand,
+            }
+        )
+        bond = {"a": 0, "b": index, "order": order}
+        if styles and index in styles:
+            bond["style"] = styles[index]
+        bonds.append(bond)
+    return _composed(atoms, bonds)
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(
+            lambda: _star(
+                "C",
+                [2, 2, 3],
+                ligands={1: {"element": "O"}, 2: {"element": "O"}, 3: {"element": "N"}},
+            ),
+            id="bond-orders-7",
+        ),
+        pytest.param(lambda: _star("C", [1] * 5), id="five-single"),
+        pytest.param(
+            lambda: _star("N", [1] * 4, center={"formal_charge": -1}),
+            id="charged",
+        ),
+    ],
+)
+def test_overvalent_atoms_reuse_the_editor_policy(state):
+    report, sheet = _report(state(), "test-overvalent")
+    assert report["counts"]["overvalent-atom"] == report["warning_count"] == 1
+    (warning,) = report["warnings"]
+    assert warning["items"] == [{"kind": "atom", "id": 0}]
+    assert warning["bounds"] == [0.0, 0.0, 0.0, 0.0]
+    _assert_shape(warning)
+    assert sheet["ok"]
+
+
+@pytest.mark.parametrize(
+    "state",
+    [
+        pytest.param(lambda: _star("C", [1] * 4), id="tetravalent"),
+        pytest.param(
+            lambda: _star("C", [1] * 5, styles={5: "dotted"}), id="dotted-partial"
+        ),
+        pytest.param(
+            lambda: _star("C", [1] * 5, center={"radical_electrons": 1}),
+            id="radical",
+        ),
+        pytest.param(
+            lambda: _star("N", [1] * 4, center={"formal_charge": 1}),
+            id="ammonium",
+        ),
+        pytest.param(
+            lambda: _star(
+                "S", [1] * 6, ligands={i: {"element": "F"} for i in range(7)}
+            ),
+            id="hypervalent",
+        ),
+        pytest.param(
+            lambda: _star("C", [1] * 5, ligands={5: {"element": "Pd"}}),
+            id="metal",
+        ),
+        pytest.param(
+            # An explicit NH2 label is an alias to the valence policy, which
+            # leaves its neighbor unassessed.
+            lambda: _star(
+                "C",
+                [2, 2, 2, 1],
+                ligands={
+                    1: {"element": "O"},
+                    2: {"element": "O"},
+                    3: {"element": "N"},
+                    4: {"element": "NH2", "explicit_label": True},
+                },
+            ),
+            id="alias-neighbor",
+        ),
+    ],
+)
+def test_overvalence_keeps_conservative_exemptions(state):
+    report, _ = _report(state(), "test-valence-exempt")
+    assert report["counts"]["overvalent-atom"] == 0, report["warnings"]
+
+
+def _zigzag(lengths, *, styles=None, start=(0.0, 0.0), first_id=0):
+    x, y = start
+    atoms = [{"id": first_id, "element": "C", "x": x, "y": y}]
+    bonds = []
+    for index, length in enumerate(lengths):
+        angle = math.radians(30 if index % 2 == 0 else -30)
+        x, y = x + length * math.cos(angle), y + length * math.sin(angle)
+        atoms.append({"id": first_id + index + 1, "element": "C", "x": x, "y": y})
+        bond = {"a": first_id + index, "b": first_id + index + 1, "order": 1}
+        if styles and index in styles:
+            bond["style"] = styles[index]
+        bonds.append(bond)
+    return atoms, bonds
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    ("lengths", "pair", "ratio"),
+    [
+        ([20, 20, 47, 20, 20, 20], [2, 3], "2.35"),
+        ([20, 20, 20, 20, 47], [4, 5], "2.35"),
+        ([20, 20, 20, 20, 7], [4, 5], "0.35"),
+    ],
+)
+def test_uneven_bond_length_is_reported_against_the_median(
+    lengths, pair, ratio, reverse
+):
+    atoms, bonds = _zigzag(lengths)
+    if reverse:
+        bonds = [{**bond, "a": bond["b"], "b": bond["a"]} for bond in bonds]
+    report, sheet = _report(_composed(atoms, bonds), "test-uneven")
+    assert report["counts"]["uneven-bond-length"] == report["warning_count"] == 1
+    (warning,) = report["warnings"]
+    assert warning["items"] == [{"kind": "bond", "atom_ids": pair}]
+    _assert_shape(warning)
+    assert f"{ratio} times the median length 20.0" in warning["message"]
+    assert sheet["ok"]
+
+
+def test_isolated_ring_with_a_dragged_atom_reports_both_bonds_in_order():
+    atoms = [
+        {
+            "id": i,
+            "element": "C",
+            "x": 60.0 if i == 0 else 20 * math.cos(math.radians(60 * i)),
+            "y": 20 * math.sin(math.radians(60 * i)),
+        }
+        for i in range(6)
+    ]
+    bonds = [{"a": i, "b": (i + 1) % 6, "order": 1} for i in range(6)]
+    report, _ = _report(_composed(atoms, bonds), "test-ring-uneven")
+    warnings = [w for w in report["warnings"] if w["code"] == "uneven-bond-length"]
+    assert [w["items"] for w in warnings] == [
+        [{"kind": "bond", "atom_ids": [0, 1]}],
+        [{"kind": "bond", "atom_ids": [0, 5]}],
+    ]
+
+
+def _ring(lengths_per_side, *, first_id=0):
+    """A closed polygon whose sides are scaled independently."""
+    count = len(lengths_per_side)
+    atoms, x, y = [], 0.0, 0.0
+    for index, length in enumerate(lengths_per_side):
+        atoms.append({"id": first_id + index, "element": "C", "x": x, "y": y})
+        angle = 2 * math.pi * index / count
+        x, y = x + length * math.cos(angle), y + length * math.sin(angle)
+    bonds = [
+        {"a": first_id + i, "b": first_id + (i + 1) % count, "order": 1}
+        for i in range(count)
+    ]
+    return atoms, bonds
+
+
+def _silent_length_cases():
+    two_scales = _zigzag([20] * 6)
+    larger = _zigzag([50] * 6, start=(0.0, 150.0), first_id=7)
+    octagon = [
+        {
+            "id": i,
+            "element": "C",
+            "x": 26.13 * math.cos(math.pi * i / 4),
+            "y": 26.13 * math.sin(math.pi * i / 4),
+        }
+        for i in range(8)
+    ]
+    bridged = [{"a": i, "b": (i + 1) % 8, "order": 1} for i in range(8)]
+    bridged.append({"a": 0, "b": 4, "order": 1})
+    boat = [(10.0, 12.5), (-10.0, 12.5), (-25.0, -12.5)]
+    boat += [(-6.0, -5.5), (6.0, -5.5), (25.0, -12.5)]
+    # A 12-membered ring drawn as a long oval.
+    macro_lengths = [50, 20, 20, 20, 20, 20, 50, 20, 20, 20, 20, 20]
+    return {
+        "ratio-2.0": _zigzag([20, 20, 20, 20, 40]),
+        "ratio-0.45": _zigzag([20, 20, 20, 20, 9]),
+        "too-few-bonds": _zigzag([20, 20, 47, 20]),
+        "dotted": _zigzag([20, 20, 47, 20, 20, 20], styles={2: "dotted"}),
+        "two-scales": (two_scales[0] + larger[0], two_scales[1] + larger[1]),
+        "bridged": (octagon, bridged),
+        "boat": (
+            [
+                {"id": i, "element": "C", "x": x, "y": y}
+                for i, (x, y) in enumerate(boat)
+            ],
+            [{"a": i, "b": (i + 1) % 6, "order": 1} for i in range(6)],
+        ),
+        "macrocycle": _ring(macro_lengths),
+        "cyclopropane": _ring([20, 20, 20]),
+    }
+
+
+@pytest.mark.parametrize("name", list(_silent_length_cases()))
+def test_uneven_bond_length_is_conservative(name):
+    atoms, bonds = _silent_length_cases()[name]
+    report, _ = _report(_composed(atoms, bonds), "test-length-silent")
+    assert report["counts"]["uneven-bond-length"] == 0, report["warnings"]
+
+
+def test_perspective_projection_is_exempt_from_bond_lengths():
+    from chemvas.bootstrap.document_cli_shared import offscreen_canvas
+
+    atoms, bonds = _zigzag([20, 20, 47, 20, 20, 20])
+    with offscreen_canvas(_composed(atoms, bonds), command="test-3d") as (canvas, _):
+        assert check_canvas_layout(canvas)["counts"]["uneven-bond-length"] == 1
+        coords = canvas.render_context.state.atom_coords_3d_state.atom_coords_3d
+        coords[3] = (0.0, 0.0, 10.0)
+        assert check_canvas_layout(canvas)["counts"]["uneven-bond-length"] == 0

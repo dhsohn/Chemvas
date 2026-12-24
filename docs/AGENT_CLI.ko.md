@@ -8,7 +8,7 @@ Chemvas는 GUI 창을 띄우지 않고 문서 작업을 자동화하는 헤드�
 
 ```mermaid
 flowchart LR
-    compose["compose-document<br/>Composition v1/v2 JSON"] --> doc[("scheme.cdxml")]
+    compose["compose-document<br/>Composition v1–v3 JSON"] --> doc[("scheme.cdxml")]
     template["insert-template"] --> doc
     desktop["데스크톱 앱<br/>File ▸ Save"] --> doc
     doc --> inspect["inspect-document<br/>정확한 SHA-256 + 원자 ID"]
@@ -62,6 +62,7 @@ chemvas compose-document scheme.json --output scheme.cdxml
 - **원자 (Atoms)**: 0부터 시작하는 순차적인 정수 ID를 부여합니다. 선택 속성: `color`, `explicit_label`, `isotope`, `formal_charge`, `radical_electrons`.
   `compose-document`는 결합이 없고 `explicit_label`을 생략한 탄소를 `C` 라벨로 표시합니다(수소는 추론하지 않습니다). 의도적으로 숨기려면 `"explicit_label": false`를 지정하세요. 결합한 탄소는 기본적으로 라벨 없이 그려집니다. [ADR 0088](adr/0088-cli-isolated-carbon.md) 참고.
   `compose-document`는 왼쪽으로 뻗는 `H3N+`처럼 여러 문자로 된 라벨과 표식의 모양을 오프스크린에서 측정합니다. 새로 붙이는 전하·라디칼 표식에 공간이 더 필요하면 방향을 유지한 채 원자에서 더 멀리 배치합니다. 기존 문서의 표식은 옮기지 않습니다. 다른 요소와는 여전히 겹칠 수 있습니다. [ADR 0089](adr/0089-cli-attached-annotation-spacing.md) 참고.
+  `NH2`, `OH`처럼 수소를 포함한 라벨은 보통 `explicit_label`을 생략합니다. 그러면 렌더러가 라벨 방향을 바꾸고(`H2N`) 원소 글자를 원자에 맞추므로 결합이 보입니다. `"explicit_label": true`로 지정하면 라벨이 원자 중심에 놓여 결합을 가릴 수 있습니다.
   전하와 라디칼 필드는 원자 위의 평평한(flat) 정수입니다. 암모늄 치환기처럼 보이는 기는 명시적 라벨과 별도의 전하로 씁니다: `NH3` 같은 명시적 라벨은 원자 하나에 붙는 라벨 하나이며, `formal_charge`가 1이면 별도의 `+` 표시와 함께 그려집니다. Chemvas는 라벨에서 수소 원자를 추론하거나 추가하지 않습니다. 그래프에는 이 라벨에 해당하는 H 원자가 없고 라벨은 표시용 글자일 뿐입니다. 원자 형태는 "패치 작성을 위한 원자 ID 조회"를 참고하세요.
 - **결합 (Bonds)**: 원자 ID(`a`, `b`)와 차수(`order`), 선택적 스타일(`style`), 선택적 색상(`color`)을 지정합니다. 결합의 다중도는 `order`가 결정하며, `style`은 그리는 방식만 고르고 생략하면 차수에 따라 `single`, `double`, `triple`이 됩니다. 차수별 유효한 스타일:
   - 모든 차수: `single`, `bold_in`, `bold_center`, `bold_out`. `single`은 차수 2나 3에도 유효합니다. 예를 들어 삽입한 벤젠 고리에는 이중 결합이 세 개뿐이며, 그 세 결합이 차수 2에 스타일 `single`이고 나머지 세 고리 결합은 차수 1입니다.
@@ -107,6 +108,35 @@ chemvas compose-document scheme.json --output scheme.cdxml
 
 `compose-document`와 `apply-patch`는 최종 상태에서 새로 생긴 길이 0인 결합을 거부합니다. 기존 문서를 열어 해당 결합을 수정할 수 있습니다. [ADR 0091](adr/0091-visible-bond-checks.md) 참고.
 
+### SMILES 분자 (버전 3)
+
+Composition 버전 3은 버전 2의 모든 내용을 받으며 `molecules`를 더합니다. 항목마다 SMILES 문자열 하나를 그리므로 원자 좌표를 쓰지 않아도 됩니다:
+
+```json
+{
+  "format": "chemvas-document-composition",
+  "version": 3,
+  "molecules": [
+    {"smiles": "N[C@@H](Cc1ccccc1)C(=O)O"},
+    {"smiles": "C/C=C/C(=O)O"}
+  ]
+}
+```
+
+```bash
+chemvas compose-document molecules.json --output molecules.cdxml
+```
+
+- `molecules`가 비어 있지 않으면 `atoms`와 `bonds`를 생략할 수 있습니다. 버전 1과 2는 `molecules`를 거부합니다.
+- `x`와 `y`는 함께 쓰며, 분자 원자 좌표의 경계 상자 중심을 지정합니다. 모든 항목에 쓰거나 모든 항목에서 생략합니다. 생략하면 분자를 입력 순서대로 `y = 0` 중심선 위에 왼쪽에서 오른쪽으로 놓고, 전체를 `x = 0`에 맞추며, 라벨까지 포함해 결합 길이 두 개만큼 띄웁니다.
+- 분자 원자는 명시적 `atoms` 뒤에 SMILES 원자 순서대로 연속된 ID를 받고, 분자 결합은 명시적 `bonds` 뒤에 붙습니다. 명시적 결합은 분자 원자에 연결할 수 없습니다. 원자·결합 개수 제한은 합계에 적용합니다. 분자는 최대 64개, SMILES 문자열은 최대 1,000자입니다.
+- 결합은 `settings.bond_length_px` 길이의 케쿨레 형태로 그립니다. 정해진 입체 중심에는 쐐기 또는 해시 결합을 쓰고, 이중 결합의 기하는 SMILES를 따릅니다. 헤테로 원자 라벨은 `explicit_label` 없이 수소를 함께 표시하고(`NH2`, `OH`), 사슬 탄소에는 라벨이 없으며, 고립된 탄소는 수소와 함께 표시합니다(`CH4`). 전하와 라디칼은 원자에 붙은 표식이 됩니다. 동위원소는 동위원소 라벨을 쓰며, `[15NH2]`처럼 라벨이 수소를 감추게 되는 동위원소 원자는 거부합니다. 문서는 `OH`, `NH2`, `SH`를 단일 결합 하나에 붙은 중성 기에만 쓰므로, 전하·라디칼이 있거나 이중 결합으로 붙은 말단 기는 수소를 앞에 쓰고(`H2N`, `HO`) 결합 쪽을 향하도록 돌려 그립니다. `C1CC[NH2+]CC1`처럼 결합이 둘 이상인 원자에 이런 기가 있으면 거부합니다.
+- 분자마다 정해진 후보 그림 집합이 있습니다. 명령은 레이아웃 경고가 가장 적은 후보를 고르므로 같은 입력은 같은 출력을 냅니다.
+- 쓰기 전에 그린 라벨, 표식, 결합 차수, 쐐기·해시 스타일, 좌표만으로 각 분자를 다시 만들어 SMILES와 비교합니다. 일치하지 않으면 상태 `2`로 끝나며 아무것도 쓰지 않습니다.
+- 비어 있거나 해석할 수 없는 SMILES, CXSMILES 확장, 원자 매핑 번호, 더미·쿼리 원자, 배위 결합과 그 밖의 지원하지 않는 결합, 사면체가 아닌 입체 표기는 파일을 쓰지 않고 거부합니다.
+
+이때 보고서에는 항목별 `index`, `smiles`, `first_atom_id`, `atom_count`, 배치 후 `bounds`, `unspecified_stereo`를 담은 `molecules` 배열이 추가됩니다. `unspecified_stereo.atoms`는 SMILES가 정하지 않은 입체 중심이며 일반 결합으로 그립니다. `unspecified_stereo.double_bonds`는 기하가 정해지지 않은 이중 결합의 원자 ID 쌍입니다. 일반 결합으로 그려도 한 이성질체처럼 보입니다. 데스크톱 앱에는 SMILES 입력란이 없습니다. [ADR 0094](adr/0094-smiles-molecules-in-compositions.md) 참고.
+
 ## 레이아웃 진단 및 검사
 
 캔버스 요소 간의 겹침 및 용지 경계 초과 여부를 사전 검사합니다:
@@ -123,6 +153,9 @@ chemvas check-layout scheme.cdxml > layout-report.json
 - `zero-length-bond`는 결합 양 끝의 좌표가 일치하는 경우입니다.
 - `invisible-bond`는 양 끝점이 떨어져 있어도 실제로 그려진 선이나 채움이 없는 경우입니다.
 - `hidden-carbon`은 라벨을 생략한 탄소가 두 단일 결합 사이에서 일직선으로 가려진 경우입니다. 결합을 꺾거나 탄소를 표시하세요.
+- `obscured-bond`는 결합 양 끝 원자의 라벨이 그 결합을 대부분 가리는 경우입니다. 두 원자 사이 축을 따라 실제로 그려진 잉크를 재며, 잉크가 축의 30% 미만만 덮고 한쪽 끝 라벨이 결합의 절반 이상을 가리면 경고합니다. `NH2`나 `OH` 같은 수소화물 라벨은 `explicit_label`을 생략해 라벨이 결합 쪽으로 돌아가게 하거나 `H2N`, `HO`로 입력하세요. 그 밖에는 결합을 길게 그리세요. 잉크가 전혀 없는 결합은 `invisible-bond`로만 보고하며, 점선 결합은 검사하지 않습니다.
+- `overvalent-atom`은 결합 차수의 합이 원소와 전하에 대한 편집기의 보수적 원자가 한도를 넘는 원자입니다. 예를 들어 결합 차수 합이 7인 탄소가 해당합니다. `NH2` 같은 명시 라벨을 포함한 별칭, 라디칼, 금속, 초원자가 원소, 별칭이나 금속과 결합한 원자, 점선 결합을 가진 원자는 검사하지 않습니다. 경고가 없다고 화학적 정확성이 증명되지는 않습니다.
+- `uneven-bond-length`는 연결된 구조 안 점선이 아닌 결합 길이 중앙값의 0.4배보다 짧거나 2배보다 긴 결합입니다. 그런 결합이 5개 이상인 구조만 비교합니다. 고리에 속하지 않은 결합과 원자 8개 이하의 독립 고리 결합만 판정하며, 융합·다리·스피로 고리와 더 큰 고리, 점선 결합, 원근 도구로 회전한 구조는 건너뜁니다.
 - `bond-bond-overlap`은 원자를 공유하지 않거나 한 원자에서 같은 방향으로 뻗은 두 결합의 획이 겹칠 때 결합 쌍마다 한 번 보고합니다.
 - `charge-bond-overlap`: 형식 전하 표시가 인접 결합선과 교차함.
 - `charge-atom-overlap`: 원자에 붙은 플러스 또는 마이너스 기호의 획이 해당 원자나 다른 원자의 라벨과 겹칩니다. 기존 교차 임계값을 적용하므로 간격이 좁다는 이유만으로는 경고하지 않습니다.
@@ -143,7 +176,7 @@ chemvas check-layout scheme.cdxml --sheet-only > sheet-report.json
 
 파일 크기, 객체 수, 텍스트 조판, 공간 탐색, 충돌 후보 쌍과 경로 복잡도에는
 계속 제한이 적용됩니다. 한도를 넘으면 종료 코드 `2`와 stderr 오류를 반환하고
-불완전한 JSON 보고서를 출력하지 않습니다. `--sheet-only`는 충돌과 분자 기하 검사를 생략하지만
+불완전한 JSON 보고서를 출력하지 않습니다. `--sheet-only`는 충돌, 분자 기하, 원자가, 결합 길이 검사를 생략하지만
 도형 생성에 필요한 한도까지 우회하지는 않습니다.
 
 ## 고리 템플릿 삽입

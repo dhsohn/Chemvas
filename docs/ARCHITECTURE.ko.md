@@ -272,7 +272,10 @@ flowchart LR
 보존합니다([ADR 0056](adr/0056-snapshot-bound-note-patches.md)). 공용 레이아웃
 진단은 한도가 있는 공간 후보 탐색 뒤 실제 그려진 경로의 교차를 검사하며,
 독립 노트와 화살표·일반선의 충돌도 포함합니다
-([ADR 0057](adr/0057-bounded-spatial-layout-checks.md)).
+([ADR 0057](adr/0057-bounded-spatial-layout-checks.md)). 같은 소유자가 결합 축 중
+자기 라벨이 남긴 잉크의 비율을 재고, `features.rendering.valence`의 편집기 원자가
+정책을 재사용하며, `domain.document.graph`로 결합 길이를 구조의 중앙값과 비교합니다
+([ADR 0095](adr/0095-obscured-bond-valence-and-length-checks.md)).
 
 ### 네이티브 CDXML 원본과 결합 컬렉션
 `domain.document.cdxml_source`(`CdxmlSource`)가 저장된 네이티브 CDXML 원본 검증과
@@ -438,3 +441,5 @@ ADR을 언제 쓰는지, 작성 규칙과 템플릿은 [ADR 안내](adr/README.m
 - [ADR 0091: Check molecular geometry against visible bonds](adr/0091-visible-bond-checks.md)
 - [ADR 0092: Export verified group labels and wavy bonds to CDXML](adr/0092-cdxml-group-and-wavy-export.md)
 - [ADR 0093: Edit multipage CDXML one page at a time](adr/0093-multipage-cdxml.md)
+- [ADR 0094: SMILES molecules in compositions](adr/0094-smiles-molecules-in-compositions.md)
+- [ADR 0095: Check obscured bonds, valence and bond lengths](adr/0095-obscured-bond-valence-and-length-checks.md)
