@@ -47,7 +47,7 @@ def assert_controls(window, count):
 
 def test_molecule_partial_selection_and_layout_thresholds(editor):
     _, window, canvas = editor
-    assert select(editor) == "Selection: None"
+    assert select(editor) == ""
     assert_controls(window, 0)
     atoms = [
         canvas.services.canvas_atom_mutation_service.add_atom("C", x, 0)

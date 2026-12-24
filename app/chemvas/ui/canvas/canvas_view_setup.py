@@ -5,6 +5,7 @@ from PyQt6.QtGui import QColor, QPainter
 from PyQt6.QtWidgets import QGraphicsScene, QGraphicsView
 
 from chemvas.domain.document import MoleculeModel
+from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_runtime_state import attach_canvas_runtime_state
 from chemvas.ui.canvas.canvas_services import (
     attach_canvas_services,
@@ -26,7 +27,7 @@ def initialize_canvas_view(canvas, *, renderer) -> None:
     canvas.setScene(QGraphicsScene(canvas))
     canvas.setDragMode(QGraphicsView.DragMode.RubberBandDrag)
     canvas.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorViewCenter)
-    canvas.setBackgroundBrush(QColor("#e7e7e4"))
+    canvas.setBackgroundBrush(QColor(PALETTE["surface_desk"]))
     canvas.model = MoleculeModel()
     canvas.renderer = renderer
     # The runtime container owns the sheet state, so it has to exist before the

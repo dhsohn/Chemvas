@@ -659,7 +659,7 @@ def test_annotation_options_follow_real_tool_settings(drawing):
         QApplication.processEvents()
         buttons = service._annotations[page_key].buttons[setting]
         assert [key for key, button in buttons.items() if button.isChecked()] == [value]
-        assert PALETTE["surface_input"] in buttons[value].styleSheet()
+        assert PALETTE["checked_border"] in buttons[value].styleSheet()
         other = next(key for key in buttons if key != value)
         QTest.mouseClick(buttons[other], Qt.MouseButton.LeftButton)
         assert getattr(canvas.runtime_state.tool_settings_state, setting) == other

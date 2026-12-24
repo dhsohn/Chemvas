@@ -32,6 +32,7 @@ from chemvas.ui.canvas.canvas_scene_items_state import (
     SCENE_ITEM_COLLECTION_ATTRS,
     require_scene_record_id,
 )
+from chemvas.ui.canvas.input_view_access import keep_sheet_fitted_for
 from chemvas.ui.canvas.sheet_setup_access import set_sheet_setup_for
 from chemvas.ui.history.history_commands import DeletedSceneItemOrder
 from chemvas.ui.molecule.atom_coords_access import pop_atom_coords_3d_for
@@ -579,6 +580,7 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         custom_size_mm: tuple[float, float] | None = None,
     ) -> None:
         set_sheet_setup_for(self.__canvas, size_name, orientation, custom_size_mm)
+        keep_sheet_fitted_for(self.__canvas)
 
     def apply_bond_color(self, bond_id: int, color) -> None:
         apply_bond_color_in_place(self.__canvas, bond_id, color)

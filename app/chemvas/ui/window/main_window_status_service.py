@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
     QToolButton,
 )
 
+from chemvas.shell.palette import PALETTE
 from chemvas.shell.toolbar_buttons import CornerMenuButton
 from chemvas.shell.toolbar_styles import TOOLBAR_MENU_BUTTON_STYLE
 from chemvas.ui.canvas.canvas_tool_settings_state import (
@@ -30,7 +31,6 @@ from chemvas.ui.selection.selection_queries import (
 from chemvas.ui.session.session_recovery_service import recover_unsaved_work_for_window
 from chemvas.ui.window.main_window_document_dialogs import prompt_zoom_percent
 from chemvas.ui.window.main_window_ports import (
-    active_canvas_name_for_window,
     active_canvas_or_none_for_window,
     active_tool_name_for_window,
     color_tool_for_window,
@@ -43,7 +43,6 @@ from chemvas.ui.window.main_window_ports import (
     zoom_out_for_window,
 )
 from chemvas.ui.window.main_window_toolbar_logic import (
-    tool_display_name,
     tool_hint_text,
 )
 
@@ -136,6 +135,10 @@ _STATUS_ITEM_SPACING = 6
 # permanent widget by a few pixels of its own. Reserving more than that keeps a
 # fitted message from ever being clipped, whatever the platform style adds.
 _MESSAGE_INSET = 16
+_GRID_BUTTON_STYLE = (
+    TOOLBAR_MENU_BUTTON_STYLE
+    + f"QToolButton {{ color: {PALETTE['text_muted']}; font-weight: 400; }}"
+)
 
 
 def font_notice_text(missing: tuple[str, ...]) -> str | None:
@@ -200,15 +203,12 @@ class _StatusBarSpaceFilter(QObject):
 
 class MainWindowStatusService:
     def __init__(self) -> None:
-        self.tool_label: QLabel | None = None
-        self.sheet_label: QLabel | None = None
         self.selection_label: QLabel | None = None
         self.autosave_error_label: _NoticeLabel | None = None
         self.recovery_button: QToolButton | None = None
         self._persistent_notices: dict[str, str] = {}
         # Track the displayed hint even when the active tool subsequently changes.
         self._shown_hint: str | None = None
-        self.zoom_caption: QLabel | None = None
         self.zoom_out_button: QToolButton | None = None
         self.zoom_in_button: QToolButton | None = None
         self.zoom_fit_button: QToolButton | None = None
@@ -218,11 +218,8 @@ class MainWindowStatusService:
         self._grid_opacity_actions: dict[int, QAction] = {}
 
     def init_status_bar(self, window: MainWindowLike) -> None:
-        self.tool_label = QLabel()
-        self.sheet_label = QLabel()
         self.selection_label = QLabel()
         self.autosave_error_label = _NoticeLabel()
-        self.zoom_caption = QLabel("Zoom")
 
         self.autosave_error_label.setObjectName("statusAutosaveErrorLabel")
         self.autosave_error_label.setAlignment(
@@ -243,14 +240,9 @@ class MainWindowStatusService:
         )
         self.recovery_button.hide()
 
-        for label in (
-            self.tool_label,
-            self.sheet_label,
-            self.selection_label,
-            self.zoom_caption,
-        ):
-            label.setObjectName("statusContextLabel")
-            label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.selection_label.setObjectName("statusContextLabel")
+        self.selection_label.setAlignment(Qt.AlignmentFlag.AlignVCenter)
+        self.selection_label.hide()
 
         self.zoom_out_button = self._build_zoom_button(
             "−",
@@ -288,12 +280,10 @@ class MainWindowStatusService:
 
         status_bar_for(window).addPermanentWidget(self.autosave_error_label, 1)
         status_bar_for(window).addPermanentWidget(self.recovery_button)
-        status_bar_for(window).addPermanentWidget(self.tool_label)
-        status_bar_for(window).addPermanentWidget(self.sheet_label)
         status_bar_for(window).addPermanentWidget(self.selection_label)
         status_bar_for(window).addPermanentWidget(self._build_grid_control(window))
-        status_bar_for(window).addPermanentWidget(self.zoom_caption)
-        # The four zoom controls read as one instrument: a single outlined
+        # The active tool and the document name stay out of this bar: the tool
+        # bar and the title already show them. The four zoom controls read as one instrument: a single outlined
         # pill with the percentage in the middle and Fit set off at the end.
         zoom_group = QFrame()
         zoom_group.setObjectName("statusZoomGroup")
@@ -317,24 +307,6 @@ class MainWindowStatusService:
         )
         self.refresh_status_context(window)
 
-    def _context_labels(self) -> list[QLabel]:
-        """The context labels in the order they give up space.
-
-        The zoom caption only names the control beside it and the tool and
-        canvas repeat the toolbar and the window title, so the selection count
-        goes last.
-        """
-        return [
-            label
-            for label in (
-                self.zoom_caption,
-                self.tool_label,
-                self.sheet_label,
-                self.selection_label,
-            )
-            if label is not None
-        ]
-
     def _sync_feedback_space(self, window: MainWindowLike, message: str) -> None:
         if not message or message == self._shown_hint:
             self.show_active_tool_hint(window)
@@ -343,19 +315,19 @@ class MainWindowStatusService:
         # Leave temporary feedback and its expiry timer under Qt's control.
         self._shown_hint = None
         status_bar_for(window).setToolTip("")
-        for label in self._context_labels():
-            label.hide()
+        if self.selection_label is not None:
+            self.selection_label.hide()
 
     def _fit_hint(self, bar: QStatusBar, hint: str) -> str:
-        """Budget from all labels so a wider bar can restore hidden context."""
+        """Budget from the whole selection so a wider bar can restore it."""
         notice = self.autosave_error_label
-        if notice is None:
+        label = self.selection_label
+        if notice is None or label is None:
             return hint
 
-        labels = self._context_labels()
+        has_selection = bool(label.text())
         if not bar.isVisible():
-            for label in labels:
-                label.show()
+            label.setVisible(has_selection)
             bar.setToolTip("")
             return hint
 
@@ -364,18 +336,17 @@ class MainWindowStatusService:
             layout.activate()
         # Ignored notices contribute spacing but no width to the size hint.
         free = bar.width() - bar.sizeHint().width()
-        free -= sum(_label_span(label) for label in labels if label.isHidden())
+        if has_selection and label.isHidden():
+            free -= _label_span(label)
         metrics = bar.fontMetrics()
         hint_width = metrics.horizontalAdvance(hint)
         has_notice = not notice.isHidden()
-        # A persistent warning takes priority. Otherwise retain enough of the
-        # hint to be useful, keeping the selection count visible.
-        target = notice.compact_width() if has_notice else hint_width + _MESSAGE_INSET
-        for label in labels:
-            hide = free < target and (has_notice or label is not self.selection_label)
-            if hide:
-                free += _label_span(label)
-            label.setVisible(not hide)
+        # A persistent warning takes priority over the selection, which in turn
+        # takes priority over the hint.
+        crowded = has_notice and free < notice.compact_width()
+        if has_selection and crowded:
+            free += _label_span(label)
+        label.setVisible(has_selection and not crowded)
 
         # A stretching notice can consume its maximum even for short text.
         room = max(
@@ -392,7 +363,7 @@ class MainWindowStatusService:
     def _build_grid_control(self, window: MainWindowLike) -> QToolButton:
         button = CornerMenuButton()
         button.setObjectName("statusGridButton")
-        button.setStyleSheet(TOOLBAR_MENU_BUTTON_STYLE)
+        button.setStyleSheet(_GRID_BUTTON_STYLE)
         button.setAutoRaise(True)
         button.setToolTip(GRID_CONTROL_HINT)
         button.setPopupMode(QToolButton.ToolButtonPopupMode.MenuButtonPopup)
@@ -508,21 +479,11 @@ class MainWindowStatusService:
         self, window: MainWindowLike, *, update_zoom: bool = True
     ) -> None:
         self.update_grid_control(window)
-        self.update_tool_status_label(window)
-        self.update_sheet_status_label(window)
         self.update_selection_status_label(window)
         if update_zoom:
             self.update_zoom_label(current_zoom_percent_for_window(window))
         self.update_font_notice(window)
         self._sync_feedback_space(window, status_bar_for(window).currentMessage())
-
-    def update_tool_status_label(self, window: MainWindowLike) -> None:
-        if self.tool_label is not None:
-            self.tool_label.setText(self.active_tool_status_text(window))
-
-    def update_sheet_status_label(self, window: MainWindowLike) -> None:
-        if self.sheet_label is not None:
-            self.sheet_label.setText(self.active_sheet_status_text(window))
 
     def update_selection_status_label(self, window: MainWindowLike) -> None:
         if self.selection_label is not None:
@@ -532,7 +493,9 @@ class MainWindowStatusService:
                 if canvas is not None and self.current_selection_count(window)
                 else []
             )
-            text = f"Selection: {alignment_selection_summary(objects)}"
+            text = (
+                f"Selection: {alignment_selection_summary(objects)}" if objects else ""
+            )
             marks = (
                 []
                 if canvas is None
@@ -647,28 +610,14 @@ class MainWindowStatusService:
 
     def status_context_texts(self) -> dict[str, str]:
         return {
-            "tool": self.tool_label.text() if self.tool_label is not None else "",
-            "sheet": self.sheet_label.text() if self.sheet_label is not None else "",
             "selection": self.selection_label.text()
             if self.selection_label is not None
-            else "",
-            "zoom_caption": self.zoom_caption.text()
-            if self.zoom_caption is not None
             else "",
             "zoom": self.zoom_label.text() if self.zoom_label is not None else "",
         }
 
     def has_zoom_label(self) -> bool:
         return self.zoom_label is not None
-
-    def active_tool_status_text(self, window: MainWindowLike) -> str:
-        canvas = active_canvas_or_none_for_window(window)
-        if canvas is None:
-            return "Tool: None"
-        tool_name = active_tool_name_for_window(window)
-        if not tool_name:
-            return "Tool: None"
-        return f"Tool: {tool_display_name(str(tool_name))}"
 
     def active_tool_hint_text(self, window: MainWindowLike) -> str:
         page_override = window.runtime_state.context_bar_page_override
@@ -693,13 +642,6 @@ class MainWindowStatusService:
         self._shown_hint = shown
         if bar.currentMessage() != shown:
             bar.showMessage(shown)
-
-    def active_sheet_status_text(self, window: MainWindowLike) -> str:
-        canvas_count = window.tab_references.canvas_count()
-        if canvas_count <= 0:
-            return "Canvas: None"
-        canvas_name = active_canvas_name_for_window(window) or "Untitled"
-        return f"Canvas: {canvas_name}"
 
     def current_selection_count(self, window: MainWindowLike) -> int:
         canvas = active_canvas_or_none_for_window(window)

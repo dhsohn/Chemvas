@@ -63,7 +63,7 @@ class MainWindowIconGeometryTest(unittest.TestCase):
             "icon_ring": "benzene",
             "icon_bond_bold": "bond_bold",
             "icon_bond_dotted": "bond_dotted",
-            "icon_select": "move",
+            "icon_select": "pointer",
             "icon_text": "atom",
             "icon_flip_h": "flip_h",
             "icon_flip_v": "flip_v",
@@ -169,9 +169,6 @@ class MainWindowIconGeometryTest(unittest.TestCase):
             self.factory.make_design_icon("arrow_reaction").pixmap(30, 30).toImage(),
         )
         for icon in (
-            self.factory.icon_arrow_preset("Default"),
-            self.factory.icon_arrow_preset("Bold"),
-            self.factory.icon_arrow_preset("Fine"),
             self.factory.icon_arrow_width(),
             self.factory.icon_arrow_head_scale(),
         ):

@@ -11,6 +11,9 @@ PALETTE = {
     "surface_panel": "#fbfbfa",
     "surface_canvas": "#ffffff",
     "surface_input": "#ffffff",
+    # The desk around the page, a step darker than the bars.
+    "surface_desk": "#e9e8e6",
+    "sheet_border": "#d9d8d5",
     "surface_pop": "#ffffff",
     "border": "#e4e4e1",
     "border_soft": "#e0e0dd",
@@ -22,7 +25,7 @@ PALETTE = {
     "icon_muted": "#8c8c87",
     "hover": "#ededeb",
     "pressed": "#e2e2df",
-    "scrollbar": "#cfcfc9",
+    "scrollbar": "#c4c4be",
     "scrollbar_hover": "#a6a6a0",
     # Teal accent ramp.
     "accent": "#0d9488",

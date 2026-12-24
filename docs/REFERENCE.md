@@ -47,7 +47,7 @@ chemvas --version     # package version without starting Qt
 
 - **Arrows**
   - **Styles**: Reaction arrows, equilibrium (balanced or biased), resonance, curved, dashed, and circular arc arrows (90°, 180°, 270°; hold `Shift` to invert arc direction).
-  - **Settings**: Arrow width and arrowhead size are configurable across the document with real-time preview and full Undo/Redo.
+  - **Settings**: Arrow width and arrowhead size are configurable across the document with real-time preview and full Undo/Redo. The **Default**, **Bold** and **Fine** presets set both at once.
   - **Endpoint Snapping**: Arrow and line endpoints snap to nearby endpoints within 12 pixels.
 
 - **Arrow labels**
@@ -89,12 +89,16 @@ chemvas --version     # package version without starting Qt
   - Cycle through **None → Hex → Square** via the status bar.
   - Grid spacing is calibrated to half a standard bond length. Arrow endpoints snap intelligently to existing endpoints and grid points.
 
+- **Page view**
+  - A new window and a newly opened document show the whole page, at no more than 100%. The page keeps fitting as you resize the window or change the sheet setup, until you choose another zoom; **Fit** or **View ▸ Fit to Window** (`F6`) turns this on again.
+  - An empty page shows a short hint on how to begin. It disappears with the first object and is never exported.
+
 - **Visual feedback**
   - **Angle & Length Guides**: Interactive badges display bond angles and lengths while sketching.
   - **Valence Checking**: Toggle **View ▸ Valence Checking** to highlight questionable valences for common main-group elements (H, B, C, N, O, F).
 
 - **Editing & transformation**
-  - **Selection feedback**: The status bar counts layout objects by kind. A molecule or group counts as one; partial molecular selections follow the same units as alignment. Align requires at least two objects, and Distribute at least three. Disabled controls explain the required count.
+  - **Selection feedback**: While something is selected, the status bar counts layout objects by kind. A molecule or group counts as one; partial molecular selections follow the same units as alignment. Align requires at least two objects, and Distribute at least three. Disabled controls explain the required count.
   - **Selection**: Click individual atoms/bonds or drag a marquee box. Group/ungroup elements using `Ctrl+G` / `Ctrl+Shift+G`.
   - **Lasso**: With the Select tool, hold `Alt` (`Option` on macOS) and drag from empty canvas to draw a freehand loop. Releasing selects the objects inside the loop, not everything in its bounding box; touching one member of a group selects the whole group. The loop replaces the current selection; add `Shift` or `Ctrl`/`Cmd` to add to it instead. A plain drag still draws the rectangular marquee, and `Alt`+press on an object selects it as usual. Switching tools mid-drag cancels the lasso and leaves the selection unchanged.
   - **Delete**: Press `Backspace` or `Delete` to remove the selection. With nothing selected, point to an atom or bond and press either key. On a labeled atom with a bond, the first press clears the label. Removing the last bond from an unlabeled carbon also removes the residual atom.

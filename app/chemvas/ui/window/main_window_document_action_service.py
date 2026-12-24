@@ -311,7 +311,7 @@ class MainWindowDocumentActionService:
         # so a Save chosen from the quit close-prompt is reflected before the
         # clean-exit flag is written.
         request_snapshot()
-        status_bar_for(window).showMessage(f"Saved: {path}", 4000)
+        status_bar_for(window).showMessage(f"Saved: {Path(path).name}", 4000)
         if warnings:
             message_box.warning(
                 window,
@@ -796,7 +796,7 @@ class MainWindowDocumentActionService:
         if protected:
             status_bar_for(target).showMessage("Save under a new name.", 6000)
         else:
-            status_bar_for(target).showMessage(f"Loaded: {path}", 6000)
+            status_bar_for(target).showMessage(f"Loaded: {Path(path).name}", 6000)
             record_recent(path)
         # Capture the newly-opened document in the session now, so opening a file
         # and quitting before the next timer tick does not drop it from restore.

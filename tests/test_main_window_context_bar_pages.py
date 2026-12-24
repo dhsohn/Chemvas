@@ -240,9 +240,11 @@ class MainWindowContextBarPagesTest(unittest.TestCase):
             pages.arrow_buttons["curved_double"].height(), CONTEXT_BAR_BUTTON_HEIGHT
         )
         self.assertEqual(preset_button.height(), CONTEXT_BAR_BUTTON_HEIGHT)
-        self.assertEqual(preset_button.width(), CONTEXT_BAR_BUTTON_HEIGHT)
-        self.assertEqual(preset_button.text(), "")
-        self.assertFalse(preset_button.icon().isNull())
+        self.assertEqual(preset_button.text(), "Bold")
+        self.assertGreater(
+            preset_button.width(),
+            preset_button.fontMetrics().horizontalAdvance("Bold"),
+        )
         width_button = next(
             button
             for button in pages.pages["arrow"].findChildren(QToolButton)
@@ -253,7 +255,7 @@ class MainWindowContextBarPagesTest(unittest.TestCase):
             for button in pages.pages["arrow"].findChildren(QToolButton)
             if button.toolTip() == "Arrow head size"
         )
-        self.assertEqual(width_button.size().width(), CONTEXT_BAR_BUTTON_HEIGHT)
+        self.assertEqual(width_button.size().height(), CONTEXT_BAR_BUTTON_HEIGHT)
         self.assertEqual(head_button.size().height(), CONTEXT_BAR_BUTTON_HEIGHT)
         self.assertIsNotNone(width_button.menu())
         self.assertIsNotNone(head_button.menu())

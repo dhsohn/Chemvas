@@ -47,7 +47,10 @@ from chemvas.ui.tools.endpoint_snap_access import snap_drawing_point_for
 from chemvas.ui.tools.line_tool import LineTool
 from chemvas.ui.tools.preview_tools import ArrowTool
 from chemvas.ui.tools.tool_context import ToolContext
-from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_for_window,
+    reset_zoom_for_window,
+)
 
 
 def _circumcenter(a, b, c) -> tuple[float, float]:
@@ -478,6 +481,8 @@ class KineticToolsGuiTest(unittest.TestCase):
     def setUp(self) -> None:
         self.window = build_main_window()
         self.window.show()
+        # One scene unit per pixel, so dragged distances are exact.
+        reset_zoom_for_window(self.window)
         active_canvas_for_window(self.window).setFocus()
         self.app.processEvents()
         QTest.qWait(20)

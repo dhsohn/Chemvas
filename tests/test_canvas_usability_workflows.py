@@ -18,6 +18,7 @@ from chemvas.ui.selection.selection_queries import selection_status_count_for
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     history_service_for_window,
+    reset_zoom_for_window,
 )
 from tests.canvas_factory import build_canvas_view
 from tests.document_file_helpers import read_payload
@@ -434,6 +435,7 @@ def test_copied_groups_survive_save_open(drawing, clipboard, tmp_path, monkeypat
         target = next(iter(opened))
         restored = active_canvas_for_window(target)
         assert len(restored.runtime_state.group_state.groups) == 2
+        reset_zoom_for_window(target)
         _tool(target, "select")
         note = restored.runtime_state.note_items()[-1]
         pos = QPointF(note.pos())

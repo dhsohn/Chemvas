@@ -21,7 +21,7 @@ TEMPLATE_ICON_NAMES: dict[str, str] = {
 TEMPLATE_FALLBACK_ICON = "template_ring6"
 
 DESIGN_ICON_NAMES: dict[str, str] = {
-    "icon_select": "move",
+    "icon_select": "pointer",
     "icon_bond": "bond",
     "icon_bond_bold": "bond_bold",
     "icon_mark": "atom_orbit",
@@ -79,10 +79,13 @@ _SVG_BY_NAME: dict[str, str] = {
     ),
     "wedge": '<path d="M5 18 L18 5 L20 8 Z"/>',
     "hash": (
-        '<line x1="6" y1="16.5" x2="7.5" y2="14.5"/>'
-        '<line x1="8.5" y1="15.2" x2="10.6" y2="12.4"/>'
-        '<line x1="11.2" y1="13.7" x2="13.8" y2="10.3"/>'
-        '<line x1="14.4" y1="12" x2="17.4" y2="8"/>'
+        '<g stroke-width="1.6">'
+        '<line x1="4.6" y1="17.8" x2="5.4" y2="18.9"/>'
+        '<line x1="7.6" y1="14.8" x2="9.2" y2="17"/>'
+        '<line x1="10.6" y1="11.8" x2="13" y2="15.1"/>'
+        '<line x1="13.6" y1="8.8" x2="16.8" y2="13.2"/>'
+        '<line x1="16.6" y1="5.8" x2="20.6" y2="11.3"/>'
+        "</g>"
     ),
     # The ring tool draws what the canvas draws: a hexagon with the three inner
     # double-bond lines, so the icon and the benzene it places look alike.
@@ -154,10 +157,7 @@ _SVG_BY_NAME: dict[str, str] = {
         'c1 1 1 2.5 0 3.4L13 21"/>'
         '<path d="M22 21H7"/><path d="m5 11 9 9"/>'
     ),
-    "move": (
-        '<path d="M12 2v20"/><path d="m15 19-3 3-3-3"/><path d="m19 9 3 3-3 3"/>'
-        '<path d="M2 12h20"/><path d="m5 9-3 3 3 3"/><path d="m9 5 3-3 3 3"/>'
-    ),
+    "pointer": '<path d="M5.5 3.5 19 11.6 12.7 13.3 9.3 19.2 Z"/>',
     "plus": '<line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/>',
     "minus": '<line x1="5" y1="12" x2="19" y2="12"/>',
     "radical": '<circle cx="12" cy="12" r="2.5" fill="currentColor" stroke="none"/>',
@@ -193,13 +193,9 @@ _SVG_BY_NAME: dict[str, str] = {
     "arrow_arc_270_left": '<path d="M13 21 A8.5 8.5 0 1 1 21 13"/><line x1="17.2" y1="10.4" x2="21" y2="13"/><line x1="16.8" y1="15.2" x2="21" y2="13"/>',
     "arrow_inhibit": '<line x1="0" y1="12" x2="23" y2="12"/><line x1="23" y1="5" x2="23" y2="19"/>',
     "arrow_dotted": '<line x1="0" y1="12" x2="24" y2="12" stroke-dasharray="3 3"/><line x1="19.92" y1="13.9" x2="24" y2="12"/><line x1="19.92" y1="10.1" x2="24" y2="12"/>',
-    # --- Arrow presets ---
-    "arrow_preset_default": '<line x1="2" y1="12" x2="21" y2="12" stroke-width="1.8"/><line x1="16.92" y1="13.9" x2="21" y2="12"/><line x1="16.92" y1="10.1" x2="21" y2="12"/>',
-    "arrow_preset_bold": '<line x1="2" y1="12" x2="21" y2="12" stroke-width="2.9"/><line x1="16.92" y1="13.9" x2="21" y2="12"/><line x1="16.92" y1="10.1" x2="21" y2="12"/>',
-    "arrow_preset_fine": '<line x1="2" y1="12" x2="21" y2="12" stroke-width="1.0"/><line x1="16.92" y1="13.9" x2="21" y2="12"/><line x1="16.92" y1="10.1" x2="21" y2="12"/>',
     # --- Arrow controls ---
     "arrow_width": '<line x1="3" y1="7" x2="21" y2="7" stroke="#8c8c87" stroke-width="1.2"/><line x1="3" y1="16" x2="21" y2="16" stroke-width="2.4"/>',
-    "arrow_head_scale": '<line x1="2" y1="12" x2="21" y2="12"/><line x1="16.92" y1="13.9" x2="21" y2="12"/><line x1="16.92" y1="10.1" x2="21" y2="12"/>',
+    "arrow_head_scale": '<line x1="2" y1="12" x2="13" y2="12"/><path d="M12 6 L21 12 L12 18 Z" fill="currentColor"/>',
     # --- Orbital previews ---
     "orbital_s": '<circle cx="12" cy="12" r="6"/>',
     "orbital_p": '<circle cx="8" cy="13" r="5"/><circle cx="16" cy="11" r="5"/>',

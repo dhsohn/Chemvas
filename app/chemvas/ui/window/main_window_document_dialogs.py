@@ -148,10 +148,12 @@ def _add_action_row(
     accept_btn = QPushButton(accept_label)
     buttons.addButton(accept_btn, QDialogButtonBox.ButtonRole.AcceptRole)
     buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
-    accept_btn.setDefault(True)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
+    # A dialog only records its default once it owns the button; set earlier, the
+    # first button in the platform's order takes Enter, which is Cancel on macOS.
+    accept_btn.setDefault(True)
     return accept_btn
 
 

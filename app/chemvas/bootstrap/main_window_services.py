@@ -106,7 +106,6 @@ def build_main_window_services() -> MainWindowServices:
     canvas_document_service = MainWindowCanvasDocumentService(
         active_canvas_ui=active_canvas_ui_service,
         canvas_factory=_frameless_canvas_view,
-        status_service=status_service,
     )
     document_action_service = MainWindowDocumentActionService()
     tool_action_service = MainWindowToolActionService(

@@ -36,7 +36,10 @@ from chemvas.ui.canvas.canvas_scene_items_state import CanvasSceneItemsState
 from chemvas.ui.canvas.canvas_tool_settings_state import CanvasToolSettingsState
 from chemvas.ui.tools.line_tool import LineTool
 from chemvas.ui.tools.tool_context import ToolContext
-from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_for_window,
+    reset_zoom_for_window,
+)
 
 LINE_KINDS = ("line", "line_dashed", "line_wavy", "line_bold")
 
@@ -440,6 +443,8 @@ class LineToolGuiTest(unittest.TestCase):
     def setUp(self) -> None:
         self.window = build_main_window()
         self.window.show()
+        # One scene unit per pixel, so dragged distances are exact.
+        reset_zoom_for_window(self.window)
         active_canvas_for_window(self.window).setFocus()
         self.app.processEvents()
 

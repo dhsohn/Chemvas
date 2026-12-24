@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass
+from itertools import accumulate
 from typing import TYPE_CHECKING, Any, override
 
 from PyQt6.QtCore import QSize, Qt
@@ -21,6 +22,7 @@ from chemvas.shell.toolbar_buttons import ActionToolButton, CornerMenuToolButton
 from chemvas.ui.window.main_window_config import (
     TEXT_FONT_FAMILY_CHOICES,
     TOOLBAR_TOOL_ACTION_ORDER,
+    TOOLBAR_TOOL_GROUPS,
 )
 
 if TYPE_CHECKING:
@@ -31,10 +33,12 @@ if TYPE_CHECKING:
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 _TOOLBAR_ROW_REGULAR_GAP = 2
-_TOOLBAR_ROW_GROUP_GAP = 8
-_TOOLBAR_ROW_GROUP_GAP_AFTER = frozenset({0, 3, 8, 10})
+_TOOLBAR_ROW_GROUP_GAP = 20
+_TOOLBAR_ROW_GROUP_GAP_AFTER = frozenset(
+    last - 1 for last in accumulate(len(group) for group in TOOLBAR_TOOL_GROUPS)
+)
 _TOOLBAR_ROW_MIN_BUTTON_WIDTH = 26
-_TOOLBAR_ROW_MAX_BUTTON_WIDTH = 80
+_TOOLBAR_ROW_MAX_BUTTON_WIDTH = 68
 
 _LABELED_TOOLBAR_STYLE = (
     TOOLBAR_BUTTON_STYLE

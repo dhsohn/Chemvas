@@ -399,12 +399,6 @@ def set_zoom_percent_for_window(window: MainWindowLike, percent: float) -> int:
     return current_zoom_percent_for_window(window)
 
 
-def active_canvas_name_for_window(window: MainWindowLike) -> str:
-    return window.tab_references.active_canvas_name(
-        active_canvas_or_none_for_window(window)
-    )
-
-
 def active_canvas_index_for_window(window: MainWindowLike) -> int:
     return window.tab_references.active_canvas_index(
         active_canvas_or_none_for_window(window)
@@ -475,7 +469,6 @@ __all__ = [
     "EditCommandAvailability",
     "active_canvas_for_window",
     "active_canvas_index_for_window",
-    "active_canvas_name_for_window",
     "active_canvas_or_none_for_window",
     "active_tool_name_for_window",
     "align_selection_for_window",

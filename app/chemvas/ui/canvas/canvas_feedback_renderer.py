@@ -9,6 +9,49 @@ from PyQt6.QtGui import QColor, QFont, QPainterPath, QPen
 
 from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
+from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+
+_START_HINT_TITLE = "Start drawing"
+_START_HINT_LINES = (
+    "Pick a tool above, then click or drag on the page",
+    "Insert menu for ready-made structures and images",
+)
+_START_HINT_WIDTH = 340.0
+
+
+def _draw_start_hint(canvas, painter, transform) -> None:
+    """Say how to begin on an empty page; the first item drawn removes it."""
+    state = canvas.runtime_state.input_view_state
+    empty = not canvas.model.atoms and not canvas.scene().items()
+    if empty != state.start_hint_shown:
+        # Only the edited region repaints by itself, and the hint is elsewhere.
+        state.start_hint_shown = empty
+        canvas.viewport().update()
+    if not empty:
+        return
+    sheet = transform.mapRect(sheet_rect_for(canvas))
+    if sheet.width() < _START_HINT_WIDTH:
+        return
+    font = QFont(painter.font())
+    font.setPixelSize(17)
+    font.setWeight(QFont.Weight.DemiBold)
+    painter.setFont(font)
+    painter.setPen(QColor(PALETTE["text_muted"]))
+    line = QRectF(
+        sheet.center().x() - _START_HINT_WIDTH / 2,
+        sheet.center().y() - 38,
+        _START_HINT_WIDTH,
+        24,
+    )
+    painter.drawText(line, Qt.AlignmentFlag.AlignCenter, _START_HINT_TITLE)
+    font.setPixelSize(13)
+    font.setWeight(QFont.Weight.Normal)
+    painter.setFont(font)
+    painter.setPen(QColor(PALETTE["text_faint"]))
+    line.translate(0, 6)
+    for text in _START_HINT_LINES:
+        line.translate(0, 22)
+        painter.drawText(line, Qt.AlignmentFlag.AlignCenter, text)
 
 
 def draw_canvas_feedback_for(canvas, painter, rect) -> None:
@@ -16,6 +59,7 @@ def draw_canvas_feedback_for(canvas, painter, rect) -> None:
     painter.save()
     try:
         painter.resetTransform()
+        _draw_start_hint(canvas, painter, transform)
         if canvas.runtime_state.tool_settings_state.valence_checking:
             model = canvas.model
             painter.setPen(QPen(QColor(PALETTE["danger_text"]), 1.0))

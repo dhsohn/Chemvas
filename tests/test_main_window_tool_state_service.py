@@ -108,13 +108,10 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
         self.assertEqual(self.tool_mode_controller_for_window.call_count, 4)
         self.status_service.refresh_status_context.assert_not_called()
 
-    def test_set_tool_with_status_refreshes_structured_tool_state(self) -> None:
+    def test_set_tool_with_status_shows_the_tool_hint(self) -> None:
         self.service.set_tool_with_status(self.window, "select")
 
         self.assertEqual(self.window.statusBar().currentMessage(), TOOL_HINTS["select"])
-        self.assertEqual(
-            self.status_service.status_context_texts()["tool"], "Tool: Select"
-        )
 
     def test_sync_tool_actions_from_canvas_follows_active_tool_variants(self) -> None:
         tool_controller = active_canvas_for_window(self.window).services.tool_controller
@@ -156,9 +153,6 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
 
         set_mark_kind.assert_called_once_with("radical")
         self.assertEqual(self.window.statusBar().currentMessage(), TOOL_HINTS["mark"])
-        self.status_service.update_tool_status_label.assert_called_once_with(
-            self.window
-        )
         self.tool_mode_controller_for_window.assert_called_once_with(self.window)
 
     def test_set_bracket_type_routes_option_bar_choice_to_canvas(self) -> None:
@@ -174,9 +168,6 @@ class MainWindowToolStateServiceTest(unittest.TestCase):
         set_bracket_type.assert_called_once_with("double_dagger")
         self.assertEqual(
             self.window.statusBar().currentMessage(), TOOL_HINTS["ts_bracket"]
-        )
-        self.status_service.update_tool_status_label.assert_called_once_with(
-            self.window
         )
         self.tool_mode_controller_for_window.assert_called_once_with(self.window)
 

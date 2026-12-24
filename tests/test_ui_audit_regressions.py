@@ -31,33 +31,35 @@ def _settle(app) -> None:
         app.processEvents()
 
 
-def _context_in_yield_order(status) -> tuple[QLabel, ...]:
-    return (
-        status.zoom_caption,
-        status.tool_label,
-        status.sheet_label,
-        status.selection_label,
-    )
+def _select_a_molecule(app, window, canvas) -> QLabel:
+    """Give the status bar a selection to report, and return its label."""
+    canvas.services.canvas_atom_mutation_service.add_atom("N", 0, 0)
+    canvas.setFocus()
+    QTest.keyClick(canvas, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    _settle(app)
+    label = window.services.status_service.selection_label
+    assert label.text() == "Selection: 1 molecule"
+    return label
 
 
 def test_feedback_has_space_and_pending_recovery_returns(drawing, app):
-    window, _canvas = drawing
+    window, canvas = drawing
     window.resize(727, 542)
     status = window.services.status_service
     label = status.autosave_error_label
-    context = _context_in_yield_order(status)
+    selection = _select_a_molecule(app, window, canvas)
     notice = "Recovery available: use File → Recover Unsaved Work to restore drawings."
     status.set_recovery_notice(window, notice)
     _settle(app)
-    # The context the notice leaves at this width, which feedback must restore.
-    shown = [context_label.isVisible() for context_label in context]
+    # Whether the notice leaves the selection room, which feedback must restore.
+    shown = selection.isVisible()
     status.show_error_message(
         window, "Invalid atom label: check the drawing", timeout=10_000
     )
     app.processEvents()
     assert label.isVisible()
     assert label.width() <= 160
-    assert not any(context_label.isVisible() for context_label in context)
+    assert not selection.isVisible()
     bar = window.statusBar()
     assert status.grid_button.x() > bar.fontMetrics().horizontalAdvance(
         bar.currentMessage()
@@ -65,7 +67,7 @@ def test_feedback_has_space_and_pending_recovery_returns(drawing, app):
     # A new persistent warning must not take the space back during feedback.
     status.set_autosave_error(window, "Autosave paused: disk full")
     assert label.isVisible()
-    assert not any(context_label.isVisible() for context_label in context)
+    assert not selection.isVisible()
     # Start expiry only after checking the live feedback layout. CI timer
     # delivery can exceed a fixed sleep; wait for the observed UI transition.
     hint = status.active_tool_hint_text(window)
@@ -76,14 +78,14 @@ def test_feedback_has_space_and_pending_recovery_returns(drawing, app):
         QTest.qWait(20)
     assert bar.currentMessage() == hint
     _settle(app)
-    # The context returns around the notice, which keeps its compact width.
-    assert [context_label.isVisible() for context_label in context] == shown
+    # The selection returns around the notice, which keeps its compact width.
+    assert selection.isVisible() == shown
     assert label.width() == label.compact_width()
     assert label.painted_text().startswith("Autosave paused")
     assert notice in label.text()
     status.set_autosave_error(window, None)
     _settle(app)
-    assert [context_label.isVisible() for context_label in context] == shown
+    assert selection.isVisible() == shown
     assert label.isVisible()
     assert notice in label.text()
 
@@ -123,40 +125,27 @@ def test_paused_autosave_and_quit_are_painted_ahead_of_recovery_guidance(drawing
             assert label.text() == recovery
 
 
-def test_notices_take_only_the_context_space_they_need(drawing, app):
-    window, _canvas = drawing
+def test_a_notice_takes_the_selection_space_only_when_short_of_room(drawing, app):
+    window, canvas = drawing
     status = window.services.status_service
     bar = window.statusBar()
     label = status.autosave_error_label
-    context = _context_in_yield_order(status)
+    selection = _select_a_molecule(app, window, canvas)
     guidance = (
         "Unsaved work is available. Choose File → Recover Unsaved Work… to open copies."
     )
-    # Every status item and the notice at its maximum width fit in this window.
-    roomy = (
-        bar.sizeHint().width()
-        + label.maximumWidth()
-        + status.recovery_button.sizeHint().width()
-        + 50
-    )
     status.set_recovery_notice(window, guidance)
-    window.resize(roomy, 542)
-    _settle(app)
-    assert all(context_label.isVisible() for context_label in context)
-    # Narrowing the window by the narrowest context label's width hides at
-    # most one more label: the notice takes only the space it is short of.
-    step = min(context_label.sizeHint().width() for context_label in context)
-    previous = len(context)
-    for width in range(roomy - step, window.minimumSizeHint().width() - 1, -step):
+    # Every status item and the notice at its maximum width fit in this window.
+    roomy = bar.sizeHint().width() + label.maximumWidth() + 50
+    was_shown = True
+    for width in range(roomy, window.minimumSizeHint().width() - 1, -20):
         window.resize(width, 542)
         _settle(app)
-        shown = [context_label.isVisible() for context_label in context]
-        assert previous - sum(shown) <= 1, (width, previous, shown)
-        previous = sum(shown)
-        # The context labels give up their space in order.
-        assert shown == sorted(shown), (width, shown)
-        # A context label stays only while the notice keeps its compact width.
-        if any(shown):
+        shown = selection.isVisible()
+        assert was_shown or not shown, width
+        was_shown = shown
+        # The selection stays only while the notice keeps its compact width.
+        if shown:
             assert label.width() == label.compact_width(), (width, label.width())
         if label.width() == label.compact_width():
             assert label.painted_text().startswith("Unsaved work"), (
@@ -165,16 +154,8 @@ def test_notices_take_only_the_context_space_they_need(drawing, app):
             )
     status.set_recovery_notice(window, None)
     _settle(app)
-    # At the narrowest width the tool hint can still need context space.
     assert not label.isVisible()
-    assert status.selection_label.isVisible()
-    window.resize(
-        roomy
-        + bar.fontMetrics().horizontalAdvance(status.active_tool_hint_text(window)),
-        542,
-    )
-    _settle(app)
-    assert all(context_label.isVisible() for context_label in context)
+    assert selection.isVisible()
 
 
 def test_zoom_hints_follow_native_shortcuts_and_survive_refresh(drawing):
@@ -281,24 +262,22 @@ def test_export_options_survive_retry_and_cancelled_edits(drawing, monkeypatch):
     assert window.runtime_state.last_export_options == original
 
 
-def test_notice_text_in_the_message_area_is_ordinary_feedback(drawing):
-    window, _canvas = drawing
+def test_notice_text_in_the_message_area_is_ordinary_feedback(drawing, app):
+    window, canvas = drawing
+    selection = _select_a_molecule(app, window, canvas)
     status = window.services.status_service
     bar = window.statusBar()
     warning = "Some recovery files could not be opened; originals have been kept."
     status.set_recovery_notice(window, warning)
     label = status.autosave_error_label
-    assert status.sheet_label.isVisible()
+    assert selection.isVisible()
     # Hovering the compact notice reads its full text in the message area.
     QApplication.sendEvent(label, QStatusTipEvent(label.statusTip()))
     assert bar.currentMessage() == warning
-    assert not status.sheet_label.isVisible()
+    assert not selection.isVisible()
     QApplication.sendEvent(label, QStatusTipEvent(""))
     assert bar.currentMessage() == status.active_tool_hint_text(window)
-    assert status.sheet_label.isVisible()
-    assert status.tool_label.isVisible()
-    assert status.selection_label.isVisible()
-    assert status.zoom_caption.isVisible()
+    assert selection.isVisible()
     assert label.isVisible()
 
 

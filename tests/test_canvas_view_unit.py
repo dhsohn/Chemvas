@@ -23,6 +23,7 @@ from chemvas.features.insertion import (
     build_atom_annotations,
     expand_atom_ids_for_structure,
 )
+from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_atom_graphics_state import (
     CanvasAtomGraphicsState,
     set_atom_items_for,
@@ -180,7 +181,9 @@ class CanvasViewUnitTest(unittest.TestCase):
 
         # Workspace is a soft gray so the white page reads as paper floating
         # above it (the page itself is painted white in drawBackground).
-        self.assertEqual(canvas.backgroundBrush().color(), QColor("#e7e7e4"))
+        self.assertEqual(
+            canvas.backgroundBrush().color(), QColor(PALETTE["surface_desk"])
+        )
 
     def test_canvas_defaults_to_a4_landscape_sheet_and_can_switch_portrait(
         self,

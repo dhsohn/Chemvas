@@ -442,12 +442,12 @@ class SelectionController:
 
     def update_note_selection_box(self, item: QGraphicsTextItem) -> None:
         sel = item.data(21)
-        padding = self.canvas.runtime_state.text_style_state.note_padding
-        rect = item.boundingRect().adjusted(
-            -padding,
-            -padding,
-            padding,
-            padding,
+        # Trace the box the note draws, or hug the text when it draws none.
+        box = item.data(20)
+        rect = (
+            box.rect()
+            if isinstance(box, QGraphicsRectItem) and box.isVisible()
+            else item.boundingRect()
         )
         selected = item in self.canvas.runtime_state.selection_state.selected_notes
         if not selected:

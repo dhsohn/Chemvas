@@ -1,9 +1,10 @@
 from __future__ import annotations
 
-from PyQt6.QtCore import QLineF, Qt
+from PyQt6.QtCore import QLineF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPen
 
 from chemvas.features.rendering import grid_lines
+from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_tool_settings_state import (
     GRID_COLOR,
     MIN_GRID_SPACING_PX,
@@ -11,28 +12,48 @@ from chemvas.ui.canvas.canvas_tool_settings_state import (
 )
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 
+_SHADOW_SPREAD_PX = 9
+_SHADOW_DROP_PX = 2
+_SHADOW_LAYER_ALPHA = 3
+
 
 def draw_canvas_background_for(canvas, painter, rect) -> None:
     painter.save()
-    painter.fillRect(rect, QColor("#e7e7e4"))
     sheet_rect = sheet_rect_for(canvas)
-    # Layered soft drop shadow (light from top-left) so the page clearly reads
-    # as paper floating above the workspace rather than blending into it. The
-    # tight, darker inner layer gives a crisp contact edge; the wider, fainter
-    # outer layers fall off into a soft ambient halo.
-    for offset, alpha in ((11.0, 6), (6.5, 11), (3.0, 17), (1.4, 26)):
-        painter.fillRect(
-            sheet_rect.adjusted(-offset * 0.4, offset * 0.3, offset, offset + 1.0),
-            QColor(0, 0, 0, alpha),
-        )
+    if not sheet_rect.contains(rect):
+        painter.fillRect(rect, QColor(PALETTE["surface_desk"]))
+        _draw_sheet_shadow(painter, sheet_rect)
     painter.fillRect(sheet_rect, QColor("#ffffff"))
-    pen = QPen(QColor("#dededa"))
+    pen = QPen(QColor(PALETTE["sheet_border"]))
+    pen.setCosmetic(True)
     pen.setWidthF(1.0)
     painter.setPen(pen)
     painter.setBrush(Qt.BrushStyle.NoBrush)
     painter.drawRect(sheet_rect)
     _draw_grid(canvas, painter, rect, sheet_rect)
     painter.restore()
+
+
+def _draw_sheet_shadow(painter, sheet_rect: QRectF) -> None:
+    """A soft shadow just below the page, the same size on screen at any zoom."""
+    transform = painter.transform()
+    sx = abs(transform.m11()) or 1.0
+    sy = abs(transform.m22()) or 1.0
+    painter.setPen(Qt.PenStyle.NoPen)
+    painter.setBrush(QColor(0, 0, 0, _SHADOW_LAYER_ALPHA))
+    # Equal faint layers, each a little wider than the last, add up to an even
+    # falloff; the page painted over them hides everything but the rim.
+    for spread in range(1, _SHADOW_SPREAD_PX + 1):
+        painter.drawRoundedRect(
+            sheet_rect.adjusted(
+                -spread / sx,
+                (_SHADOW_DROP_PX - spread) / sy,
+                spread / sx,
+                (_SHADOW_DROP_PX + spread) / sy,
+            ),
+            spread / sx,
+            spread / sy,
+        )
 
 
 def _draw_grid(canvas, painter, rect, sheet_rect) -> None:

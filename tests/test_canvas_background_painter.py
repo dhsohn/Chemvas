@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import itertools
 from types import SimpleNamespace
 from unittest import mock
 
@@ -7,6 +8,7 @@ from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QColor, QTransform
 
 import chemvas.ui.canvas.canvas_background_painter as background_painter
+from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_tool_settings_state import CanvasToolSettingsState
 
 
@@ -31,6 +33,7 @@ def test_draw_canvas_background_paints_workspace_shadow_and_sheet(monkeypatch) -
     settings = _CountingToolSettings(grid_snap_enabled=False)
     canvas = _canvas_with_grid(settings)
     painter = mock.Mock()
+    painter.transform.return_value = QTransform()
     viewport_rect = QRectF(-100.0, -80.0, 200.0, 160.0)
     sheet_rect = QRectF(-20.0, -10.0, 40.0, 20.0)
     monkeypatch.setattr(
@@ -42,18 +45,38 @@ def test_draw_canvas_background_paints_workspace_shadow_and_sheet(monkeypatch) -
     painter.save.assert_called_once_with()
     painter.restore.assert_called_once_with()
     background_painter.sheet_rect_for.assert_called_once_with(canvas)
-    # 1 workspace fill + 4 layered drop-shadow rects + 1 white sheet fill.
-    assert painter.fillRect.call_count == 6
-    assert painter.fillRect.call_args_list[0].args == (viewport_rect, QColor("#e7e7e4"))
-    assert painter.fillRect.call_args_list[-1].args == (sheet_rect, QColor("#ffffff"))
-    painter.setBrush.assert_called_once_with(Qt.BrushStyle.NoBrush)
+    assert [call.args for call in painter.fillRect.call_args_list] == [
+        (viewport_rect, QColor(PALETTE["surface_desk"])),
+        (sheet_rect, QColor("#ffffff")),
+    ]
+    # The shadow layers only widen, and never reach past the page by much.
+    layers = [call.args[0] for call in painter.drawRoundedRect.call_args_list]
+    assert all(outer.contains(inner) for inner, outer in itertools.pairwise(layers))
+    assert 5.0 < sheet_rect.left() - layers[-1].left() < 15.0
+    assert painter.setBrush.call_args.args == (Qt.BrushStyle.NoBrush,)
     painter.drawRect.assert_called_once_with(sheet_rect)
     pen = painter.setPen.call_args.args[0]
-    assert pen.color() == QColor("#dededa")
+    assert pen.color() == QColor(PALETTE["sheet_border"])
     assert pen.widthF() == 1.0
     # With the grid off the painter asks once and draws no lines.
     assert settings.grid_snap_reads == 1
     painter.drawLines.assert_not_called()
+
+
+def test_a_view_filled_by_the_page_skips_the_desk_and_shadow(monkeypatch) -> None:
+    canvas = _canvas_with_grid(CanvasToolSettingsState(grid_snap_enabled=False))
+    painter = mock.Mock()
+    sheet_rect = QRectF(-200.0, -100.0, 400.0, 200.0)
+    monkeypatch.setattr(
+        background_painter, "sheet_rect_for", mock.Mock(return_value=sheet_rect)
+    )
+
+    background_painter.draw_canvas_background_for(
+        canvas, painter, QRectF(-50.0, -40.0, 100.0, 80.0)
+    )
+
+    painter.fillRect.assert_called_once_with(sheet_rect, QColor("#ffffff"))
+    painter.drawRoundedRect.assert_not_called()
 
 
 def test_draw_canvas_background_draws_square_grid_lines_when_the_grid_is_on(

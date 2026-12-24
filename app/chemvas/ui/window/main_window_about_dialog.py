@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
 )
 
 from chemvas.branding import APP_NAME, APP_VERSION, app_icon
+from chemvas.shell.palette import PALETTE
 
 GITHUB_URL = "https://github.com/dhsohn/Chemvas"
 DESCRIPTION = (
@@ -69,8 +70,8 @@ def show_about_dialog(window: QWidget) -> None:
     layout.addLayout(header)
 
     separator = QFrame()
-    separator.setFrameShape(QFrame.Shape.HLine)
-    separator.setFrameShadow(QFrame.Shadow.Sunken)
+    separator.setFixedHeight(1)
+    separator.setStyleSheet(f"background: {PALETTE['border']};")
     layout.addWidget(separator)
 
     info = QGridLayout()
@@ -87,7 +88,9 @@ def show_about_dialog(window: QWidget) -> None:
     info.setColumnStretch(1, 1)
     layout.addLayout(info)
 
-    link_label = QLabel(f'<a href="{GITHUB_URL}">{GITHUB_URL}</a>')
+    link_label = QLabel(
+        f'<a href="{GITHUB_URL}" style="color: {PALETTE["accent_hover"]}">{GITHUB_URL}</a>'
+    )
     link_label.setObjectName("aboutLink")
     link_label.setOpenExternalLinks(True)
     link_label.setTextInteractionFlags(Qt.TextInteractionFlag.TextBrowserInteraction)

@@ -26,12 +26,14 @@ from chemvas.ui.canvas.canvas_view_ports import (
 )
 from chemvas.ui.canvas.canvas_view_setup import initialize_canvas_view
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.input_view_access import keep_sheet_fitted_for
 
 if TYPE_CHECKING:
     from collections.abc import Callable
 
     from PyQt6.QtGui import (
         QPainter,
+        QResizeEvent,
     )
 
     from chemvas.adapters.qt.renderer import Renderer
@@ -83,6 +85,11 @@ class CanvasView(QGraphicsView):
     @pyqtSlot()
     def handle_scene_selection_outline_changed(self) -> None:
         run_scene_selection_outline_callback_for(self)
+
+    @override
+    def resizeEvent(self, event: QResizeEvent | None) -> None:
+        super().resizeEvent(event)
+        keep_sheet_fitted_for(self)
 
     @override
     def drawBackground(self, painter: QPainter | None, rect: QRectF) -> None:

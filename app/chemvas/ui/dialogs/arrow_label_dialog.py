@@ -179,10 +179,12 @@ def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | N
     ok_btn = QPushButton("OK")
     buttons.addButton(ok_btn, QDialogButtonBox.ButtonRole.AcceptRole)
     buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
-    ok_btn.setDefault(True)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
+    # A dialog only records its default once it owns the button; set earlier, the
+    # first button in the platform's order takes Enter, which is Cancel on macOS.
+    ok_btn.setDefault(True)
 
     def label_values() -> dict[str, str]:
         return {"above": above_input.label_value(), "below": below_input.label_value()}

@@ -136,11 +136,6 @@ class MainWindowIconFactory:
     def icon_arrow_preview(self, kind: str) -> QIcon:
         return self._design_icon(f"arrow_{kind}", "arrow_reaction")
 
-    def icon_arrow_preset(self, label: str) -> QIcon:
-        return self._design_icon(
-            f"arrow_preset_{label.lower()}", "arrow_preset_default"
-        )
-
     def icon_arrow_width(self) -> QIcon:
         return self.make_design_icon(DESIGN_ICON_NAMES["icon_arrow_width"])
 

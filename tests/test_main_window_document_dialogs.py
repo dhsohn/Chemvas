@@ -307,10 +307,6 @@ class MainWindowDocumentDialogsTest(unittest.TestCase):
         self.assertEqual(
             self.window.tab_references.canvas_tabs.tabText(0), "● Canvas 1"
         )
-        self.assertEqual(
-            services.status_service.status_context_texts()["sheet"],
-            "Canvas: ● Canvas 1",
-        )
         self.assertEqual(self.window.statusBar().currentMessage(), "Keep this feedback")
         self.assertEqual(tuple(history.history[:-1]), before_history[0])
         self.assertEqual(len(history.history), len(before_history[0]) + 1)
@@ -344,8 +340,7 @@ class MainWindowDocumentDialogsTest(unittest.TestCase):
             self.assertFalse(self.window.isWindowModified())
             self.assertFalse(services.canvas_document_service.is_dirty(canvas))
             self.assertEqual(
-                services.status_service.status_context_texts()["sheet"],
-                "Canvas: portrait.cdxml",
+                self.window.tab_references.canvas_tabs.tabText(0), "portrait.cdxml"
             )
 
     def test_same_sheet_settings_and_cancel_preserve_document_and_chrome(self) -> None:

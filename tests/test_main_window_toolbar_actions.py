@@ -179,10 +179,6 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
         self.assertEqual(
             self.window.statusBar().currentMessage(), "Color: choose a swatch"
         )
-        self.assertEqual(
-            self.window.services.status_service.status_context_texts()["tool"],
-            "Tool: Color",
-        )
         self.assertIsNotNone(color_button)
 
         self.window.ui_references.tool_actions["ring_fill"].trigger()
@@ -197,10 +193,6 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
         self.assertEqual(
             self.window.statusBar().currentMessage(),
             "Ring Fill: select a complete ring, then choose a fill color",
-        )
-        self.assertEqual(
-            self.window.services.status_service.status_context_texts()["tool"],
-            "Tool: Select",
         )
         self.assertIsNotNone(ring_fill_button)
 
@@ -341,10 +333,6 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
             self.assertEqual(
                 self.window.statusBar().currentMessage(),
                 "Ring: click to place template",
-            )
-            self.assertEqual(
-                self.window.services.status_service.status_context_texts()["tool"],
-                "Tool: Ring",
             )
 
             self.window.ui_references.tool_actions["select"].trigger()
