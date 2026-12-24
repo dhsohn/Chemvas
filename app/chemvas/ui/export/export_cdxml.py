@@ -1612,13 +1612,21 @@ def _check_fragment_pair_interleave(
     frag_ranges: list[tuple[int, int, int]],
     frag_items: dict[int, list[QGraphicsItem]],
 ) -> None:
+    # Every pair compares the same items, and measuring label ink is slow.
+    measured: dict[int, list[QRectF]] = {}
+
+    def bounds(component: int) -> list[QRectF]:
+        if component not in measured:
+            measured[component] = [
+                _painted_bounds(item) for item in frag_items.get(component, [])
+            ]
+        return measured[component]
+
     for i, (min_i, max_i, comp_i) in enumerate(frag_ranges):
         for min_j, max_j, comp_j in frag_ranges[i + 1 :]:
             if min_i < max_j and min_j < max_i:
-                for it_i in frag_items.get(comp_i, []):
-                    bi = _painted_bounds(it_i)
-                    for it_j in frag_items.get(comp_j, []):
-                        bj = _painted_bounds(it_j)
+                for bi in bounds(comp_i):
+                    for bj in bounds(comp_j):
                         if bi.intersects(bj):
                             raise CdxmlUnsupportedObjectError(
                                 "fragment",

@@ -1,6 +1,6 @@
 # ADR 0055: Retire the RDKit chemistry provider
 
-- Status: Accepted
+- Status: Partly superseded by [ADR 0094](0094-smiles-molecules-in-compositions.md) (CLI composition only)
 - Date: 2026-10-05
 - Recorded: 2026-10-05
 - Supersedes: [ADR 0019](0019-reaction-pair-handoff-and-opaque-endpoint-archives.md), [ADR 0031](0031-standalone-contract-validation.md)

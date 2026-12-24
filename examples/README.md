@@ -19,7 +19,7 @@ Open the numbered SVGs and `report.json` in the new output directory. The same J
 | Status | Meaning |
 | --- | --- |
 | `pass` | No issues detected within the checks. The batch exits with `0` when all pass. |
-| `review` | Inspect overlaps, objects outside the sheet, small type or excess height. The batch exits with `1` unless an error occurred. |
+| `review` | Inspect overlaps, objects outside the sheet, drawing warnings such as obscured bonds, overvalent atoms or uneven bond lengths, small type or excess height. The batch exits with `1` unless an error occurred. |
 | `error` | The checker continues with the next drawing after a failure. Any error or invalid invocation gives exit code `2`. |
 
 Each figure reports the physical dimensions in its SVG. These can differ slightly from the requested width because of rounding. Treat suggested widths as estimates and rerun the check after resizing. Use only SVGs listed in the report. A failed check may leave an unverified file.
@@ -63,7 +63,7 @@ The run exits `0` (`pass`), `1` (`review`), or `2` (`error`), prints JSON to std
 
 With `--proposer`, supply a trusted local executable run directly without a shell and with a timeout. Each round sends JSON with `round`, `inspection`, `figure`, `scheme`, `history`, `settings`, and `source_sha256` on stdin, and accepts only `{"source_sha256":"<sha256>","gap":8}` on stdout with a finite gap inside the configured bounds and the current source hash, rejecting stale or invalid output.
 
-Unsupported arrows, extra components, free notes, shapes, orbitals, brackets, or files without a Chemvas snapshot stop as `review`. Treat `--proposer` as trusted code because it receives the inspection, figure data, and structure, and review chemistry, conditions, and appearance manually.
+Unsupported arrows, extra components, free notes, shapes, orbitals, brackets, or files without a Chemvas snapshot stop as `review`. Drawing warnings inside a structure, such as `obscured-bond`, `overvalent-atom`, `uneven-bond-length` or `hidden-carbon`, also stop as `review` with `unsupported_reason`, because spacing cannot change them. Treat `--proposer` as trusted code because it receives the inspection, figure data, and structure, and review chemistry, conditions, and appearance manually.
 
 ## Multi-step Schemes and Independent Rows
 
@@ -99,7 +99,7 @@ Each straight rightward arrow must lead to the next column. It must be horizonta
 
 In `notes`, assign each free `note` once. Set `block` or `arrow` with `side` set to `above` or `below`, or give absolute `x` and `y` in saved drawing coordinates. Notes on the same side of an anchor stack.
 Use single, unlabelled Chemvas arrows. Place conditions as free notes. The editable intermediate `revised.cdxml` retains arrow vectors, chemistry and rich text by translation. For publication, open `publication.svg` or the native interchange file `publication.cdxml`. These use shared stems, tangent quarter circles and solid terminal heads. Each branch can peel off once in each vertical direction. The native projection retains the existing molecular representation (which can include embedded images) and has no Chemvas snapshot. Keep the source for further edits. Both layouts must pass preflight.
-A native Chemvas snapshot is required. Extra marks, shapes, orbitals, brackets, perspective and calculation plans are unsupported.
+A native Chemvas snapshot is required. Extra marks, shapes, orbitals, brackets, perspective and calculation plans are unsupported. Drawing warnings inside a structure stop as `review` before any round.
 
 Each round checks invariants before preflight. Use the feedback to adjust spacing within fixed width, minimum font and optional `--max-height-mm` limits. Defaults are `--gap 16 --row-gap 24 --max-rounds 4`.
 Use only a trusted executable for `--proposer`. It receives round feedback on stdin and must return only JSON such as `{"source_sha256":"<sha256>","gap":16,"row_gap":24}` on stdout.

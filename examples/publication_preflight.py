@@ -101,6 +101,17 @@ _LAYOUT_CUES: dict[str, str] = {
     "text-shape-border-overlap": (
         "Reposition the text or resize the shape so the text clears the border."
     ),
+    "obscured-bond": (
+        "The atom label hides most of its own bond. For a hydride label such as "
+        "NH2 or OH, omit explicit_label or type it as H2N or HO; otherwise "
+        "lengthen the bond."
+    ),
+    "overvalent-atom": (
+        "Check the bond orders, formal charge and element of the flagged atom."
+    ),
+    "uneven-bond-length": (
+        "Move a bond endpoint so the bond is drawn near the typical length."
+    ),
 }
 
 

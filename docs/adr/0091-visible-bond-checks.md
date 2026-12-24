@@ -1,6 +1,6 @@
 # ADR 0091: Check molecular geometry against visible bonds
 
-- Status: Accepted
+- Status: Extended by ADR 0095
 - Date: 2026-12-22
 
 ## Problem

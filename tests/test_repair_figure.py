@@ -176,3 +176,47 @@ def test_existing_directory(tmp_path):
     assert result.returncode == 2 and result.stderr
     assert sentinel.read_bytes() == b"keep"
     assert not (tmp_path / "report.json").exists()
+
+
+@pytest.fixture(scope="module")
+def obscured(tmp_path_factory):
+    # An explicit left-hand NH2 hides nearly all of its own wedge.
+    directory = tmp_path_factory.mktemp("obscured")
+    request = directory / "request.json"
+    request.write_text(
+        json.dumps(
+            {
+                "format": "chemvas-document-composition",
+                "version": 1,
+                "atoms": [
+                    {"id": 0, "element": "C", "x": 0, "y": 0},
+                    {
+                        "id": 1,
+                        "element": "NH2",
+                        "x": -17.32,
+                        "y": -10,
+                        "explicit_label": True,
+                    },
+                    {"id": 2, "element": "C", "x": 0, "y": 20},
+                ],
+                "bonds": [
+                    {"a": 0, "b": 1, "order": 1, "style": "wedge"},
+                    {"a": 0, "b": 2, "order": 1},
+                ],
+            }
+        )
+    )
+    source = directory / "obscured.cdxml"
+    cli("compose-document", request, "--output", source)
+    return source
+
+
+def test_structure_issue_is_reviewed_without_rounds(obscured, tmp_path):
+    output = tmp_path / "obscured"
+    report = repair(obscured, output, "review")
+    assert report["stop_reason"] == "unsupported"
+    assert report["history"] == []
+    (issue,) = report["final"]["issues"]
+    assert issue["code"] == "obscured-bond"
+    assert "H2N or HO" in issue["guidance"]
+    assert not (output / "revised.cdxml").exists()

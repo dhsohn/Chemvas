@@ -185,3 +185,54 @@ def test_stale_plan(example, tmp_path):
         report = json.loads((output / "report.json").read_text())
         assert report["status"] in ("review", "error")
         assert not report["structure_verified"]
+
+
+def test_structure_issue_stops_route_for_review(example, tmp_path):
+    # Turn block A into an explicit left-hand NH2 on an implicit carbon at
+    # this document's 30-unit bond length; its label hides most of the bond.
+    source = example / "source.cdxml"
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
+    patch = tmp_path / "patch.json"
+    patch.write_text(
+        json.dumps(
+            {
+                "format": "chemvas-graph-patch",
+                "version": 1,
+                "source_sha256": digest,
+                "operations": [
+                    {"op": "update_atom", "atom_id": 0, "changes": {"element": "NH2"}},
+                    {
+                        "op": "update_atom",
+                        "atom_id": 1,
+                        "changes": {"element": "C", "explicit_label": False},
+                    },
+                    {"op": "move_atom", "atom_id": 1, "x": 45.98, "y": 119},
+                ],
+            }
+        )
+    )
+    patched = tmp_path / "patched.cdxml"
+    result = subprocess.run(
+        [sys.executable, "-m", "chemvas", "apply-patch", source, patch]
+        + ["--output", patched],
+        cwd=ROOT,
+        env={**os.environ, "PYTHONPATH": str(ROOT / "app")},
+        capture_output=True,
+        text=True,
+        timeout=120,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+    plan = json.loads((example / "route.json").read_text())
+    plan["source_sha256"] = hashlib.sha256(patched.read_bytes()).hexdigest()
+    layout = tmp_path / "route.json"
+    layout.write_text(json.dumps(plan))
+    output = tmp_path / "review"
+    result = invoke("repair_route.py", output, patched, "--layout", layout)
+    assert result.returncode == 1, result.stderr or result.stdout
+    report = json.loads((output / "report.json").read_text())
+    assert report["status"] == "review"
+    assert report["stop_reason"] == "unsupported"
+    assert report["unsupported_reason"] == "Spacing cannot change: obscured-bond"
+    assert report["history"] == [] and not report["structure_verified"]
+    assert not (output / "revised.cdxml").exists()

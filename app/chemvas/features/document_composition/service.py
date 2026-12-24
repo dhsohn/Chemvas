@@ -1,6 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from dataclasses import dataclass, replace
+from decimal import Decimal
 from html import escape
 from typing import Any, cast
 
@@ -27,7 +29,11 @@ from chemvas.domain.document import (
     serialize_settings,
 )
 from chemvas.domain.document.graph import reject_new_zero_length_bonds
-from chemvas.domain.document.inspection import inspect_components
+from chemvas.domain.document.inspection import (
+    document_annotations,
+    document_model,
+    inspect_components,
+)
 from chemvas.domain.document.schema import (
     VALID_SHAPE_KINDS,
     VALID_SHAPE_STROKES,
@@ -41,12 +47,28 @@ from chemvas.features.insertion import (
     annotation_mark_kinds,
 )
 from chemvas.features.rendering import incompatible_bond_style_reason
+from chemvas.features.smiles_depiction import (
+    DrawnAtom,
+    DrawnBond,
+    MoleculeDepiction,
+    ParsedSmiles,
+    depiction_candidates,
+    drawn_span,
+    parse_smiles,
+    verify_depiction,
+)
 
 COMPOSITION_FORMAT = "chemvas-document-composition"
-COMPOSITION_VERSION = 2
-SUPPORTED_COMPOSITION_VERSIONS = frozenset((1, 2))
+COMPOSITION_VERSION = 3
+SUPPORTED_COMPOSITION_VERSIONS = frozenset((1, 2, 3))
 MAX_ATOMS = 4096
 MAX_BONDS = 8192
+MAX_MOLECULES = 64
+# The clear gap between molecules laid out in a row, labels included.
+MOLECULE_ROW_GAP_BOND_LENGTHS = 2.0
+# Candidate drawings are also scored contracted to this scale to expose near
+# misses between labels and bonds.
+CLEARANCE_PROBE_SCALE = 0.8
 MAX_SCENE_ITEMS = 4096
 MAX_NOTE_RUNS = 256
 MAX_ELECTRONIC_MARKS_PER_ATOM = 8
@@ -60,7 +82,10 @@ _ROOT_ALLOWED = _ROOT_REQUIRED | {
     "ts_brackets",
     "settings",
     "images",
+    "molecules",
 }
+_MOLECULE_REQUIRED = frozenset(("smiles",))
+_MOLECULE_ALLOWED = _MOLECULE_REQUIRED | {"x", "y"}
 _ATOM_REQUIRED = frozenset(("id", "element", "x", "y"))
 _ATOM_ALLOWED = _ATOM_REQUIRED | {
     "color",
@@ -89,6 +114,49 @@ _IMAGE_REQUIRED = frozenset(("source", "x", "y"))
 _IMAGE_ALLOWED = _IMAGE_REQUIRED | {"width", "height", "opacity", "lock_aspect", "z"}
 
 
+DepictionScorer = Callable[[dict[str, Any]], int]
+"""Count the layout problems of a document state holding one candidate."""
+
+
+@dataclass(frozen=True)
+class ComposedMolecule:
+    """Where one ``molecules`` entry landed in the composed document."""
+
+    index: int
+    smiles: str
+    first_atom_id: int
+    atom_count: int
+    first_bond_index: int
+    bond_count: int
+    bounds: tuple[float, float, float, float]
+    depiction: str
+    parsed: ParsedSmiles
+
+    def report(self) -> dict[str, object]:
+        left, top, right, bottom = self.bounds
+        first = self.first_atom_id
+        return {
+            "index": self.index,
+            "smiles": self.smiles,
+            "first_atom_id": first,
+            "atom_count": self.atom_count,
+            "bounds": {"left": left, "top": top, "right": right, "bottom": bottom},
+            "unspecified_stereo": {
+                "atoms": [first + atom for atom in self.parsed.unspecified_atoms],
+                "double_bonds": [
+                    [first + a, first + b]
+                    for a, b in self.parsed.unspecified_double_bonds
+                ],
+            },
+        }
+
+
+@dataclass(frozen=True)
+class CompositionResult:
+    state: dict[str, Any]
+    molecules: tuple[ComposedMolecule, ...] = ()
+
+
 def compose_document_state(
     composition: object,
     *,
@@ -101,17 +169,47 @@ def compose_document_state(
     ``explicit_label``, so it stays visible. An explicit ``false`` is kept, and
     no hydrogens are inferred. Isotope labels always display explicitly.
     """
+    return compose_document(
+        composition,
+        image_source_reader=image_source_reader,
+        show_isolated_carbons=show_isolated_carbons,
+    ).state
+
+
+def compose_document(
+    composition: object,
+    *,
+    image_source_reader: Callable[[str], bytes] | None = None,
+    show_isolated_carbons: bool = False,
+    depiction_scorer: DepictionScorer | None = None,
+) -> CompositionResult:
+    """Compose a document and report where each SMILES molecule was drawn.
+
+    ``depiction_scorer`` ranks the candidate drawings of each molecule; the
+    lowest score wins and ties keep the fixed candidate order. Without it the
+    first verified candidate is used. Every molecule drawing is rebuilt from
+    the final atoms, bonds and marks and compared with its SMILES.
+    """
     root = _mapping(composition, "composition")
-    _keys(root, required=_ROOT_REQUIRED, allowed=_ROOT_ALLOWED, name="composition")
+    version = root.get("version")
+    molecules_value = root.get("molecules")
+    required = _ROOT_REQUIRED
+    if (
+        type(version) is int
+        and version == 3
+        and isinstance(molecules_value, list)
+        and molecules_value
+    ):
+        required = _ROOT_REQUIRED - {"atoms", "bonds"}
+    _keys(root, required=required, allowed=_ROOT_ALLOWED, name="composition")
     if root.get("format") != COMPOSITION_FORMAT:
         raise ValueError(f"composition format must be {COMPOSITION_FORMAT!r}")
-    if (
-        type(root.get("version")) is not int
-        or root.get("version") not in SUPPORTED_COMPOSITION_VERSIONS
-    ):
+    if type(version) is not int or version not in SUPPORTED_COMPOSITION_VERSIONS:
         raise ValueError(
-            "unsupported composition version; supported versions are 1 and 2"
+            "unsupported composition version; supported versions are 1, 2 and 3"
         )
+    if version in (1, 2) and "molecules" in root:
+        raise ValueError("molecules requires composition version 3")
     if root["version"] == 1:
         for collection, field in (
             ("notes", "rotation"),
@@ -126,10 +224,21 @@ def compose_document_state(
                         f"{collection}.{field} requires composition version 2"
                     )
 
-    raw_atoms = _list(root.get("atoms"), "atoms", maximum=MAX_ATOMS)
-    raw_bonds = _list(root.get("bonds"), "bonds", maximum=MAX_BONDS)
+    raw_atoms = _list(root.get("atoms", []), "atoms", maximum=MAX_ATOMS)
+    raw_bonds = _list(root.get("bonds", []), "bonds", maximum=MAX_BONDS)
     atoms, annotations, unspecified_labels = _atoms(raw_atoms)
     bonds = _bonds(raw_bonds, atoms)
+    molecules: tuple[ComposedMolecule, ...] = ()
+    if "molecules" in root:
+        raw_atoms, raw_bonds, molecules = _append_molecules(
+            root,
+            raw_atoms,
+            raw_bonds,
+            scorer=depiction_scorer,
+            show_isolated_carbons=show_isolated_carbons,
+        )
+        atoms, annotations, unspecified_labels = _atoms(raw_atoms)
+        bonds = _bonds(raw_bonds, atoms)
     if show_isolated_carbons:
         _show_isolated_carbons(atoms, bonds, unspecified_labels)
     settings = _settings(root.get("settings"))
@@ -166,7 +275,273 @@ def compose_document_state(
         state["images"] = images
     build_document_payload(state, CANVAS_FILE_VERSION)
     inspect_components(state)
-    return state
+    verify_composed_molecules(state, molecules)
+    return CompositionResult(state, molecules)
+
+
+def verify_composed_molecules(
+    state: Mapping[str, object],
+    molecules: tuple[ComposedMolecule, ...],
+    *,
+    shown_positions: Mapping[int, tuple[float, float]] | None = None,
+) -> None:
+    """Rebuild each composed molecule from the drawn document and compare it.
+
+    ``shown_positions`` holds the atoms that the renderer paints away from
+    their stored coordinates.
+
+    Labels, marks, bond orders and styles and coordinates are read from
+    ``state``; only the SMILES and its free stereo come from the composition.
+    """
+    if not molecules:
+        return
+    model = document_model(state)
+    annotations = document_annotations(state, model)
+    bonds = [bond for bond in model.bonds if bond is not None]
+    for molecule in molecules:
+        first = molecule.first_atom_id
+        members = range(first, first + molecule.atom_count)
+        drawn_atoms: list[DrawnAtom] = []
+        for atom_id in members:
+            atom = model.atoms.get(atom_id)
+            if atom is None:
+                raise ValueError(
+                    f"molecule {molecule.index} atom {atom_id} is missing from the "
+                    "drawing"
+                )
+            annotation = annotations.get(atom_id, {})
+            x, y = (shown_positions or {}).get(atom_id, (atom.x, atom.y))
+            drawn_atoms.append(
+                DrawnAtom(
+                    atom.element,
+                    x,
+                    y,
+                    explicit_label=atom.explicit_label,
+                    formal_charge=annotation.get("formal_charge", 0),
+                    radical_electrons=annotation.get("radical_electrons", 0),
+                )
+            )
+        drawn_bonds = [
+            DrawnBond(bond.a - first, bond.b - first, bond.order, bond.style)
+            for bond in bonds
+            if bond.a in members or bond.b in members
+        ]
+        try:
+            verify_depiction(molecule.parsed, drawn_atoms, drawn_bonds)
+        except ValueError as exc:
+            raise ValueError(
+                f"molecule {molecule.index} failed verification: {exc}"
+            ) from exc
+
+
+def _append_molecules(
+    root: Mapping[str, object],
+    raw_atoms: list[object],
+    raw_bonds: list[object],
+    *,
+    scorer: DepictionScorer | None,
+    show_isolated_carbons: bool,
+) -> tuple[list[object], list[object], tuple[ComposedMolecule, ...]]:
+    """Depict and place each SMILES, appending its atoms and bonds.
+
+    Molecule atoms follow the explicit atoms in input order with contiguous
+    ids; molecule bonds follow the explicit bonds.
+    """
+    entries = _list(root["molecules"], "molecules", maximum=MAX_MOLECULES)
+    positions: list[tuple[float, float] | None] = []
+    parsed: list[ParsedSmiles] = []
+    for index, raw in enumerate(entries):
+        name = f"molecule {index}"
+        entry = _mapping(raw, name)
+        _keys(entry, required=_MOLECULE_REQUIRED, allowed=_MOLECULE_ALLOWED, name=name)
+        if ("x" in entry) != ("y" in entry):
+            raise ValueError(f"{name} must give both x and y or neither")
+        positions.append(
+            (_number(entry["x"], f"{name} x"), _number(entry["y"], f"{name} y"))
+            if "x" in entry
+            else None
+        )
+        parsed.append(parse_smiles(entry["smiles"], name=name))
+    placed = [position is not None for position in positions]
+    if any(placed) and not all(placed):
+        raise ValueError(
+            "molecules must either all give x and y or all omit them for a row layout"
+        )
+    if len(raw_atoms) + sum(item.atom_count for item in parsed) > MAX_ATOMS:
+        raise ValueError(f"atoms and molecules may contain at most {MAX_ATOMS} atoms")
+    if len(raw_bonds) + sum(item.molecule.GetNumBonds() for item in parsed) > MAX_BONDS:
+        raise ValueError(f"bonds and molecules may contain at most {MAX_BONDS} bonds")
+
+    settings_value = root.get("settings")
+    bond_length = float(cast("Any", _settings(settings_value)["bond_length_px"]))
+    chosen: dict[str, MoleculeDepiction] = {}
+    for index, item in enumerate(parsed):
+        if item.smiles not in chosen:
+            chosen[item.smiles] = _chosen_depiction(
+                depiction_candidates(
+                    item, bond_length=bond_length, name=f"molecule {index}"
+                ),
+                settings_value=settings_value,
+                scorer=scorer,
+                show_isolated_carbons=show_isolated_carbons,
+            )
+    depictions = [chosen[item.smiles] for item in parsed]
+    offsets = _molecule_offsets(depictions, positions, bond_length=bond_length)
+
+    atoms = list(raw_atoms)
+    bonds = list(raw_bonds)
+    molecules: list[ComposedMolecule] = []
+    for index, (item, depiction, (dx, dy)) in enumerate(
+        zip(parsed, depictions, offsets, strict=True)
+    ):
+        first_atom = len(atoms)
+        first_bond = len(bonds)
+        atoms.extend(
+            _drawn_atom_record(first_atom + offset, atom, dx=dx, dy=dy)
+            for offset, atom in enumerate(depiction.atoms)
+        )
+        bonds.extend(_drawn_bond_record(bond, first_atom) for bond in depiction.bonds)
+        left, top, right, bottom = _depiction_bounds(depiction)
+        molecules.append(
+            ComposedMolecule(
+                index=index,
+                smiles=item.smiles,
+                first_atom_id=first_atom,
+                atom_count=item.atom_count,
+                first_bond_index=first_bond,
+                bond_count=len(depiction.bonds),
+                bounds=(left + dx, top + dy, right + dx, bottom + dy),
+                depiction=depiction.name,
+                parsed=item,
+            )
+        )
+    return atoms, bonds, tuple(molecules)
+
+
+def _chosen_depiction(
+    candidates: list[MoleculeDepiction],
+    *,
+    settings_value: object,
+    scorer: DepictionScorer | None,
+    show_isolated_carbons: bool,
+) -> MoleculeDepiction:
+    """Pick the candidate with the fewest layout warnings.
+
+    Ties go to the candidate that stays cleanest with its coordinates
+    contracted to ``CLEARANCE_PROBE_SCALE`` around its centre, where labels
+    keep their size, so near misses count against it. Remaining ties keep the
+    fixed candidate order.
+    """
+    if scorer is None or len(candidates) == 1:
+        return candidates[0]
+
+    def score(candidate: MoleculeDepiction, scale: float) -> int:
+        composition: dict[str, object] = {
+            "format": COMPOSITION_FORMAT,
+            "version": 2,
+            "atoms": [
+                _drawn_atom_record(
+                    index, replace(atom, x=atom.x * scale, y=atom.y * scale)
+                )
+                for index, atom in enumerate(candidate.atoms)
+            ],
+            "bonds": [_drawn_bond_record(bond, 0) for bond in candidate.bonds],
+        }
+        if settings_value is not None:
+            composition["settings"] = settings_value
+        return scorer(
+            compose_document_state(
+                composition, show_isolated_carbons=show_isolated_carbons
+            )
+        )
+
+    best: tuple[tuple[int, int], MoleculeDepiction] | None = None
+    for candidate in candidates:
+        warnings = score(candidate, 1.0)
+        if best is not None and warnings > best[0][0]:
+            continue
+        ranked = (warnings, score(candidate, CLEARANCE_PROBE_SCALE))
+        if best is None or ranked < best[0]:
+            best = (ranked, candidate)
+        if ranked == (0, 0):
+            break
+    assert best is not None
+    return best[1]
+
+
+def _depiction_bounds(
+    depiction: MoleculeDepiction,
+) -> tuple[float, float, float, float]:
+    xs = [atom.x for atom in depiction.atoms]
+    ys = [atom.y for atom in depiction.atoms]
+    return min(xs), min(ys), max(xs), max(ys)
+
+
+def _molecule_offsets(
+    depictions: list[MoleculeDepiction],
+    positions: list[tuple[float, float] | None],
+    *,
+    bond_length: float,
+) -> list[tuple[float, float]]:
+    """Centre each molecule's atom bounds on its position or in one row.
+
+    The row runs left to right in input order on the y = 0 midline, centred
+    on x = 0, with a clear gap of two bond lengths between the molecules'
+    estimated edges, labels included.
+    """
+    bounds = [_depiction_bounds(depiction) for depiction in depictions]
+    centres = [
+        ((left + right) / 2.0, (top + bottom) / 2.0)
+        for left, top, right, bottom in bounds
+    ]
+    given = [position for position in positions if position is not None]
+    if len(given) == len(positions):
+        return [
+            (x - cx, y - cy) for (x, y), (cx, cy) in zip(given, centres, strict=True)
+        ]
+    gap = MOLECULE_ROW_GAP_BOND_LENGTHS * bond_length
+    offsets: list[tuple[float, float]] = []
+    cursor = 0.0
+    for depiction, (_, cy) in zip(depictions, centres, strict=True):
+        left, right = drawn_span(depiction, bond_length=bond_length)
+        offsets.append((cursor - left, -cy))
+        cursor += right - left + gap
+    # Centre the row by atom coordinates, as for a given position.
+    row_left = min(box[0] + dx for box, (dx, _) in zip(bounds, offsets, strict=True))
+    row_right = max(box[2] + dx for box, (dx, _) in zip(bounds, offsets, strict=True))
+    middle = (row_left + row_right) / 2.0
+    return [(dx - middle, dy) for dx, dy in offsets]
+
+
+def _drawn_atom_record(
+    atom_id: int, atom: DrawnAtom, *, dx: float = 0.0, dy: float = 0.0
+) -> dict[str, object]:
+    record: dict[str, object] = {
+        "id": atom_id,
+        "element": atom.element,
+        "x": atom.x + dx,
+        "y": atom.y + dy,
+    }
+    if atom.isotope:
+        record["isotope"] = atom.isotope
+    if atom.explicit_label:
+        record["explicit_label"] = True
+    if atom.formal_charge:
+        record["formal_charge"] = atom.formal_charge
+    if atom.radical_electrons:
+        record["radical_electrons"] = atom.radical_electrons
+    return record
+
+
+def _drawn_bond_record(bond: DrawnBond, first_atom: int) -> dict[str, object]:
+    record: dict[str, object] = {
+        "a": first_atom + bond.a,
+        "b": first_atom + bond.b,
+        "order": bond.order,
+    }
+    if bond.style in ("wedge", "hash"):
+        record["style"] = bond.style
+    return record
 
 
 def _images(
@@ -367,7 +742,11 @@ def _settings(value: object) -> dict[str, object]:
         raise ValueError(
             "Invalid Chemvas file. settings.text_font_size must be an integer from 6 to 96 in compositions."
         )
-    settings.update(overrides)
+    # JSON decimals would reach the renderer's float arithmetic.
+    settings.update(
+        (key, float(item) if isinstance(item, Decimal) else item)
+        for key, item in overrides.items()
+    )
     # Overridden values feed the mark-distance arithmetic before the final
     # document validation runs, so they must be proven valid here first.
     validate_settings_state(settings)
@@ -765,6 +1144,12 @@ __all__ = [
     "COMPOSITION_VERSION",
     "MAX_ATOMS",
     "MAX_BONDS",
+    "MAX_MOLECULES",
     "MAX_SCENE_ITEMS",
+    "ComposedMolecule",
+    "CompositionResult",
+    "DepictionScorer",
+    "compose_document",
     "compose_document_state",
+    "verify_composed_molecules",
 ]

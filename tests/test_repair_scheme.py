@@ -682,3 +682,40 @@ def test_long_condition_collision_and_shifted_product(tmp_path):
 
     assert state_of(revised)["arrows"][0]["labels"] == labels
     assert_aligned(source, revised, tmp_path / "ref", gap, expect_compact=False)
+
+
+def test_structure_issue_stops_before_spacing(tmp_path):
+    request = tmp_path / "request.json"
+    request.write_text(
+        json.dumps(
+            {
+                "format": "chemvas-document-composition",
+                "version": 1,
+                "atoms": [
+                    {"id": 0, "element": "C", "x": 0, "y": 0},
+                    {
+                        "id": 1,
+                        "element": "NH2",
+                        "x": -17.32,
+                        "y": -10,
+                        "explicit_label": True,
+                    },
+                    {"id": 2, "element": "C", "x": 0, "y": 20},
+                ],
+                "bonds": [
+                    {"a": 0, "b": 1, "order": 1, "style": "hash"},
+                    {"a": 0, "b": 2, "order": 1},
+                ],
+            }
+        )
+    )
+    source = tmp_path / "obscured.cdxml"
+    cli("compose-document", request, "--output", source)
+    output = tmp_path / "out"
+    report = repair(
+        source, output, "review", "--min-font-pt", 1, structure_verified=False
+    )
+    assert report["stop_reason"] == "unsupported"
+    assert report["unsupported_reason"] == "Spacing cannot change: obscured-bond"
+    assert report["history"] == []
+    assert not (output / "revised.cdxml").exists()

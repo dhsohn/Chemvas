@@ -20,6 +20,24 @@ from preview_patch import preview, sha256
 from publication_preflight import DEFAULT_MIN_FONT_PT, DEFAULT_WIDTH_MM, preflight
 from repair_guard import _moves, verify_moves
 
+# Drawing issues inside one structure. Moving notes or whole components
+# cannot change them: they never implicate a note here, and the spacing
+# repairs stop for review instead of searching.
+STRUCTURE_ISSUE_CODES = frozenset(
+    {
+        "hidden-carbon",
+        "invisible-bond",
+        "obscured-bond",
+        "overvalent-atom",
+        "uneven-bond-length",
+        "zero-length-bond",
+    }
+)
+
+
+def structure_issues(figure):
+    return sorted({i["code"] for i in figure["issues"]} & STRUCTURE_ISSUE_CODES)
+
 
 def check_files(expected):
     for path, digest in expected.items():

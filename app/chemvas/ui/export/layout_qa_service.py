@@ -10,6 +10,7 @@ from PyQt6.QtGui import (
     QPainterPath,
     QPainterPathStroker,
     QPicture,
+    QTransform,
 )
 from PyQt6.QtWidgets import (
     QGraphicsEllipseItem,
@@ -22,7 +23,14 @@ from PyQt6.QtWidgets import (
 )
 
 from chemvas.domain.document import atom_shows_itself, bond_pair_key
-from chemvas.domain.document.graph import zero_length_bonds
+from chemvas.domain.document.graph import (
+    UNEVEN_LONG_RATIO,
+    UNEVEN_MIN_BONDS,
+    UNEVEN_SHORT_RATIO,
+    uneven_bond_lengths,
+    zero_length_bonds,
+)
+from chemvas.features.rendering import overvalent_atom_ids
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.canvas.graphics_items import note_paint_scene_path
 from chemvas.ui.export.export_scope import EXPORT_EXCLUDED_KINDS, item_export_bounds
@@ -50,15 +58,23 @@ WARNING_CODES = (
     "coincident-atoms",
     "hidden-carbon",
     "invisible-bond",
+    "obscured-bond",
     "outside-sheet",
+    "overvalent-atom",
     "text-arrow-overlap",
     "text-bond-overlap",
     "text-shape-border-overlap",
     "text-text-overlap",
+    "uneven-bond-length",
     "zero-length-bond",
 )
 _GEOMETRY_EPSILON = 0.01
 _SHEET_EPSILON = 0.01
+# Calibrated in ADR 0095 at the 20-unit default bond: a left-hand explicit
+# NH2 leaves 5-11% of its bond painted and a right-hand NH2 wedge about 20%,
+# while one ordinary label hides at most 41% and anchored labels leave >60%.
+_OBSCURED_VISIBLE_FRACTION = 0.30
+_OBSCURED_LABEL_SHARE = 0.50
 
 
 def check_canvas_layout(canvas: Any, *, sheet_only: bool = False) -> dict[str, object]:
@@ -75,6 +91,8 @@ def check_scene_layout(
     entries = _collision_entries(context, paths)
     model = context.model
     warnings.extend(_graph_warnings(model, paths))
+    warnings.extend(_obscured_bond_warnings(context, paths))
+    warnings.extend(_drawing_warnings(context))
     candidates = []
     elements = 0
     complexity = 0
@@ -242,10 +260,13 @@ def _graph_warnings(
             )
         else:
             continue
-        start, end = model.atoms[a], model.atoms[b]
-        bounds = QRectF(start.x, start.y, end.x - start.x, end.y - start.y).normalized()
         warnings.append(
-            _warning(code, [{"kind": "bond", "atom_ids": [a, b]}], bounds, message)
+            _warning(
+                code,
+                [{"kind": "bond", "atom_ids": [a, b]}],
+                _segment_bounds(model, a, b),
+                message,
+            )
         )
     for atom_id, neighbors in adjacent.items():
         atom = model.atoms[atom_id]
@@ -261,6 +282,105 @@ def _graph_warnings(
                     "Two straight single bonds hide an implicit carbon. Bend the chain or label the atom.",
                 )
             )
+    return warnings
+
+
+def _segment_bounds(model: MoleculeModel, a: int, b: int) -> QRectF:
+    start, end = model.atoms[a], model.atoms[b]
+    return QRectF(start.x, start.y, end.x - start.x, end.y - start.y).normalized()
+
+
+def _obscured_bond_warnings(
+    context: SceneRenderContext, paths: list[tuple[list[int], QPainterPath]]
+) -> list[dict[str, object]]:
+    """Measure how much of each bond axis its painted ink still covers.
+
+    The renderer trims a bond at its endpoint labels, so the extent of the
+    remaining ink along the axis shows what each label hides, whatever text
+    it contains. Bonds without ink are left to ``invisible-bond``.
+    """
+    model = context.model
+    labelled = {
+        atom_id
+        for atom_id, item in context.state.atom_graphics_state.atom_items.items()
+        if item.isVisible() and item.effectiveOpacity() > 0.0
+    }
+    shown = context.state.display_atom_positions
+    dotted = {
+        bond_pair_key(bond.a, bond.b)
+        for bond in model.bonds
+        if bond is not None and "dotted" in bond.style
+    }
+    warnings = []
+    for (a, b), path in paths:
+        if (a, b) in dotted or labelled.isdisjoint((a, b)):
+            continue
+        # Crowded branches are painted away from their stored coordinates.
+        start_x, start_y = shown.get(a, (model.atoms[a].x, model.atoms[a].y))
+        end_x, end_y = shown.get(b, (model.atoms[b].x, model.atoms[b].y))
+        dx, dy = end_x - start_x, end_y - start_y
+        length = math.hypot(dx, dy)
+        if length <= _GEOMETRY_EPSILON:
+            continue
+        axis = QTransform().rotateRadians(-math.atan2(dy, dx))
+        axis.translate(-start_x, -start_y)
+        extent = axis.map(path).boundingRect()
+        first = min(max(extent.left(), 0.0), length)
+        last = max(min(extent.right(), length), first)
+        visible = (last - first) / length
+        hidden = {a: first / length, b: (length - last) / length}
+        culprits = [
+            atom_id
+            for atom_id in (a, b)
+            if atom_id in labelled and hidden[atom_id] >= _OBSCURED_LABEL_SHARE
+        ]
+        if visible >= _OBSCURED_VISIBLE_FRACTION or not culprits:
+            continue
+        warnings.append(
+            _warning(
+                "obscured-bond",
+                [
+                    *({"kind": "atom", "id": atom_id} for atom_id in culprits),
+                    {"kind": "bond", "atom_ids": [a, b]},
+                ],
+                _segment_bounds(model, a, b),
+                f"The bond's own atom label leaves only {visible:.0%} of it visible. "
+                "For a hydride label such as NH2 or OH, omit explicit_label or "
+                "type it as H2N or HO; otherwise lengthen the bond.",
+            )
+        )
+    return warnings
+
+
+def _drawing_warnings(context: SceneRenderContext) -> list[dict[str, object]]:
+    """Report valence and bond-length outliers from the model alone."""
+    model = context.model
+    warnings = []
+    # The editor's on-canvas policy, with its exemptions for aliases,
+    # radicals, metals, dotted bonds and hypervalent elements.
+    for atom_id in sorted(overvalent_atom_ids(model)):
+        atom = model.atoms[atom_id]
+        warnings.append(
+            _warning(
+                "overvalent-atom",
+                [{"kind": "atom", "id": atom_id}],
+                QRectF(atom.x, atom.y, 0, 0),
+                "Bond orders exceed the usual valence for this element and charge. "
+                "Check the bond orders, charge or element.",
+            )
+        )
+    # Projected 3D rotations shorten bonds on purpose.
+    perspective = context.state.atom_coords_3d_state.atom_coords_3d
+    for a, b, ratio, median in uneven_bond_lengths(model, exempt_atoms=perspective):
+        warnings.append(
+            _warning(
+                "uneven-bond-length",
+                [{"kind": "bond", "atom_ids": [a, b]}],
+                _segment_bounds(model, a, b),
+                f"Bond is {ratio:.2f} times the median length {median:.1f} of "
+                "its structure. Move an endpoint to draw it near the typical length.",
+            )
+        )
     return warnings
 
 
@@ -347,24 +467,37 @@ def _layout_report(
         "Aesthetic quality, semantic label ownership, chemical correctness or stereochemical meaning.",
         "Final print-size readability; use the export readability guard separately.",
     ]
+    obscured = (
+        f"Painted bonds whose ink covers less than {_OBSCURED_VISIBLE_FRACTION:.0%} "
+        f"of the axis between their atoms while one endpoint label hides at least "
+        f"{_OBSCURED_LABEL_SHARE:.0%} of it; dotted bonds are exempt."
+    )
+    lengths = (
+        f"Acyclic bonds and bonds of isolated rings of up to eight atoms shorter than "
+        f"{UNEVEN_SHORT_RATIO:g} or longer than {UNEVEN_LONG_RATIO:g} times the median "
+        "length of non-dotted bonds in the same connected structure."
+    )
     if sheet_only:
         coverage = {
             "ok_meaning": "No visible content outside the sheet; collisions were not checked.",
             "checked": [containment],
             "not_checked": [
                 *unchecked,
-                "Molecular geometry and bond visibility.",
+                "Molecular geometry, bond visibility, valence and bond lengths.",
                 "All collision checks (--sheet-only).",
             ],
         }
     else:
         coverage = {
-            "ok_meaning": "No warnings in the checked geometry, visibility, collision and sheet-boundary classes.",
+            "ok_meaning": "No warnings in the checked geometry, visibility, valence, bond-length, collision and sheet-boundary classes.",
             "checked": [
                 "Visible atom, note and attached arrow-label ink pairs.",
                 "Atom labels against nonincident molecular bonds; attached charges against all molecular bonds.",
                 "Visible molecular bond paths against bonds with no shared atom.",
                 "Coincident atom coordinates, collapsed or unpainted bonds, overlapping same-ray bonds and hidden straight-chain carbons.",
+                obscured,
+                "Atoms whose ordinary bond orders exceed the editor's conservative valence limits for their element and charge.",
+                lengths,
                 "Attached charge ink against all atom labels, including its own.",
                 "Arrow strokes against atom labels and molecular bonds.",
                 "Standalone note ink against arrow and line strokes.",
@@ -375,6 +508,9 @@ def _layout_report(
             "not_checked": [
                 *unchecked,
                 "Other pairs of bonds sharing an atom.",
+                "Valence of radicals, hypervalent elements, unlisted charge states, aliases such as an explicit NH2 or OMe label, metals, and atoms bonded to an alias or metal or by a dotted bond.",
+                f"Lengths of dotted bonds, of bonds in fused, bridged, spiro or larger rings, and in structures with fewer than {UNEVEN_MIN_BONDS} ordinary bonds or with perspective-rotated atoms.",
+                "Whether a label that leaves enough of its bond visible is attached at the intended atom; dotted bonds under labels.",
                 "Other collision pairs, including note-bond, arrow-arrow, charge-note and charge-arrow-label pairs.",
                 "Collisions involving images, TS brackets, orbitals, ring fills and other standalone marks.",
                 "Automatic list markers outside the collected text glyph runs in collision checks.",

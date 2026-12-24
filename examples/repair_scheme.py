@@ -26,6 +26,7 @@ from repair_figure import (
     counts,
     positive,
     promote,
+    structure_issues,
 )
 from scheme_guard import verify_scheme
 
@@ -499,6 +500,9 @@ def repair(args, report, expected, preflight_settings):
     report["initial"] = report["final"] = initial
     if initial["status"] == "error":
         raise ValueError(initial.get("message", "Initial preflight failed"))
+    if fixed := structure_issues(initial):
+        report["unsupported_reason"] = "Spacing cannot change: " + ", ".join(fixed)
+        return source, "unsupported", "review"
     with checked(expected):
         inspection = command(
             [sys.executable, "-m", "chemvas", "inspect-document", str(source)]

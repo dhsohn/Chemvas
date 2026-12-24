@@ -7,6 +7,38 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Draw molecules from SMILES in `compose-document`. Composition version 3
+  adds a `molecules` array of `{"smiles": ..., "x": ..., "y": ...}` entries;
+  positions are optional, and without them the molecules are set in a row.
+  Each molecule is drawn with Kekulé bonds, wedge and hash bonds at defined
+  stereocentres and hydrogen-bearing heteroatom labels, using the candidate
+  drawing with the fewest layout warnings. The command rebuilds every drawn
+  molecule and compares it with its SMILES before writing, and the report
+  lists each molecule's atom ids, bounds and undefined stereo. Versions 1 and
+  2 are unchanged ([ADR 0094](docs/adr/0094-smiles-molecules-in-compositions.md)).
+- `check-layout` reports three more drawing problems. `obscured-bond` flags a
+  bond whose own atom label hides most of it, such as an explicit `NH2` to the
+  left of its wedge. `overvalent-atom` uses the editor's valence warning, for
+  example for a carbon whose bond orders sum to 7. `uneven-bond-length` flags a
+  bond far shorter or longer than the typical bond in its structure. The checks
+  run only without `--sheet-only`. The examples report these warnings for
+  review and do not try to repair them.
+
+### Changed
+
+- Saving and composing documents with many separate molecules is much faster:
+  the overlap check between molecules now measures each label once. A document
+  of 30 aspirin molecules took about 2 seconds instead of 16.
+
+### Fixed
+
+- Branches drawn outside a ring no longer change how a double bond reads. In a
+  macrocycle, a methyl group on a ring alkene could be shown on the wrong side
+  of the double bond, so E and Z could not be told apart. Such a branch now
+  stays where its coordinates put it.
+
 ## [0.34.0] - 2026-12-23
 
 ### Added

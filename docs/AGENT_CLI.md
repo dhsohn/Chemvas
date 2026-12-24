@@ -8,7 +8,7 @@ Chemvas provides a headless CLI for automating document operations without launc
 
 ```mermaid
 flowchart LR
-    compose["compose-document<br/>Composition v1/v2 JSON"] --> doc[("scheme.cdxml")]
+    compose["compose-document<br/>Composition v1–v3 JSON"] --> doc[("scheme.cdxml")]
     template["insert-template"] --> doc
     desktop["Desktop app<br/>File ▸ Save"] --> doc
     doc --> inspect["inspect-document<br/>exact SHA-256 + atom IDs"]
@@ -62,6 +62,7 @@ The optional `images` array embeds PNG/JPEG rasters alongside native canvas obje
 - **Atoms**: IDs must be sequential starting from 0. Optional fields: `color`, `explicit_label`, `isotope`, `formal_charge`, `radical_electrons`.
   `compose-document` shows a carbon that has no bond and omits `explicit_label` (it is written as the label `C`, with no inferred hydrogens). Set `"explicit_label": false` to hide it on purpose. Bonded carbons stay unlabeled by default. See [ADR 0088](adr/0088-cli-isolated-carbon.md).
   For multicharacter labels such as a left-facing `H3N+`, `compose-document` measures the label and mark offscreen. If a new attached charge or radical needs more room, the command moves it farther from the atom in the same direction. The command leaves marks in existing documents in place. Other overlaps can still occur. See [ADR 0089](adr/0089-cli-attached-annotation-spacing.md).
+  A label that includes hydrogens, such as `NH2` or `OH`, should normally omit `explicit_label`. The renderer then orients it (`H2N`) and anchors the element, so the bond stays visible; with `"explicit_label": true` the label is centred on the atom and can hide its bond.
   Charge and radical fields are flat integers on the atom. A visible group such as an ammonium substituent is an explicit label plus a separate charge: An explicit label such as `NH3` is one label on one atom, drawn with a separate `+` mark when `formal_charge` is 1. Chemvas does not infer or add hydrogen atoms from the label; the graph has no H atoms for it, and the label is only what is shown. See the atom shapes under "Inspecting IDs for Patching".
 - **Bonds**: Specifies connections between atom IDs (`a`, `b`) with `order` (1, 2, 3), optional `style`, and optional `color`. `order` is authoritative for bond multiplicity; `style` only chooses the drawing and defaults to `single`, `double` or `triple` from the order. Valid styles by order:
   - any order: `single`, `bold_in`, `bold_center`, `bold_out`. `single` is valid for order 2 or 3, e.g. an inserted benzene ring has only three double bonds: those three are order 2 with style `single`, and the other three ring bonds are order 1.
@@ -107,6 +108,35 @@ Automatic OH labels in external CDXML retain the oxygen isotope mass. Figure out
 
 `compose-document` and `apply-patch` reject newly collapsed bonds in the final state. You can still open and repair an existing drawing with such an edge. See [ADR 0091](adr/0091-visible-bond-checks.md).
 
+### SMILES molecules (version 3)
+
+Composition version 3 accepts everything version 2 accepts and adds `molecules`. Each entry draws one SMILES string, so the composition needs no atom coordinates:
+
+```json
+{
+  "format": "chemvas-document-composition",
+  "version": 3,
+  "molecules": [
+    {"smiles": "N[C@@H](Cc1ccccc1)C(=O)O"},
+    {"smiles": "C/C=C/C(=O)O"}
+  ]
+}
+```
+
+```bash
+chemvas compose-document molecules.json --output molecules.cdxml
+```
+
+- `atoms` and `bonds` may be omitted when `molecules` is not empty. Versions 1 and 2 reject `molecules`.
+- `x` and `y` together give the centre of the bounding box of a molecule's atom coordinates. Give them for every entry or for none. Without them, the molecules run left to right in input order on the `y = 0` midline, centred on `x = 0`, with two bond lengths between their labels or bonds.
+- Molecule atoms follow the explicit `atoms` in SMILES atom order with contiguous ids, and molecule bonds follow the explicit `bonds`. Explicit bonds cannot connect to molecule atoms. The atom and bond limits apply to the totals. A composition holds at most 64 molecules, and a SMILES string at most 1,000 characters.
+- Bonds are drawn in Kekulé form at `settings.bond_length_px`. Defined stereocentres get wedge or hash bonds, and double bond geometry follows the SMILES. Heteroatom labels show their hydrogens (`NH2`, `OH`) without `explicit_label`, chain carbons are unlabelled, and an isolated carbon shows its hydrogens (`CH4`). Charges and radicals become attached marks. Isotopes use the isotope label; an isotopic atom whose label would hide hydrogens, such as `[15NH2]`, is rejected. Documents reserve `OH`, `NH2` and `SH` for neutral groups on one single bond, so a charged, radical or double-bonded terminal group is written hydrogens first (`H2N`, `HO`) and turned to face its bond; such a group between two or more bonds, as in `C1CC[NH2+]CC1`, is rejected.
+- Each molecule has a fixed set of candidate drawings. The command keeps the one with the fewest layout warnings, so the same input gives the same output.
+- Before writing, the command rebuilds each molecule from the drawn labels, marks, bond orders, wedge and hash styles and coordinates and compares it with the SMILES. A mismatch exits with status `2` and writes nothing.
+- Empty or unparsable SMILES, CXSMILES extensions, atom-map numbers, dummy and query atoms, dative and other unsupported bonds, and non-tetrahedral stereo are rejected without writing a file.
+
+The report then contains a `molecules` array with each entry's `index`, `smiles`, `first_atom_id`, `atom_count`, `bounds` after placement and `unspecified_stereo`. `unspecified_stereo.atoms` lists the stereocentres that the SMILES leaves undefined; they are drawn with plain bonds. `unspecified_stereo.double_bonds` lists the atom-id pairs of double bonds with undefined geometry; their plain drawing still looks like one isomer. The desktop app has no SMILES field. See [ADR 0094](adr/0094-smiles-molecules-in-compositions.md).
+
 ## Headless layout diagnostics
 
 Validate layout geometry, boundary containment, and overlapping elements:
@@ -123,6 +153,9 @@ Common diagnostic codes reported:
 - `zero-length-bond` reports an edge with coincident endpoints.
 - `invisible-bond` reports distinct endpoints with no painted stroke or fill.
 - `hidden-carbon` flags an implicit carbon hidden between two straight, plain single bonds. Bend the chain or label the atom.
+- `obscured-bond` reports a bond whose own endpoint label hides most of it. The check measures the painted ink along the axis between the two atoms. It warns when less than 30% of that axis carries ink and one endpoint label hides at least half the bond. For a hydride label such as `NH2` or `OH`, omit `explicit_label` so the label turns toward the bond, or type it as `H2N` or `HO`. Otherwise lengthen the bond. A bond with no ink is reported only as `invisible-bond`, and dotted bonds are not checked.
+- `overvalent-atom` reports an atom whose bond orders exceed the editor's conservative valence limit for its element and charge, for example a carbon whose bond orders sum to 7. Aliases, including explicit labels such as `NH2`, are exempt, and so are radicals, metals, hypervalent elements, atoms bonded to an alias or metal, and atoms with dotted bonds. A clean report does not prove the chemistry correct.
+- `uneven-bond-length` reports a bond shorter than 0.4 or longer than 2 times the median length of the non-dotted bonds in its connected structure. A structure needs at least 5 such bonds before it is compared. Only acyclic bonds and bonds of isolated rings of up to eight atoms are judged. Fused, bridged, spiro and larger rings, dotted bonds and structures rotated with the Perspective tool are skipped.
 - `bond-bond-overlap` reports each overlapping pair once. Checked pairs include bonds without a shared atom and bonds on the same ray from a shared atom.
 - `charge-bond-overlap`: Formal charge marks intersecting adjacent bonds.
 - `charge-atom-overlap`: The painted strokes of an attached plus or minus sign overlap an atom label, including the label of the atom that carries the sign. The existing intersection thresholds apply. A narrow gap alone does not trigger this warning.
@@ -144,7 +177,7 @@ Ordinary junctions remain excluded.
 Resource limits still apply to file size, object count, text shaping, spatial
 search, candidate pairs and path complexity. A budget failure returns exit `2`
 with an explanation on stderr and no partial JSON report. `--sheet-only` omits
-collision and molecular geometry checks. Resource limits for building the scene still apply.
+collision, molecular geometry, valence and bond-length checks. Resource limits for building the scene still apply.
 
 ## Native ring templates
 
