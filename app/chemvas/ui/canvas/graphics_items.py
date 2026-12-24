@@ -750,6 +750,13 @@ class AtomLabelItem(NoSelectTextItem):
         self._layout = layout
         self.update()
 
+    def painted_scene_rect(self) -> QRectF:
+        """The text lines alone, without document margin or click padding."""
+        margin = self._doc_margin()
+        return self.mapRectToScene(
+            self._base_rect().adjusted(margin, margin, -margin, -margin)
+        )
+
     def label_advance(self) -> float:
         """Painted line advance in local coordinates, without document margins."""
         if self._typographic and self._layout is not None:

@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING, Any
 
 from chemvas.features.selection import selected_atom_ids_with_bond_endpoints
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.pick_radius_access import atom_pick_radius_for
 
 if TYPE_CHECKING:
@@ -61,12 +62,10 @@ def selection_indicator_rect_for_atom_for(canvas, atom_id: int):
         return None
     item = visible_atom_item_for(canvas, atom_id)
     label_rect = None
-    if item is not None:
-        try:
-            rect = item.sceneBoundingRect()
-            label_rect = (rect.x(), rect.y(), rect.width(), rect.height())
-        except (RuntimeError, AttributeError):
-            pass
+    # A one-letter label keeps the circle, which already holds it.
+    if isinstance(item, AtomLabelItem) and len(item.toPlainText()) > 1:
+        rect = item.painted_scene_rect()
+        label_rect = (rect.x(), rect.y(), rect.width(), rect.height())
     return QRectF(
         *selection_atom_rect(atom.x, atom.y, atom_pick_radius_for(canvas), label_rect)
     )
@@ -77,14 +76,15 @@ def selection_atom_rect(
 ) -> tuple[float, float, float, float]:
     """The selection indicator for an atom at ``(x, y)``."""
     left, top, width, height = x - radius, y - radius, radius * 2.0, radius * 2.0
-    # Short element labels keep their circular indicator; only long free text
-    # (multi-character labels that clearly overflow the circle) widen it so the
-    # highlight covers the whole string.
-    if label_rect is not None and label_rect[2] > width * 3.0 and label_rect[3] > 0:
-        lx, ly, lw, lh = label_rect
-        right, bottom = max(left + width, lx + lw), max(top + height, ly + lh)
-        left, top = min(left, lx), min(top, ly)
-        width, height = right - left, bottom - top
+    if label_rect is None or label_rect[2] <= 0 or label_rect[3] <= 0:
+        return left, top, width, height
+    # A longer label ("OH", or "O" over "H") stretches the circle around it,
+    # with room for the round ends, so the outline never cuts through a letter.
+    lx, ly, lw, lh = label_rect
+    pad = radius * 0.4
+    right, bottom = max(left + width, lx + lw + pad), max(top + height, ly + lh)
+    left, top = min(left, lx - pad), min(top, ly)
+    width, height = right - left, bottom - top
     return left, top, width, height
 
 

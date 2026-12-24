@@ -146,7 +146,7 @@ def test_select_context_perspective_accessibility_toggle_activates_tool(window):
         cpp_toggle(perspective_button)
 
     assert canvas.services.tool_controller.active.name == "perspective"
-    assert services.status_service.status_context_texts()["tool"] == "Tool: Perspective"
+    assert window.ui_references.tool_actions["perspective"].isChecked()
     emit.assert_called_once_with()
     refresh.assert_called_once_with(window)
 
@@ -190,7 +190,6 @@ def test_context_bold_cpp_toggle_applies_and_unchecks(drawing):
 
 
 def test_ring_fill_override_is_cleared_by_direct_canvas_tool_change(window):
-    services = window.services
     window.ui_references.tool_actions["ring_fill"].trigger()
     assert window.runtime_state.context_bar_page_override == "ring_fill"
     assert (
@@ -201,4 +200,3 @@ def test_ring_fill_override_is_cleared_by_direct_canvas_tool_change(window):
     controller.set_arrow_type("reaction")
     assert window.runtime_state.context_bar_page_override is None
     assert window.ui_references.tool_actions["arrow"].isChecked()
-    assert services.status_service.status_context_texts()["tool"] == "Tool: Arrow"

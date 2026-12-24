@@ -12,6 +12,7 @@ from chemvas.ui.canvas.canvas_document_metadata_state import (
     validate_document_file_path,
 )
 from chemvas.ui.canvas.canvas_lifecycle import schedule_canvas_deletion_for
+from chemvas.ui.canvas.input_view_access import show_whole_sheet_for
 from chemvas.ui.window.main_window_canvas_logic import copy_canvas_template_settings
 from chemvas.ui.window.main_window_ports import (
     active_canvas_or_none_for_window,
@@ -32,11 +33,9 @@ class MainWindowCanvasDocumentService:
         *,
         active_canvas_ui,
         canvas_factory: Callable[[], CanvasView],
-        status_service,
     ) -> None:
         self._active_canvas_ui = active_canvas_ui
         self._canvas_factory = canvas_factory
-        self._status = status_service
 
     def create_canvas(
         self, window: MainWindowLike, *, template: CanvasView | None = None
@@ -73,6 +72,7 @@ class MainWindowCanvasDocumentService:
             canvas, canvas.services.canvas_document_session_service.snapshot_state()
         )
 
+        show_whole_sheet_for(canvas)
         tab_refs = window.tab_references
         index = tab_refs.canvas_tabs.addTab(canvas, resolved_display_name)
         if select:
@@ -111,6 +111,7 @@ class MainWindowCanvasDocumentService:
         mark_document_clean_for(
             canvas, canvas.services.canvas_document_session_service.snapshot_state()
         )
+        show_whole_sheet_for(canvas)
         self.refresh_tab_title(window, canvas)
         self._active_canvas_ui.refresh_active_canvas_ui(window)
 
@@ -232,7 +233,6 @@ class MainWindowCanvasDocumentService:
                 index, decorate_tab_title(self.display_name(canvas), dirty=dirty)
             )
         self._refresh_window_title(window, canvas, dirty=dirty)
-        self._status.update_sheet_status_label(window)
 
     def _refresh_window_title(
         self, window: MainWindowLike, canvas: CanvasView, *, dirty: bool | None = None

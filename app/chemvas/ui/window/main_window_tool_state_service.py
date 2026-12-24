@@ -51,7 +51,6 @@ class MainWindowToolStateService:
         )
         if action is not None:
             action.setChecked(True)
-        self._status.update_tool_status_label(window)
         self._status.show_active_tool_hint(window)
         self._refresh_context_bar_for_window(window)
 
@@ -60,7 +59,6 @@ class MainWindowToolStateService:
         action = window.ui_references.tool_action_for_key(page_key)
         if action is not None and action.isCheckable():
             action.setChecked(True)
-        self._status.update_tool_status_label(window)
         self._status.show_active_tool_hint(window)
         self._refresh_context_bar_for_window(window)
 

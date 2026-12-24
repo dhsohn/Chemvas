@@ -162,7 +162,8 @@ class MainWindowPanelActionsTest(unittest.TestCase):
             source_sha256,
         )
         self.assertEqual(
-            loaded_window.statusBar().currentMessage(), f"Loaded: {input_path}"
+            loaded_window.statusBar().currentMessage(),
+            f"Loaded: {Path(input_path).name}",
         )
 
         with (

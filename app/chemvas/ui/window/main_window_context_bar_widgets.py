@@ -3,7 +3,8 @@ from __future__ import annotations
 from decimal import Decimal
 from typing import override
 
-from PyQt6.QtCore import QSize, Qt, QTimer
+from PyQt6.QtCore import QRectF, QSize, Qt, QTimer
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
     QDoubleSpinBox,
     QFrame,
@@ -25,10 +26,11 @@ from PyQt6.QtWidgets import (
 from chemvas.domain.document import MAX_BOND_LENGTH_PX
 from chemvas.shell.palette import PALETTE
 from chemvas.shell.theme import (
+    COLOR_SWATCH_SIZE,
     CONTEXT_ACTION_BUTTON_STYLE,
     CONTEXT_BAR_BUTTON_HEIGHT,
+    CONTEXT_BAR_FIELD_HEIGHT,
     CONTEXT_BAR_ICON_SIZE,
-    TOOLBAR_BUTTON_SIZE,
     TOOLBAR_BUTTON_STYLE,
 )
 from chemvas.shell.toolbar_buttons import (
@@ -48,8 +50,6 @@ _ICON_SIZE = QSize(CONTEXT_BAR_ICON_SIZE, CONTEXT_BAR_ICON_SIZE)
 _ICON_BUTTON_STYLE = (
     TOOLBAR_BUTTON_STYLE
     + "QToolButton { padding: 0px; }"
-    + f"QToolButton:checked {{ background: {PALETTE['surface_input']};"
-    + f" border-color: {PALETTE['border_soft']}; color: {PALETTE['checked_text']}; }}"
     + "QToolButton::menu-indicator { image: none; width: 0px; height: 0px; }"
     "QToolButton::menu-arrow { image: none; width: 0px; height: 0px;"
     " border: none; background: transparent; }"
@@ -136,6 +136,23 @@ def icon_button(
     checkable: bool = False,
 ) -> QToolButton:
     button = ActionToolButton()
+    _set_up_icon_button(button, icon, tooltip, checkable=checkable)
+    return button
+
+
+def text_choice_button(text: str, tooltip: str) -> QToolButton:
+    """An options-bar button that names its choice where an icon would be vague."""
+    button = ActionToolButton()
+    _set_up_icon_button(button, QIcon(), tooltip, checkable=False)
+    button.setText(text)
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+    button.setFixedWidth(button.fontMetrics().horizontalAdvance(text) + 18)
+    return button
+
+
+def _set_up_icon_button(
+    button: QToolButton, icon, tooltip: str, *, checkable: bool
+) -> None:
     button.setIcon(icon)
     button.setIconSize(_ICON_SIZE)
     button.setFixedSize(CONTEXT_BAR_BUTTON_HEIGHT, CONTEXT_BAR_BUTTON_HEIGHT)
@@ -144,7 +161,6 @@ def icon_button(
     button.setCheckable(checkable)
     button.setStyleSheet(_ICON_BUTTON_STYLE)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
-    return button
 
 
 class TextSizeButton(QToolButton):
@@ -155,7 +171,7 @@ class TextSizeButton(QToolButton):
         self.setObjectName("textSizeButton")
         self.setToolTip("Font size in points (click to enter a size)")
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
-        self.setFixedHeight(CONTEXT_BAR_BUTTON_HEIGHT)
+        self.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
         self.setMinimumWidth(72)
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
@@ -201,9 +217,7 @@ class TextSizeButton(QToolButton):
 
     def sync_size(self, size: float | None, *, enabled: bool) -> None:
         self.setEnabled(enabled)
-        self.setText(
-            f"{size:g} pt" if size is not None else "Mixed" if enabled else "— pt"
-        )
+        self.setText(f"{size:g} pt" if size is not None else "Mixed")
         menu = self.menu()
         assert menu is not None
         if not menu.isVisible():
@@ -289,7 +303,7 @@ def action_button(text: str, tooltip: str) -> QToolButton:
     button.setText(text)
     button.setToolTip(tooltip)
     button.setStatusTip(tooltip)
-    button.setFixedHeight(CONTEXT_BAR_BUTTON_HEIGHT)
+    button.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
     button.setAutoRaise(True)
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setStyleSheet(CONTEXT_ACTION_BUTTON_STYLE)
@@ -305,7 +319,9 @@ def _configure_arrow_compact_slider(slider: QSlider) -> QSlider:
 
 
 def slider_dropdown_button(icon, tooltip: str, slider: QSlider) -> QToolButton:
-    button = icon_button(icon, tooltip)
+    button = CornerMenuButton()
+    _set_up_icon_button(button, icon, tooltip, checkable=False)
+    button.setFixedWidth(CONTEXT_BAR_BUTTON_HEIGHT + 10)
     button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     menu = QMenu(button)
     menu.setStyleSheet(_ARROW_SLIDER_MENU_STYLE)
@@ -331,7 +347,7 @@ def atom_symbol_input(current_symbol: str, set_symbol) -> QLineEdit:
     input_box.setMinimumWidth(int(ATOM_INPUT_SPEC["min_width"]))
     input_box.setMaximumWidth(int(ATOM_INPUT_SPEC["max_width"]))
     input_box.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-    input_box.setFixedHeight(CONTEXT_BAR_BUTTON_HEIGHT)
+    input_box.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
     input_box.setMaxLength(int(ATOM_INPUT_SPEC["max_length"]))
     input_box.setText(current_symbol)
     input_box.setToolTip(str(ATOM_INPUT_SPEC["tooltip"]))
@@ -350,7 +366,7 @@ def _stepper_frame(
 ) -> QFrame:
     stepper = QFrame()
     stepper.setObjectName(object_name)
-    stepper.setFixedSize(22, CONTEXT_BAR_BUTTON_HEIGHT + 4)
+    stepper.setFixedSize(22, CONTEXT_BAR_FIELD_HEIGHT)
     stepper.setStyleSheet(
         f"QFrame#{object_name} {{"
         f" background: {_P['surface_input']};"
@@ -390,7 +406,7 @@ def rotate_angle_input() -> tuple[QWidget, QSpinBox]:
     spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
     spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     spin.setFixedWidth(56)
-    spin.setFixedHeight(CONTEXT_BAR_BUTTON_HEIGHT + 4)
+    spin.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
     spin.setToolTip("Rotation angle")
     spin.setStatusTip("Enter a rotation angle from -180 to 180 degrees")
     layout.addWidget(spin)
@@ -466,7 +482,7 @@ def bond_length_input(
     spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
     spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
     spin.setFixedWidth(64)
-    spin.setFixedHeight(CONTEXT_BAR_BUTTON_HEIGHT + 4)
+    spin.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
     spin.setToolTip(str(BOND_LENGTH_INPUT_SPEC["tooltip"]))
     spin.setStatusTip(str(BOND_LENGTH_INPUT_SPEC["status_tip"]))
     spin.sync_value(current_px)
@@ -507,13 +523,24 @@ class ColorSwatchButton(ActionToolButton):
     preset; callers resync the single checked swatch from the chosen preset.
     """
 
+    @override
+    def paintEvent(self, event: QPaintEvent | None) -> None:
+        super().paintEvent(event)
+        if not self.isChecked():
+            return
+        # A light ring inside the dark border reads on every palette color.
+        painter = QPainter(self)
+        painter.setRenderHint(QPainter.RenderHint.Antialiasing)
+        painter.setPen(QPen(QColor(_P["surface_input"]), 2.0))
+        painter.drawRoundedRect(QRectF(self.rect()).adjusted(3, 3, -3, -3), 3, 3)
+
 
 def color_swatch_button(label: str, hex_value: str, tooltip_prefix: str) -> QToolButton:
     button = ColorSwatchButton()
     button.setObjectName(
         f"{tooltip_prefix.lower().replace(' ', '_')}_swatch_{label.lower()}"
     )
-    button.setFixedSize(TOOLBAR_BUTTON_SIZE, TOOLBAR_BUTTON_SIZE)
+    button.setFixedSize(COLOR_SWATCH_SIZE, COLOR_SWATCH_SIZE)
     button.setToolTip(f"{tooltip_prefix}: {label}")
     button.setStatusTip(f"{tooltip_prefix}: {label}")
     button.setAutoRaise(True)
@@ -527,7 +554,7 @@ def color_swatch_button(label: str, hex_value: str, tooltip_prefix: str) -> QToo
         "}"
         f"QToolButton:hover {{ border: 2px solid {_P['accent']}; }}"
         f"QToolButton:pressed {{ border: 2px solid {_P['accent_pressed']}; }}"
-        f"QToolButton:checked {{ border: 3px solid {_P['text']}; }}"
+        f"QToolButton:checked {{ border: 2px solid {_P['text']}; }}"
     )
     return button
 
@@ -545,4 +572,5 @@ __all__ = [
     "new_context_page",
     "rotate_angle_input",
     "slider_dropdown_button",
+    "text_choice_button",
 ]

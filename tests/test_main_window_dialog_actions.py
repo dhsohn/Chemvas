@@ -9,7 +9,10 @@ from PyQt6.QtCore import QEvent
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.main_window import build_main_window
-from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_for_window,
+    current_zoom_percent_for_window,
+)
 
 
 class MainWindowDialogActionsTest(unittest.TestCase):
@@ -57,16 +60,6 @@ class MainWindowDialogActionsTest(unittest.TestCase):
             with self.assertRaisesRegex(RuntimeError, "No active canvas."):
                 _ = active_canvas_for_window(self.window)
 
-        with mock.patch.object(
-            type(self.window.tab_references), "active_canvas_tab_index", return_value=-1
-        ):
-            self.assertEqual(
-                self.window.tab_references.active_canvas_name(
-                    active_canvas_for_window(self.window)
-                ),
-                "",
-            )
-
         self.assertFalse(hasattr(self.window.runtime_state, "next_result_canvas_name"))
 
     def test_icon_helpers_stay_off_main_window(self) -> None:
@@ -78,11 +71,8 @@ class MainWindowDialogActionsTest(unittest.TestCase):
         self.assertEqual(
             status_service.status_context_texts(),
             {
-                "tool": "Tool: Bond",
-                "sheet": "Canvas: Canvas 1",
-                "selection": "Selection: None",
-                "zoom_caption": "Zoom",
-                "zoom": "100%",
+                "selection": "",
+                "zoom": f"{current_zoom_percent_for_window(self.window)}%",
             },
         )
 

@@ -229,9 +229,6 @@ def test_ring_fill_opens_as_safe_selection_command_and_preserves_fill_workflow(
     assert not action.isCheckable()
     assert active_tool_name_for_window(window) == "select"
     assert window.ui_references.tool_action_for_key("select").isChecked()
-    assert (
-        window.services.status_service.active_tool_status_text(window) == "Tool: Select"
-    )
     assert "Ring Fill" in window.statusBar().currentMessage()
     QTest.keyClick(canvas, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
     QApplication.processEvents()

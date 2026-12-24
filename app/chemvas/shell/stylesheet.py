@@ -14,6 +14,22 @@ def main_window_chrome_stylesheet(palette: Mapping[str, str]) -> str:
             QMainWindow {{
                 background: {palette["surface_app"]};
             }}
+            QMenuBar {{
+                background: {palette["surface_bar"]};
+                color: {palette["text"]};
+                padding: 2px 4px;
+            }}
+            QMenuBar::item {{
+                background: transparent;
+                border-radius: 4px;
+                padding: 4px 9px;
+            }}
+            QMenuBar::item:selected {{
+                background: {palette["hover"]};
+            }}
+            QMenuBar::item:pressed {{
+                background: {palette["pressed"]};
+            }}
             QToolBar {{
                 background: {palette["surface_bar"]};
                 border: none;
@@ -142,15 +158,15 @@ def main_window_canvas_tab_stylesheet(palette: Mapping[str, str]) -> str:
 def main_window_scrollbar_stylesheet(palette: Mapping[str, str]) -> str:
     return f"""
             QScrollBar:horizontal {{
-                background: {palette["surface_app"]};
+                background: {palette["surface_desk"]};
                 height: 10px;
                 margin: 0;
-                border-top: 1px solid {palette["border"]};
+                border: none;
             }}
             QScrollBar::handle:horizontal {{
                 background: {palette["scrollbar"]};
-                border: 2px solid {palette["surface_app"]};
-                border-radius: 8px;
+                border: 2px solid {palette["surface_desk"]};
+                border-radius: 5px;
                 min-width: 36px;
             }}
             QScrollBar::handle:horizontal:hover {{
@@ -169,18 +185,18 @@ def main_window_scrollbar_stylesheet(palette: Mapping[str, str]) -> str:
                 subcontrol-position: right;
             }}
             QScrollBar::add-page:horizontal, QScrollBar::sub-page:horizontal {{
-                background: {palette["surface_app"]};
+                background: {palette["surface_desk"]};
             }}
             QScrollBar:vertical {{
-                background: {palette["surface_app"]};
+                background: {palette["surface_desk"]};
                 width: 10px;
                 margin: 0;
-                border-left: 1px solid {palette["border"]};
+                border: none;
             }}
             QScrollBar::handle:vertical {{
                 background: {palette["scrollbar"]};
-                border: 2px solid {palette["surface_app"]};
-                border-radius: 8px;
+                border: 2px solid {palette["surface_desk"]};
+                border-radius: 5px;
                 min-height: 36px;
             }}
             QScrollBar::handle:vertical:hover {{
@@ -199,12 +215,11 @@ def main_window_scrollbar_stylesheet(palette: Mapping[str, str]) -> str:
                 subcontrol-position: bottom;
             }}
             QScrollBar::add-page:vertical, QScrollBar::sub-page:vertical {{
-                background: {palette["surface_app"]};
+                background: {palette["surface_desk"]};
             }}
             QAbstractScrollArea::corner {{
-                background: {palette["surface_app"]};
-                border-top: 1px solid {palette["border"]};
-                border-left: 1px solid {palette["border"]};
+                background: {palette["surface_desk"]};
+                border: none;
             }}
 """
 
@@ -412,6 +427,14 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
                 background: {palette["hover"]};
                 border-radius: 4px;
             }}
+            QMenu::indicator {{
+                width: 14px;
+                height: 14px;
+                left: 8px;
+            }}
+            QMenu::indicator:checked {{
+                image: url("{icons}/check.svg");
+            }}
             QMenu::separator {{
                 height: 1px;
                 background: {palette["border"]};
@@ -452,6 +475,16 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             }}
             QDialog QPushButton:pressed, QMessageBox QPushButton:pressed {{
                 background: {palette["pressed"]};
+            }}
+            QDialog QPushButton:default, QMessageBox QPushButton:default {{
+                background: {palette["accent_hover"]};
+                border-color: {palette["accent_hover"]};
+                color: {palette["accent_contrast"]};
+            }}
+            QDialog QPushButton:default:hover, QMessageBox QPushButton:default:hover,
+            QDialog QPushButton:default:pressed, QMessageBox QPushButton:default:pressed {{
+                background: {palette["accent_pressed"]};
+                border-color: {palette["accent_pressed"]};
             }}
             QLabel:disabled, QCheckBox:disabled, QGroupBox:disabled,
             QDialog QLabel:disabled, QMessageBox QLabel:disabled {{

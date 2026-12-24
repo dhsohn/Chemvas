@@ -51,8 +51,6 @@ def test_desktop_launch_never_reopens_previous_documents(tmp_path, mode):
             message = open_windows()[0].statusBar().currentMessage()
             # Recovery guidance never replaces the startup file's own feedback.
             assert message.startswith('Loaded: ') == (mode == 'argv'), message
-            assert status.tool_label.isVisible() == (mode != 'argv')
-            assert status.sheet_label.isVisible() == (mode != 'argv')
             if mode=='file-event':
                 class FileEvent(QEvent):
                     def __init__(self):super().__init__(QEvent.Type.FileOpen)

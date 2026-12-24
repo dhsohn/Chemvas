@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- An empty page shows a short hint on how to begin. It goes away with the first
+  object and is never part of an export.
 - Draw molecules from SMILES in `compose-document`. Composition version 3
   adds a `molecules` array of `{"smiles": ..., "x": ..., "y": ...}` entries;
   positions are optional, and without them the molecules are set in a row.
@@ -28,12 +30,35 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- A new window and a newly opened document show the whole page, at no more than
+  100%, and keep it fitted as the window is resized until you choose another
+  zoom. Before, the page opened at 100% with its lower edge cut off.
+- The status bar shows only what the rest of the window does not: the tool hint,
+  the selection when there is one, the grid and the zoom. The tool name, the
+  canvas name and "Selection: None" are gone, and save and open messages give
+  the file name instead of its full path.
+- The Select tool has a pointer icon, the hash bond icon is legible, the tool
+  bar separates its groups, every option bar marks the active choice the same
+  way, and the default button of a dialog is filled with the accent colour. The
+  menu bar on Windows and Linux follows the light theme of the window.
+- The arrow presets are labelled Default, Bold and Fine, and the line width and
+  head size buttons show that they open a slider. The line, shape and orbital
+  choices are framed like those of the other tools. Colour swatches are smaller,
+  and the picked one is marked on every colour. The text page shows the size a
+  new note will have, where it showed a dash.
+- The outline of a selected note follows its text, or its box when it has one,
+  and so no longer runs into the frame around the structures above it.
 - Saving and composing documents with many separate molecules is much faster:
   the overlap check between molecules now measures each label once. A document
   of 30 aspirin molecules took about 2 seconds instead of 16.
 
 ### Fixed
 
+- On macOS, pressing Enter in the Export Figure dialog cancelled it. Enter now
+  chooses Export. The Arrow Labels dialog had Cancel as its default button; it is
+  now OK, and Enter still starts a new line in a label.
+- The selection outline no longer cuts through labels of more than one letter,
+  such as `OH`, `Cl` or a stacked `O` over `H`.
 - Branches drawn outside a ring no longer change how a double bond reads. In a
   macrocycle, a methyl group on a ring alkene could be shown on the wrong side
   of the double bond, so E and Z could not be told apart. Such a branch now

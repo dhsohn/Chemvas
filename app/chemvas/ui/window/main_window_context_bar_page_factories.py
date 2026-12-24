@@ -59,6 +59,7 @@ from chemvas.ui.window.main_window_context_bar_widgets import (
     new_context_page,
     rotate_angle_input,
     slider_dropdown_button,
+    text_choice_button,
 )
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
@@ -370,9 +371,7 @@ def build_arrow_page(
 
     layout.addWidget(divider())
     for label in ARROW_PRESET_SPECS:
-        button = icon_button(
-            icon_factory.icon_arrow_preset(label), f"{label} arrow preset"
-        )
+        button = text_choice_button(label, f"{label} arrow preset")
         button.clicked.connect(
             lambda _checked=False, v=label: tool_state_service.set_arrow_preset(
                 window, v
@@ -572,39 +571,45 @@ def build_orbital_page(
     page, layout = new_context_page()
     icon_factory = window.ui_references.require_icon_factory()
     layout.addWidget(hint_label(CONTEXT_PAGE_CAPTIONS["orbital"]))
-    kind_group = QButtonGroup(page)
     kinds: dict[str | bool, QToolButton] = {}
-    phases: dict[str | bool, QToolButton] = {}
-    phase_group = QButtonGroup(page)
-    for label, kind in ORBITAL_TYPE_BY_LABEL.items():
-        button = icon_button(
-            icon_factory.icon_orbital_preview(kind), f"Orbital: {label}", checkable=True
-        )
-        kinds[kind] = button
-        kind_group.addButton(button)
-        if kind in ORBITAL_MO_TEXT:
-            button.setText(ORBITAL_MO_TEXT[kind])
-            button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
-            button.setFixedWidth(40)
-        button.clicked.connect(
-            lambda _checked=False, value=label: tool_state_service.set_orbital_type(
-                window, value
+    _add_group_buttons(
+        QButtonGroup(page),
+        layout,
+        kinds,
+        [
+            (
+                kind,
+                icon_factory.icon_orbital_preview(kind),
+                f"Orbital: {label}",
+                lambda _checked=False, value=label: tool_state_service.set_orbital_type(
+                    window, value
+                ),
             )
-        )
-        layout.addWidget(button)
+            for label, kind in ORBITAL_TYPE_BY_LABEL.items()
+        ],
+    )
+    for kind, text in ORBITAL_MO_TEXT.items():
+        kinds[kind].setText(text)
+        kinds[kind].setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        kinds[kind].setFixedWidth(40)
     layout.addWidget(divider())
-    for label, enabled in ORBITAL_PHASE_SPECS:
-        button = icon_button(
-            icon_factory.icon_orbital_phase(enabled), label, checkable=True
-        )
-        phases[enabled] = button
-        phase_group.addButton(button)
-        button.clicked.connect(
-            lambda _checked=False, value=label: tool_state_service.set_orbital_phase(
-                window, value
+    phases: dict[str | bool, QToolButton] = {}
+    _add_group_buttons(
+        QButtonGroup(page),
+        layout,
+        phases,
+        [
+            (
+                enabled,
+                icon_factory.icon_orbital_phase(enabled),
+                label,
+                lambda _checked=False, value=label: (
+                    tool_state_service.set_orbital_phase(window, value)
+                ),
             )
-        )
-        layout.addWidget(button)
+            for label, enabled in ORBITAL_PHASE_SPECS
+        ],
+    )
     layout.addStretch(1)
     return AnnotationContextPage(
         page, {"active_orbital_type": kinds, "orbital_phase_enabled": phases}
@@ -619,34 +624,40 @@ def build_shape_page(
     layout.addWidget(hint_label(CONTEXT_PAGE_CAPTIONS["shape"]))
 
     kinds: dict[str | bool, QToolButton] = {}
-    kind_group = QButtonGroup(page)
-    kind_group.setExclusive(True)
-    for kind, tip in SHAPE_KIND_SPECS:
-        button = icon_button(icon_factory.icon_shape_kind(kind), tip, checkable=True)
-        kinds[kind] = button
-        button.clicked.connect(
-            lambda _checked=False, value=kind: tool_state_service.set_shape_type(
-                window, value
+    _add_group_buttons(
+        QButtonGroup(page),
+        layout,
+        kinds,
+        [
+            (
+                kind,
+                icon_factory.icon_shape_kind(kind),
+                tip,
+                lambda _checked=False, value=kind: tool_state_service.set_shape_type(
+                    window, value
+                ),
             )
-        )
-        kind_group.addButton(button)
-        layout.addWidget(button)
-
+            for kind, tip in SHAPE_KIND_SPECS
+        ],
+    )
     layout.addWidget(divider())
     strokes: dict[str | bool, QToolButton] = {}
-    stroke_group = QButtonGroup(page)
-    stroke_group.setExclusive(True)
-    for style, tip in SHAPE_STROKE_SPECS:
-        button = icon_button(icon_factory.icon_shape_stroke(style), tip, checkable=True)
-        strokes[style] = button
-        button.clicked.connect(
-            lambda _checked=False, value=style: tool_state_service.set_shape_stroke(
-                window, value
+    _add_group_buttons(
+        QButtonGroup(page),
+        layout,
+        strokes,
+        [
+            (
+                style,
+                icon_factory.icon_shape_stroke(style),
+                tip,
+                lambda _checked=False, value=style: tool_state_service.set_shape_stroke(
+                    window, value
+                ),
             )
-        )
-        stroke_group.addButton(button)
-        layout.addWidget(button)
-
+            for style, tip in SHAPE_STROKE_SPECS
+        ],
+    )
     layout.addStretch(1)
     return AnnotationContextPage(
         page, {"active_shape_type": kinds, "active_shape_stroke": strokes}
@@ -661,19 +672,22 @@ def build_line_page(
     layout.addWidget(hint_label(CONTEXT_PAGE_CAPTIONS["line"]))
 
     kinds: dict[str | bool, QToolButton] = {}
-    kind_group = QButtonGroup(page)
-    kind_group.setExclusive(True)
-    for kind, tip in LINE_KIND_SPECS:
-        button = icon_button(icon_factory.icon_line_kind(kind), tip, checkable=True)
-        kinds[kind] = button
-        button.clicked.connect(
-            lambda _checked=False, value=kind: tool_state_service.set_line_kind(
-                window, value
+    _add_group_buttons(
+        QButtonGroup(page),
+        layout,
+        kinds,
+        [
+            (
+                kind,
+                icon_factory.icon_line_kind(kind),
+                tip,
+                lambda _checked=False, value=kind: tool_state_service.set_line_kind(
+                    window, value
+                ),
             )
-        )
-        kind_group.addButton(button)
-        layout.addWidget(button)
-
+            for kind, tip in LINE_KIND_SPECS
+        ],
+    )
     layout.addStretch(1)
     return AnnotationContextPage(page, {"active_line_kind": kinds})
 

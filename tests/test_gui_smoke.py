@@ -47,7 +47,10 @@ from chemvas.ui.selection.selection_rotation_access import (
 from chemvas.ui.selection.selection_style_access import (
     selection_indicator_rect_for_atom_for,
 )
-from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_for_window,
+    reset_zoom_for_window,
+)
 
 
 def refresh_hover_from_cursor_for_canvas(canvas) -> None:
@@ -63,6 +66,8 @@ class GuiShortcutSmokeTest(unittest.TestCase):
     def setUp(self) -> None:
         self.window = build_main_window()
         self.window.show()
+        # One scene unit per pixel, so dragged distances are exact.
+        reset_zoom_for_window(self.window)
         active_canvas_for_window(self.window).setFocus()
         self._drain_events()
 

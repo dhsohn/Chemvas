@@ -3,9 +3,11 @@ from __future__ import annotations
 from chemvas.shell.palette import PALETTE
 from chemvas.shell.stylesheet import MAIN_WINDOW_STYLESHEET
 from chemvas.shell.toolbar_styles import (
+    COLOR_SWATCH_SIZE,
     CONTEXT_ACTION_BUTTON_STYLE,
     CONTEXT_BAR_BUTTON_HEIGHT,
     CONTEXT_BAR_CONTENT_HEIGHT,
+    CONTEXT_BAR_FIELD_HEIGHT,
     CONTEXT_BAR_ICON_SIZE,
     TOOLBAR_BUTTON_SIZE,
     TOOLBAR_BUTTON_STYLE,
@@ -15,9 +17,11 @@ from chemvas.shell.toolbar_styles import (
 )
 
 __all__ = [
+    "COLOR_SWATCH_SIZE",
     "CONTEXT_ACTION_BUTTON_STYLE",
     "CONTEXT_BAR_BUTTON_HEIGHT",
     "CONTEXT_BAR_CONTENT_HEIGHT",
+    "CONTEXT_BAR_FIELD_HEIGHT",
     "CONTEXT_BAR_ICON_SIZE",
     "MAIN_WINDOW_STYLESHEET",
     "PALETTE",

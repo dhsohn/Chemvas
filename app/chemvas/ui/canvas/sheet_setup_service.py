@@ -1,5 +1,6 @@
 """User-facing, undoable sheet setup above the low-level document setter."""
 
+from chemvas.ui.canvas.input_view_access import keep_sheet_fitted_for
 from chemvas.ui.canvas.sheet_setup_access import (
     _run_sheet_setup_transaction,
     set_sheet_setup_for,
@@ -33,3 +34,4 @@ def change_sheet_setup_for(
             history_snapshot, error, phase="restoring failed sheet-size history"
         )
         raise
+    keep_sheet_fitted_for(canvas)

@@ -204,11 +204,13 @@ class MainWindowContextBarService:
             return
         controller = note_controller_for_window(window) if canvas is not None else None
         state = controller.text_format_state() if controller is not None else {}
+        # Without text to format, show the size a new note starts with.
+        has_target = bool(controller and controller.text_format_targets())
+        size = state.get("size")
+        if canvas is not None and not has_target:
+            size = canvas.runtime_state.text_style_state.text_font_size
         if self._text_size_button is not None:
-            self._text_size_button.sync_size(
-                state.get("size"),
-                enabled=bool(controller and controller.text_format_targets()),
-            )
+            self._text_size_button.sync_size(size, enabled=has_target)
         for name, button in self._text_buttons.items():
             blocked = button.blockSignals(True)
             button.setChecked(bool(state.get(name, False)))

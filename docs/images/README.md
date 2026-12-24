@@ -4,7 +4,7 @@
 
 Media assets used across README, documentation, and social previews.
 
-The six GIFs and `demo.png` were recaptured on 2026-10-25 with Chemvas 0.27.1,
+The six GIFs and `demo.png` were recaptured on 2026-12-24 after Chemvas 0.34.0,
 PyQt/Qt 6.11.0 and macOS arm64, using Qt's offscreen backend. They show the real
 current widgets with scripted input and synthetic drawings. Captions are added
 above the captured window. The capture profile isolates recent files and recovery

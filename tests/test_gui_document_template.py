@@ -179,7 +179,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
 
         self.assertEqual(self._current_file_path(), str(saved_path))
         self.assertEqual(
-            self.window.statusBar().currentMessage(), f"Saved: {saved_path}"
+            self.window.statusBar().currentMessage(), f"Saved: {Path(saved_path).name}"
         )
         self.assertEqual(len(document.state["ring_fills"]), 1)
         self.assertEqual(len(document.state["notes"]), 1)
@@ -234,7 +234,9 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
                 self._document_actions().load_canvas(self.window)
 
         self.assertEqual(self._current_file_path(), str(path))
-        self.assertEqual(self.window.statusBar().currentMessage(), f"Loaded: {path}")
+        self.assertEqual(
+            self.window.statusBar().currentMessage(), f"Loaded: {Path(path).name}"
+        )
         self.assertEqual(
             len(active_canvas_for_window(self.window).runtime_state.ring_items()), 1
         )
@@ -566,7 +568,8 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         )
         self.assertEqual(self._current_file_path(), expected_path)
         self.assertEqual(
-            self.window.statusBar().currentMessage(), f"Saved: {expected_path}"
+            self.window.statusBar().currentMessage(),
+            f"Saved: {Path(expected_path).name}",
         )
 
     def test_save_canvas_as_updates_current_path_and_status_message(self) -> None:
@@ -590,7 +593,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
 
         self.assertEqual(self._current_file_path(), str(saved_path))
         self.assertEqual(
-            self.window.statusBar().currentMessage(), f"Saved: {saved_path}"
+            self.window.statusBar().currentMessage(), f"Saved: {Path(saved_path).name}"
         )
 
     def test_save_canvas_as_cancel_keeps_current_path_and_status_message(self) -> None:
@@ -706,7 +709,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
                     self.assertEqual(self._current_file_path(), str(saved_path))
                     self.assertEqual(
                         self.window.statusBar().currentMessage(),
-                        f"Saved: {saved_path}",
+                        f"Saved: {Path(saved_path).name}",
                     )
                 question.assert_not_called()
                 warning.assert_not_called()
@@ -1220,10 +1223,6 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
             self.window.statusBar().currentMessage(),
             TOOL_HINTS["benzene"],
         )
-        self.assertEqual(
-            self.window.services.status_service.status_context_texts()["tool"],
-            "Tool: Ring",
-        )
 
         self._press_key(Qt.Key.Key_Escape)
 
@@ -1235,10 +1234,6 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         self.assertEqual(
             self.window.statusBar().currentMessage(),
             TOOL_HINTS["select"],
-        )
-        self.assertEqual(
-            self.window.services.status_service.status_context_texts()["tool"],
-            "Tool: Select",
         )
 
         atom_count_before = len(canvas.model.atoms)

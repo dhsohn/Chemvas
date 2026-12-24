@@ -121,11 +121,7 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
         canvas = active_canvas_for_window(self.window)
         status = self.window.services.status_service
         add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
-        other_status = {
-            key: value
-            for key, value in status.status_context_texts().items()
-            if key != "sheet"
-        }
+        other_status = status.status_context_texts()
 
         with tempfile.TemporaryDirectory() as temp_dir:
             for name in ("first.cdxml", "renamed.cdxml"):
@@ -141,40 +137,35 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                     )
 
                     self.assertEqual(
-                        status.status_context_texts()["sheet"], f"Canvas: {name}"
+                        self.window.tab_references.canvas_tabs.tabText(0), name
                     )
                     self.assertEqual(
-                        self.window.statusBar().currentMessage(), f"Saved: {path}"
+                        self.window.statusBar().currentMessage(),
+                        f"Saved: {Path(path).name}",
                     )
                     self.assertEqual(
-                        {
-                            key: value
-                            for key, value in status.status_context_texts().items()
-                            if key != "sheet"
-                        },
+                        status.status_context_texts(),
                         other_status,
                     )
 
-    def test_sheet_status_follows_edit_undo_redo_and_save(self) -> None:
+    def test_document_name_follows_edit_undo_redo_and_save(self) -> None:
         canvas = active_canvas_for_window(self.window)
-        status = self.window.services.status_service
+        tabs = self.window.tab_references.canvas_tabs
         history = history_service_for_window(self.window)
         self.window.statusBar().showMessage("Keep this feedback")
 
         add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
-        self.assertEqual(status.status_context_texts()["sheet"], "Canvas: ● Canvas 1")
+        self.assertEqual(tabs.tabText(0), "● Canvas 1")
         history.undo()
-        self.assertEqual(status.status_context_texts()["sheet"], "Canvas: Canvas 1")
+        self.assertEqual(tabs.tabText(0), "Canvas 1")
         history.redo()
-        self.assertEqual(status.status_context_texts()["sheet"], "Canvas: ● Canvas 1")
+        self.assertEqual(tabs.tabText(0), "● Canvas 1")
         self.assertEqual(self.window.statusBar().currentMessage(), "Keep this feedback")
 
         with tempfile.TemporaryDirectory() as temp_dir:
             path = str(Path(temp_dir) / "saved.cdxml")
             self.assertTrue(self.service.save_canvas_to_path(self.window, path))
-            self.assertEqual(
-                status.status_context_texts()["sheet"], "Canvas: saved.cdxml"
-            )
+            self.assertEqual(tabs.tabText(0), "saved.cdxml")
 
     def test_failed_save_preserves_sheet_status_and_document_state(self) -> None:
         canvas = active_canvas_for_window(self.window)

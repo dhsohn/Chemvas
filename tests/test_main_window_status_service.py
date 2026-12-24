@@ -36,7 +36,6 @@ def _service(
     active_tool_name_for_window=None,
     current_zoom_percent_for_window=None,
     active_canvas_or_none_for_window=None,
-    active_canvas_name_for_window=None,
 ):
     """Build the service with the window ports patched on its module."""
     ports = {
@@ -52,8 +51,6 @@ def _service(
                 )
             )
         ),
-        "active_canvas_name_for_window": active_canvas_name_for_window
-        or mock.Mock(return_value="Canvas 1"),
     }
     for name, port in ports.items():
         monkeypatch.setattr(module, name, port)
@@ -74,45 +71,6 @@ def _qt_window(canvas_count: int = 1) -> QMainWindow:
     window.runtime_state = MainWindowState()
     window.tab_references = SimpleNamespace(canvas_count=lambda: canvas_count)
     return window
-
-
-def test_active_tool_status_text_uses_injected_active_tool_port(monkeypatch) -> None:
-    active_tool_name_for_window = mock.Mock(return_value="perspective")
-    active_canvas_or_none_for_window = mock.Mock(return_value=object())
-    service = _service(
-        monkeypatch,
-        active_tool_name_for_window=active_tool_name_for_window,
-        active_canvas_or_none_for_window=active_canvas_or_none_for_window,
-    )
-    # No runtime_state on purpose: the status text must not consult the
-    # context-bar page override at all.
-    window = SimpleNamespace()
-
-    assert service.active_tool_status_text(window) == "Tool: Perspective"
-    active_canvas_or_none_for_window.assert_called_once_with(window)
-    active_tool_name_for_window.assert_called_once_with(window)
-
-
-def test_active_tool_status_text_ignores_unknown_override_and_handles_missing_canvas(
-    monkeypatch,
-) -> None:
-    active_tool_name_for_window = mock.Mock(return_value="bond")
-    active_canvas_or_none_for_window = mock.Mock(side_effect=[object(), None])
-    service = _service(
-        monkeypatch,
-        active_tool_name_for_window=active_tool_name_for_window,
-        active_canvas_or_none_for_window=active_canvas_or_none_for_window,
-    )
-    template_window = _window("template")
-    canvasless_window = _window(None)
-
-    assert service.active_tool_status_text(template_window) == "Tool: Bond"
-    assert service.active_tool_status_text(canvasless_window) == "Tool: None"
-    assert active_canvas_or_none_for_window.call_args_list == [
-        mock.call(template_window),
-        mock.call(canvasless_window),
-    ]
-    active_tool_name_for_window.assert_called_once_with(template_window)
 
 
 def test_active_tool_hint_text_respects_ring_fill_override_without_canvas_lookup(
@@ -204,8 +162,6 @@ def test_refresh_status_context_uses_injected_zoom_port(monkeypatch) -> None:
     service = _service(
         monkeypatch, current_zoom_percent_for_window=current_zoom_percent_for_window
     )
-    service.update_tool_status_label = mock.Mock()
-    service.update_sheet_status_label = mock.Mock()
     service.update_selection_status_label = mock.Mock()
     service.update_zoom_label = mock.Mock()
     window = _window(None, statusBar=mock.Mock(return_value=mock.Mock()))
@@ -245,7 +201,7 @@ def test_empty_status_tip_and_expired_feedback_restore_current_tool_hint(
     window.close()
 
 
-def test_hint_fits_before_context_and_restores_on_widening(
+def test_hint_fits_beside_the_selection_and_restores_on_widening(
     qapp: QApplication, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     service = _service(monkeypatch, active_tool_name_for_window=lambda _: "select")
@@ -258,31 +214,28 @@ def test_hint_fits_before_context_and_restores_on_widening(
         window.resize(1600, 240)
         window.show()
         qapp.processEvents()
-        wide = bar.sizeHint().width() + metrics.horizontalAdvance(hint) + 80
+        wide = bar.sizeHint().width() + metrics.horizontalAdvance(hint) + 260
         window.resize(wide, 240)
         qapp.processEvents()
-        caption = service.zoom_caption
         selection = service.selection_label
-        assert caption is not None and selection is not None
-        assert caption.isVisible() and selection.isVisible()
+        assert selection is not None and selection.isHidden()
+        selection.setText("Selection: 1 molecule")
+        service.show_active_tool_hint(window)
+        qapp.processEvents()
+        assert selection.isVisible()
         assert bar.currentMessage() == hint
         assert not bar.toolTip()
 
         window.resize(bar.sizeHint().width() + 20, 240)
-        _wait_until(lambda: bar.toolTip() == hint and not caption.isVisible())
+        _wait_until(lambda: bar.toolTip() == hint)
         assert selection.isVisible()
         assert bar.currentMessage().endswith("…")
-        first = next(
-            label
-            for label in (service.tool_label, service.sheet_label, selection)
-            if label is not None and label.isVisible()
-        )
         _wait_until(
-            lambda: metrics.horizontalAdvance(bar.currentMessage()) <= first.x()
+            lambda: metrics.horizontalAdvance(bar.currentMessage()) <= selection.x()
         )
 
         window.resize(wide, 240)
-        _wait_until(lambda: caption.isVisible() and bar.currentMessage() == hint)
+        _wait_until(lambda: bar.currentMessage() == hint)
         assert not bar.toolTip()
     finally:
         window.close()
@@ -300,12 +253,19 @@ def test_feedback_survives_refresh_and_restores_latest_clipped_hint(
         window.resize(1600, 240)
         window.show()
         qapp.processEvents()
+        assert service.selection_label is not None
+        service.selection_label.setText("Selection: 1 molecule")
+        service.show_active_tool_hint(window)
+        qapp.processEvents()
         # Leave space for a shortened message and the selection count.
-        window.resize(bar.sizeHint().width() + 30, 240)
+        window.resize(bar.sizeHint().width() + 120, 240)
         _wait_until(lambda: bar.toolTip() == TOOL_HINTS["select"])
         bar.showMessage("Saved")
         tool.return_value = "bond"
         service.refresh_status_context(window)
+        assert bar.currentMessage() == "Saved"
+        # The refresh reads the real selection, which this window has none of.
+        service.selection_label.setText("Selection: 1 molecule")
         service.set_autosave_error(window, "Autosave paused: disk full")
         qapp.processEvents()
         assert bar.currentMessage() == "Saved"

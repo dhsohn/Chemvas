@@ -55,14 +55,5 @@ class MainWindowTabReferences:
     def canvas_count(self) -> int:
         return len(self.all_canvases())
 
-    def active_canvas_name(self, active_canvas) -> str:
-        index = self.active_canvas_tab_index(active_canvas)
-        return self.tab_text(index)
-
-    def tab_text(self, index: int) -> str:
-        if index < 0:
-            return ""
-        return self.canvas_tabs.tabText(index)
-
 
 __all__ = ["MainWindowTabReferences"]

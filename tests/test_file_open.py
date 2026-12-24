@@ -446,7 +446,6 @@ class OpenDocumentRoutingTest(unittest.TestCase):
             self.app.processEvents()
 
             target_status = target_services.status_service.status_context_texts()
-            self.assertEqual(target_status["tool"], "Tool: Arrow")
             self.assertEqual(target_status["selection"], "Selection: 1 arrow")
             self.assertEqual(target_status["zoom"], "150%")
             self.assertTrue(
@@ -476,9 +475,11 @@ class OpenDocumentRoutingTest(unittest.TestCase):
 
             # Returning to the original window must not update the new one.
             tool_mode_controller_for_window(reference).set_tool("bond")
-            self.assertEqual(
-                reference_services.status_service.status_context_texts()["tool"],
-                "Tool: Bond",
+            self.assertTrue(
+                reference.ui_references.tool_action_for_key("bond").isChecked()
+            )
+            self.assertTrue(
+                target.ui_references.tool_action_for_key("arrow").isChecked()
             )
             self.assertEqual(
                 target_services.status_service.status_context_texts(), target_status

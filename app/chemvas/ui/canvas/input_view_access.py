@@ -235,6 +235,7 @@ def set_zoom_for(canvas, factor: float, *, under_mouse: bool = False) -> float:
     state = canvas.runtime_state.input_view_state
     factor = max(ZOOM_MIN, min(ZOOM_MAX, float(factor)))
     state.zoom = factor
+    state.sheet_fit_limit = None
     if under_mouse:
         previous_anchor = canvas.transformationAnchor()
         canvas.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -270,7 +271,9 @@ def reset_zoom_for(canvas) -> float:
     return set_zoom_for(canvas, 1.0)
 
 
-def fit_canvas_to_view_for(canvas, *, margin: float = FIT_VIEW_MARGIN) -> float:
+def fit_canvas_to_view_for(
+    canvas, *, margin: float = FIT_VIEW_MARGIN, max_zoom: float = ZOOM_MAX
+) -> float:
     from chemvas.ui.canvas.sheet_setup_access import (
         refresh_canvas_scroll_range_for,
         sheet_rect_for,
@@ -279,7 +282,8 @@ def fit_canvas_to_view_for(canvas, *, margin: float = FIT_VIEW_MARGIN) -> float:
     if not refresh_canvas_scroll_range_for(canvas):
         return float(canvas.runtime_state.input_view_state.zoom)
     sheet = sheet_rect_for(canvas)
-    viewport = canvas.viewport().rect()
+    # The size without scroll bars, so showing one cannot change the answer.
+    viewport = canvas.maximumViewportSize()
     if (
         sheet.width() <= 0
         or sheet.height() <= 0
@@ -291,9 +295,29 @@ def fit_canvas_to_view_for(canvas, *, margin: float = FIT_VIEW_MARGIN) -> float:
         min(viewport.width() / sheet.width(), viewport.height() / sheet.height())
         * margin
     )
-    set_zoom_for(canvas, factor)
+    set_zoom_for(canvas, min(factor, max_zoom))
     canvas.centerOn(sheet.center())
+    state = canvas.runtime_state.input_view_state
+    state.sheet_fit_limit = max_zoom
+    state.sheet_fit_basis = (viewport, sheet)
     return float(canvas.runtime_state.input_view_state.zoom)
+
+
+def show_whole_sheet_for(canvas) -> None:
+    """Bring a newly opened document's sheet into view, never above 100%."""
+    fit_canvas_to_view_for(canvas, max_zoom=1.0)
+
+
+def keep_sheet_fitted_for(canvas) -> None:
+    """Fit again after the view or sheet changed size, unless the user zoomed."""
+    from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+
+    state = canvas.runtime_state.input_view_state
+    if state.sheet_fit_limit is not None and state.sheet_fit_basis != (
+        canvas.maximumViewportSize(),
+        sheet_rect_for(canvas),
+    ):
+        fit_canvas_to_view_for(canvas, max_zoom=state.sheet_fit_limit)
 
 
 def should_override_chemdraw_shortcut_for(canvas, event) -> bool:
@@ -398,6 +422,7 @@ __all__ = [
     "chemdraw_shortcut_text_for",
     "fit_canvas_to_view_for",
     "focused_scene_item_for",
+    "keep_sheet_fitted_for",
     "reset_view_transform_for",
     "reset_zoom_for",
     "scene_pos_from_global_pos_for",
@@ -407,6 +432,7 @@ __all__ = [
     "set_zoom_for",
     "shortcut_modifiers_for",
     "should_override_chemdraw_shortcut_for",
+    "show_whole_sheet_for",
     "structure_edit_shortcut_matches",
     "update_view_transform_for",
     "viewport_center_scene_pos_for",

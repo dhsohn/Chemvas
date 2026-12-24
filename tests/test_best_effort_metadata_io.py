@@ -3,6 +3,7 @@ from __future__ import annotations
 import hashlib
 import json
 import os
+from pathlib import Path
 from unittest.mock import Mock
 
 import pytest
@@ -126,7 +127,10 @@ def test_hardlinked_recents_cannot_break_document_operations(
         assert error is None, f"operation partially completed then raised: {error!r}"
         assert result is (operation != "save_user_hardlink")
         if operation not in {"already_open", "save_user_hardlink"}:
-            assert window.statusBar().currentMessage() == f"Saved: {destination}"
+            assert (
+                window.statusBar().currentMessage()
+                == f"Saved: {Path(destination).name}"
+            )
     finally:
         for canvas in window.tab_references.all_canvases():
             services.canvas_document_service.mark_clean(canvas)
