@@ -288,6 +288,7 @@ TEMPLATE_ENTRY_SPECS: list[tuple[str, int, str]] = [
     ("Cyclopropane", 3, "regular"),
     ("Cyclobutane", 4, "regular"),
     ("Cyclopentane", 5, "regular"),
+    ("Cyclohexane", 6, "regular"),
     ("Cyclohexane (Chair)", 6, "chair"),
     ("Cyclohexane (Chair, flipped)", 6, "chair_flip"),
     ("Cycloheptane", 7, "regular"),
@@ -459,12 +460,26 @@ BOND_MODIFIERS = [
 ]
 
 
+# The elements the Atom options offer as buttons; the field takes any label.
+ATOM_SYMBOL_BUTTONS: tuple[tuple[str, str], ...] = (
+    ("C", "Carbon"),
+    ("H", "Hydrogen"),
+    ("N", "Nitrogen"),
+    ("O", "Oxygen"),
+    ("F", "Fluorine"),
+    ("P", "Phosphorus"),
+    ("S", "Sulfur"),
+    ("Cl", "Chlorine"),
+    ("Br", "Bromine"),
+    ("I", "Iodine"),
+)
+
 ATOM_INPUT_SPEC: dict[str, str | int] = {
-    "placeholder": "Atom",
-    "tooltip": "Atom Symbol",
+    "placeholder": "Atom or group",
+    "tooltip": "Atom or group label, such as Si or OMe",
     "status": "Set the atom symbol used by atom and bond tools",
     "min_width": 60,
-    "max_width": 240,
+    "max_width": 160,
     "max_length": 255,
 }
 
@@ -544,6 +559,7 @@ __all__ = [
     "ARROW_PRESET_SPECS",
     "ARROW_SLIDER_PAGE_STEP",
     "ARROW_SLIDER_RANGES",
+    "ATOM_SYMBOL_BUTTONS",
     "BOND_LENGTH_INPUT_SPEC",
     "BOND_MODIFIERS",
     "BOND_ORDER_SEGMENTS",

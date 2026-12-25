@@ -37,7 +37,8 @@ make check
 
 Each run reports line and branch coverage separately and writes `SUMMARY.md`,
 `coverage.json`, `coverage.txt`, and an HTML report to a new `htmlcov/check.*/`
-directory. Data from earlier runs is never appended. CLI subprocesses are included;
+directory. Data from earlier runs is never appended, and only the three
+newest finished reports are kept. CLI subprocesses are included;
 the dependency-isolation probe using `python -I -S` deliberately disables coverage
 startup. The report identifies full or selected test scope, the candidate git
 commit and whether the tree was dirty, and the Python, PyQt6 and Qt versions of

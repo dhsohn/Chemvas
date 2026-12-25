@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- The Atom options offer C, H, N, O, F, P, S, Cl, Br and I as buttons beside
+  the field, and the Ring options have a flat cyclohexane next to the chairs.
 - An empty page shows a short hint on how to begin. It goes away with the first
   object and is never part of an export.
 - Draw molecules from SMILES in `compose-document`. Composition version 3
@@ -30,6 +32,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Menu arrows sit beside the label or icon they belong to, and bordered option
+  groups no longer have an extra line between them.
 - The Arrow options show which preset is in use, a custom color appears beside
   **More colors…**, and the options no longer shift sideways when you change
   tools. Enter in the bond length or atom field returns the keyboard to the
@@ -108,6 +112,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - On macOS, pressing Enter in the Export Figure dialog cancelled it. Enter now
   chooses Export. The Arrow Labels dialog had Cancel as its default button; it is
   now OK, and Enter still starts a new line in a label.
+- The selection outline leaves room around double and triple bonds instead of
+  running along their outer lines.
 - The selection outline no longer cuts through labels of more than one letter,
   such as `OH`, `Cl` or a stacked `O` over `H`.
 - Branches drawn outside a ring no longer change how a double bond reads. In a

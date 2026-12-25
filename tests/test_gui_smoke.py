@@ -2395,7 +2395,9 @@ class GuiShortcutSmokeTest(unittest.TestCase):
         inner_distance = (overlay_center - inner_mid).manhattanLength()
         self.assertLess(outer_distance, inner_distance)
 
-    def test_double_bond_selection_path_uses_single_bond_width(self) -> None:
+    def test_multiple_bond_selection_path_clears_its_lines_like_a_single_bond(
+        self,
+    ) -> None:
         single_left = active_canvas_for_window(
             self.window
         ).services.canvas_atom_mutation_service.add_atom("C", -20.0, 0.0)
@@ -2416,18 +2418,32 @@ class GuiShortcutSmokeTest(unittest.TestCase):
         )
         active_canvas_for_window(self.window).bond_renderer.add_bond_graphics(1)
 
-        single_rect = (
-            active_canvas_for_window(self.window)
-            .services.selection.outline_service.selection_path_for_bond(0)
-            .boundingRect()
+        triple_left = active_canvas_for_window(
+            self.window
+        ).services.canvas_atom_mutation_service.add_atom("C", -20.0, 60.0)
+        triple_right = active_canvas_for_window(
+            self.window
+        ).services.canvas_atom_mutation_service.add_atom("C", 20.0, 60.0)
+        add_bond_for(
+            active_canvas_for_window(self.window), triple_left, triple_right, order=3
         )
-        double_rect = (
-            active_canvas_for_window(self.window)
-            .services.selection.outline_service.selection_path_for_bond(1)
-            .boundingRect()
-        )
+        active_canvas_for_window(self.window).bond_renderer.add_bond_graphics(2)
 
-        self.assertAlmostEqual(single_rect.height(), double_rect.height(), delta=0.5)
+        def clearances(bond_id: int) -> tuple[float, float]:
+            canvas = active_canvas_for_window(self.window)
+            band = canvas.services.selection.outline_service.selection_path_for_bond(
+                bond_id
+            ).boundingRect()
+            lines = [
+                item.line().y1()
+                for item in canvas.runtime_state.bond_graphics_state.bond_items[bond_id]
+            ]
+            return min(lines) - band.top(), band.bottom() - max(lines)
+
+        single = clearances(0)
+        for bond_id in (1, 2):
+            for side, expected in zip(clearances(bond_id), single, strict=True):
+                self.assertAlmostEqual(side, expected, delta=0.1)
 
     def test_selection_path_for_moved_bond_item_uses_scene_coordinates(self) -> None:
         left = active_canvas_for_window(

@@ -172,7 +172,7 @@ class MainWindowContextBarPagesTest(unittest.TestCase):
         self.assertEqual(page_labels["orbital"], ["Orbital"])
         self.assertEqual(page_labels["color"], ["Color"])
         self.assertEqual(page_labels["ring_fill"], ["Ring Fill"])
-        self.assertEqual(pages.atom_input.placeholderText(), "Atom")
+        self.assertEqual(pages.atom_input.placeholderText(), "Atom or group")
         self.assertEqual(pages.atom_input.text(), "N")
         self.assertEqual(pages.atom_input.maxLength(), 255)
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import importlib.util
 import os
 import re
 import shutil
@@ -255,3 +256,36 @@ def test_coverage_keeps_child_execution_and_reports_failed_runs(tmp_path, fail):
     assert (output / "html/index.html").is_file()
     assert step_summary.read_text().startswith("Earlier step\nCoverage:")
     assert summary in step_summary.read_text()
+
+
+def test_only_the_newest_finished_reports_are_kept(tmp_path):
+    spec = importlib.util.spec_from_file_location(
+        "report_coverage", ROOT / "scripts" / "report_coverage.py"
+    )
+    reporter = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(reporter)
+    for number in range(5):
+        report = tmp_path / f"check.{number}"
+        (report / "html").mkdir(parents=True)
+        summary = report / "SUMMARY.md"
+        summary.touch()
+        os.utime(summary, (number, number))
+    # A run without a summary may still be going, and other files are not ours.
+    (tmp_path / "check.running").mkdir()
+    (tmp_path / "notes").mkdir()
+    (tmp_path / "notes" / "SUMMARY.md").touch()
+
+    before = sorted(tmp_path.iterdir())
+    reporter._drop_old_reports(tmp_path / "check.0", tmp_path / "elsewhere")
+    assert sorted(tmp_path.iterdir()) == before
+
+    reporter._drop_old_reports(tmp_path / "check.0", tmp_path)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "check.0",
+        "check.2",
+        "check.3",
+        "check.4",
+        "check.running",
+        "notes",
+    ]

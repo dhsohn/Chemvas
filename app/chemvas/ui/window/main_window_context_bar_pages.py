@@ -41,6 +41,8 @@ from chemvas.ui.window.main_window_ports import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from PyQt6.QtWidgets import QButtonGroup, QLineEdit, QSlider, QToolButton, QWidget
 
     from chemvas.ui.window.main_window_context_bar_widgets import BondLengthSpinBox
@@ -68,6 +70,7 @@ class ContextBarPages:
     bracket_group: QButtonGroup | None
     bracket_buttons: dict[str, QToolButton]
     atom_input: QLineEdit | None
+    reflect_atom_symbol: Callable[[], None]
     bond_length_spin: BondLengthSpinBox | None
 
 
@@ -208,6 +211,7 @@ class MainWindowContextBarPageBuilder:
             bracket_group=bracket_page.group,
             bracket_buttons=bracket_page.buttons,
             atom_input=atom_page.atom_input,
+            reflect_atom_symbol=atom_page.reflect,
             bond_length_spin=bond_page.length_spin,
         )
 

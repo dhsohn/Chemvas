@@ -24,6 +24,7 @@ from chemvas.ui.window.main_window_config import (
     ARROW_SLIDER_LABELS,
     ARROW_SLIDER_PAGE_STEP,
     ARROW_SLIDER_RANGES,
+    ATOM_SYMBOL_BUTTONS,
     BRACKET_MENU_SPECS,
     COLOR_PALETTE_SPECS,
     CONTEXT_PAGE_CAPTIONS,
@@ -45,6 +46,7 @@ from chemvas.ui.window.main_window_config import (
     BOND_ORDER_SEGMENTS as _BOND_ORDER_SEGMENTS,
 )
 from chemvas.ui.window.main_window_context_bar_widgets import (
+    GROUP_GAP,
     BondLengthSpinBox,
     KindMenuButton,
     SegmentedButtonGroup,
@@ -134,6 +136,8 @@ class TemplateContextPage:
 class AtomContextPage:
     page: QWidget
     atom_input: QLineEdit
+    buttons: dict[str, QToolButton]
+    reflect: Callable[[], None]
 
 
 def bond_label_for_state(style: str, order: int) -> str | None:
@@ -262,10 +266,10 @@ def build_bond_page(
         ]
 
     _add_group_buttons(group, layout, buttons, bond_entries(_BOND_ORDER_SEGMENTS))
-    layout.addWidget(divider())
+    layout.addSpacing(GROUP_GAP)
     _add_group_buttons(group, layout, buttons, bond_entries(_BOND_MODIFIERS))
 
-    layout.addWidget(divider())
+    layout.addSpacing(GROUP_GAP)
     length_widget, length_spin = bond_length_input(
         current_bond_length_px,
         lambda value: set_bond_length_value_for_window(window, value),
@@ -379,7 +383,7 @@ def build_arrow_page(
             buttons[kind] = more_button
         layout.addWidget(more_button)
 
-    layout.addWidget(divider())
+    layout.addSpacing(GROUP_GAP)
     preset_group = QButtonGroup(page)
     presets: dict[str, QToolButton] = {}
     segments = SegmentedButtonGroup()
@@ -395,7 +399,7 @@ def build_arrow_page(
         presets[label] = button
         segments.add_button(button)
 
-    layout.addWidget(divider())
+    layout.addSpacing(GROUP_GAP)
     width = QSlider(Qt.Orientation.Horizontal)
     width.setTracking(False)
     width.setPageStep(ARROW_SLIDER_PAGE_STEP)
@@ -479,9 +483,35 @@ def build_atom_page(current_symbol: str, set_atom_symbol) -> AtomContextPage:
         current_symbol,
         set_atom_symbol,
     )
+    segments = SegmentedButtonGroup()
+    layout.addWidget(segments)
+    buttons: dict[str, QToolButton] = {}
+
+    def reflect() -> None:
+        symbol = atom_input.text().strip()
+        for name, button in buttons.items():
+            blocked = button.blockSignals(True)
+            button.setChecked(name == symbol)
+            button.blockSignals(blocked)
+
+    def choose(symbol: str) -> None:
+        # The field owns the symbol, so a second click must not clear the mark.
+        atom_input.setText(symbol)
+        reflect()
+
+    for symbol, name in ATOM_SYMBOL_BUTTONS:
+        button = text_choice_button(symbol, name)
+        button.clicked.connect(lambda _checked=False, v=symbol: choose(v))
+        buttons[symbol] = button
+        segments.add_button(button)
+    atom_input.textChanged.connect(reflect)
+    reflect()
+    layout.addSpacing(GROUP_GAP)
     layout.addWidget(atom_input)
     layout.addStretch(1)
-    return AtomContextPage(page=page, atom_input=atom_input)
+    return AtomContextPage(
+        page=page, atom_input=atom_input, buttons=buttons, reflect=reflect
+    )
 
 
 def _text_icon_button(icon, tooltip: str, on_click, *, checkable=False) -> QToolButton:
@@ -614,7 +644,7 @@ def build_orbital_page(
         kinds[kind].setText(text)
         kinds[kind].setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
         kinds[kind].setFixedWidth(40)
-    layout.addWidget(divider())
+    layout.addSpacing(GROUP_GAP)
     phases: dict[str | bool, QToolButton] = {}
     _add_group_buttons(
         QButtonGroup(page),
@@ -662,7 +692,7 @@ def build_shape_page(
             for kind, tip in SHAPE_KIND_SPECS
         ],
     )
-    layout.addWidget(divider())
+    layout.addSpacing(GROUP_GAP)
     strokes: dict[str | bool, QToolButton] = {}
     _add_group_buttons(
         QButtonGroup(page),
