@@ -56,6 +56,8 @@ _ICON_BUTTON_STYLE = (
     "QToolButton::menu-arrow { image: none; width: 0px; height: 0px;"
     " border: none; background: transparent; }"
 )
+# The chevron at the right edge needs room beside the icon.
+_MENU_ICON_BUTTON_STYLE = _ICON_BUTTON_STYLE + "QToolButton { padding-right: 8px; }"
 _P = PALETTE
 _ARROW_COMPACT_SLIDER_STYLE = (
     "QSlider#arrowCompactSlider {"
@@ -96,6 +98,10 @@ def new_context_page() -> tuple[QWidget, QHBoxLayout]:
     layout.setContentsMargins(2, 0, 2, 0)
     layout.setSpacing(3)
     return page, layout
+
+
+# Between two bordered groups, whose borders already set them apart.
+GROUP_GAP = 6
 
 
 class ToolOptionsStack(QStackedWidget):
@@ -271,7 +277,7 @@ class KindMenuButton(CornerMenuButton):
         self.setFixedSize(CONTEXT_BAR_BUTTON_HEIGHT + 10, CONTEXT_BAR_BUTTON_HEIGHT)
         self.setAutoRaise(True)
         self.setCheckable(True)
-        self.setStyleSheet(_ICON_BUTTON_STYLE)
+        self.setStyleSheet(_MENU_ICON_BUTTON_STYLE)
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
@@ -334,6 +340,7 @@ def _configure_arrow_compact_slider(slider: QSlider) -> QSlider:
 def slider_dropdown_button(icon, tooltip: str, slider: QSlider) -> QToolButton:
     button = CornerMenuButton()
     _set_up_icon_button(button, icon, tooltip, checkable=False)
+    button.setStyleSheet(_MENU_ICON_BUTTON_STYLE)
     button.setFixedWidth(CONTEXT_BAR_BUTTON_HEIGHT + 10)
     button.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
     menu = QMenu(button)
@@ -575,6 +582,7 @@ def color_swatch_button(label: str, hex_value: str, tooltip_prefix: str) -> QToo
 
 
 __all__ = [
+    "GROUP_GAP",
     "BondLengthSpinBox",
     "ColorSwatchButton",
     "action_button",

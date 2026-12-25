@@ -5,7 +5,13 @@ from __future__ import annotations
 import pytest
 from PyQt6.QtCore import Qt
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QColorDialog, QLabel, QLineEdit, QToolButton
+from PyQt6.QtWidgets import (
+    QColorDialog,
+    QLabel,
+    QLineEdit,
+    QTabWidget,
+    QToolButton,
+)
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
@@ -109,3 +115,59 @@ def test_captions_are_equally_wide_and_not_cut(window):
     for caption in captions:
         caption.ensurePolished()
         assert caption.sizeHint().width() <= caption.minimumWidth(), caption.text()
+
+
+def _marked_atoms(window) -> list[str]:
+    segments = window.findChild(QLineEdit, "atomInput").parentWidget()
+    return [
+        button.text()
+        for button in segments.findChildren(QToolButton)
+        if button.isChecked()
+    ]
+
+
+def test_atom_buttons_and_field_name_the_same_symbol(window):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "text")
+    field = window.findChild(QLineEdit, "atomInput")
+    buttons = {
+        button.text(): button
+        for button in field.parentWidget().findChildren(QToolButton)
+    }
+    settings = canvas.runtime_state.tool_settings_state
+    assert _marked_atoms(window) == ["C"]
+    # A second click on the same element must not clear it.
+    for _ in range(2):
+        buttons["Br"].click()
+        assert field.text() == settings.atom_symbol == "Br"
+        assert _marked_atoms(window) == ["Br"]
+    field.setText("OMe")
+    assert settings.atom_symbol == "OMe"
+    assert _marked_atoms(window) == []
+    field.setText("N")
+    assert _marked_atoms(window) == ["N"]
+
+
+def test_atom_buttons_follow_the_canvas_in_front(window):
+    _tool(window, "text")
+    first = active_canvas_for_window(window)
+    window.findChild(QLineEdit, "atomInput").setText("Cl")
+    window.services.canvas_document_service.new_canvas(window)
+    second = active_canvas_for_window(window)
+    assert second is not first
+    _tool(window, "text")
+    window.findChild(QLineEdit, "atomInput").setText("S")
+    window.findChild(QTabWidget, "canvasTabs").setCurrentIndex(0)
+    QTest.qWait(1)
+    assert active_canvas_for_window(window) is first
+    assert _marked_atoms(window) == ["Cl"]
+
+
+def test_ring_options_draw_a_flat_cyclohexane(window):
+    _tool(window, "benzene")
+    buttons = window.services.context_bar_service._ring_buttons
+    buttons[(6, "regular")].click()
+    state = active_canvas_for_window(window).runtime_state.insert_state
+    assert (state.template_ring_size, state.template_ring_style) == (6, "regular")
+    assert buttons[(6, "regular")].isChecked()
+    assert not buttons[(6, "benzene")].isChecked()

@@ -73,39 +73,55 @@ class ArrowButton(QToolButton):
 
 
 class CornerMenuButton(ActionToolButton):
-    def __init__(
-        self, parent: QWidget | None = None, *, chevron_centered: bool = False
-    ) -> None:
+    """A button that shows a chevron at its right edge for its menu."""
+
+    def __init__(self, parent: QWidget | None = None) -> None:
         super().__init__(parent)
         self._menu_chevron = _chevron_icon("down")
-        self._chevron_centered = chevron_centered
+
+    def _chevron_rect(self) -> QRect:
+        return QRect(self.width() - 11, (self.height() - 10) // 2, 10, 10)
 
     @override
     def paintEvent(self, event: QPaintEvent | None) -> None:
         super().paintEvent(event)
         painter = QPainter(self)
-        top = (
-            (self.height() - 10) // 2 if self._chevron_centered else self.height() - 10
-        )
         self._menu_chevron.paint(
             painter,
-            QRect(self.width() - 11, top, 10, 10),
+            self._chevron_rect(),
             Qt.AlignmentFlag.AlignCenter,
             QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled,
         )
 
 
 class CornerMenuToolButton(CornerMenuButton):
-    """A corner-chevron button where only the bottom-right chevron opens the menu;
-    clicking anywhere else triggers the default action (e.g. selecting the tool)."""
+    """A button with its text under the icon and a chevron beside that text.
 
-    _CORNER_ZONE = 14
+    Only the corner from the chevron outwards opens the menu; clicking anywhere
+    else triggers the default action (e.g. selecting the tool)."""
+
+    _LABEL_CENTER_FROM_BOTTOM = 10
+
+    @override
+    def _chevron_rect(self) -> QRect:
+        left = (self.width() + self._label_width()) // 2 + 2
+        if left > self.width() - 11:
+            # No room beside the label: keep to the corner below it.
+            return QRect(self.width() - 11, self.height() - 10, 10, 10)
+        return QRect(left, self.height() - self._LABEL_CENTER_FROM_BOTTOM - 5, 10, 10)
+
+    def _label_width(self) -> int:
+        return self.fontMetrics().horizontalAdvance(self.text())
+
+    @override
+    def sizeHint(self) -> QSize:
+        # The label is centred, so the chevron's room is needed on both sides.
+        hint = super().sizeHint()
+        return hint.expandedTo(QSize(self._label_width() + 2 * 13, 0))
 
     def _is_in_corner(self, pos: QPoint) -> bool:
-        return (
-            pos.x() >= self.width() - self._CORNER_ZONE
-            and pos.y() >= self.height() - self._CORNER_ZONE
-        )
+        chevron = self._chevron_rect()
+        return pos.x() >= chevron.left() - 2 and pos.y() >= chevron.top() - 3
 
     @override
     def mousePressEvent(self, event: QMouseEvent | None) -> None:

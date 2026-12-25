@@ -117,7 +117,6 @@ def selection_bond_parts(
     atom_a: Any,
     atom_b: Any,
     trim_line: Callable[..., tuple[float, float]],
-    spacing: float,
     in_ring: bool,
 ) -> list[dict[str, Any]]:
     """Choose the native selection band over already materialized bond parts."""
@@ -139,30 +138,30 @@ def selection_bond_parts(
                 nx, ny = -(y2 - y1) / length, (x2 - x1) / length
                 mid_x, mid_y = (x1 + x2) * 0.5, (y1 + y2) * 0.5
                 offsets = [
-                    ((part["line"][0] + part["line"][2]) * 0.5 - mid_x) * nx
-                    + ((part["line"][1] + part["line"][3]) * 0.5 - mid_y) * ny
+                    (x - mid_x) * nx + (y - mid_y) * ny
                     for part in parts
+                    for x, y in (part["line"][:2], part["line"][2:])
                 ]
-                # A ring double bond keeps one line on the atom axis and
-                # shortens the other inside the ring; its band stays on the
-                # axis so it meets the neighbouring bands at the vertex.
-                # Only a symmetric pair (C=O) is centred between its lines.
-                shift = (
-                    0.0
-                    if any(abs(offset) <= spacing * 0.25 for offset in offsets)
-                    else (min(offsets) + max(offsets)) * 0.5
-                )
+                # Full-length bands from the outermost line to the other one
+                # leave both as much room as a single bond has. Wide spacing
+                # needs more of them, or the outline would split in two.
+                first, spread = min(offsets), max(offsets) - min(offsets)
+                width = max(part["width"] for part in parts)
+                steps = max(1, math.ceil(spread / (width * 0.75)))
                 return [
                     {
                         "line": (
-                            x1 + nx * shift,
-                            y1 + ny * shift,
-                            x2 + nx * shift,
-                            y2 + ny * shift,
+                            x1 + nx * offset,
+                            y1 + ny * offset,
+                            x2 + nx * offset,
+                            y2 + ny * offset,
                         ),
-                        "width": max(part["width"] for part in parts),
+                        "width": width,
                         "empty": False,
                     }
+                    for offset in (
+                        first + spread * step / steps for step in range(steps + 1)
+                    )
                 ]
     return parts
 

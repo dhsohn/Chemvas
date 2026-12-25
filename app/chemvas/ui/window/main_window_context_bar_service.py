@@ -37,6 +37,8 @@ from chemvas.ui.window.main_window_ports import (
 from chemvas.ui.window.main_window_toolbar_logic import arrow_preset_from_label
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from chemvas.ui.window.main_window_context_bar_page_factories import (
         AnnotationContextPage,
         ColorContextPage,
@@ -79,6 +81,7 @@ class MainWindowContextBarService:
         self._text_observer: _TextOptionsObserver | None = None
         self._observed_viewport: QWidget | None = None
         self._color_page: ColorContextPage | None = None
+        self._reflect_atom_symbol: Callable[[], None] | None = None
         self._bond_length_spin = None
         self._stack: QStackedWidget | None = None
         self._pages: dict[str, QWidget] = {}
@@ -120,6 +123,7 @@ class MainWindowContextBarService:
             window, lambda: self.reflect_text_state(window)
         )
         self._color_page = context_pages.color
+        self._reflect_atom_symbol = context_pages.reflect_atom_symbol
         self._bond_group = context_pages.bond_group
         self._bond_buttons = context_pages.bond_buttons
         self._ring_group = context_pages.ring_group
@@ -180,6 +184,8 @@ class MainWindowContextBarService:
             self.reflect_bracket_state(window)
         elif key == "color":
             self.reflect_color_state(window)
+        elif key == "atom" and self._reflect_atom_symbol is not None:
+            self._reflect_atom_symbol()
 
     def reflect_annotation_state(self, window: MainWindowLike, key: str) -> None:
         page = self._annotations.get(key)

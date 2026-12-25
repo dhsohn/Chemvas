@@ -17,6 +17,7 @@ from chemvas.ui.scene.scene_decoration_access import (
     add_shape_for,
     add_ts_bracket_for,
 )
+from chemvas.ui.selection.selection_outline_paths import simplified_outline_path
 from chemvas.ui.window.main_window_config import (
     HANDLE_SCREEN_PX,
     ROTATION_HANDLE_STEM_PX,
@@ -25,6 +26,7 @@ from chemvas.ui.window.main_window_config import (
 from chemvas.ui.window.main_window_ports import (
     history_service_for_window,
     select_all_for_window,
+    set_bond_length_for_window,
     set_zoom_percent_for_window,
 )
 from tests.gui_workflow_support import _key, _redo
@@ -378,6 +380,30 @@ def test_a_ring_double_bond_band_stays_on_the_atom_axis(drawing):
         # the outer and the shortened inner line, so it meets the single
         # bonds' bands at the ring vertices without a step.
         assert (band_mid - axis_mid).manhattanLength() < 0.3, bond_id
+
+
+@pytest.mark.parametrize("length", [20.0, 40.0, 90.0])
+@pytest.mark.parametrize(
+    "style, order", [("single", 2), ("double_either", 2), ("single", 3)]
+)
+def test_multiple_bond_outline_is_one_piece_around_every_line(
+    drawing, length, style, order
+):
+    window, canvas = drawing
+    set_bond_length_for_window(window, length)
+    add_atom = canvas.services.canvas_atom_mutation_service.add_atom
+    bond_id = add_bond_for(
+        canvas, add_atom("C", 0.0, 0.0), add_atom("C", length, 0.0), order
+    )
+    canvas.model.bonds[bond_id].style = style
+    canvas.bond_renderer.add_bond_graphics(bond_id)
+    path = canvas.services.selection.outline_service.selection_path_for_bond(bond_id)
+    assert len(simplified_outline_path(path).toSubpathPolygons()) == 1
+    items = canvas.runtime_state.bond_graphics_state.bond_items[bond_id]
+    assert len(items) == order
+    for item in items:
+        line = item.line()
+        assert path.contains(line.p1()) and path.contains(line.p2())
 
 
 def test_showing_handles_leaves_the_item_pen_alone(drawing):

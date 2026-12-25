@@ -285,7 +285,6 @@ class SelectionOutlineService:
             trim_line=lambda *args: (
                 self.canvas.render_context.geometry.trim_line_for_labels(*args)
             ),
-            spacing=self.canvas.renderer.style.bond_spacing_px,
             in_ring=bond.order == 2
             and self.canvas.render_context.geometry.ring_center_for_bond(bond)
             is not None,

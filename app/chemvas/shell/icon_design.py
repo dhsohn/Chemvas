@@ -13,6 +13,7 @@ TEMPLATE_ICON_NAMES: dict[str, str] = {
     "Cyclopropane": "template_ring3",
     "Cyclobutane": "template_ring4",
     "Cyclopentane": "template_ring5",
+    "Cyclohexane": "template_ring6",
     "Cyclohexane (Chair)": "template_chair",
     "Cyclohexane (Chair, flipped)": "template_chair_flip",
     "Cycloheptane": "template_ring7",

@@ -58,6 +58,28 @@ class MainWindowToolbarButtonsTest(unittest.TestCase):
             show_menu.assert_not_called()
             triggered.assert_called_once()
 
+    def test_menu_chevron_sits_beside_the_label_and_never_leaves_the_button(
+        self,
+    ) -> None:
+        window = QMainWindow()
+        self.addCleanup(window.close)
+        button = CornerMenuToolButton(window)
+        button.setText("Text")
+        label = button.fontMetrics().horizontalAdvance("Text")
+        for width in (button.sizeHint().width(), label + 80):
+            button.setFixedSize(width, 42)
+            chevron = button._chevron_rect()
+            gap = chevron.left() - (width + label) // 2
+            self.assertIn(gap, (1, 2, 3))
+            self.assertTrue(button.rect().contains(chevron))
+            self.assertTrue(button._is_in_corner(chevron.center()))
+            self.assertFalse(button._is_in_corner(QPoint(width // 2, 32)))
+        # Too narrow for both: the chevron goes below the label's row.
+        button.setFixedSize(label + 6, 42)
+        chevron = button._chevron_rect()
+        self.assertEqual(chevron.bottom(), button.rect().bottom())
+        self.assertTrue(button.rect().contains(chevron))
+
     def test_action_tool_button_cpp_toggle_triggers_default_action(self) -> None:
         window = QMainWindow()
         self.addCleanup(window.close)

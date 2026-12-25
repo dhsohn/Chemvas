@@ -2,14 +2,18 @@
 
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import shutil
 import subprocess
 import sys
 from pathlib import Path
 
 from coverage import Coverage
 from PyQt6.QtCore import PYQT_VERSION_STR, QT_VERSION_STR
+
+KEPT_REPORTS = 3
 
 
 def _commit_receipt(root: Path) -> str:
@@ -32,6 +36,24 @@ def _commit_receipt(root: Path) -> str:
         return "Commit: git unavailable"
     dirty = "dirty" if status.strip() else "clean"
     return f"Commit: {sha}; working tree {dirty}"
+
+
+def _drop_old_reports(output: Path, reports: Path) -> None:
+    """Keep the newest finished reports; each one takes about 70 MB.
+
+    Only ``reports``, the gate's own folder, is cleaned.
+    """
+    if output.parent != reports:
+        return
+    finished = []
+    for report in reports.glob("check.*"):
+        # Another run may be removing the same report.
+        with contextlib.suppress(OSError):
+            if not report.is_symlink():
+                finished.append(((report / "SUMMARY.md").stat().st_mtime_ns, report))
+    for _, report in sorted(finished, reverse=True)[KEPT_REPORTS:]:
+        if report != output:
+            shutil.rmtree(report, ignore_errors=True)
 
 
 def main() -> None:
@@ -73,6 +95,7 @@ def main() -> None:
     (output / "SUMMARY.md").write_text(summary, encoding="utf-8")
     print(summary)
     print(f"[coverage] Reports: {output}")
+    _drop_old_reports(output, root / "htmlcov")
     if step_summary := os.environ.get("GITHUB_STEP_SUMMARY"):
         with Path(step_summary).open("a", encoding="utf-8") as report:
             report.write(summary + "\n")
