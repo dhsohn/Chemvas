@@ -67,9 +67,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - Right-clicking a selection no longer deselects it.
-- Typing a number right after opening the Set Zoom or Image Properties dialog
-  replaces the old one. Before, the digits were added to it, so typing `150`
-  over a 94% zoom gave 194%.
+- Typing a number right after opening a dialog such as Set Zoom, Image Properties
+  or Note Appearance replaces the old one. Before, the digits were added to it, so
+  typing `150` over a 94% zoom gave 194%.
 - On macOS, pressing Enter in the Export Figure dialog cancelled it. Enter now
   chooses Export. The Arrow Labels dialog had Cancel as its default button; it is
   now OK, and Enter still starts a new line in a label.

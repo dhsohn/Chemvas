@@ -167,6 +167,14 @@ def can_group_selection_for(canvas) -> bool:
         return True
 
 
+def selection_forms_group_for(canvas) -> bool:
+    """Whether Group would succeed, for menus that list only what applies."""
+    try:
+        return _grouping_plan_for(canvas) is not None
+    except ValueError:
+        return False
+
+
 def can_ungroup_selection_for(canvas) -> bool:
     atom_ids, items = _selected_group_members_for(canvas)
     return bool(group_ids_for_members_for(canvas, atom_ids, items))
@@ -392,5 +400,6 @@ __all__ = [
     "group_updates_for_atom_merge",
     "notes_only_group_member_notes_for",
     "selected_group_rects_for",
+    "selection_forms_group_for",
     "ungroup_selection_for",
 ]

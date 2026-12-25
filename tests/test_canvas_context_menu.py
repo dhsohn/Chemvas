@@ -3,11 +3,12 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt, QTimer
+from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMenu
 
 from chemvas.bootstrap.main_window import build_main_window
+from chemvas.ui.scene.scene_decoration_access import add_mark_for_atom_for
 from chemvas.ui.selection.selection_queries import selected_scene_items_for
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
@@ -18,6 +19,7 @@ UPPER_ARROW = QPointF(0, 60)
 LOWER_ARROW = QPointF(0, 100)
 BOND = QPointF(0, -60)
 BLANK = QPointF(-150, 0)
+NOTE_OVER_BOND = QPointF(-8, -62)
 
 
 @pytest.fixture
@@ -147,6 +149,68 @@ def test_double_bond_positions_come_before_the_edit_commands(drawing):
     assert canvas.model.bonds[0].style == "double_outer"
 
 
+def test_click_on_the_end_of_a_double_bond_selects_the_bond(drawing):
+    _window, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    end = QPointF(-20, -60)
+    assert "Outward" in _right_click(canvas, end)
+    assert set(_kinds(canvas)) == {"bond"}
+    canvas.services.selection.clear()
+    _right_click(canvas, end, "Delete")
+    assert canvas.model.bonds[0] is None
+
+
+def test_object_over_a_double_bond_gets_its_own_menu(drawing):
+    _window, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    note = canvas.services.note_controller.create_text_note(
+        QPointF(-10, -66), "Caption"
+    )
+    labels = _right_click(canvas, NOTE_OVER_BOND)
+    assert labels[0] == "Cut"
+    assert selected_scene_items_for(canvas, excluded_kinds=set()) == [note]
+
+
+def test_group_is_offered_only_when_it_would_succeed(drawing):
+    _window, canvas = drawing
+    marks = [
+        add_mark_for_atom_for(canvas, atom_id, QPointF(x, -75), kind="plus")
+        for atom_id, x in ((0, -20), (1, 20))
+    ]
+    canvas.services.selection.clear()
+    for mark in marks:
+        mark.setSelected(True)
+    # Both marks belong to one molecule, which cannot be a group by itself.
+    labels = _right_click(canvas, marks[0].sceneBoundingRect().center())
+    assert _kinds(canvas) == ["mark", "mark"]
+    assert "Delete" in labels
+    assert "Group" not in labels
+
+
+def test_closed_menus_are_deleted(drawing):
+    _window, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    mark = add_mark_for_atom_for(canvas, 0, QPointF(-20, -75), kind="plus")
+    for point in (UPPER_ARROW, BOND, mark.sceneBoundingRect().center()):
+        assert _right_click(canvas, point)
+    QApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete.value)
+    assert canvas.findChildren(QMenu) == []
+
+
+def test_template_waiting_to_be_placed_keeps_the_selection(drawing):
+    _window, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    _right_click(canvas, UPPER_ARROW)
+    canvas.runtime_state.insert_state.template_active = True
+    try:
+        labels = _right_click(canvas, BOND)
+        assert labels == ["Inward", "Centered", "Outward"]
+        assert _kinds(canvas) == ["arrow"]
+        assert _right_click(canvas, LOWER_ARROW) == []
+    finally:
+        canvas.runtime_state.insert_state.template_active = False
+
+
 def test_drawing_tool_stays_active_and_draws_nothing(drawing):
     _window, canvas = drawing
     canvas.services.tool_mode_controller.set_tool("bond")
@@ -168,13 +232,18 @@ def test_menu_acts_on_the_object_after_note_editing(drawing):
     assert len(_state(canvas)["arrows"]) == before - 1
 
 
-def test_note_being_edited_keeps_its_own_text_menu(drawing):
+@pytest.mark.parametrize("over_double_bond", [False, True])
+def test_no_canvas_menu_over_the_note_being_edited(drawing, over_double_bond):
     _window, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
     controller = canvas.services.note_controller
-    note = controller.create_text_note(QPointF(-150, -100), "Caption")
+    corner = QPointF(-10, -66) if over_double_bond else QPointF(-150, -100)
+    note = controller.create_text_note(corner, "Caption")
+    point = NOTE_OVER_BOND if over_double_bond else note.sceneBoundingRect().center()
+    # The same click does open a menu once the note is not being edited.
+    assert "Cut" in _right_click(canvas, point)
     controller.begin_note_edit(note)
-    center = note.sceneBoundingRect().center()
-    assert "Flip Horizontal" not in _right_click(canvas, center)
+    assert _right_click(canvas, point) == []
     assert note.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
 
 

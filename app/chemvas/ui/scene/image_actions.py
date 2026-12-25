@@ -29,6 +29,7 @@ from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
+    align_checkbox,
     dialog_column,
     focus_for_typing,
     form_rows,
@@ -176,6 +177,7 @@ class ImagePropertiesDialog(QDialog):
             layout.addRow(label, spin)
         self.lock_aspect = QCheckBox(spec["lock_aspect"], self)
         self.lock_aspect.setChecked(state["lock_aspect"])
+        align_checkbox(self.lock_aspect)
         layout.addRow(self.lock_aspect)
         self.fields["width"].valueChanged.connect(
             lambda _value: self._sync_size("width")

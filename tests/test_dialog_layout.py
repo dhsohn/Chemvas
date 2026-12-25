@@ -11,10 +11,14 @@ from PyQt6.QtWidgets import (
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
+    QLabel,
+    QProxyStyle,
     QSpinBox,
+    QStyle,
+    QWidget,
 )
 
-from chemvas.ui.dialogs.dialog_layout import TrimmedDoubleSpinBox
+from chemvas.ui.dialogs.dialog_layout import TrimmedDoubleSpinBox, form_rows
 from chemvas.ui.dialogs.note_appearance_dialog import NoteAppearanceDialog
 from chemvas.ui.scene.image_actions import ImagePropertiesDialog
 from chemvas.ui.window.main_window_document_dialogs import (
@@ -32,6 +36,17 @@ IMAGE_STATE = {
     "opacity": 1.0,
     "pixel_width": 400,
     "pixel_height": 300,
+}
+
+NOTE_VALUES = {
+    "note_box_enabled": True,
+    "note_border_enabled": False,
+    "note_box_color": "#ffffff",
+    "note_border_color": "#333333",
+    "note_box_alpha": 0.123456,
+    "note_border_width": 1.0,
+    "note_padding": 6.0,
+    "text_line_spacing": 1.2,
 }
 
 
@@ -76,8 +91,9 @@ def _drive(prompt, act):
 def test_typing_in_the_zoom_dialog_replaces_the_current_percent(window):
     def act(dialog):
         spin = dialog.findChild(QSpinBox, "zoomPercentSpin")
-        QTest.keyClicks(spin, "150")
-        QTest.keyClick(spin, Qt.Key.Key_Return)
+        assert dialog.focusWidget() is spin
+        QTest.keyClicks(dialog.focusWidget(), "150")
+        QTest.keyClick(dialog.focusWidget(), Qt.Key.Key_Return)
 
     assert _drive(lambda: prompt_zoom_percent(window, 94), act) == 150
 
@@ -86,11 +102,56 @@ def test_typing_in_the_image_dialog_replaces_the_first_field(window):
     dialog = ImagePropertiesDialog(IMAGE_STATE, window)
 
     def act(shown):
-        QTest.keyClicks(dialog.fields["x"], "40")
+        assert shown.focusWidget() is dialog.fields["x"]
+        QTest.keyClicks(shown.focusWidget(), "40")
         shown.accept()
 
     _drive(dialog.exec, act)
     assert dialog.image_state() == {**IMAGE_STATE, "x": 40.0}
+
+
+def test_number_is_selected_when_a_dialog_opens_on_it(qt_application):
+    # macOS opens Note Appearance on a number: focus skips check boxes and buttons.
+    host = QWidget()
+    other, spin = QSpinBox(host), TrimmedDoubleSpinBox(host)
+    spin.setValue(12.5)
+    other.setFocus()
+    host.show()
+    assert QTest.qWaitForWindowActive(host, 5000)
+    spin.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+    QTest.keyClicks(spin, "3")
+    assert spin.value() == 3
+    # Coming back from another window must not select what is being typed.
+    other.setFocus()
+    spin.setFocus(Qt.FocusReason.ActiveWindowFocusReason)
+    assert not spin.lineEdit().hasSelectedText()
+    host.close()
+
+
+class _MacFormStyle(QProxyStyle):
+    """Ask for flush-right labels in a centred form, as the macOS style does."""
+
+    def styleHint(self, hint, option=None, widget=None, return_data=None):
+        if hint == QStyle.StyleHint.SH_FormLayoutLabelAlignment:
+            return Qt.AlignmentFlag.AlignRight.value
+        if hint == QStyle.StyleHint.SH_FormLayoutFormAlignment:
+            return Qt.AlignmentFlag.AlignHCenter.value
+        return super().styleHint(hint, option, widget, return_data)
+
+
+def test_labels_start_at_the_left_on_every_platform(qt_application):
+    style = _MacFormStyle()
+    host = QWidget()
+    host.setStyle(style)
+    rows = form_rows()
+    host.setLayout(rows)
+    labels = [QLabel("X"), QLabel("A much longer label")]
+    for label in labels:
+        rows.addRow(label, QSpinBox())
+    host.resize(400, 200)
+    rows.activate()
+    assert [label.geometry().left() for label in labels] == [0, 0]
+    host.setStyle(None)
 
 
 @pytest.mark.parametrize(
@@ -128,18 +189,12 @@ def test_trimmed_numbers_keep_zeros_of_whole_number_fields(qt_application):
 
 def test_opening_and_accepting_changes_nothing(window):
     image = {**IMAGE_STATE, "x": 1.23456789, "opacity": 0.33333}
-    assert ImagePropertiesDialog(image, window).image_state() == image
-    note = {
-        "note_box_enabled": True,
-        "note_border_enabled": False,
-        "note_box_color": "#ffffff",
-        "note_border_color": "#333333",
-        "note_box_alpha": 0.123456,
-        "note_border_width": 1.0,
-        "note_padding": 6.0,
-        "text_line_spacing": 1.2,
-    }
-    assert NoteAppearanceDialog(note, window).appearance_values() == note
+    image_dialog = ImagePropertiesDialog(image, window)
+    assert _drive(image_dialog.exec, QDialog.accept) == QDialog.DialogCode.Accepted
+    assert image_dialog.image_state() == image
+    note_dialog = NoteAppearanceDialog(NOTE_VALUES, window)
+    assert _drive(note_dialog.exec, QDialog.accept) == QDialog.DialogCode.Accepted
+    assert note_dialog.appearance_values() == NOTE_VALUES
 
 
 def _labelled_fields(dialog):

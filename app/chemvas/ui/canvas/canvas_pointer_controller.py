@@ -122,10 +122,15 @@ class CanvasPointerController:
     ) -> None:
         if event.button() == Qt.MouseButton.LeftButton:
             self._offsheet_gesture_notified = False
-        if event.button() == Qt.MouseButton.RightButton and (
-            self._show_mark_context_menu(event)
-            or self._show_double_bond_context_menu(event)
-            or self._show_edit_context_menu(event)
+        if (
+            event.button() == Qt.MouseButton.RightButton
+            # Qt shows its own text menu for the note being typed into.
+            and not self._over_edited_note(event)
+            and (
+                self._show_mark_context_menu(event)
+                or self._show_double_bond_context_menu(event)
+                or self._show_edit_context_menu(event)
+            )
         ):
             self.hover.clear_hover_highlight()
             return
@@ -174,17 +179,46 @@ class CanvasPointerController:
         base_event(event)
         self.hover.clear_hover_highlight()
 
+    def _over_edited_note(self, event) -> bool:
+        item = self.hit_testing_service.item_at_event(event)
+        return (
+            item is not None
+            and item.data(0) == "note"
+            and bool(item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable)
+        )
+
+    def _offers_edit_commands(self, event) -> bool:
+        """Whether a right click may change the selection and list edit commands.
+
+        A drag or a template waiting to be placed keeps the selection it has.
+        """
+        return (
+            self.canvas.runtime_state.callback_state.context_menu is not None
+            and not self.insert_state.template_active
+            and not event.buttons() & Qt.MouseButton.LeftButton
+        )
+
+    def _run_context_menu(self, menu, event):
+        # The canvas owns the menu, so a closed one would stay until the canvas
+        # goes. Deletion waits for the event loop, after the chosen command.
+        try:
+            return menu.exec(event.globalPosition().toPoint())
+        finally:
+            menu.deleteLater()
+
     def _show_mark_context_menu(self, event, *, menu_factory=QMenu) -> bool:
         item = self.hit_testing_service.item_at_event(event, prefer_marks=True)
         if item is None or item.data(0) != "mark":
             return False
+        offers_edit_commands = self._offers_edit_commands(event)
         self.tool_controller.prepare_for_document_edit()
         self.hover.clear_hover_highlight()
-        self._select_for_context_menu(event, item)
         menu = menu_factory(self.canvas)
         action = menu.addAction("Reassign to atom…")
-        self._add_edit_commands(menu)
-        if menu.exec(event.globalPosition().toPoint()) is action:
+        if offers_edit_commands:
+            self._select_for_context_menu(event, item)
+            self._add_edit_commands(menu)
+        if self._run_context_menu(menu, event) is action:
             reassign_mark_with_dialog(self.canvas, item)
         self._accept_event(event)
         return True
@@ -199,6 +233,7 @@ class CanvasPointerController:
         ):
             return False
 
+        offers_edit_commands = self._offers_edit_commands(event)
         self.tool_controller.prepare_for_document_edit()
         self.hover.clear_hover_highlight()
         # Cancellation restores model objects and can remove a preview bond.
@@ -260,27 +295,15 @@ class CanvasPointerController:
                         self.scene_transform.apply_bond_style(bond_id, target_style, 2)
                     )
                 )
-        self._select_for_context_menu(
-            event, self.hit_testing_service.item_at_event(event)
-        )
-        self._add_edit_commands(menu)
-        menu.exec(event.globalPosition().toPoint())
+        if offers_edit_commands:
+            # The bond, even for a click on its end: the choices above change it.
+            self._select_for_context_menu(event, graphics.bond_items[bond_id][0])
+            self._add_edit_commands(menu)
+        self._run_context_menu(menu, event)
         return True
 
     def _show_edit_context_menu(self, event, *, menu_factory=QMenu) -> bool:
-        if (
-            self.canvas.runtime_state.callback_state.context_menu is None
-            or self.insert_state.template_active
-            or event.buttons() & Qt.MouseButton.LeftButton
-        ):
-            return False
-        item = self.hit_testing_service.item_at_event(event)
-        if (
-            item is not None
-            and item.data(0) == "note"
-            and item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
-        ):
-            # Qt shows its own text menu for the note being typed into.
+        if not self._offers_edit_commands(event):
             return False
         self.tool_controller.prepare_for_document_edit()
         self.hover.clear_hover_highlight()
@@ -289,14 +312,14 @@ class CanvasPointerController:
         )
         menu = menu_factory(self.canvas)
         self._add_edit_commands(menu)
-        menu.exec(event.globalPosition().toPoint())
+        self._run_context_menu(menu, event)
         self._accept_event(event)
         return True
 
     def _add_edit_commands(self, menu) -> None:
         add_commands = self.canvas.runtime_state.callback_state.context_menu
-        if add_commands is not None:
-            add_commands(menu)
+        assert add_commands is not None
+        add_commands(menu)
 
     def _select_for_context_menu(self, event, item) -> None:
         """Point the selection at what was clicked, as a left click would.
@@ -304,8 +327,6 @@ class CanvasPointerController:
         A click inside the current selection keeps all of it, so the menu can
         act on several objects. A click on bare canvas leaves nothing selected.
         """
-        if self.canvas.runtime_state.callback_state.context_menu is None:
-            return
         # Otherwise Cut and Paste would still go to the text being edited.
         self.canvas.services.note_controller.finish_note_edit()
         selection = self.canvas.services.selection
@@ -338,6 +359,12 @@ class CanvasPointerController:
             bond_id = item.data(1)
             if isinstance(bond_id, int):
                 return bond_id
+        if item is not None and (
+            item.data(0) in DIRECT_SELECT_OBJECT_KINDS
+            or item.data(0) in VALID_ARROW_KINDS
+        ):
+            # The object under the pointer, not a bond that happens to be near.
+            return None
         return self.hit_testing_service.bond_id_from_event(event)
 
     def mouse_press_event(self, event, *, base_mouse_press_event) -> None:

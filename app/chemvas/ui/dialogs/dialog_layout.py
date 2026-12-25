@@ -2,10 +2,12 @@
 
 from __future__ import annotations
 
-from typing import override
+from typing import TYPE_CHECKING, override
 
+from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
+    QCheckBox,
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
@@ -14,6 +16,9 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+if TYPE_CHECKING:
+    from PyQt6.QtGui import QFocusEvent
 
 DIALOG_MARGIN = 18
 DIALOG_SPACING = 14
@@ -26,6 +31,21 @@ class TrimmedDoubleSpinBox(QDoubleSpinBox):
 
     Only the text is shortened; the value keeps every decimal the field allows.
     """
+
+    _was_focused = False
+
+    @override
+    def focusInEvent(self, event: QFocusEvent | None) -> None:
+        super().focusInEvent(event)
+        # A dialog may open on this field: on macOS, focus skips check boxes and
+        # buttons. Qt selects the number for Tab but not for an opening dialog.
+        if (
+            not self._was_focused
+            and event is not None
+            and event.reason() != Qt.FocusReason.MouseFocusReason
+        ):
+            self.selectAll()
+        self._was_focused = True
 
     @override
     def textFromValue(self, v: float) -> str:
@@ -54,8 +74,19 @@ def form_rows() -> QFormLayout:
     rows.setContentsMargins(0, 0, 0, 0)
     rows.setHorizontalSpacing(_COLUMN_SPACING)
     rows.setVerticalSpacing(_ROW_SPACING)
+    # macOS would set the labels flush right and centre the whole form.
+    rows.setLabelAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+    rows.setFormAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignTop)
     rows.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
     return rows
+
+
+def align_checkbox(check: QCheckBox) -> None:
+    """Line the box up with the labels above and below it.
+
+    macOS otherwise shifts it to where a native, unstyled box would line up.
+    """
+    check.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
 
 
 def secondary_label(text: str = "", parent: QWidget | None = None) -> QLabel:
@@ -78,6 +109,7 @@ def focus_for_typing(field: QAbstractSpinBox) -> None:
 
 __all__ = [
     "TrimmedDoubleSpinBox",
+    "align_checkbox",
     "apply_dialog_margins",
     "dialog_column",
     "focus_for_typing",

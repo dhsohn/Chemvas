@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import (
 from chemvas.shell.palette import PALETTE
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
+    align_checkbox,
     dialog_column,
     form_rows,
     secondary_label,
@@ -71,6 +72,7 @@ class NoteAppearanceDialog(QDialog):
     def _add_check(self, rows: QFormLayout, name: str, label: str) -> None:
         check = QCheckBox(label, self)
         check.setChecked(cast("bool", self._values[name]))
+        align_checkbox(check)
         self.checks[name] = check
         rows.addRow(check)
 

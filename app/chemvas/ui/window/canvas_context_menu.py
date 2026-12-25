@@ -10,6 +10,7 @@ from PyQt6.QtGui import QKeySequence
 
 from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.ui.scene.image_actions import image_properties_for_window
+from chemvas.ui.scene.scene_group_operations import selection_forms_group_for
 from chemvas.ui.scene.stacking_actions import stack_selection_for_window
 from chemvas.ui.window.main_window_config import ALIGN_MENU_SPECS, DISTRIBUTE_MENU_SPECS
 from chemvas.ui.window.main_window_ports import (
@@ -71,15 +72,16 @@ def add_edit_commands(menu: QMenu, window: MainWindowLike) -> None:
     _add(menu, "Delete", lambda: delete_selection_for_window(window), _DELETE_KEY)
 
     available = edit_command_availability_for_window(window)
-    transforms = active_canvas_for_window(window).services.scene_transform_controller
+    canvas = active_canvas_for_window(window)
+    transforms = canvas.services.scene_transform_controller
     object_count = len(transforms.alignment_objects())
     menu.addSeparator()
     if len(items) == 1 and items[0].data(0) in VALID_ARROW_KINDS:
-        decorations = active_canvas_for_window(window).services.scene_decoration_service
+        decorations = canvas.services.scene_decoration_service
         _add(menu, "Arrow Labels...", lambda: decorations.edit_arrow_labels(items[0]))
     if available.image_properties:
         _add(menu, "Image Properties...", lambda: image_properties_for_window(window))
-    if available.group and object_count > 1:
+    if selection_forms_group_for(canvas):
         _add(menu, "Group", lambda: group_selection_for_window(window), "Ctrl+G")
     if available.ungroup:
         _add(

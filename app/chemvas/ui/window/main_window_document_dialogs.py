@@ -42,6 +42,7 @@ from chemvas.ui.canvas.sheet_setup_logic import (
 )
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
+    align_checkbox,
     dialog_column,
     focus_for_typing,
     form_rows,
@@ -107,8 +108,10 @@ def _custom_width_spin() -> QDoubleSpinBox:
 
 
 def _add_limit_row(rows: QFormLayout, check: QCheckBox, spin: QDoubleSpinBox) -> None:
-    # A form only centres plain labels on their field; a checkbox stays at the top.
-    check.setMinimumHeight(spin.sizeHint().height())
+    # A form only centres plain labels on their field. A checkbox that may grow
+    # takes the height of the row and centres itself.
+    check.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+    align_checkbox(check)
     rows.addRow(check, spin)
 
 
