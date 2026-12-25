@@ -255,12 +255,12 @@ class AtomLabelServiceTest(unittest.TestCase):
         service.add_or_update_atom_label = Mock()
 
         with patch(
-            "PyQt6.QtWidgets.QInputDialog.getText",
+            "chemvas.ui.dialogs.atom_label_prompt.prompt_atom_symbol",
             side_effect=[
-                (" N ", True),
-                ("   ", True),
-                ("ignored", False),
-                ("ignored", False),
+                " N ",
+                "   ",
+                None,
+                None,
             ],
         ) as get_text:
             service.prompt_atom_label(2)
@@ -275,7 +275,7 @@ class AtomLabelServiceTest(unittest.TestCase):
                 call(1, "C", record=True, show_carbon=False),
             ]
         )
-        self.assertEqual(get_text.call_args_list[-1].kwargs["text"], "")
+        self.assertEqual(get_text.call_args_list[-1].args[1], "")
 
     def test_merge_overlapping_atoms_deletes_self_loops_and_weaker_duplicates(
         self,

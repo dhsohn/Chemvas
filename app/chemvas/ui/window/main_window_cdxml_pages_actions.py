@@ -30,6 +30,8 @@ from chemvas.features.cdxml_page_files import (
     suggested_replaced_document_path,
     write_new_document,
 )
+from chemvas.features.export import open_error_message, save_error_message
+from chemvas.ui.dialogs.action_prompt import confirm_action, wait_cursor
 from chemvas.ui.window.cdxml_page_dialog import prompt_cdxml_page
 from chemvas.ui.window.main_window_ports import status_bar_for
 
@@ -108,8 +110,12 @@ def _read_pages(
     window: MainWindowLike, message_box: type[QMessageBox], path: str, error_title: str
 ) -> tuple[bytes, list[bytes]] | None:
     try:
-        return read_document_pages(path)
-    except (OSError, ValueError) as exc:
+        with wait_cursor():
+            return read_document_pages(path)
+    except OSError as exc:
+        message_box.warning(window, error_title, open_error_message(exc, path))
+        return None
+    except ValueError as exc:
         message_box.warning(
             window, error_title, f"Cannot read the pages of {Path(path).name}:\n{exc}"
         )
@@ -216,8 +222,14 @@ def extract_page_for_window(
     if destination is None:
         return False
     try:
-        saved = write_new_document(destination, pages[index])
-    except (OSError, ValueError) as exc:
+        with wait_cursor():
+            saved = write_new_document(destination, pages[index])
+    except OSError as exc:
+        message_box.warning(
+            window, f"{title} Error", save_error_message(exc, destination)
+        )
+        return False
+    except ValueError as exc:
         message_box.warning(
             window, f"{title} Error", f"Failed to save the page:\n{exc}"
         )
@@ -287,8 +299,14 @@ def replace_page_for_window(
         )
         return False
     try:
-        combined = replace_page_checked(raw, index, read_bounded_document(edited_path))
-    except (OSError, ValueError) as exc:
+        with wait_cursor():
+            combined = replace_page_checked(
+                raw, index, read_bounded_document(edited_path)
+            )
+    except OSError as exc:
+        message_box.warning(window, error_title, open_error_message(exc, edited_path))
+        return False
+    except ValueError as exc:
         message_box.warning(
             window,
             error_title,
@@ -306,8 +324,12 @@ def replace_page_for_window(
     if destination is None:
         return False
     try:
-        saved = write_new_document(destination, combined)
-    except (OSError, ValueError) as exc:
+        with wait_cursor():
+            saved = write_new_document(destination, combined)
+    except OSError as exc:
+        message_box.warning(window, error_title, save_error_message(exc, destination))
+        return False
+    except ValueError as exc:
         message_box.warning(window, error_title, f"Failed to save the new file:\n{exc}")
         return False
     status_bar_for(window).showMessage(
@@ -335,21 +357,22 @@ def offer_multipage_open(
     """
     message_box = QMessageBox if message_box is None else message_box
     try:
-        pages = split_multipage(read_bounded_document(path))
+        with wait_cursor():
+            pages = split_multipage(read_bounded_document(path))
     except (OSError, ValueError):
         return None
     if pages is None:
         return None
-    answer = message_box.question(
+    if not confirm_action(
+        message_box,
         window,
         "Multipage CDXML",
         f"{Path(path).name} has {len(pages)} pages, but Chemvas edits one page "
         "at a time.\n\nExtract one page into a new file and open it? "
         "The original file is not changed.",
-        QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-        QMessageBox.StandardButton.Yes,
-    )
-    if answer != QMessageBox.StandardButton.Yes:
+        "Extract Page...",
+        default_action=True,
+    ):
         return False
     return extract_page_for_window(
         window,

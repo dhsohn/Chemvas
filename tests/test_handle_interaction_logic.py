@@ -74,9 +74,9 @@ class HandleInteractionLogicTest(unittest.TestCase):
         scene.addItem(handle)
         zoomed = QTransform().scale(3.0, 3.0)
 
-        # Picked through the view transform, the grip is 8 px wide on screen
-        # (2.67 scene units at 300 %), not 8 scene units.
-        near = QPointF(10.0 + 1.0, 10.0)
+        # Picked through the view transform, the grip is 14 px wide on screen
+        # (4.67 scene units at 300 %), not 14 scene units.
+        near = QPointF(10.0 + 2.0, 10.0)
         far = QPointF(10.0 + 3.0, 10.0)
         self.assertIn(
             handle,

@@ -18,6 +18,7 @@ from chemvas.features.cdxml_document import (
 )
 from chemvas.features.cdxml_native_writer import update_native_document
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from tests.confirm_helpers import patch_confirmations
 
 # Keep Qt global caches and widget lifetimes within one application per process.
 pytestmark = pytest.mark.usefixtures("qt_application")
@@ -93,7 +94,15 @@ def test_save_edit_reopen_and_external_change_protection(tmp_path):
         old = path.read_bytes()
         path.write_bytes(old + b"\n")
         box.question.return_value = 0
-        assert not service.save_canvas_to_path(window, str(path), message_box=box)
+        confirmations = patch_confirmations()
+        for patcher in confirmations:
+            patcher.start()
+        try:
+            assert not service.save_canvas_to_path(window, str(path), message_box=box)
+        finally:
+            for patcher in confirmations:
+                patcher.stop()
+        box.question.assert_called_once()
         assert path.read_bytes() == old + b"\n"
         assert not box.warning.called, box.warning.call_args
     finally:

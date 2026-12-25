@@ -58,6 +58,7 @@ from chemvas.ui.window.main_window_context_bar_widgets import (
     icon_button,
     new_context_page,
     rotate_angle_input,
+    show_color_chip,
     slider_dropdown_button,
     text_choice_button,
 )
@@ -71,6 +72,8 @@ from chemvas.ui.window.main_window_toolbar_logic import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 
@@ -108,7 +111,14 @@ class AnnotationContextPage:
 
 
 @dataclass(frozen=True)
+class ColorContextPage(ButtonGroupPage):
+    reflect: Callable[[str | None], None]
+
+
+@dataclass(frozen=True)
 class ArrowContextPage(ButtonGroupPage):
+    preset_group: QButtonGroup
+    presets: dict[str, QToolButton]
     width_slider: QSlider
     head_slider: QSlider
 
@@ -370,6 +380,10 @@ def build_arrow_page(
         layout.addWidget(more_button)
 
     layout.addWidget(divider())
+    preset_group = QButtonGroup(page)
+    presets: dict[str, QToolButton] = {}
+    segments = SegmentedButtonGroup()
+    layout.addWidget(segments)
     for label in ARROW_PRESET_SPECS:
         button = text_choice_button(label, f"{label} arrow preset")
         button.clicked.connect(
@@ -377,7 +391,9 @@ def build_arrow_page(
                 window, v
             )
         )
-        layout.addWidget(button)
+        preset_group.addButton(button)
+        presets[label] = button
+        segments.add_button(button)
 
     layout.addWidget(divider())
     width = QSlider(Qt.Orientation.Horizontal)
@@ -418,7 +434,13 @@ def build_arrow_page(
 
     layout.addStretch(1)
     return ArrowContextPage(
-        page=page, group=group, buttons=buttons, width_slider=width, head_slider=head
+        page=page,
+        group=group,
+        buttons=buttons,
+        preset_group=preset_group,
+        presets=presets,
+        width_slider=width,
+        head_slider=head,
     )
 
 
@@ -697,7 +719,7 @@ def build_color_palette_page(
     tooltip_prefix: str,
     apply_preset,
     checkable: bool,
-) -> ButtonGroupPage:
+) -> ColorContextPage:
     page, layout = new_context_page()
     group = QButtonGroup(page)
     # Exclusive groups reject accessibility toggle on the already-checked swatch.
@@ -705,15 +727,23 @@ def build_color_palette_page(
     buttons: dict[str, QToolButton] = {}
     selected_color = QColor("#000000")
 
-    def apply_color(value: str) -> None:
+    def reflect(value: str | None) -> None:
+        """Show ``value`` as the swatch that has it, or beside "More colors".
+
+        A palette that colors the selection has no current color to show.
+        """
         nonlocal selected_color
-        selected_color = QColor(value)
-        apply_preset(value)
+        selected_color = QColor("#000000" if value is None else value)
         if checkable:
             for hex_value_key, button in buttons.items():
                 blocked = button.blockSignals(True)
                 button.setChecked(hex_value_key == value)
                 button.blockSignals(blocked)
+            show_color_chip(custom, None if value in buttons else value)
+
+    def apply_color(value: str) -> None:
+        apply_preset(value)
+        reflect(value)
 
     def choose_color() -> None:
         color = QColorDialog.getColor(selected_color, page, tooltip_prefix)
@@ -736,7 +766,7 @@ def build_color_palette_page(
     custom.clicked.connect(lambda _checked=False: choose_color())
     layout.addWidget(custom)
     layout.addStretch(1)
-    return ButtonGroupPage(page, group, buttons)
+    return ColorContextPage(page, group, buttons, reflect)
 
 
 __all__ = [

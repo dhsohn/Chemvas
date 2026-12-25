@@ -17,6 +17,7 @@ from chemvas.ui.canvas.canvas_bond_graphics_state import (
 )
 from chemvas.ui.canvas.canvas_hit_testing_service import CanvasHitTestingService
 from chemvas.ui.canvas.spatial_index_state import CanvasSpatialIndexState
+from chemvas.ui.selection.selection_handles import create_handle_item
 from tests.runtime_state import canvas_runtime_state
 
 
@@ -51,7 +52,7 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
         # editing the selected item; the atom and near-bond priority must not
         # hijack a press on one, or curved-arrow endpoints touching the
         # structure become unreachable.
-        handle_item = _FakeItem("handle")
+        handle_item = create_handle_item(QPointF(0.0, 0.0), "arrow_end", None)
         canvas = SimpleNamespace(
             renderer=_renderer_double(),
             viewportTransform=QTransform,
@@ -153,7 +154,11 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
         point = QPointF(0.0, 0.0)
         for foreground_kind in (None, "handle", "note"):
             with self.subTest(foreground=foreground_kind):
-                foreground = _FakeItem(foreground_kind) if foreground_kind else None
+                foreground = None
+                if foreground_kind == "handle":
+                    foreground = create_handle_item(point, "arrow_end", None)
+                elif foreground_kind:
+                    foreground = _FakeItem(foreground_kind)
                 items = [atom_item, mark_item]
                 if foreground is not None:
                     items.insert(0, foreground)

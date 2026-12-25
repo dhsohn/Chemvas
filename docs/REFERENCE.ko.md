@@ -14,7 +14,7 @@ chemvas --version     # package version without starting Qt
 ```
 
 - **그리기**: 상단 툴바에서 원하는 도구를 선택하고 캔버스를 클릭하거나 드래그합니다.
-- **템플릿 삽입**: 고리는 캔버스를 클릭하여 넣습니다. 분자 전체는 Insert ▸ Insert Structure Template에서 선택합니다.
+- **템플릿 삽입**: 고리는 캔버스를 클릭하여 넣습니다. 분자 전체는 Insert ▸ Structure Template에서 선택합니다.
 - **예제 파일 열기**: **File ▸ Open**으로 [`examples/`](../examples/) 디렉터리의 예제 문서를 열람할 수 있습니다 ([예제 README](../examples/README.ko.md) 참고).
 - **새 캔버스 (`Ctrl+N`)**: 현재 문서의 용지 크기, 방향, 결합 길이, 스타일 설정을 그대로 유지한 채 새 빈 캔버스를 엽니다.
 
@@ -39,7 +39,7 @@ chemvas --version     # package version without starting Qt
   - **빠른 삽입**: 벤젠, 사이클로알케인(3원환~8원환), 의자 형태 콘포메이션을 클릭 한 번으로 삽입합니다.
   - **고리 융합**: 기존 결합을 드래그하거나 결합 위에서 단축키 `a`(벤젠), `4`~`8`(4~8원환 정다각형 고리), `9`(의자형), `0`(반전 의자형)을 눌러 고리를 결합에 융합할 수 있습니다.
   - **고리 채움 (Ring Fill)**: 닫힌 고리 전체를 선택한 뒤 Ring Fill 팔레트를 열어 색상을 채웁니다.
-  - **구조 템플릿 라이브러리**: **Insert ▸ Insert Structure Template…**를 열면 이름 붙은 분자가 분류별로 화학식과 함께 나열됩니다. 목록을 검색해 범위를 좁힐 수 있고, 템플릿을 선택하면 미리보기가 표시됩니다. 하나를 고르고 **OK**를 누르거나 더블클릭하면 화면 중앙에 문서의 결합 길이에 맞춰 삽입됩니다. 붙여넣기와 같은 방식이라 Undo 한 번으로 되돌릴 수 있고, 삽입된 구조가 선택된 채 Select 도구로 전환되므로 바로 끌어서 옮길 수 있습니다. 같은 템플릿을 다시 넣으면 겹치지 않고 위치가 어긋나게 삽입됩니다. 템플릿은 전하나 연결 지점이 없는 중성의 완전한 분자이며, 일반 원자와 명시적 단일·이중 결합(방향족 고리는 하나의 케쿨레 구조), 암시적 수소로 그려집니다. 고리의 이차 질소에 결합한 수소는 N–H로 표시합니다.
+  - **구조 템플릿 라이브러리**: **Insert ▸ Structure Template…**를 열면 이름 붙은 분자가 분류별로 화학식과 함께 나열됩니다. 목록을 검색해 범위를 좁힐 수 있고, 템플릿을 선택하면 미리보기가 표시됩니다. 하나를 고르고 **OK**를 누르거나 더블클릭하면 화면 중앙에 문서의 결합 길이에 맞춰 삽입됩니다. 붙여넣기와 같은 방식이라 Undo 한 번으로 되돌릴 수 있고, 삽입된 구조가 선택된 채 Select 도구로 전환되므로 바로 끌어서 옮길 수 있습니다. 같은 템플릿을 다시 넣으면 겹치지 않고 위치가 어긋나게 삽입됩니다. 템플릿은 전하나 연결 지점이 없는 중성의 완전한 분자이며, 일반 원자와 명시적 단일·이중 결합(방향족 고리는 하나의 케쿨레 구조), 암시적 수소로 그려집니다. 고리의 이차 질소에 결합한 수소는 N–H로 표시합니다.
     - **방향족 헤테로고리**: Pyridine, Pyrimidine, Pyrazine, Pyrrole, Furan, Thiophene, Imidazole, Oxazole, Thiazole.
     - **포화 헤테로고리**: Piperidine, Piperazine, Morpholine, Tetrahydropyran, 1,4-Dioxane, Pyrrolidine, Tetrahydrofuran (THF).
     - **리간드**: Triphenylphosphine (PPh3), Tricyclohexylphosphine (PCy3), 2,2'-Bipyridine (bpy), TMEDA.
@@ -66,7 +66,7 @@ chemvas --version     # package version without starting Qt
 
 - **오비탈 (Orbitals)**
   - s, p, sp, sp2, sp3, d 오비탈 및 MO 결합/반결합 형태를 지원합니다.
-  - 선택 후 다시 클릭하면 크기 및 회전 핸들이 나타납니다. Phase On/Off로 음영을 전환할 수 있습니다.
+  - 오비탈을 클릭하면 크기 및 회전 핸들이 나타납니다. Phase On/Off로 음영을 전환할 수 있습니다.
 
 - **노트 (Notes / Text)**
   - 자유 텍스트 노트로 글꼴, 크기(6~96 pt), 굵기, 색상, 정렬, 위첨자/아래첨자를 지원합니다.

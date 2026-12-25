@@ -390,14 +390,14 @@ def _build_insert_menu(
     _add_action(
         insert_menu,
         window,
-        "Insert Image...",
+        "Image...",
         status_tip="Embed an original PNG or JPEG image in the current drawing",
         triggered=lambda: insert_image_for_window(window),
     )
     _add_action(
         insert_menu,
         window,
-        "Insert Structure Template...",
+        "Structure Template...",
         status_tip=(
             "Insert a named heterocycle, ligand or protecting group reagent "
             "at the center of the view"

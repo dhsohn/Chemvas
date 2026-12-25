@@ -5,6 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, override
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
@@ -16,6 +17,8 @@ from PyQt6.QtWidgets import (
     QVBoxLayout,
     QWidget,
 )
+
+from chemvas.shell.palette import PALETTE
 
 if TYPE_CHECKING:
     from PyQt6.QtGui import QFocusEvent
@@ -89,6 +92,18 @@ def align_checkbox(check: QCheckBox) -> None:
     check.setAttribute(Qt.WidgetAttribute.WA_LayoutUsesWidgetRect)
 
 
+def color_icon(widget: QWidget, color_name: str, size: int) -> QIcon:
+    """Draw the color with a neutral outline so white and dark stay visible."""
+    ratio = widget.devicePixelRatioF()
+    pixmap = QPixmap(round(size * ratio), round(size * ratio))
+    pixmap.setDevicePixelRatio(ratio)
+    pixmap.fill(QColor(PALETTE["text_faint"]))
+    painter = QPainter(pixmap)
+    painter.fillRect(1, 1, size - 2, size - 2, QColor(color_name))
+    painter.end()
+    return QIcon(pixmap)
+
+
 def secondary_label(text: str = "", parent: QWidget | None = None) -> QLabel:
     """Return a wrapped label for explanations, quieter than the field labels."""
     label = QLabel(text, parent)
@@ -111,6 +126,7 @@ __all__ = [
     "TrimmedDoubleSpinBox",
     "align_checkbox",
     "apply_dialog_margins",
+    "color_icon",
     "dialog_column",
     "focus_for_typing",
     "form_rows",

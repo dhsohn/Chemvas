@@ -167,7 +167,9 @@ def test_blank_canvas_shows_empty_state():
     window = build_main_window()
 
     def drive(dialog):
-        assert "nothing to export" in dialog.findChild(QLabel, "exportPreview").text()
+        assert (
+            "Draw something first" in dialog.findChild(QLabel, "exportPreview").text()
+        )
         export = next(
             b for b in dialog.findChildren(QPushButton) if b.text() == "Export"
         )

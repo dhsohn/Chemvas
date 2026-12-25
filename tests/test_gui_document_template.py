@@ -30,6 +30,7 @@ from chemvas.ui.scene.scene_decoration_access import (
 )
 from chemvas.ui.window.main_window_config import TEMPLATE_ENTRY_SPECS, TOOL_HINTS
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from tests.confirm_helpers import patch_confirmations
 from tests.document_file_helpers import read_document, write_payload_text
 
 
@@ -43,6 +44,9 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         self.window = build_main_window()
         self.window.show()
         active_canvas_for_window(self.window).setFocus()
+        for patcher in patch_confirmations():
+            patcher.start()
+            self.addCleanup(patcher.stop)
         self._drain_events()
 
     def tearDown(self) -> None:
@@ -235,7 +239,7 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
 
         self.assertEqual(self._current_file_path(), str(path))
         self.assertEqual(
-            self.window.statusBar().currentMessage(), f"Loaded: {Path(path).name}"
+            self.window.statusBar().currentMessage(), f"Opened: {Path(path).name}"
         )
         self.assertEqual(
             len(active_canvas_for_window(self.window).runtime_state.ring_items()), 1
@@ -641,7 +645,8 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         warning.assert_called_once_with(
             self.window,
             "Save Error",
-            "Failed to save file:\ndisk full",
+            'Chemvas could not save "renamed.cdxml". disk full. Your drawing is still '
+            "open; choose File > Save As to save it somewhere else.",
         )
         self.assertEqual(self._current_file_path(), "/tmp/original.cdxml")
         self.assertEqual(self.window.statusBar().currentMessage(), "Before save as")
@@ -762,7 +767,8 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
         warning.assert_called_once_with(
             self.window,
             "Save Error",
-            "Failed to save file:\ndisk full",
+            'Chemvas could not save "original.cdxml". disk full. Your drawing is still '
+            "open; choose File > Save As to save it somewhere else.",
         )
         self.assertEqual(self._current_file_path(), "/tmp/original.cdxml")
         self.assertEqual(self.window.statusBar().currentMessage(), "Before save")
@@ -800,8 +806,8 @@ class GuiDocumentAndTemplateTest(unittest.TestCase):
 
         warning.assert_called_once_with(
             self.window,
-            "Load Error",
-            "Failed to load file:\nInvalid Chemvas file. version must be an integer.",
+            "Open Error",
+            "Failed to open file:\nInvalid Chemvas file. version must be an integer.",
         )
         self.assertEqual(self._current_file_path(), "/tmp/original.cdxml")
         self.assertEqual(self.window.statusBar().currentMessage(), "Before load")

@@ -3,9 +3,11 @@ from __future__ import annotations
 from itertools import pairwise
 from typing import override
 
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtWidgets import QGraphicsItem, QGraphicsSimpleTextItem
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QFont, QPainterPath, QPen
+from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsSimpleTextItem
 
+from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items
 from chemvas.ui.molecule.bond_preview_access import (
@@ -41,6 +43,8 @@ from chemvas.ui.tools.tool_overlay_logic import activate_tool_no_drag
 
 
 class BondTool(Tool):
+    cursor_shape = Qt.CursorShape.CrossCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("bond", canvas, context=context)
         self._start_pos: QPointF | None = None
@@ -164,15 +168,32 @@ class BondTool(Tool):
         self._preview_signature = signature
         self._angle_guide = (chain.points[0], chain.axis_end)
 
-    def _chain_count_label(self, chain: ZigzagChain) -> QGraphicsSimpleTextItem:
-        """The live bond count, kept at screen size beside the chain's end."""
-        label = QGraphicsSimpleTextItem(str(chain.bond_count))
+    def _chain_count_label(self, chain: ZigzagChain) -> QGraphicsPathItem:
+        """The live bond count, kept at screen size beside the chain's end.
+
+        It is a badge like the angle guide's beside it, so it reads as
+        drawing feedback rather than ink.
+        """
+        font = QFont()
+        font.setPixelSize(10)
+        text = QGraphicsSimpleTextItem(str(chain.bond_count))
+        text.setFont(font)
+        text.setBrush(QColor(PALETTE["checked_text"]))
+        text.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+        text_rect = text.boundingRect()
+        # Under the angle badge, which sits as far above the same point.
+        rect = QRectF(12.0, 6.0, max(18.0, text_rect.width() + 12.0), 18.0)
+        path = QPainterPath()
+        path.addRoundedRect(rect, 4, 4)
+        label = QGraphicsPathItem(path)
+        label.setPen(QPen(QColor(PALETTE["checked_border"]), 0.75))
+        label.setBrush(QColor(PALETTE["checked_bg"]))
+        text.setParentItem(label)
+        text.setPos(rect.center() - text_rect.center())
         label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
         label.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         label.setZValue(1_000_000)
-        gap = self.canvas.renderer.style.bond_length_px * 0.3
-        end_x, end_y = chain.points[-1]
-        label.setPos(end_x + gap, end_y + gap)
+        label.setPos(*chain.axis_end)
         self.canvas.scene().addItem(label)
         return label
 

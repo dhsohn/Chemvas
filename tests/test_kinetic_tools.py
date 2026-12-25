@@ -351,6 +351,10 @@ class _FakeToolCanvas:
         # The snap reach is a screen distance, so it asks the view.
         return QTransform()
 
+    def viewport(self):
+        # The Line tool's angle guide repaints it.
+        return SimpleNamespace(update=lambda: None)
+
     def setDragMode(self, mode) -> None:
         self.drag_mode = mode
 

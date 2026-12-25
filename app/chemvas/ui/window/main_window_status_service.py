@@ -29,6 +29,7 @@ from chemvas.ui.selection.selection_queries import (
     selection_status_count_for,
 )
 from chemvas.ui.session.session_recovery_service import recover_unsaved_work_for_window
+from chemvas.ui.window.main_window_config import ROTATION_HANDLE_TYPE, TOOL_HINTS
 from chemvas.ui.window.main_window_document_dialogs import prompt_zoom_percent
 from chemvas.ui.window.main_window_ports import (
     active_canvas_or_none_for_window,
@@ -630,6 +631,13 @@ class MainWindowStatusService:
         if not tool_name:
             return "Choose a drawing tool"
         key = str(tool_name)
+        if key == "select" and selection_status_count_for(canvas):
+            # Say what the selection offers; the knob only when it is shown.
+            knob = any(
+                outline.data(1) == ROTATION_HANDLE_TYPE
+                for outline in canvas.runtime_state.selection_state.outlines
+            )
+            return TOOL_HINTS["select_rotation" if knob else "select_selection"]
         color = None
         if key == "color":
             tool = color_tool_for_window(window)

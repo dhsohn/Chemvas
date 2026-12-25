@@ -167,7 +167,7 @@ class MainWindowContextBarPagesTest(unittest.TestCase):
         self.assertEqual(page_labels["bond"], ["Bond"])
         self.assertEqual(page_labels["ring"], ["Ring"])
         self.assertEqual(page_labels["arrow"], ["Arrow"])
-        self.assertEqual(page_labels["bracket"], ["Bracket"])
+        self.assertEqual(page_labels["bracket"], ["Brackets"])
         self.assertEqual(page_labels["atom"], ["Atom"])
         self.assertEqual(page_labels["orbital"], ["Orbital"])
         self.assertEqual(page_labels["color"], ["Color"])

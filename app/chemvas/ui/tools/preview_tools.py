@@ -22,6 +22,7 @@ from chemvas.ui.tools.tool_overlay_logic import (
 
 
 class PreviewDragTool(Tool):
+    cursor_shape = Qt.CursorShape.CrossCursor
     # Tools that draw between structures snap the press point to nearby atoms.
     snap_start_point = False
 
@@ -232,6 +233,8 @@ class ShapeTool(PreviewDragTool):
 
 
 class OrbitalTool(Tool):
+    cursor_shape = Qt.CursorShape.CrossCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("orbital", canvas, context=context)
 

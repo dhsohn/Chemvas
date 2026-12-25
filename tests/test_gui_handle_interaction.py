@@ -41,7 +41,7 @@ class GuiHandleInteractionTest(unittest.TestCase):
         self.app.processEvents(QEventLoop.ProcessEventsFlag.AllEvents, 10)
         self.app.sendPostedEvents(None, QEvent.Type.DeferredDelete)
 
-    def test_selecting_orbital_twice_exposes_its_resize_handle(self):
+    def test_first_click_on_an_orbital_exposes_its_resize_handle(self):
         canvas = active_canvas_for_window(self.window)
         canvas.services.tool_mode_controller.set_tool("select")
         set_tool_setting_for(canvas, "active_orbital_type", "p")
@@ -50,9 +50,8 @@ class GuiHandleInteractionTest(unittest.TestCase):
         point = canvas.mapFromScene(
             orbital.childItems()[0].sceneBoundingRect().center()
         )
-        for _ in range(2):
-            QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
-            self.app.processEvents()
+        QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        self.app.processEvents()
         self.assertEqual(
             [
                 handle.data(1)
@@ -69,6 +68,23 @@ class GuiHandleInteractionTest(unittest.TestCase):
         self.assertGreater(orbital.scale(), 1.0)
         canvas.services.history_service.undo()
         self.assertAlmostEqual(orbital.scale(), 1.0)
+
+    def test_second_click_on_an_orbital_hides_its_handles(self):
+        canvas = active_canvas_for_window(self.window)
+        canvas.services.tool_mode_controller.set_tool("select")
+        set_tool_setting_for(canvas, "active_orbital_type", "p")
+        orbital = canvas.services.scene_decoration_service.add_orbital(QPointF(0, 0))
+        set_zoom_for(canvas, 1.0)
+        point = canvas.mapFromScene(
+            orbital.childItems()[0].sceneBoundingRect().center()
+        )
+        for count in (2, 0, 2):
+            QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+            self.app.processEvents()
+            self.assertEqual(
+                len(canvas.runtime_state.handle_state.active_handles), count
+            )
+            self.assertTrue(orbital.isSelected())
 
     def test_orbital_options_include_molecular_orbital_kinds(self):
         canvas = active_canvas_for_window(self.window)

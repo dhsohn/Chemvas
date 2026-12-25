@@ -8,6 +8,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
+    QComboBox,
     QDialog,
     QDoubleSpinBox,
     QFormLayout,
@@ -18,6 +19,7 @@ from PyQt6.QtWidgets import (
     QWidget,
 )
 
+from chemvas.ui.dialogs.atom_label_prompt import prompt_atom_symbol
 from chemvas.ui.dialogs.dialog_layout import TrimmedDoubleSpinBox, form_rows
 from chemvas.ui.dialogs.note_appearance_dialog import NoteAppearanceDialog
 from chemvas.ui.scene.image_actions import ImagePropertiesDialog
@@ -242,6 +244,48 @@ def test_export_labels_dim_with_their_fields(window):
             if not isinstance(label, QCheckBox):
                 assert label.isEnabled() == field.isEnabled(), label.text()
         assert not dialog.findChild(QDoubleSpinBox, "exportWidthSpin").isEnabled()
+        dialog.reject()
+
+    _drive(lambda: prompt_export_options(window), act)
+
+
+def test_note_rows_follow_their_check_box(window):
+    dialog = NoteAppearanceDialog(NOTE_VALUES, window)
+    fill = (dialog.colors["note_box_color"], dialog.numbers["note_box_alpha"])
+    border = (dialog.colors["note_border_color"], dialog.numbers["note_border_width"])
+    assert all(field.isEnabled() for field in fill)
+    assert not any(field.isEnabled() for field in border)
+    dialog.checks["note_box_enabled"].setChecked(False)
+    dialog.checks["note_border_enabled"].setChecked(True)
+    assert not any(field.isEnabled() for field in fill)
+    assert all(field.isEnabled() for field in border)
+
+
+def test_note_opacity_is_a_percentage_that_keeps_an_unedited_value(window):
+    dialog = NoteAppearanceDialog({**NOTE_VALUES, "note_box_alpha": 1 / 3}, window)
+    opacity = dialog.numbers["note_box_alpha"]
+    assert opacity.text() == "33.3333 %"
+    assert dialog.appearance_values()["note_box_alpha"] == 1 / 3
+    opacity.setValue(40)
+    assert dialog.appearance_values()["note_box_alpha"] == pytest.approx(0.4)
+
+
+def test_atom_prompt_replaces_the_old_symbol_and_can_be_cancelled(window):
+    def replace(dialog):
+        assert dialog.windowTitle() == "Atom Label"
+        QTest.keyClicks(dialog.focusWidget(), "OMe")
+        QTest.keyClick(dialog.focusWidget(), Qt.Key.Key_Return)
+
+    assert _drive(lambda: prompt_atom_symbol(window, "OH"), replace) == "OMe"
+    assert _drive(lambda: prompt_atom_symbol(window, "OH"), QDialog.reject) is None
+
+
+def test_export_fields_fit_their_widest_choice(window):
+    window.setStyleSheet(window.styleSheet() + "QComboBox { font-size: 20px; }")
+
+    def act(dialog):
+        combo = dialog.findChild(QComboBox, "exportSizeCombo")
+        assert combo.width() >= combo.sizeHint().width() > 210
         dialog.reject()
 
     _drive(lambda: prompt_export_options(window), act)

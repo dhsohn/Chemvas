@@ -380,7 +380,7 @@ class SelectTool(SelectionDragMixin, Tool):
                 self.canvas.services.selection.select_note(item)
             elif not self._select_structure_item(item):
                 return False
-            if item.data(0) == "shape":
+            if item.data(0) in {"shape", "orbital"}:
                 return self._begin_object_handle_toggle_or_drag(item, press_pos)
             atom_ids, selection_items = self._selection_drag_context()
             return self._begin_selection_drag(atom_ids, selection_items, press_pos)
@@ -394,8 +394,7 @@ class SelectTool(SelectionDragMixin, Tool):
                 return self.context.toggle_item_selection(item)
             if not self._select_structure_item(item):
                 return False
-            atom_ids, selection_items = self._selection_drag_context()
-            return self._begin_selection_drag(atom_ids, selection_items, press_pos)
+            return self._begin_arrow_handle_toggle_or_drag(item, press_pos)
         selected_arrow = self._selected_arrow_item_for_handle_toggle(snapshot)
         if (
             item is None

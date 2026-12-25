@@ -1,4 +1,3 @@
-import errno
 import os
 import tempfile
 import unittest
@@ -292,13 +291,9 @@ class OpenDocumentRoutingTest(unittest.TestCase):
                             open_document(str(path))
                     warning.assert_called_once_with(
                         window,
-                        "Load Error",
-                        "Failed to load file:\n"
-                        + str(
-                            FileNotFoundError(
-                                errno.ENOENT, os.strerror(errno.ENOENT), str(path)
-                            )
-                        ),
+                        "Open Error",
+                        f'Chemvas could not open "{path.name}". '
+                        "The file was moved, renamed or deleted.",
                     )
                     self.assertEqual(open_windows(), (window,))
                     self.assertEqual(

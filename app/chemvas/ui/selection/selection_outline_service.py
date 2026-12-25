@@ -31,6 +31,8 @@ from chemvas.ui.selection.selection_outline_items import (
 )
 from chemvas.ui.selection.selection_outline_paths import (
     ARROW_OBJECT_KINDS,
+    atom_outline_path,
+    note_outline_rect,
     simplified_outline_path,
 )
 from chemvas.ui.selection.selection_outline_paths import (
@@ -43,6 +45,7 @@ from chemvas.ui.selection.selection_outline_paths import (
     selection_path_for_object_item as build_selection_path_for_object_item,
 )
 from chemvas.ui.selection.selection_queries import (
+    rotation_targets_for,
     scene_selected_items_for,
     selected_ids_for,
 )
@@ -73,9 +76,9 @@ OBJECT_OVERLAY_KINDS = {
     "mark",
     "orbital",
 }
-# What the rotation knob turns about the frame's centre: the same items the
-# Edit rotate command turns, minus atom-bound marks (a mark alone would spin
-# about its own centre, which changes nothing).
+# The items that get a frame and its rotation knob by themselves. The other
+# items only join a frame that atoms or one of these call for; once drawn, it
+# encloses everything the knob turns.
 ROTATABLE_OBJECT_KINDS = {*ARROW_OBJECT_KINDS, "orbital"}
 
 
@@ -146,11 +149,16 @@ class SelectionOutlineService:
                 self.add_mark_owner_overlay(item)
         for group_rect in group_rects:
             self.add_selection_group_overlay(group_rect)
-        rotatable_items = [
-            item for item in object_items if item.data(0) in ROTATABLE_OBJECT_KINDS
-        ]
-        if selection_frame_applies(len(atom_ids), len(rotatable_items)):
-            frame_rect = self.selection_frame_rect(atom_ids, rotatable_items)
+        rotatable_count = sum(
+            item.data(0) in ROTATABLE_OBJECT_KINDS for item in object_items
+        )
+        if selection_frame_applies(len(atom_ids), rotatable_count):
+            turned_atom_ids, bound_marks, turned_items = rotation_targets_for(
+                self.canvas
+            )
+            frame_rect = self.selection_frame_rect(
+                turned_atom_ids, bound_marks + turned_items
+            )
             if frame_rect is not None:
                 self.add_selection_frame_overlay(frame_rect)
         emit_selection_info_for(self.canvas)
@@ -318,20 +326,17 @@ class SelectionOutlineService:
 
     def add_selection_object_overlay(self, item, color: QColor) -> None:
         if item.data(0) == "image":
-            outline = selection_group_outline_item(
+            path = QPainterPath()
+            path.addRect(
                 item.sceneBoundingRect().adjusted(
                     -IMAGE_SELECTION_PADDING,
                     -IMAGE_SELECTION_PADDING,
                     IMAGE_SELECTION_PADDING,
                     IMAGE_SELECTION_PADDING,
-                ),
-                color,
+                )
             )
-            outline.setData(2, {"kind": "object", "object_kind": "image"})
-            add_item_to_canvas_scene(self.canvas, outline)
-            append_selection_outline_for(self.canvas, outline)
-            return
-        path = self.selection_path_for_object_item(item)
+        else:
+            path = self.selection_path_for_object_item(item)
         if path.isEmpty():
             return
         outline = selection_object_outline_item(path, color)
@@ -368,11 +373,15 @@ class SelectionOutlineService:
                 atom_rect = atom_rect.united(label.sceneBoundingRect())
             rect = atom_rect if rect is None else rect.united(atom_rect)
         for item in items:
-            # An arrow's labels are its children and turn with it, so the frame
-            # (and the knob above it) clears them instead of sitting on them.
-            item_rect = item.sceneBoundingRect().united(
-                item.mapRectToScene(item.childrenBoundingRect())
-            )
+            if item.data(0) == "note":
+                # Its hidden background box is still a child, at its last size.
+                item_rect = item.mapRectToScene(note_outline_rect(item))
+            else:
+                # An arrow's labels are its children and turn with it, so the
+                # frame (and the knob above it) clears them.
+                item_rect = item.sceneBoundingRect().united(
+                    item.mapRectToScene(item.childrenBoundingRect())
+                )
             rect = item_rect if rect is None else rect.united(item_rect)
         if rect is None:
             return None
@@ -403,8 +412,7 @@ class SelectionOutlineService:
             rect = selection_indicator_rect_for_atom_for(self.canvas, atom_id)
             if rect is None:
                 continue
-            corner = min(rect.width(), rect.height()) / 2.0
-            component_path.addRoundedRect(rect, corner, corner)
+            component_path.addPath(atom_outline_path(rect))
         for bond_id in bond_ids:
             bond_path = self.selection_path_for_bond(bond_id)
             if not bond_path.isEmpty():

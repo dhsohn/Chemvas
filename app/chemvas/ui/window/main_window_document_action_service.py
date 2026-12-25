@@ -1,9 +1,11 @@
 from __future__ import annotations
 
 import os
+import re
 from pathlib import Path
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import QStandardPaths
 from PyQt6.QtWidgets import QFileDialog, QMessageBox
 
 from chemvas.core.document_io import (
@@ -26,7 +28,10 @@ from chemvas.features.export import (
     export_error_message,
     file_filter_for_format,
     normalize_export_path,
+    open_error_message,
     read_cdxml_label_bindings,
+    save_error_message,
+    suffix_for_format,
 )
 from chemvas.features.insertion import (
     annotation_mark_direction,
@@ -43,6 +48,7 @@ from chemvas.ui.canvas.canvas_document_state import (
     require_preserved_calculation_plan_for,
 )
 from chemvas.ui.canvas.canvas_view import CanvasView
+from chemvas.ui.dialogs.action_prompt import confirm_action, wait_cursor
 from chemvas.ui.export.reviewed_cdxml_snapshot import ReviewedCdxmlSnapshot
 from chemvas.ui.selection.selection_queries import (
     selected_structure_ids_for,
@@ -78,7 +84,7 @@ from chemvas.ui.window.main_window_ports import (
     document_session_service_for_window,
     status_bar_for,
 )
-from chemvas.ui.window.recent_documents_store import record_recent
+from chemvas.ui.window.recent_documents_store import load_recent, record_recent
 
 if TYPE_CHECKING:
     from chemvas.ui.window.main_window_like import MainWindowLike
@@ -95,6 +101,36 @@ def _new_file_dialog_options(create_only: bool) -> dict[str, QFileDialog.Option]
             | QFileDialog.Option.DontConfirmOverwrite
         }
     return {}
+
+
+def _default_directory() -> str:
+    """The latest recent document's folder, else Documents, else home."""
+    recent = load_recent()
+    documents = QStandardPaths.writableLocation(
+        QStandardPaths.StandardLocation.DocumentsLocation
+    )
+    for folder in (os.path.dirname(recent[0]) if recent else "", documents):
+        if folder and os.path.isdir(folder):
+            return folder
+    return str(Path.home())
+
+
+def _suggested_file_name(display_name: str, suffix: str) -> str:
+    # Recovered copies carry the extension before their "(recovered copy)" tag.
+    stem = re.sub(r"\.(cdxml|mol)(?=$| )", "", display_name, flags=re.IGNORECASE)
+    stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
+    # Leave room for the suffix within the 255-byte file name limit.
+    stem = stem.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").rstrip(" .")
+    return f"{stem or 'Untitled'}{suffix}"
+
+
+def _save_failure_text(error: Exception, path: str) -> str:
+    if isinstance(error, OSError):
+        return (
+            f"{save_error_message(error, path)} Your drawing is still open; "
+            "choose File > Save As to save it somewhere else."
+        )
+    return f"Failed to save file:\n{error}"
 
 
 def _warn_about_external_cdxml(window: MainWindowLike) -> None:
@@ -164,7 +200,27 @@ class MainWindowDocumentActionService:
         current_path = self.current_file_path(window)
         if current_path:
             return str(Path(current_path).with_suffix(".mol"))
-        return ""
+        return self._untitled_dialog_path(window, ".mol")
+
+    def _untitled_dialog_path(
+        self, window: MainWindowLike, suffix: str, *, canvas: CanvasView | None = None
+    ) -> str:
+        target = active_canvas_for_window(window) if canvas is None else canvas
+        name = window.services.canvas_document_service.display_name(target)
+        return os.path.join(_default_directory(), _suggested_file_name(name, suffix))
+
+    def _default_figure_path(self, window: MainWindowLike, fmt: str) -> str:
+        current = self.current_file_path(window)
+        metadata = active_canvas_for_window(
+            window
+        ).runtime_state.document_metadata_state
+        original = metadata.protected_import_source_path or current
+        if fmt == "cdxml" and original:
+            # An export may not replace the open document or its import source.
+            return suggested_partial_import_copy_path(original)
+        return default_export_path(current, fmt) or self._untitled_dialog_path(
+            window, suffix_for_format(fmt) or ".svg"
+        )
 
     def default_save_dialog_path(
         self, window: MainWindowLike, *, canvas: CanvasView | None = None
@@ -178,7 +234,7 @@ class MainWindowDocumentActionService:
         )
         if protected:
             return suggested_partial_import_copy_path(protected)
-        return ""
+        return self._untitled_dialog_path(window, ".cdxml", canvas=target)
 
     def save_canvas_to_path(
         self,
@@ -264,25 +320,24 @@ class MainWindowDocumentActionService:
                             if expected is None
                             else "This file changed or was removed outside Chemvas."
                         )
-                        answer = message_box.question(
+                        if not confirm_action(
+                            message_box,
                             window,
                             "File Changed",
                             reason + "\nReplace the file with this drawing?\n"
-                            "Choose No to keep both versions, then use Save As to save elsewhere.",
-                            QMessageBox.StandardButton.Yes
-                            | QMessageBox.StandardButton.No,
-                            QMessageBox.StandardButton.No,
-                        )
-                        if answer != QMessageBox.StandardButton.Yes:
+                            "To keep both versions, choose Cancel, then File > Save As.",
+                            "Replace",
+                        ):
                             return False
             if (
                 checked_output_destination(path, "cdxml", metadata, saving=True)
                 != destination
             ):
                 raise DocumentChangedOnDiskError(path)
-            warnings = target.services.canvas_document_session_service.save_to_file(
-                write_path, baseline=baseline
-            )
+            with wait_cursor():
+                warnings = target.services.canvas_document_session_service.save_to_file(
+                    write_path, baseline=baseline
+                )
         except DocumentChangedOnDiskError:
             message_box.warning(
                 window,
@@ -293,7 +348,7 @@ class MainWindowDocumentActionService:
             )
             return False
         except Exception as exc:
-            message_box.warning(window, "Save Error", f"Failed to save file:\n{exc}")
+            message_box.warning(window, "Save Error", _save_failure_text(exc, path))
             return False
         documents = window.services.canvas_document_service
         source_digest = target.runtime_state.document_metadata_state.source_sha256
@@ -353,14 +408,13 @@ class MainWindowDocumentActionService:
         """
         if Path(path) == Path(dialog_path) or path.baseline.sha256 is None:
             return True
-        choice = message_box.question(
+        if not confirm_action(
+            message_box,
             parent,
             "Confirm Overwrite",
             f"{os.path.basename(path)} already exists.\nDo you want to replace it?",
-            QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.No,
-            QMessageBox.StandardButton.No,
-        )
-        if choice != QMessageBox.StandardButton.Yes:
+            "Replace",
+        ):
             return False
         path.verify()
         return True
@@ -426,7 +480,10 @@ class MainWindowDocumentActionService:
                 ):
                     return False
         except (OSError, ValueError, DocumentChangedOnDiskError) as exc:
-            message_box.warning(window, "Save Error", str(exc))
+            message = (
+                _save_failure_text(exc, path) if isinstance(exc, OSError) else str(exc)
+            )
+            message_box.warning(window, "Save Error", message)
             return False
         return self.save_canvas_to_path(
             window, path, canvas=target, message_box=message_box
@@ -458,6 +515,11 @@ class MainWindowDocumentActionService:
                 message_box.warning(dialog_parent, "Export Error", message)
                 report(f"Export failed: {message}")
                 return
+        elif not active_canvas_for_window(window).model.atoms:
+            message = "There is no structure to export. Draw a molecule first."
+            message_box.warning(dialog_parent, "Export Error", message)
+            report(f"Export failed: {message}")
+            return
 
         dialog_path, _ = file_dialog.getSaveFileName(
             dialog_parent,
@@ -483,11 +545,16 @@ class MainWindowDocumentActionService:
                 dialog_parent, dialog_path, path, message_box
             ):
                 return
-            document_session_service_for_window(window).export_mol(
-                path, selected_only=selected_only
-            )
+            with wait_cursor():
+                document_session_service_for_window(window).export_mol(
+                    path, selected_only=selected_only
+                )
         except Exception as exc:
-            message = str(exc) or "Failed to export MOL."
+            message = (
+                export_error_message(exc)
+                if isinstance(exc, OSError)
+                else str(exc) or "Failed to export MOL."
+            )
             message_box.warning(
                 dialog_parent, "Export Error", f"Failed to export MOL:\n{message}"
             )
@@ -512,7 +579,7 @@ class MainWindowDocumentActionService:
         dialog_path, _ = file_dialog.getSaveFileName(
             window,
             "Export Figure",
-            default_export_path(self.current_file_path(window), fmt),
+            self._default_figure_path(window, fmt),
             file_filter_for_format(fmt),
             **_new_file_dialog_options(create_only),
         )
@@ -544,18 +611,19 @@ class MainWindowDocumentActionService:
                         window, options.cdxml_label_bindings_path, scope=options.scope
                     )
                 )
-            document_session_service_for_window(window).export_figure(
-                path,
-                fmt=fmt,
-                scope=options.scope,
-                dpi=options.dpi,
-                background=options.background,
-                sizing=options.sizing,
-                target_width_mm=options.target_width_mm,
-                max_height_mm=options.max_height_mm,
-                min_font_pt=options.min_font_pt,
-                **binding_options,
-            )
+            with wait_cursor():
+                document_session_service_for_window(window).export_figure(
+                    path,
+                    fmt=fmt,
+                    scope=options.scope,
+                    dpi=options.dpi,
+                    background=options.background,
+                    sizing=options.sizing,
+                    target_width_mm=options.target_width_mm,
+                    max_height_mm=options.max_height_mm,
+                    min_font_pt=options.min_font_pt,
+                    **binding_options,
+                )
         except Exception as exc:
             message_box.warning(
                 window,
@@ -619,8 +687,8 @@ class MainWindowDocumentActionService:
         file_dialog = QFileDialog if file_dialog is None else file_dialog
         dialog_path, _ = file_dialog.getOpenFileName(
             window,
-            "Load Drawing",
-            "",
+            "Open Drawing",
+            _default_directory(),
             "CDXML / MDL Molfile (*.cdxml *.mol);;ChemDraw XML (*.cdxml);;MDL Molfile (*.mol);;All Files (*)",
         )
         path = (
@@ -651,7 +719,7 @@ class MainWindowDocumentActionService:
         if not is_desktop_document_path(path):
             message_box.warning(
                 window,
-                "Load Error",
+                "Open Error",
                 "Unsupported file type. Open a .cdxml or .mol file.",
             )
             return False
@@ -673,7 +741,9 @@ class MainWindowDocumentActionService:
             try:
                 Path(path).stat()
             except OSError as error:
-                message_box.warning(window, "Load Error", str(error))
+                message_box.warning(
+                    window, "Open Error", open_error_message(error, path)
+                )
                 return False
         # If this exact file is already open, switch to that window instead of
         # spawning a second, independently-editable copy.
@@ -718,7 +788,8 @@ class MainWindowDocumentActionService:
         state_opened = False
         try:
             if Path(path).suffix.lower() == ".mol":
-                state = self._imported_molfile_state(window, path)
+                with wait_cursor():
+                    state = self._imported_molfile_state(window, path)
                 target = target_provider() if target_provider is not None else window
                 # An imported MOL has no backing .cdxml document: open it
                 # unbound (no file path, not in recents) so it reads as a new
@@ -749,7 +820,8 @@ class MainWindowDocumentActionService:
                 )
                 if handled is not None:
                     return handled
-            loaded = read_document(path)
+            with wait_cursor():
+                loaded = read_document(path)
             protected = getattr(loaded, "protected_import_source_path", None)
             if protected:
                 answer = message_box.question(
@@ -791,12 +863,18 @@ class MainWindowDocumentActionService:
                 and target not in previous_windows
             ):
                 target.close_after_confirmation()
-            message_box.warning(window, "Load Error", f"Failed to load file:\n{exc}")
+            message_box.warning(
+                window,
+                "Open Error",
+                open_error_message(exc, path)
+                if isinstance(exc, OSError)
+                else f"Failed to open file:\n{exc}",
+            )
             return False
         if protected:
             status_bar_for(target).showMessage("Save under a new name.", 6000)
         else:
-            status_bar_for(target).showMessage(f"Loaded: {Path(path).name}", 6000)
+            status_bar_for(target).showMessage(f"Opened: {Path(path).name}", 6000)
             record_recent(path)
         # Capture the newly-opened document in the session now, so opening a file
         # and quitting before the next timer tick does not drop it from restore.
@@ -883,6 +961,8 @@ class MainWindowDocumentActionService:
         if not documents.is_dirty(canvas):
             return True
         name = documents.display_name(canvas)
+        window.raise_()
+        window.activateWindow()
         choice = message_box.question(
             window,
             "Save Changes",

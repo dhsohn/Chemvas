@@ -9,25 +9,50 @@ from PyQt6.QtGui import QColor, QFont, QPainterPath, QPen
 
 from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
+from chemvas.ui.canvas.canvas_scene_items_state import SCENE_ITEM_COLLECTION_ATTRS
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 
 _START_HINT_TITLE = "Start drawing"
 _START_HINT_LINES = (
-    "Pick a tool above, then click or drag on the page",
+    "Drag on the page to draw, or pick another tool above",
     "Insert menu for ready-made structures and images",
 )
-_START_HINT_WIDTH = 340.0
+_START_HINT_WIDTH = 360.0
+
+
+def _start_hint_applies(canvas) -> bool:
+    """Whether the document is empty and no press has begun drawing in it.
+
+    Hover and insert previews are scene items too, so the document is asked
+    instead of the scene. A note counts from the moment it opens for typing.
+    """
+    if canvas.model.atoms:
+        return False
+    state = canvas.runtime_state
+    if any(
+        state.document_collection(name).order for name in SCENE_ITEM_COLLECTION_ATTRS
+    ):
+        return False
+    tool = canvas.services.tool_controller.active
+    return tool is None or not tool.has_active_gesture
+
+
+def refresh_start_hint_for(canvas) -> bool:
+    """Repaint the page if the hint has come or gone; returns whether it applies.
+
+    Only an edited region repaints by itself, and the hint is elsewhere.
+    """
+    state = canvas.runtime_state.input_view_state
+    applies = _start_hint_applies(canvas)
+    if applies != state.start_hint_shown:
+        state.start_hint_shown = applies
+        canvas.viewport().update()
+    return applies
 
 
 def _draw_start_hint(canvas, painter, transform) -> None:
-    """Say how to begin on an empty page; the first item drawn removes it."""
-    state = canvas.runtime_state.input_view_state
-    empty = not canvas.model.atoms and not canvas.scene().items()
-    if empty != state.start_hint_shown:
-        # Only the edited region repaints by itself, and the hint is elsewhere.
-        state.start_hint_shown = empty
-        canvas.viewport().update()
-    if not empty:
+    """Say how to begin on an empty page; drawing on it removes the hint."""
+    if not refresh_start_hint_for(canvas):
         return
     sheet = transform.mapRect(sheet_rect_for(canvas))
     if sheet.width() < _START_HINT_WIDTH:

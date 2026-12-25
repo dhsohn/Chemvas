@@ -31,6 +31,7 @@ from chemvas.shell.window_registry import (
 )
 from chemvas.shell.window_registry import open_windows as default_open_windows
 from chemvas.ui.canvas.canvas_document_metadata_state import document_dirty_status_for
+from chemvas.ui.dialogs.action_prompt import confirm_action
 from chemvas.ui.session.app_data_paths import existing_session_roots, sessions_dir
 from chemvas.ui.session.session_snapshot_store import (
     SnapshotCleanupError,
@@ -261,15 +262,15 @@ class SessionRecoveryService:
             return
         retrying_handoff = bool(self._pending_release)
         if not retrying_handoff:
-            answer = QMessageBox.question(
+            if not confirm_action(
+                QMessageBox,
                 window,
                 "Recover Unsaved Work",
                 "Open unsaved drawings from interrupted sessions as new copies? "
                 "Your open drawings and saved files will stay unchanged.",
-                QMessageBox.StandardButton.Yes | QMessageBox.StandardButton.Cancel,
-                QMessageBox.StandardButton.Yes,
-            )
-            if answer != QMessageBox.StandardButton.Yes:
+                "Recover",
+                default_action=True,
+            ):
                 return
         # Both entry points use restore_previous's handoff rule: retry saving
         # already-open copies before considering any source documents again.

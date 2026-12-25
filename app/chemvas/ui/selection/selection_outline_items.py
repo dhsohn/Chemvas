@@ -12,7 +12,6 @@ from chemvas.ui.selection.selection_style_access import (
     SELECTION_OUTLINE_SCREEN_PX,
     group_box_corner_radius,
 )
-from chemvas.ui.window.main_window_config import SELECTION_FRAME_RADIUS
 
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QGraphicsPathItem
@@ -84,8 +83,9 @@ def selection_frame_outline_items(
     Both live in the outline layer so they move with a drag and go with the
     selection; the knob alone is a handle, so the select tool can grip it.
     """
+    # Square like a selected note's box; a rounded corner would grow with zoom.
     path = QPainterPath()
-    path.addRoundedRect(rect, SELECTION_FRAME_RADIUS, SELECTION_FRAME_RADIUS)
+    path.addRect(rect)
     frame = NoSelectPathItem(path)
     frame.setData(0, "selection_outline")
     frame.setData(2, {"kind": "frame"})

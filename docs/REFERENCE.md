@@ -14,7 +14,7 @@ chemvas --version     # package version without starting Qt
 ```
 
 - **Drawing**: Select a tool from the toolbar and click/drag on the canvas.
-- **Templates**: Click the canvas to place a ring. Use Insert ▸ Insert Structure Template for a complete molecule.
+- **Templates**: Click the canvas to place a ring. Use Insert ▸ Structure Template for a complete molecule.
 - **Sample Files**: Open pre-built examples via **File ▸ Open** from [`examples/`](../examples/) (see [examples README](../examples/README.md)).
 - **New Canvas (`Ctrl+N`)**: Opens a fresh canvas inheriting page size, orientation, bond length, and styling from the active document.
 
@@ -39,7 +39,7 @@ chemvas --version     # package version without starting Qt
   - **Quick Insertion**: Benzene, cycloalkanes (3- to 8-membered), and chair conformations.
   - **Ring Fusion**: Drag from an existing bond or press `a` (benzene), `4`–`8` (4- to 8-membered regular ring), `9` (chair), or `0` (mirrored chair) over a bond to fuse a ring.
   - **Ring Fill**: Select a completed ring cycle and open the Ring Fill palette to apply colored fills.
-  - **Structure template library**: **Insert ▸ Insert Structure Template…** opens a list of named molecules grouped by category, each with its formula. Search the list to narrow it, and select a template to see a preview. Click **OK** (or double-click it) to insert it at the center of the view, scaled to the document bond length. It is inserted like a paste: one Undo step, the result is selected, and the Select tool becomes active so you can drag it into place. Inserting the same template again offsets the copy instead of stacking it. Templates are neutral, complete molecules drawn as plain atoms with explicit single and double bonds (aromatic rings in one Kekulé form) and no attachment points. Secondary ring nitrogens show N–H explicitly. Other hydrogens are implicit.
+  - **Structure template library**: **Insert ▸ Structure Template…** opens a list of named molecules grouped by category, each with its formula. Search the list to narrow it, and select a template to see a preview. Click **OK** (or double-click it) to insert it at the center of the view, scaled to the document bond length. It is inserted like a paste: one Undo step, the result is selected, and the Select tool becomes active so you can drag it into place. Inserting the same template again offsets the copy instead of stacking it. Templates are neutral, complete molecules drawn as plain atoms with explicit single and double bonds (aromatic rings in one Kekulé form) and no attachment points. Secondary ring nitrogens show N–H explicitly. Other hydrogens are implicit.
     - **Aromatic heterocycles**: Pyridine, Pyrimidine, Pyrazine, Pyrrole, Furan, Thiophene, Imidazole, Oxazole, Thiazole.
     - **Saturated heterocycles**: Piperidine, Piperazine, Morpholine, Tetrahydropyran, 1,4-Dioxane, Pyrrolidine, Tetrahydrofuran (THF).
     - **Ligands**: Triphenylphosphine (PPh3), Tricyclohexylphosphine (PCy3), 2,2'-Bipyridine (bpy), TMEDA.
@@ -66,7 +66,7 @@ chemvas --version     # package version without starting Qt
 
 - **Orbitals**
   - Supports s, p, sp, sp2, sp3, d, and MO bonding/antibonding representations.
-  - Click a selected orbital to access scale and rotation handles. Toggle orbital shading via Phase On/Off.
+  - Click an orbital to show its scale and rotation handles. Toggle orbital shading via Phase On/Off.
 
 - **Notes (Text)**
   - Rich-text notes with customizable font family, size (6–96 pt), weight, color, alignment, and sub/superscripts.

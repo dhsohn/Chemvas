@@ -12,6 +12,7 @@ from chemvas.features.export import export_error_message, svg_viewport_size_poin
 from chemvas.shell.palette import PALETTE
 from chemvas.ui.dialogs.dialog_layout import secondary_label
 from chemvas.ui.export.export_guard_service import validate_export_budget
+from chemvas.ui.export.export_scope import collect_export_items, content_bounds
 from chemvas.ui.export.export_vector import pdf_page_size
 from chemvas.ui.export.figure_export_service import FigureExportService
 from chemvas.ui.export.reviewed_cdxml_snapshot import canvas_figure_scene
@@ -63,16 +64,17 @@ class FigureExportPreview(QWidget):
         self.dimensions.clear()
         self.note.setText("Adjust the options to preview and export.")
         if canvas is None:
-            message = "Open a drawing to preview and export."
-            self.image.setText(message)
-            self.image.setAccessibleName(message)
-            self.image.setAccessibleDescription(message)
+            self._show_message("Open a drawing to preview and export.")
             return False
         try:
             with canvas_figure_scene(canvas, fmt=fmt, scope=scope) as (
                 context,
                 selection,
             ):
+                if content_bounds(collect_export_items(context.scene)) is None:
+                    self.note.clear()
+                    self._show_message("Draw something first, then export it.")
+                    return False
                 image, plan = FigureExportService(context).preview_figure_export(
                     scope=scope,
                     selection=selection,
@@ -113,8 +115,10 @@ class FigureExportPreview(QWidget):
             )
             return True
         except ValueError as error:
-            message = export_error_message(error)
-            self.image.setText(message)
-            self.image.setAccessibleName(message)
-            self.image.setAccessibleDescription(message)
+            self._show_message(export_error_message(error))
             return False
+
+    def _show_message(self, message: str) -> None:
+        self.image.setText(message)
+        self.image.setAccessibleName(message)
+        self.image.setAccessibleDescription(message)

@@ -177,7 +177,7 @@ def alignment_selection_summary(objects: Sequence[AlignObject]) -> str:
         counts[kind] += 1
     return (
         ", ".join(
-            f"{count} {kind}{'s' if count != 1 and kind != 'text' else ''}"
+            f"{count} {kind}{'s' if count != 1 else ''}"
             for kind, count in sorted(counts.items())
         )
         or "None"

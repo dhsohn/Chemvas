@@ -473,8 +473,9 @@ class StructureTemplateDialog(QDialog):
         self._accept_button().setEnabled(template is not None)
         self.preview.set_template(template)
         if template is None:
-            self.preview_name.setText("No structure selected")
-            self.preview_detail.setText("Choose a row to preview it.")
+            # The preview says what to do; a space keeps the height of each line.
+            self.preview_name.setText(" ")
+            self.preview_detail.setText(" ")
         else:
             self.preview_name.setText(template.name)
             self.preview_detail.setText(

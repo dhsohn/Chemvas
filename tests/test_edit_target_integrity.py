@@ -148,7 +148,7 @@ def test_unsupported_dotted_overlay_gives_guidance_without_order_loss(drawing, s
     window, canvas = drawing
     _load(canvas, style=style, order=2)
     _tool(window, "bond")
-    _button(window, "Dotted bond")
+    _button(window, "Dotted bond (D)")
     before = canvas.services.canvas_document_session_service.snapshot_state()
     history = canvas.services.history_service
     stacks = history.capture_stack_snapshot()
@@ -345,7 +345,7 @@ def test_supported_dotted_overlays_keep_order_and_repeated_click_is_noop(
     window, canvas = drawing
     _load(canvas, style=style, order=2)
     _tool(window, "bond")
-    _button(window, "Dotted bond")
+    _button(window, "Dotted bond (D)")
     before = canvas.services.canvas_document_session_service.snapshot_state()
     history = canvas.services.history_service
     _click(canvas, QPointF())

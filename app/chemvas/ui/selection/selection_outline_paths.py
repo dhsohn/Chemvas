@@ -2,13 +2,14 @@ from __future__ import annotations
 
 from collections.abc import Callable
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QPainterPath, QPainterPathStroker, QPen, QTransform
 from PyQt6.QtWidgets import (
     QGraphicsItem,
     QGraphicsLineItem,
     QGraphicsPathItem,
     QGraphicsPolygonItem,
+    QGraphicsRectItem,
     QGraphicsTextItem,
 )
 
@@ -42,6 +43,22 @@ def simplified_outline_path(
     simplified = reduced.map(enlarged.simplified())
     simplified.setFillRule(Qt.FillRule.WindingFill)
     return simplified
+
+
+def atom_outline_path(rect: QRectF) -> QPainterPath:
+    """The mark around one atom: a circle, or a capsule around a longer label."""
+    corner = min(rect.width(), rect.height()) / 2.0
+    path = QPainterPath()
+    path.addRoundedRect(rect, corner, corner)
+    return path
+
+
+def note_outline_rect(item: QGraphicsTextItem) -> QRectF:
+    """The box a note draws, or its text when it draws none, in item coordinates."""
+    box = item.data(20)
+    if isinstance(box, QGraphicsRectItem) and box.isVisible():
+        return box.rect()
+    return item.boundingRect()
 
 
 def selection_line_stroke_path(
@@ -147,6 +164,8 @@ __all__ = [
     "ARROW_OBJECT_KINDS",
     "LineStrokePathBuilder",
     "PenWidthGetter",
+    "atom_outline_path",
+    "note_outline_rect",
     "selection_line_stroke_path",
     "selection_path_for_bond_item",
     "selection_path_for_object_item",

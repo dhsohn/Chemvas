@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
 from PyQt6.QtGui import QTransform
 from PyQt6.QtWidgets import QGraphicsPathItem
 
@@ -69,7 +69,7 @@ class CanvasHitTestingService:
         )
 
     def item_at_scene_pos(self, pos: QPointF, *, prefer_marks: bool = False):
-        handle_item = None
+        handle_items = []
         atom_item = None
         mark_item = None
         bond_item = None
@@ -94,8 +94,8 @@ class CanvasHitTestingService:
                 parent = item.parentItem()
                 if parent is not None and parent.data(0) == "orbital":
                     item, kind = parent, "orbital"
-            if kind == "handle" and handle_item is None:
-                handle_item = item
+            if kind == "handle":
+                handle_items.append(item)
                 continue
             if kind == "atom" and atom_item is None:
                 atom_item = item
@@ -126,6 +126,7 @@ class CanvasHitTestingService:
                 foreground_note = item
             if other_item is None:
                 other_item = item
+        handle_item = self._handle_at(handle_items, pos) if handle_items else None
         if handle_item is not None:
             # Handles are drawn above everything and exist only while the user
             # is editing the selected item; letting the atom/near-bond
@@ -172,6 +173,44 @@ class CanvasHitTestingService:
             return self._arrow_near(pos, stop_at=other_item) or other_item
         return other_item
 
+    def _handle_at(self, handles: list, pos: QPointF):
+        """The nearest handle, or None where the middle of its item is nearer.
+
+        Handles are gripped in a wider circle than they draw, so on a short
+        arrow the circles meet; its middle stays free to move the arrow by.
+        """
+        view_transform = self._viewport_transform()
+        point = view_transform.map(pos)
+
+        def screen_distance(scene_pos: QPointF, offset: QPointF) -> float:
+            delta = view_transform.map(scene_pos) + offset - point
+            return math.hypot(delta.x(), delta.y())
+
+        distance, handle = min(
+            (
+                (screen_distance(handle.scenePos(), handle.hit_center), handle)
+                for handle in handles
+            ),
+            key=lambda entry: entry[0],
+        )
+        target = handle.data(2)
+        if target is None:
+            return handle
+        if target.data(0) == "orbital" or str(handle.data(1)).startswith("curved_"):
+            # Orbital grips keep their distance from its anchor, and a curve
+            # has a handle at its middle already.
+            return handle
+        middle = target.sceneBoundingRect().center()
+        if screen_distance(middle, QPointF()) >= distance:
+            return handle
+        # The middle of an arc is off its line: only what is there can be moved.
+        on_target = (
+            self._arrow_near(pos) is target
+            if target.data(0) in VALID_ARROW_KINDS
+            else target.contains(target.mapFromScene(pos))
+        )
+        return None if on_target else handle
+
     def _arrow_near(self, pos: QPointF, *, stop_at=None):
         view_transform = self._viewport_transform()
         inverse, invertible = view_transform.inverted()
@@ -212,9 +251,19 @@ class CanvasHitTestingService:
         return nearest
 
     def item_at_event(self, event, *, prefer_marks: bool = False):
-        return self.item_at_scene_pos(
+        item = self.item_at_scene_pos(
             self.scene_pos_from_event(event), prefer_marks=prefer_marks
         )
+        if (
+            item is not None
+            and item.data(0) == "handle"
+            and item.data(2) is not None
+            and event.type() == QEvent.Type.MouseButtonDblClick
+        ):
+            # A double click is meant for the object: the first of its clicks
+            # may only just have put this handle under the pointer.
+            return item.data(2)
+        return item
 
     def grid_cell_size(self) -> float:
         return max(8.0, self.canvas.renderer.style.bond_length_px)

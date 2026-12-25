@@ -3,9 +3,9 @@ from __future__ import annotations
 from typing import cast, override
 
 from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtWidgets import QInputDialog
 
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.dialogs.atom_label_prompt import prompt_atom_symbol
 from chemvas.ui.molecule.atom_label_access import (
     add_labelled_atom_for,
     add_or_update_atom_label,
@@ -21,6 +21,8 @@ from chemvas.ui.tools.tool_overlay_logic import activate_tool_no_drag
 
 
 class TextTool(Tool):
+    cursor_shape = Qt.CursorShape.CrossCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("text", canvas, context=context)
 
@@ -66,15 +68,10 @@ class TextTool(Tool):
         )
         text = input_plan.text
         if input_plan.needs_prompt:
-            text, ok = QInputDialog.getText(
-                self.canvas,
-                "Atom Label",
-                "Enter atom symbol:",
-                text=input_plan.initial,
-            )
-            if not ok:
+            typed = prompt_atom_symbol(self.canvas, input_plan.initial)
+            if typed is None:
                 return True
-            text = normalize_text_symbol(text)
+            text = normalize_text_symbol(typed)
         apply_text_input(
             target,
             cast("str", text),

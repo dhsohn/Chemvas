@@ -1,5 +1,7 @@
 from __future__ import annotations
 
+from typing import override
+
 from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPen
 from PyQt6.QtWidgets import (
@@ -28,12 +30,49 @@ from chemvas.ui.annotations.shape_geometry import (
 )
 from chemvas.ui.window.main_window_config import (
     HANDLE_ACCENT_COLOR,
+    HANDLE_HIT_SCREEN_PX,
     HANDLE_SCREEN_PX,
     ROTATION_HANDLE_STEM_PX,
     ROTATION_HANDLE_TYPE,
 )
 
 _EDGE_HANDLE_TYPES = frozenset({"shape_n", "shape_e", "shape_s", "shape_w"})
+
+
+def _hit_circle(center: QPointF) -> QPainterPath:
+    path = QPainterPath()
+    path.addEllipse(center, HANDLE_HIT_SCREEN_PX / 2.0, HANDLE_HIT_SCREEN_PX / 2.0)
+    return path
+
+
+class HandleItem(QGraphicsEllipseItem):
+    """A handle picked anywhere in a circle wider than the one it draws."""
+
+    hit_center = QPointF(0.0, 0.0)
+
+    @override
+    def boundingRect(self) -> QRectF:
+        hit_rect = _hit_circle(self.hit_center).boundingRect()
+        return super().boundingRect().united(hit_rect)
+
+    @override
+    def shape(self) -> QPainterPath:
+        return _hit_circle(self.hit_center)
+
+
+class RotationHandleItem(QGraphicsPathItem):
+    """The rotation knob, picked by its stem or by a circle wider than it draws."""
+
+    hit_center = QPointF(0.0, -ROTATION_HANDLE_STEM_PX - HANDLE_SCREEN_PX / 2.0)
+
+    @override
+    def boundingRect(self) -> QRectF:
+        hit_rect = _hit_circle(self.hit_center).boundingRect()
+        return super().boundingRect().united(hit_rect)
+
+    @override
+    def shape(self) -> QPainterPath:
+        return super().shape().united(_hit_circle(self.hit_center))
 
 
 def _style_handle(handle: QAbstractGraphicsShapeItem, handle_type: str) -> None:
@@ -52,7 +91,7 @@ def create_handle_item(
     pos: QPointF,
     handle_type: str,
     target: object,
-) -> QGraphicsEllipseItem:
+) -> HandleItem:
     """A hollow circle at ``pos`` that keeps its size on screen at any zoom.
 
     The item's own geometry is centred on its origin and ignores the view
@@ -62,14 +101,14 @@ def create_handle_item(
         EDGE_HANDLE_SCREEN_PX if handle_type in _EDGE_HANDLE_TYPES else HANDLE_SCREEN_PX
     )
     half = size / 2.0
-    handle = QGraphicsEllipseItem(-half, -half, size, size)
+    handle = HandleItem(-half, -half, size, size)
     _style_handle(handle, handle_type)
     handle.setData(2, target)
     handle.setPos(pos)
     return handle
 
 
-def create_rotation_handle_item(anchor: QPointF) -> QGraphicsPathItem:
+def create_rotation_handle_item(anchor: QPointF) -> RotationHandleItem:
     """The rotation knob above a selection frame: a stem and a circle.
 
     ``anchor`` is the frame's top-centre; the knob is drawn in screen
@@ -78,8 +117,8 @@ def create_rotation_handle_item(anchor: QPointF) -> QGraphicsPathItem:
     path = QPainterPath(QPointF(0.0, 0.0))
     path.lineTo(0.0, -ROTATION_HANDLE_STEM_PX)
     radius = HANDLE_SCREEN_PX / 2.0
-    path.addEllipse(QPointF(0.0, -ROTATION_HANDLE_STEM_PX - radius), radius, radius)
-    handle = QGraphicsPathItem(path)
+    path.addEllipse(RotationHandleItem.hit_center, radius, radius)
+    handle = RotationHandleItem(path)
     _style_handle(handle, ROTATION_HANDLE_TYPE)
     handle.setData(2, None)
     handle.setPos(anchor)
@@ -163,6 +202,8 @@ def clamp_curved_midpoint(
 
 
 __all__ = [
+    "HandleItem",
+    "RotationHandleItem",
     "clamp_curved_midpoint",
     "control_from_midpoint",
     "create_handle_item",

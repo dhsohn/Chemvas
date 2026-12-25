@@ -164,18 +164,41 @@ def _filesystem_error_message(error: OSError) -> str:
     Exports are staged through a temporary file next to the destination, so the
     raw OSError names a path that does not exist once the export unwinds.
     """
+    return (
+        f"{_write_failure_reason(error)}\n\n"
+        "Choose another location. No file was written."
+    )
+
+
+def _write_failure_reason(error: OSError) -> str:
     if error.errno == errno.ENOENT:
-        detail = "The destination folder does not exist."
-    elif error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
-        detail = "You do not have permission to write there."
-    elif error.errno == errno.ENOSPC:
-        detail = "The disk is full."
+        return "The destination folder does not exist."
+    if error.errno in (errno.EACCES, errno.EPERM, errno.EROFS):
+        return "You do not have permission to write to this folder."
+    if error.errno == errno.ENOSPC:
+        return "The disk is full."
+    # An OSError raised without an errno still carries its own message, and
+    # dropping it would tell the user less than the unhandled path did.
+    reason = error.strerror or str(error) or "The file could not be written."
+    return reason if reason.endswith(".") else f"{reason}."
+
+
+def save_error_message(error: OSError, path: str) -> str:
+    """Say which file was not saved and why."""
+    return f'Chemvas could not save "{Path(path).name}". {_write_failure_reason(error)}'
+
+
+def open_error_message(error: OSError, path: str) -> str:
+    """Say which file was not opened and why."""
+    if error.errno in (errno.ENOENT, errno.ENOTDIR):
+        reason = "The file was moved, renamed or deleted."
+    elif error.errno in (errno.EACCES, errno.EPERM):
+        reason = "You do not have permission to read it."
     else:
-        # An OSError raised without an errno still carries its own message, and
-        # dropping it would tell the user less than the unhandled path did.
-        reason = error.strerror or str(error) or "The file could not be written."
-        detail = reason if reason.endswith(".") else f"{reason}."
-    return f"{detail}\n\nChoose another location. No file was written."
+        detail = error.strerror or str(error)
+        reason = "Chemvas could not read its contents"
+        reason += f" ({detail})." if detail else "."
+    return f'Chemvas could not open "{Path(path).name}". {reason}'
 
 
 __all__ = [
@@ -191,6 +214,8 @@ __all__ = [
     "is_dpi_relevant",
     "is_raster_format",
     "normalize_export_path",
+    "open_error_message",
+    "save_error_message",
     "suffix_for_format",
     "supports_minimum_font_check",
 ]

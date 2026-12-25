@@ -14,7 +14,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QColor, QPen
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QGraphicsPathItem, QToolButton
+from PyQt6.QtWidgets import QApplication, QGraphicsPathItem, QToolButton, QWidget
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.domain.document import (
@@ -338,6 +338,12 @@ class _FakeLineCanvas:
     def scene(self):
         return self.scene_obj
 
+    def viewport(self):
+        # The angle guide is drawn over the viewport, which it repaints.
+        if not hasattr(self, "_viewport"):
+            self._viewport = QWidget()
+        return self._viewport
+
     def preview_arrow(self, start, end, kind):
         self.preview_calls.append((QPointF(start), QPointF(end), kind))
         return _FakePreviewItem(self.scene_obj)
@@ -396,6 +402,37 @@ class LineToolTest(unittest.TestCase):
         _start, end, _kind = canvas.add_calls[-1]
         self.assertAlmostEqual(end.y(), 0.0)
         self.assertEqual(LINE_ANGLE_STEP_DEGREES, 15.0)
+
+    def test_shift_lock_shows_the_angle_guide_while_dragging(self) -> None:
+        canvas = _FakeLineCanvas()
+        tool = _line_tool(canvas)
+        shift = Qt.KeyboardModifier.ShiftModifier
+
+        tool.on_mouse_press(_FakeEvent(QPointF(0.0, 0.0)))
+        tool.on_mouse_move(_FakeEvent(QPointF(30.0, 2.0)))
+        self.assertIsNone(tool.angle_guide)
+
+        tool.on_mouse_move(_FakeEvent(QPointF(30.0, 2.0), modifiers=shift))
+        guide = tool.angle_guide
+        self.assertIsNotNone(guide)
+        start, end = guide
+        self.assertEqual(start, (0.0, 0.0))
+        self.assertAlmostEqual(end[1], 0.0)
+        self.assertAlmostEqual(end[0], math.hypot(30.0, 2.0))
+
+        # Letting go of Shift mid-drag removes the guide with the lock.
+        tool.on_mouse_move(_FakeEvent(QPointF(30.0, 2.0)))
+        self.assertIsNone(tool.angle_guide)
+
+        tool.on_mouse_move(_FakeEvent(QPointF(30.0, 2.0), modifiers=shift))
+        tool.on_mouse_release(_FakeEvent(QPointF(30.0, 2.0), modifiers=shift))
+        self.assertIsNone(tool.angle_guide)
+
+        tool.on_mouse_press(_FakeEvent(QPointF(0.0, 0.0)))
+        tool.on_mouse_move(_FakeEvent(QPointF(30.0, 2.0), modifiers=shift))
+        self.assertIsNotNone(tool.angle_guide)
+        tool.deactivate()
+        self.assertIsNone(tool.angle_guide)
 
     def test_releasing_shift_before_release_commits_the_raw_point(self) -> None:
         canvas = _FakeLineCanvas()

@@ -23,10 +23,12 @@ from chemvas.domain.document import (
     validate_image_state,
 )
 from chemvas.domain.document.images import image_to_state, inserted_image_box
+from chemvas.features.export import open_error_message
 from chemvas.ui.annotations.projections import resolve_projection
 from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+from chemvas.ui.dialogs.action_prompt import wait_cursor
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
     align_checkbox,
@@ -122,10 +124,12 @@ def insert_image_for_window(window: MainWindowLike) -> None:
     if not path:
         return
     try:
-        with Path(path).open("rb") as source:
+        with wait_cursor(), Path(path).open("rb") as source:
             data = source.read(MAX_IMAGE_BYTES + 1)
         insert_image_bytes(active_canvas_for_window(window), data)
-    except (OSError, ValueError) as error:
+    except OSError as error:
+        QMessageBox.warning(window, "Insert Image", open_error_message(error, path))
+    except ValueError as error:
         QMessageBox.warning(window, "Insert Image", str(error))
 
 
