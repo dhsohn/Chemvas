@@ -22,6 +22,7 @@ from chemvas.shell.toolbar_styles import (
     CONTEXT_BAR_BUTTON_HEIGHT,
 )
 from chemvas.ui.dialogs.arrow_label_editor import ArrowLabelEditor
+from chemvas.ui.dialogs.dialog_layout import dialog_column
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -128,7 +129,7 @@ def _label_input(
     )
     field.setPlaceholderText(f"Up to {MAX_ARROW_LABEL_CHARS} characters")
     field.setObjectName(name)
-    field.setAccessibleName(f"{caption.removesuffix(':')} label")
+    field.setAccessibleName(f"{caption} label")
     caption_label.setBuddy(field)
     field.setTabChangesFocus(True)
     field.setFixedHeight(field.fontMetrics().lineSpacing() * 3 + 20)
@@ -160,10 +161,11 @@ def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | N
     dialog.setStyleSheet(parent.window().styleSheet())
     dialog.setMinimumWidth(480)
     dialog.setMaximumWidth(640)
-    layout = QVBoxLayout(dialog)
+    layout = dialog_column(dialog)
+    layout.setSpacing(8)
 
-    above_input = _label_input(layout, "Above:", "arrowLabelAboveInput", above)
-    below_input = _label_input(layout, "Below:", "arrowLabelBelowInput", below)
+    above_input = _label_input(layout, "Above", "arrowLabelAboveInput", above)
+    below_input = _label_input(layout, "Below", "arrowLabelBelowInput", below)
     active_input = above_input
 
     def activate(field: ArrowLabelEditor) -> None:
@@ -181,6 +183,7 @@ def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | N
     buttons.addButton("Cancel", QDialogButtonBox.ButtonRole.RejectRole)
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
+    layout.addSpacing(6)
     layout.addWidget(buttons)
     # A dialog only records its default once it owns the button; set earlier, the
     # first button in the platform's order takes Enter, which is Cancel on macOS.

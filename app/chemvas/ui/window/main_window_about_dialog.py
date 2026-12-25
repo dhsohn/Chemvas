@@ -16,6 +16,7 @@ from PyQt6.QtWidgets import (
 
 from chemvas.branding import APP_NAME, APP_VERSION, app_icon
 from chemvas.shell.palette import PALETTE
+from chemvas.ui.dialogs.dialog_layout import dialog_column
 
 GITHUB_URL = "https://github.com/dhsohn/Chemvas"
 DESCRIPTION = (
@@ -37,8 +38,7 @@ def show_about_dialog(window: QWidget) -> None:
     dialog.setObjectName("aboutDialog")
     dialog.setWindowTitle(f"About {APP_NAME}")
     dialog.setStyleSheet(window.styleSheet())
-    layout = QVBoxLayout(dialog)
-    layout.setSpacing(14)
+    layout = dialog_column(dialog)
 
     header = QHBoxLayout()
     header.setSpacing(14)

@@ -77,6 +77,7 @@ def bind_active_canvas_callbacks(
     history_change_callback,
     error_callback=None,
     document_change_callback=None,
+    context_menu_callback=None,
 ) -> None:
     for canvas in canvases:
         is_active = canvas is active_canvas
@@ -87,6 +88,7 @@ def bind_active_canvas_callbacks(
             error=error_callback if is_active else None,
             tool_change=tool_change_callback if is_active else None,
             zoom=zoom_callback if is_active else None,
+            context_menu=context_menu_callback if is_active else None,
         )
         set_history_change_callback_for(
             canvas, history_change_callback if is_active else None

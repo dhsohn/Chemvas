@@ -6,7 +6,7 @@ from typing import override
 from PyQt6.QtCore import QRectF, QSize, Qt, QTimer
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPaintEvent, QPen
 from PyQt6.QtWidgets import (
-    QDoubleSpinBox,
+    QAbstractSpinBox,
     QFrame,
     QHBoxLayout,
     QLabel,
@@ -38,6 +38,7 @@ from chemvas.shell.toolbar_buttons import (
     ArrowButton,
     CornerMenuButton,
 )
+from chemvas.ui.dialogs.dialog_layout import TrimmedDoubleSpinBox
 from chemvas.ui.window.main_window_config import (
     ATOM_INPUT_SPEC,
     BOND_LENGTH_INPUT_SPEC,
@@ -177,7 +178,7 @@ class TextSizeButton(QToolButton):
         menu = QMenu(self)
         panel = QWidget(menu)
         layout = QHBoxLayout(panel)
-        self.size_input = QDoubleSpinBox(panel)
+        self.size_input = TrimmedDoubleSpinBox(panel)
         self.size_input.setObjectName("textSizeInput")
         self.size_input.setAccessibleName("Font size in points")
         self.size_input.setRange(*TEXT_POINT_SIZE_RANGE)
@@ -367,12 +368,9 @@ def _stepper_frame(
     stepper = QFrame()
     stepper.setObjectName(object_name)
     stepper.setFixedSize(22, CONTEXT_BAR_FIELD_HEIGHT)
+    stepper.setCursor(Qt.CursorShape.ArrowCursor)
     stepper.setStyleSheet(
-        f"QFrame#{object_name} {{"
-        f" background: {_P['surface_input']};"
-        f" border: 1px solid {_P['border_strong']};"
-        " border-radius: 6px;"
-        "}"
+        f"QFrame#{object_name} {{ background: transparent; border: none; }}"
         f"QFrame#{object_name} QToolButton {{ background: transparent; border: none; }}"
         f"QFrame#{object_name} QToolButton:hover {{ background: {_P['hover']}; border-radius: 4px; }}"
     )
@@ -392,6 +390,15 @@ def _stepper_frame(
     return stepper
 
 
+def _put_stepper_inside(spin: QAbstractSpinBox, stepper: QFrame, *, width: int) -> None:
+    """Draw the arrows inside the field, so number and arrows read as one control."""
+    spin.setButtonSymbols(QAbstractSpinBox.ButtonSymbols.NoButtons)
+    spin.setFixedSize(width, CONTEXT_BAR_FIELD_HEIGHT)
+    spin.setStyleSheet(f"QAbstractSpinBox {{ padding-right: {stepper.width()}px; }}")
+    stepper.setParent(spin)
+    stepper.move(width - stepper.width() - 1, 0)
+
+
 def rotate_angle_input() -> tuple[QWidget, QSpinBox]:
     container = QWidget()
     layout = QHBoxLayout(container)
@@ -403,26 +410,24 @@ def rotate_angle_input() -> tuple[QWidget, QSpinBox]:
     spin.setRange(*ROTATE_ANGLE_RANGE)
     spin.setValue(ROTATE_ANGLE_DEFAULT)
     spin.setSuffix("°")
-    spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-    spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    spin.setFixedWidth(56)
-    spin.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
     spin.setToolTip("Rotation angle")
     spin.setStatusTip("Enter a rotation angle from -180 to 180 degrees")
     layout.addWidget(spin)
-    layout.addWidget(
+    _put_stepper_inside(
+        spin,
         _stepper_frame(
             "rotateStepper",
             up_tooltip="Increase angle",
             down_tooltip="Decrease angle",
             on_step_up=spin.stepUp,
             on_step_down=spin.stepDown,
-        )
+        ),
+        width=72,
     )
     return container, spin
 
 
-class BondLengthSpinBox(QDoubleSpinBox):
+class BondLengthSpinBox(TrimmedDoubleSpinBox):
     """Decimal spin box that only reports edits the user actually made.
 
     Documents may carry a fractional bond length, so a decimal field avoids
@@ -479,10 +484,6 @@ def bond_length_input(
     spin.setRange(0.0, float(MAX_BOND_LENGTH_PX))
     spin.setSingleStep(float(BOND_LENGTH_INPUT_SPEC["step"]))
     spin.setSuffix(" px")
-    spin.setButtonSymbols(QDoubleSpinBox.ButtonSymbols.NoButtons)
-    spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    spin.setFixedWidth(64)
-    spin.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
     spin.setToolTip(str(BOND_LENGTH_INPUT_SPEC["tooltip"]))
     spin.setStatusTip(str(BOND_LENGTH_INPUT_SPEC["status_tip"]))
     spin.sync_value(current_px)
@@ -503,14 +504,16 @@ def bond_length_input(
         commit()
 
     layout.addWidget(spin)
-    layout.addWidget(
+    _put_stepper_inside(
+        spin,
         _stepper_frame(
             "bondLengthStepper",
             up_tooltip=str(BOND_LENGTH_INPUT_SPEC["up_tooltip"]),
             down_tooltip=str(BOND_LENGTH_INPUT_SPEC["down_tooltip"]),
             on_step_up=lambda _checked=False: step(spin.singleStep()),
             on_step_down=lambda _checked=False: step(-spin.singleStep()),
-        )
+        ),
+        width=84,
     )
     return container, spin
 

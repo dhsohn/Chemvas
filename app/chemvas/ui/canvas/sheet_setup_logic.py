@@ -9,10 +9,10 @@ from chemvas.domain.document.sheet import (
 
 SHEET_SETUP_TEXT = {
     "title": "Canvas Size",
-    "size": "Canvas size:",
-    "orientation": "Orientation:",
-    "width": "Width:",
-    "height": "Height:",
+    "size": "Size",
+    "orientation": "Orientation",
+    "width": "Width",
+    "height": "Height",
     "explanation": "Changing the sheet does not resize or move the drawing.",
 }
 SHEET_DIMENSION_DECIMALS = 2

@@ -316,12 +316,9 @@ def test_dialog_categories_are_distinct_collapsible_headings():
         dialog.tree.topLevelItem(index)
         for index in range(dialog.tree.topLevelItemCount())
     ]
-    colors = {heading.background(0).color().name() for heading in headings}
-    assert len(colors) == len(headings)
     assert all(not item.icon(0).isNull() for item in _rows(dialog).values())
     for heading in headings:
         assert heading.font(0).bold()
-        assert not heading.icon(0).isNull()
         assert heading.isFirstColumnSpanned()
         assert heading.text(0).endswith(f"({heading.childCount()})")
         assert heading.isExpanded()

@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from chemvas.features.export import export_error_message, svg_viewport_size_points
 from chemvas.shell.palette import PALETTE
+from chemvas.ui.dialogs.dialog_layout import secondary_label
 from chemvas.ui.export.export_guard_service import validate_export_budget
 from chemvas.ui.export.export_vector import pdf_page_size
 from chemvas.ui.export.figure_export_service import FigureExportService
@@ -33,15 +34,13 @@ class FigureExportPreview(QWidget):
         self.image.setWordWrap(True)
         self.image.setStyleSheet(
             f"background: {PALETTE['surface_canvas']}; color: {PALETTE['text']}; "
-            f"border: 1px solid {PALETTE['border_strong']};"
+            f"border: 1px solid {PALETTE['border_strong']}; border-radius: 8px;"
         )
         layout.addWidget(self.image)
-        self.dimensions = QLabel()
+        self.dimensions = secondary_label()
         self.dimensions.setObjectName("exportDimensions")
-        self.dimensions.setWordWrap(True)
         layout.addWidget(self.dimensions)
-        self.note = QLabel()
-        self.note.setWordWrap(True)
+        self.note = secondary_label()
         layout.addWidget(self.note)
         layout.addStretch(1)
 

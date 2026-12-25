@@ -7,6 +7,7 @@ from PyQt6.QtCore import QTimer
 from chemvas.ui.canvas.canvas_view import CanvasView
 from chemvas.ui.canvas.sheet_setup_access import refresh_canvas_scroll_range_for
 from chemvas.ui.selection.selection_info_access import emit_selection_info_for
+from chemvas.ui.window.canvas_context_menu import add_edit_commands
 from chemvas.ui.window.main_window_canvas_logic import bind_active_canvas_callbacks
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
@@ -51,6 +52,7 @@ class MainWindowActiveCanvasUIService:
             error_callback=lambda message: self._status.show_error_message(
                 window, message, timeout=6000
             ),
+            context_menu_callback=lambda menu: add_edit_commands(menu, window),
         )
 
     def _on_history_change(self, window: MainWindowLike) -> None:

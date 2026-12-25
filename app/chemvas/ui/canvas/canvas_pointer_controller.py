@@ -13,6 +13,7 @@ from chemvas.features.rendering import (
     native_double_position,
     style_for_double_position,
 )
+from chemvas.features.selection import DIRECT_SELECT_OBJECT_KINDS
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.input_view_access import (
     reset_view_transform_for,
@@ -24,6 +25,7 @@ from chemvas.ui.canvas.sheet_setup_access import (
     scene_pos_in_sheet_for,
 )
 from chemvas.ui.dialogs.mark_reassignment_dialog import reassign_mark_with_dialog
+from chemvas.ui.selection.selection_queries import selection_snapshot_for
 from chemvas.ui.window.main_window_config import (
     DOUBLE_BOND_CONTEXT_STYLES,
     WHEEL_ANGLE_PER_PIXEL,
@@ -123,6 +125,7 @@ class CanvasPointerController:
         if event.button() == Qt.MouseButton.RightButton and (
             self._show_mark_context_menu(event)
             or self._show_double_bond_context_menu(event)
+            or self._show_edit_context_menu(event)
         ):
             self.hover.clear_hover_highlight()
             return
@@ -177,8 +180,10 @@ class CanvasPointerController:
             return False
         self.tool_controller.prepare_for_document_edit()
         self.hover.clear_hover_highlight()
+        self._select_for_context_menu(event, item)
         menu = menu_factory(self.canvas)
         action = menu.addAction("Reassign to atom…")
+        self._add_edit_commands(menu)
         if menu.exec(event.globalPosition().toPoint()) is action:
             reassign_mark_with_dialog(self.canvas, item)
         self._accept_event(event)
@@ -255,8 +260,75 @@ class CanvasPointerController:
                         self.scene_transform.apply_bond_style(bond_id, target_style, 2)
                     )
                 )
+        self._select_for_context_menu(
+            event, self.hit_testing_service.item_at_event(event)
+        )
+        self._add_edit_commands(menu)
         menu.exec(event.globalPosition().toPoint())
         return True
+
+    def _show_edit_context_menu(self, event, *, menu_factory=QMenu) -> bool:
+        if (
+            self.canvas.runtime_state.callback_state.context_menu is None
+            or self.insert_state.template_active
+            or event.buttons() & Qt.MouseButton.LeftButton
+        ):
+            return False
+        item = self.hit_testing_service.item_at_event(event)
+        if (
+            item is not None
+            and item.data(0) == "note"
+            and item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+        ):
+            # Qt shows its own text menu for the note being typed into.
+            return False
+        self.tool_controller.prepare_for_document_edit()
+        self.hover.clear_hover_highlight()
+        self._select_for_context_menu(
+            event, self.hit_testing_service.item_at_event(event)
+        )
+        menu = menu_factory(self.canvas)
+        self._add_edit_commands(menu)
+        menu.exec(event.globalPosition().toPoint())
+        self._accept_event(event)
+        return True
+
+    def _add_edit_commands(self, menu) -> None:
+        add_commands = self.canvas.runtime_state.callback_state.context_menu
+        if add_commands is not None:
+            add_commands(menu)
+
+    def _select_for_context_menu(self, event, item) -> None:
+        """Point the selection at what was clicked, as a left click would.
+
+        A click inside the current selection keeps all of it, so the menu can
+        act on several objects. A click on bare canvas leaves nothing selected.
+        """
+        if self.canvas.runtime_state.callback_state.context_menu is None:
+            return
+        # Otherwise Cut and Paste would still go to the text being edited.
+        self.canvas.services.note_controller.finish_note_edit()
+        selection = self.canvas.services.selection
+        kind = item.data(0) if item is not None else None
+        if kind == "handle":
+            return
+        scene_pos = self.hit_testing_service.scene_pos_from_event(event)
+        snapshot = selection_snapshot_for(self.canvas)
+        if snapshot is not None and (
+            item in snapshot.selection_items
+            if kind in DIRECT_SELECT_OBJECT_KINDS or kind in VALID_ARROW_KINDS
+            else selection.selection_hit_test(scene_pos, snapshot=snapshot)
+        ):
+            return
+        self.canvas.services.handle_overlay_service.clear_handles()
+        if kind == "note":
+            selection.clear_scene_selection()
+            selection.select_note(item)
+            return
+        if item is None:
+            item = selection.preferred_structure_item_at_scene_pos(scene_pos)
+        if not selection.select_single_structure_item(item):
+            selection.clear()
 
     def _context_bond_id(self, event) -> int | None:
         if not hasattr(event, "position"):
