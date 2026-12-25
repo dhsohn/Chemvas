@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Commands that open several scenes in one run, such as `compose-document`, no
+  longer risk a rare crash in Qt while creating the next one.
 - On macOS, pressing Enter in the Export Figure dialog cancelled it. Enter now
   chooses Export. The Arrow Labels dialog had Cancel as its default button; it is
   now OK, and Enter still starts a new line in a label.
