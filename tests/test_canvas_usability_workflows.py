@@ -454,7 +454,6 @@ def test_escape_cancels_arrow_endpoint_drag(drawing, tmp_path):
     arrow = _arrow(window, canvas)
     _save(window, canvas, tmp_path / "handle.cdxml")
     _click(canvas, QPointF(20, -20))
-    _click(canvas, QPointF(20, -20))
     handle = canvas.runtime_state.handle_state.active_handles[0]
     before = arrow_state_dict_for(canvas, arrow)
     start = handle.sceneBoundingRect().center()

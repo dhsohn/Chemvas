@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+from math import isclose
 from typing import TYPE_CHECKING, override
 
 from PyQt6.QtCore import QEvent, QObject, QSize, Qt, QTimer
 from PyQt6.QtWidgets import (
     QButtonGroup,
+    QLabel,
     QSizePolicy,
     QSlider,
     QStackedWidget,
@@ -32,10 +34,12 @@ from chemvas.ui.window.main_window_ports import (
     color_tool_for_window,
     note_controller_for_window,
 )
+from chemvas.ui.window.main_window_toolbar_logic import arrow_preset_from_label
 
 if TYPE_CHECKING:
     from chemvas.ui.window.main_window_context_bar_page_factories import (
         AnnotationContextPage,
+        ColorContextPage,
     )
     from chemvas.ui.window.main_window_like import MainWindowLike
 
@@ -74,8 +78,7 @@ class MainWindowContextBarService:
         self._text_size_button: TextSizeButton | None = None
         self._text_observer: _TextOptionsObserver | None = None
         self._observed_viewport: QWidget | None = None
-        self._color_group: QButtonGroup | None = None
-        self._color_buttons: dict[str, QToolButton] = {}
+        self._color_page: ColorContextPage | None = None
         self._bond_length_spin = None
         self._stack: QStackedWidget | None = None
         self._pages: dict[str, QWidget] = {}
@@ -87,6 +90,8 @@ class MainWindowContextBarService:
         self._mark_buttons: dict[str, QToolButton] = {}
         self._arrow_group: QButtonGroup | None = None
         self._arrow_buttons: dict[str, QToolButton] = {}
+        self._arrow_preset_group: QButtonGroup | None = None
+        self._arrow_presets: dict[str, QToolButton] = {}
         self._arrow_width_slider: QSlider | None = None
         self._arrow_head_slider: QSlider | None = None
         self._arrow_slider_default_ranges: dict[QSlider, tuple[int, int]] = {}
@@ -114,8 +119,7 @@ class MainWindowContextBarService:
         self._text_observer = _TextOptionsObserver(
             window, lambda: self.reflect_text_state(window)
         )
-        self._color_group = context_pages.color_group
-        self._color_buttons = context_pages.color_buttons
+        self._color_page = context_pages.color
         self._bond_group = context_pages.bond_group
         self._bond_buttons = context_pages.bond_buttons
         self._ring_group = context_pages.ring_group
@@ -124,6 +128,8 @@ class MainWindowContextBarService:
         self._mark_buttons = context_pages.mark_buttons
         self._arrow_group = context_pages.arrow_group
         self._arrow_buttons = context_pages.arrow_buttons
+        self._arrow_preset_group = context_pages.arrow_preset_group
+        self._arrow_presets = context_pages.arrow_presets
         self._arrow_width_slider = context_pages.arrow_width_slider
         self._arrow_head_slider = context_pages.arrow_head_slider
         self._arrow_slider_default_ranges = {
@@ -143,6 +149,13 @@ class MainWindowContextBarService:
 
         window.addToolBarBreak(Qt.ToolBarArea.TopToolBarArea)
         window.addToolBar(Qt.ToolBarArea.TopToolBarArea, bar)
+        # Equal captions keep the options in place when the tool changes.
+        captions = stack.findChildren(QLabel, "toolbarSectionLabel")
+        for caption in captions:
+            caption.ensurePolished()
+        width = max(caption.sizeHint().width() for caption in captions)
+        for caption in captions:
+            caption.setMinimumWidth(width)
         return bar
 
     def refresh(
@@ -217,17 +230,11 @@ class MainWindowContextBarService:
             button.blockSignals(blocked)
 
     def reflect_color_state(self, window: MainWindowLike) -> None:
-        if self._color_group is None:
+        if self._color_page is None:
             return
         canvas = active_canvas_or_none_for_window(window)
         tool = color_tool_for_window(window) if canvas is not None else None
-        target = (
-            self._color_buttons.get(tool.current_color) if tool is not None else None
-        )
-        for button in self._color_buttons.values():
-            blocked = button.blockSignals(True)
-            button.setChecked(button is target)
-            button.blockSignals(blocked)
+        self._color_page.reflect(tool.current_color if tool is not None else None)
 
     def refresh_window(self, window: MainWindowLike) -> None:
         self.refresh(
@@ -341,6 +348,17 @@ class MainWindowContextBarService:
                 slider.setValue(value)
                 slider.setToolTip(f"{current:g}")
                 slider.blockSignals(blocked)
+        if self._arrow_preset_group is not None:
+            self._arrow_preset_group.setExclusive(False)
+            for label, button in self._arrow_presets.items():
+                width, head = arrow_preset_from_label(label)
+                blocked = button.blockSignals(True)
+                button.setChecked(
+                    isclose(settings.arrow_line_width, width)
+                    and isclose(settings.arrow_head_scale, head)
+                )
+                button.blockSignals(blocked)
+            self._arrow_preset_group.setExclusive(True)
         target = self._arrow_buttons.get(kind)
         if isinstance(target, KindMenuButton):
             target.show_kind(kind)

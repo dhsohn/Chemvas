@@ -6,7 +6,7 @@ from functools import partial
 from typing import cast
 
 from PyQt6.QtCore import QSize
-from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
+from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QCheckBox,
     QColorDialog,
@@ -17,10 +17,10 @@ from PyQt6.QtWidgets import (
     QPushButton,
 )
 
-from chemvas.shell.palette import PALETTE
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
     align_checkbox,
+    color_icon,
     dialog_column,
     form_rows,
     secondary_label,
@@ -28,6 +28,11 @@ from chemvas.ui.dialogs.dialog_layout import (
 
 _SWATCH_SIZE = 16
 _MAXIMUM = 1_000_000.0
+_PERCENT_ROWS = frozenset({"note_box_alpha"})
+_DEPENDENT_ROWS = {
+    "note_box_enabled": ("note_box_color", "note_box_alpha"),
+    "note_border_enabled": ("note_border_color", "note_border_width"),
+}
 
 
 class NoteAppearanceDialog(QDialog):
@@ -51,7 +56,7 @@ class NoteAppearanceDialog(QDialog):
         layout.addLayout(rows)
         self._add_check(rows, "note_box_enabled", "Background fill")
         self._add_color(rows, "note_box_color", "Fill color")
-        self._add_number(rows, "note_box_alpha", "Fill opacity", (0.0, 1.0), 0.1)
+        self._add_number(rows, "note_box_alpha", "Fill opacity", (0.0, 100.0), 5.0)
         self._add_check(rows, "note_border_enabled", "Border")
         self._add_color(rows, "note_border_color", "Border color")
         self._add_number(
@@ -61,6 +66,15 @@ class NoteAppearanceDialog(QDialog):
         self._add_number(
             rows, "text_line_spacing", "Line spacing multiplier", (0.8, _MAXIMUM), 0.1
         )
+        for check_name, row_names in _DEPENDENT_ROWS.items():
+            check = self.checks[check_name]
+            for name in row_names:
+                field = self.colors.get(name) or self.numbers[name]
+                label = rows.labelForField(field)
+                for widget in (field, label):
+                    if widget is not None:
+                        widget.setEnabled(check.isChecked())
+                        check.toggled.connect(widget.setEnabled)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
             self,
@@ -81,7 +95,7 @@ class NoteAppearanceDialog(QDialog):
         button = QPushButton(color, self)
         button.setStyleSheet("text-align: left;")
         button.setIconSize(QSize(_SWATCH_SIZE, _SWATCH_SIZE))
-        button.setIcon(self._swatch_icon(button, color))
+        button.setIcon(color_icon(button, color, _SWATCH_SIZE))
         button.clicked.connect(partial(self._choose_color, name, label))
         self.colors[name] = button
         rows.addRow(label, button)
@@ -98,7 +112,11 @@ class NoteAppearanceDialog(QDialog):
         spin.setDecimals(4)
         spin.setRange(*limits)
         spin.setSingleStep(step)
-        spin.setValue(float(cast("float", self._values[name])))
+        value = float(cast("float", self._values[name]))
+        if name in _PERCENT_ROWS:
+            spin.setSuffix(" %")
+            value *= 100.0
+        spin.setValue(value)
         self.numbers[name] = spin
         self._initial_numbers[name] = spin.value()
         rows.addRow(label, spin)
@@ -109,19 +127,7 @@ class NoteAppearanceDialog(QDialog):
             self._values[name] = color.name()
             button = self.colors[name]
             button.setText(color.name())
-            button.setIcon(self._swatch_icon(button, color.name()))
-
-    @staticmethod
-    def _swatch_icon(button: QPushButton, color_name: str) -> QIcon:
-        """Draw the color with a neutral outline so white and dark stay visible."""
-        ratio = button.devicePixelRatioF()
-        pixmap = QPixmap(round(_SWATCH_SIZE * ratio), round(_SWATCH_SIZE * ratio))
-        pixmap.setDevicePixelRatio(ratio)
-        pixmap.fill(QColor(PALETTE["text_faint"]))
-        painter = QPainter(pixmap)
-        painter.fillRect(1, 1, _SWATCH_SIZE - 2, _SWATCH_SIZE - 2, QColor(color_name))
-        painter.end()
-        return QIcon(pixmap)
+            button.setIcon(color_icon(button, color.name(), _SWATCH_SIZE))
 
     def appearance_values(self) -> dict[str, object]:
         values = dict(self._values)
@@ -130,7 +136,9 @@ class NoteAppearanceDialog(QDialog):
         for name, spin in self.numbers.items():
             # Accepting displayed rounding or a clipped imported value is a no-op.
             if spin.value() != self._initial_numbers[name]:
-                values[name] = spin.value()
+                values[name] = (
+                    spin.value() / 100.0 if name in _PERCENT_ROWS else spin.value()
+                )
         return values
 
 

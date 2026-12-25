@@ -21,6 +21,12 @@ class LineTool(PreviewDragTool):
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("line", canvas, context=context)
         self._angle_locked = False
+        self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
+
+    @property
+    @override
+    def angle_guide(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
+        return self._angle_guide
 
     def _line_kind(self) -> str:
         return self.canvas.runtime_state.tool_settings_state.active_line_kind
@@ -54,8 +60,20 @@ class LineTool(PreviewDragTool):
         return super().on_mouse_release(event)
 
     @override
+    def _clear_preview(self) -> None:
+        super()._clear_preview()
+        if self._angle_guide is not None:
+            self._angle_guide = None
+            self.canvas.viewport().update()
+
+    @override
     def _build_preview(self, current_pos):
         end = self._end_point(current_pos)
+        start = self._start_pos
+        if self._angle_locked and start is not None and end != start:
+            # The Bond tool's dashed guide and degree badge show the lock.
+            self._angle_guide = ((start.x(), start.y()), (end.x(), end.y()))
+            self.canvas.viewport().update()
         item = self.canvas.services.arrow_build_service.preview_arrow(
             self._start_pos, end, self._line_kind()
         )

@@ -11,12 +11,15 @@ import pytest
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtWidgets import (
     QApplication,
+    QGraphicsItem,
     QGraphicsLineItem,
+    QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsSimpleTextItem,
 )
 
 from chemvas.domain.document import Atom, Bond, MoleculeModel
+from chemvas.shell.palette import PALETTE
 from chemvas.ui.tools import bond_tool as bond_tool_module
 from chemvas.ui.tools.bond_tool import BondTool
 from chemvas.ui.tools.bond_tool_logic import (
@@ -339,6 +342,25 @@ def test_shift_drag_previews_live_count_and_commits_one_chain(patched_tool) -> N
     assert scene.items() == []
     assert tool.angle_guide is None
     assert not tool.has_active_gesture
+
+
+def test_chain_count_is_a_badge_styled_like_the_angle_badge(patched_tool) -> None:
+    tool, scene = _tool()
+
+    tool.on_mouse_press(_Event(0.0, 0.0, shift=True))
+    tool.on_mouse_move(_Event(60.0, 0.0, shift=True))
+    (text,) = [i for i in scene.items() if isinstance(i, QGraphicsSimpleTextItem)]
+    assert text.brush().color().name() == PALETTE["checked_text"]
+    assert text.font().pixelSize() == 10
+    badge = text.parentItem()
+    assert isinstance(badge, QGraphicsPathItem)
+    assert badge.brush().color().name() == PALETTE["checked_bg"]
+    assert badge.pen().color().name() == PALETTE["checked_border"]
+    assert badge.flags() & QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations
+    assert badge.boundingRect().contains(text.mapToParent(text.boundingRect().center()))
+
+    tool.on_mouse_release(_Event(60.0, 0.0, shift=True))
+    assert scene.items() == []
 
 
 def test_cancelled_chain_leaves_no_preview_or_document_change(patched_tool) -> None:

@@ -163,7 +163,7 @@ class MainWindowPanelActionsTest(unittest.TestCase):
         )
         self.assertEqual(
             loaded_window.statusBar().currentMessage(),
-            f"Loaded: {Path(input_path).name}",
+            f"Opened: {Path(input_path).name}",
         )
 
         with (
@@ -186,7 +186,7 @@ class MainWindowPanelActionsTest(unittest.TestCase):
             load_action.trigger()
 
         warning.assert_called_once_with(
-            self.window, "Load Error", "Failed to load file:\nbad file"
+            self.window, "Open Error", "Failed to open file:\nbad file"
         )
         self.assertEqual(
             active_canvas_for_window(

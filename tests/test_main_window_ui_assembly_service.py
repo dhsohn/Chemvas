@@ -304,9 +304,9 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 for action in insert_menu.actions()
                 if not action.isSeparator()
             ],
-            ["Insert Image...", "Insert Structure Template..."],
+            ["Image...", "Structure Template..."],
         )
-        for text in ("Insert Image...", "Insert Structure Template..."):
+        for text in ("Image...", "Structure Template..."):
             self.assertTrue(self._menu_action(insert_menu, text).shortcut().isEmpty())
         with (
             mock.patch(
@@ -316,8 +316,8 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 "chemvas.ui.window.main_window_menu_bar.insert_structure_template_for_window"
             ) as insert_template_port,
         ):
-            self._menu_action(insert_menu, "Insert Image...").trigger()
-            self._menu_action(insert_menu, "Insert Structure Template...").trigger()
+            self._menu_action(insert_menu, "Image...").trigger()
+            self._menu_action(insert_menu, "Structure Template...").trigger()
         insert_image_port.assert_called_once_with(window)
         insert_template_port.assert_called_once_with(window)
 

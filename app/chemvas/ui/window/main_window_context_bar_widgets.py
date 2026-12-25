@@ -38,7 +38,7 @@ from chemvas.shell.toolbar_buttons import (
     ArrowButton,
     CornerMenuButton,
 )
-from chemvas.ui.dialogs.dialog_layout import TrimmedDoubleSpinBox
+from chemvas.ui.dialogs.dialog_layout import TrimmedDoubleSpinBox, color_icon
 from chemvas.ui.window.main_window_config import (
     ATOM_INPUT_SPEC,
     BOND_LENGTH_INPUT_SPEC,
@@ -47,6 +47,7 @@ from chemvas.ui.window.main_window_config import (
     TEXT_POINT_SIZE_RANGE,
 )
 
+_COLOR_CHIP_SIZE = 14
 _ICON_SIZE = QSize(CONTEXT_BAR_ICON_SIZE, CONTEXT_BAR_ICON_SIZE)
 _ICON_BUTTON_STYLE = (
     TOOLBAR_BUTTON_STYLE
@@ -144,7 +145,7 @@ def icon_button(
 def text_choice_button(text: str, tooltip: str) -> QToolButton:
     """An options-bar button that names its choice where an icon would be vague."""
     button = ActionToolButton()
-    _set_up_icon_button(button, QIcon(), tooltip, checkable=False)
+    _set_up_icon_button(button, QIcon(), tooltip, checkable=True)
     button.setText(text)
     button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
     button.setFixedWidth(button.fontMetrics().horizontalAdvance(text) + 18)
@@ -309,6 +310,17 @@ def action_button(text: str, tooltip: str) -> QToolButton:
     button.setCursor(Qt.CursorShape.PointingHandCursor)
     button.setStyleSheet(CONTEXT_ACTION_BUTTON_STYLE)
     return button
+
+
+def show_color_chip(button: QToolButton, color: str | None) -> None:
+    """Put ``color`` beside the button's text, or only the text for ``None``."""
+    if color is None:
+        button.setIcon(QIcon())
+        button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextOnly)
+        return
+    button.setIconSize(QSize(_COLOR_CHIP_SIZE, _COLOR_CHIP_SIZE))
+    button.setIcon(color_icon(button, color, _COLOR_CHIP_SIZE))
+    button.setToolButtonStyle(Qt.ToolButtonStyle.ToolButtonTextBesideIcon)
 
 
 def _configure_arrow_compact_slider(slider: QSlider) -> QSlider:
@@ -574,6 +586,7 @@ __all__ = [
     "icon_button",
     "new_context_page",
     "rotate_angle_input",
+    "show_color_chip",
     "slider_dropdown_button",
     "text_choice_button",
 ]

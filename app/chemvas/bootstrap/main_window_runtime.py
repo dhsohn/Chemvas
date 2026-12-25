@@ -80,8 +80,9 @@ def bootstrap_main_window(window: Any, runtime: AppMainWindowRuntime) -> None:
     menu_bar_assembly = runtime.services.ui_assembly_service.init_menu_bar(window)
     runtime.ui_refs.apply_menu_bar_assembly(menu_bar_assembly)
     runtime.services.action_availability_service.update_action_availability(window)
-    runtime.services.context_bar_service.init_context_bar(window)
+    # The options bar measures its captions in the themed font.
     runtime.services.ui_assembly_service.apply_theme(window)
+    runtime.services.context_bar_service.init_context_bar(window)
     runtime.services.active_canvas_ui_service.bind_active_canvas(window)
     runtime.services.status_service.init_status_bar(window)
     runtime.services.context_bar_service.refresh_window(window)

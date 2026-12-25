@@ -81,7 +81,10 @@ class SelectionOutlineItemsTest(unittest.TestCase):
         self.assertEqual(frame.pen().color().name(), "#1f5eff")
         self.assertTrue(frame.pen().isCosmetic())
         self.assertEqual(frame.brush().style(), Qt.BrushStyle.NoBrush)
-        self.assertEqual(frame.path().boundingRect(), QRectF(10.0, 20.0, 40.0, 30.0))
+        # Square corners, like a selected note's box, look the same at any zoom.
+        square = QPainterPath()
+        square.addRect(QRectF(10.0, 20.0, 40.0, 30.0))
+        self.assertEqual(frame.path(), square)
         # The knob is the one selection mark the select tool can grip; it
         # hangs off the top-centre of the frame.
         self.assertEqual(knob.data(0), "handle")

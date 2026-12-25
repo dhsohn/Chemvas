@@ -121,10 +121,13 @@ def test_selection_move_properties_delete_and_history(canvas):
     history = canvas.services.history_service
     assert canvas.services.selection.select_all()
     assert item.isSelected()
-    assert any(
-        outline.data(2).get("object_kind") == "image"
+    (outline,) = (
+        outline
         for outline in canvas.runtime_state.selection_state.outlines
+        if outline.data(2).get("object_kind") == "image"
     )
+    # A dashed box means a group; one selected image is outlined like any object.
+    assert outline.pen().style() == Qt.PenStyle.SolidLine
     transform = canvas.services.scene_transform_controller
     assert transform.translate_selected_items(20, 30)
     assert (item.image_state()["x"], item.image_state()["y"]) == (20, 30)

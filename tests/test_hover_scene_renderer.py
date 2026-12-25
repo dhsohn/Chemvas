@@ -43,6 +43,9 @@ class HoverSceneRendererTest(unittest.TestCase):
         self.assertEqual(atom_indicator.pen().color(), QColor(13, 148, 136, 150))
         self.assertEqual(atom_indicator.brush().color(), QColor(13, 148, 136, 30))
         self.assertEqual(atom_indicator.zValue(), 5.0)
+        # One pixel wide at any zoom.
+        self.assertTrue(atom_indicator.pen().isCosmetic())
+        self.assertTrue(bond_indicator.pen().isCosmetic())
 
         self.assertEqual(bond_indicator.rect().x(), 2.0)
         self.assertEqual(bond_indicator.rect().y(), 8.0)

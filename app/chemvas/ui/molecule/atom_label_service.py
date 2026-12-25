@@ -407,18 +407,13 @@ class AtomLabelService:
         )
 
     def prompt_atom_label(self, atom_id: int) -> None:
-        from PyQt6.QtWidgets import QInputDialog
+        from chemvas.ui.dialogs.atom_label_prompt import prompt_atom_symbol
 
         initial = self.atom_label_prompt_initial(atom_id)
         if initial is None:
             return
-        text, ok = QInputDialog.getText(
-            self.canvas,
-            "Atom Label",
-            "Enter atom symbol:",
-            text=initial,
-        )
-        if ok:
+        text = prompt_atom_symbol(self.canvas, initial)
+        if text is not None:
             self.apply_atom_label_prompt(atom_id, text)
 
 

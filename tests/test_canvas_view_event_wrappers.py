@@ -134,6 +134,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
 
         template_tool = SimpleNamespace(
             name="bond",
+            has_active_gesture=False,
             on_mouse_press=mock.Mock(
                 side_effect=AssertionError("tool should not run outside sheet")
             ),
@@ -155,6 +156,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
         tool_event = _FakeEvent(button=Qt.MouseButton.LeftButton)
         drawing_tool = SimpleNamespace(
             name="mark",
+            has_active_gesture=False,
             on_mouse_press=mock.Mock(
                 side_effect=AssertionError("drawing tool should not run outside sheet")
             ),
@@ -333,6 +335,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
         error_callback = mock.Mock()
         tool = SimpleNamespace(
             name="perspective",
+            has_active_gesture=False,
             on_mouse_release=mock.Mock(
                 side_effect=RuntimeError("injected rotation finalization failure")
             ),
@@ -366,6 +369,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
         error_callback = mock.Mock()
         tool = SimpleNamespace(
             name="perspective",
+            has_active_gesture=False,
             on_mouse_press=mock.Mock(return_value=True),
             on_mouse_release=mock.Mock(
                 side_effect=BaseExceptionGroup(
@@ -405,6 +409,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
         error_callback = mock.Mock()
         tool = SimpleNamespace(
             name="perspective",
+            has_active_gesture=False,
             on_mouse_press=mock.Mock(
                 side_effect=BaseExceptionGroup(
                     "rotation retry failed",
@@ -447,6 +452,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
         error_callback = mock.Mock()
         tool = SimpleNamespace(
             name="perspective",
+            has_active_gesture=False,
             on_mouse_press=mock.Mock(
                 side_effect=BaseExceptionGroup(
                     "rotation double-click retry failed",
@@ -479,6 +485,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
     def test_mouse_release_event_cancels_drawing_tool_outside_sheet(self) -> None:
         tool = SimpleNamespace(
             name="arrow",
+            has_active_gesture=False,
             deactivate=mock.Mock(),
             activate=mock.Mock(),
             on_mouse_release=mock.Mock(

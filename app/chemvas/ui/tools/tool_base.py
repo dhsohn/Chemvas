@@ -2,11 +2,16 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
+from PyQt6.QtCore import Qt
+
 if TYPE_CHECKING:
     from chemvas.ui.tools.tool_context import ToolContext
 
 
 class Tool:
+    # The pointer shape over the canvas while this tool is active.
+    cursor_shape = Qt.CursorShape.ArrowCursor
+
     def __init__(
         self, name: str, canvas=None, *, context: ToolContext | None = None
     ) -> None:

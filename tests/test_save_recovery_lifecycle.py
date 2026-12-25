@@ -30,6 +30,7 @@ from chemvas.ui.session.open_document_lookup import (
     resolved_document_path,
 )
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from tests.confirm_helpers import patch_confirmations
 from tests.document_file_helpers import read_document
 
 
@@ -47,6 +48,9 @@ class SaveRecoveryLifecycleTest(unittest.TestCase):
         self.app.processEvents()
         self.service = self.window.services.document_action_service
         self.documents = self.window.services.canvas_document_service
+        for patcher in patch_confirmations():
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         for canvas in self.window.tab_references.all_canvases():

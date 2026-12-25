@@ -24,8 +24,11 @@ from chemvas.features.hover import HoverState
 from chemvas.features.selection import StructureHit
 from chemvas.ui.canvas.canvas_insert_state import CanvasInsertState
 from chemvas.ui.canvas.canvas_tool_settings_state import CanvasToolSettingsState
+from chemvas.ui.canvas.input_view_state import InputViewState
 from chemvas.ui.canvas.sheet_setup_state import SheetSetupState
+from chemvas.ui.molecule.atom_label_access import add_labelled_atom_for
 from chemvas.ui.tools.hover import HoverController, build_hover_controller
+from tests.runtime_state import canvas_runtime_state
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -78,8 +81,11 @@ def _build_harness(
         scene=lambda: scene,
         model=model or MoleculeModel(),
         renderer=SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0)),
-        runtime_state=SimpleNamespace(
+        viewport=mock.Mock(),
+        services=SimpleNamespace(tool_controller=SimpleNamespace(active=None)),
+        runtime_state=canvas_runtime_state(
             hover_preview_state=state,
+            input_view_state=InputViewState(),
             insert_state=CanvasInsertState(),
             sheet_setup_state=SheetSetupState(),
             tool_settings_state=CanvasToolSettingsState(
@@ -462,3 +468,61 @@ def test_suspended_hover_ignores_updates_and_refresh_until_resumed() -> None:
     harness.controller.resume()
     harness.controller.update_hover_highlight(pos)
     assert harness.state.atom_id == atom_id
+
+
+def test_labelled_atom_hover_takes_the_shape_of_its_selection_mark() -> None:
+    from tests.canvas_factory import build_canvas_view
+
+    canvas = build_canvas_view()
+    try:
+        atom_id = add_labelled_atom_for(canvas, "OH", 0.0, 0.0)
+        canvas.services.hover.add_atom_hover_indicator(atom_id)
+        (indicator,) = canvas.runtime_state.hover_preview_state.items
+        canvas.services.selection.restore_ids({atom_id}, set())
+        (component,) = (
+            outline
+            for outline in canvas.runtime_state.selection_state.outlines
+            if (outline.data(2) or {}).get("kind") == "component"
+        )
+
+        hovered = indicator.path().boundingRect()
+        assert hovered.width() > hovered.height()
+        assert hovered.getRect() == pytest.approx(
+            component.path().boundingRect().getRect(), abs=0.1
+        )
+        label = canvas.runtime_state.atom_graphics_state.atom_items[atom_id]
+        assert hovered.adjusted(-0.01, -0.01, 0.01, 0.01).contains(
+            label.painted_scene_rect()
+        )
+        assert indicator.pen().isCosmetic()
+    finally:
+        canvas.close()
+
+
+def test_atom_hover_mark_follows_a_label_changed_under_the_pointer() -> None:
+    from tests.canvas_factory import build_canvas_view
+
+    canvas = build_canvas_view()
+    try:
+        atom_id = add_labelled_atom_for(canvas, "OH", 0.0, 0.0)
+        hover = canvas.services.hover
+
+        def mark():
+            hover.refresh()
+            state = canvas.runtime_state.hover_preview_state
+            assert state.atom_id == atom_id
+            return state.items[0].sceneBoundingRect()
+
+        # The pointer rests on the atom throughout.
+        with mock.patch(
+            "chemvas.ui.tools.hover.scene_pos_from_global_pos_for",
+            return_value=QPointF(0.0, 0.0),
+        ):
+            before = mark()
+            canvas.services.atom_label_service.add_or_update_atom_label(
+                atom_id, "COOCH3"
+            )
+            after = mark()
+        assert after.width() > before.width() * 1.5
+    finally:
+        canvas.close()

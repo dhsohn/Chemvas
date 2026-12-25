@@ -74,6 +74,10 @@ class CanvasPointerController:
         self.tool_controller = tool_controller
         self.scene_transform = scene_transform_controller
         self._offsheet_gesture_notified = False
+        scene = canvas.scene()
+        if scene is not None:
+            # Keys, menus and undo change the selection under a resting pointer.
+            scene.selectionChanged.connect(self._refresh_cursor_later)
 
     @staticmethod
     def _accept_event(event) -> None:
@@ -84,6 +88,26 @@ class CanvasPointerController:
     @staticmethod
     def _tool_draws_on_sheet(tool) -> bool:
         return getattr(tool, "name", None) in _DRAWING_TOOL_NAMES
+
+    def _update_cursor(self, event, scene_pos=None) -> None:
+        """Let the tool's pointer follow a mouse that holds no button."""
+        update_cursor = getattr(self.tool_controller, "update_cursor", None)
+        if not callable(update_cursor):
+            return
+        if self.insert_state.template_active:
+            # The template preview follows the pointer, not what lies under it.
+            update_cursor()
+            return
+        if scene_pos is None:
+            scene_pos = self.hit_testing_service.scene_pos_from_event(event)
+        update_cursor(scene_pos)
+
+    def _refresh_cursor_later(self) -> None:
+        refresh_cursor_later = getattr(
+            self.tool_controller, "refresh_cursor_later", None
+        )
+        if callable(refresh_cursor_later):
+            refresh_cursor_later()
 
     def _clear_insert_preview(self, preview_kind: str) -> None:
         clear_preview = getattr(
@@ -399,6 +423,9 @@ class CanvasPointerController:
 
     def mouse_move_event(self, event, *, base_mouse_move_event) -> None:
         scene_pos = self.hit_testing_service.scene_pos_from_event(event)
+        if event.buttons() == Qt.MouseButton.NoButton:
+            # A held button keeps the cursor its press showed.
+            self._update_cursor(event, scene_pos)
         if self._outside_sheet(scene_pos):
             if self.insert_state.template_active:
                 self._clear_insert_preview("template")
@@ -440,15 +467,20 @@ class CanvasPointerController:
                 return
         if active_tool and active_tool.on_mouse_release(event):
             self.hover.refresh()
-            return
-        base_mouse_release_event(event)
-        self.hover.refresh()
+        else:
+            base_mouse_release_event(event)
+            self.hover.refresh()
+        if event.buttons() == Qt.MouseButton.NoButton:
+            self._update_cursor(event)
 
     def viewport_event(self, event, *, single_shot, base_viewport_event) -> bool:
         if event.type() in {QEvent.Type.Leave, QEvent.Type.Hide}:
             self.hover.clear_hover_highlight()
         elif event.type() == QEvent.Type.Enter:
             single_shot(0, self.hover.refresh)
+            refresh_cursor = getattr(self.tool_controller, "refresh_cursor", None)
+            if callable(refresh_cursor):
+                single_shot(0, refresh_cursor)
         return base_viewport_event(event)
 
     def wheel_event(self, event, *, base_wheel_event) -> None:

@@ -1,4 +1,5 @@
 import os
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -97,7 +98,7 @@ def test_unselected_stroke_has_screen_space_click_tolerance(drawing, zoom, kind)
     origin = canvas.mapFromScene(QPointF(0, 0))
     _click(canvas, origin + QPoint(0, 5))
     assert item.isSelected()
-    assert not canvas.runtime_state.handle_state.active_handles
+    assert len(canvas.runtime_state.handle_state.active_handles) == 2
     _click(canvas, origin + QPoint(0, 10))
     assert not item.isSelected()
 
@@ -366,8 +367,6 @@ def test_shift_deselect_removes_handles_before_next_press(drawing, kind):
         point = canvas.mapFromScene(item.path().pointAtPercent(0.25))
     _click(canvas, point)
     assert item.isSelected()
-    if kind != "shape":
-        _click(canvas, point)
     handles = list(canvas.runtime_state.handle_state.active_handles)
     assert handles
     handle_point = canvas.mapFromScene(handles[0].sceneBoundingRect().center())
@@ -382,3 +381,135 @@ def test_shift_deselect_removes_handles_before_next_press(drawing, kind):
         )
         not in handles
     )
+
+
+@pytest.mark.parametrize(
+    ("kind", "handle_count"), [("arrow", 2), ("line", 2), ("curved_single", 3)]
+)
+def test_first_click_shows_handles_and_the_second_hides_them(
+    drawing, kind, handle_count
+):
+    _, canvas = drawing
+    item = _add(canvas, kind)
+    point = canvas.mapFromScene(item.path().pointAtPercent(0.25))
+    for expected in (handle_count, 0, handle_count):
+        _click(canvas, point)
+        assert item.isSelected()
+        assert len(canvas.runtime_state.handle_state.active_handles) == expected
+
+
+def test_first_click_on_a_group_member_still_selects_the_group(drawing):
+    _, canvas = drawing
+    first = _add(canvas)
+    second = _add(canvas, y=40)
+    first.setSelected(True)
+    second.setSelected(True)
+    assert group_selection_for(canvas)
+    canvas.scene().clearSelection()
+    _click(canvas, canvas.mapFromScene(QPointF(0, 0)))
+    assert first.isSelected() and second.isSelected()
+    assert canvas.runtime_state.handle_state.target is first
+
+
+def test_double_click_labels_a_curve_whose_first_click_put_a_handle_there(drawing):
+    _, canvas = drawing
+    item = _add(canvas, "curved_single")
+    middle = QPointF(0, 21)
+    point = canvas.mapFromScene(middle)
+    _click(canvas, point)
+    handle = canvas.services.hit_testing_service.item_at_scene_pos(middle)
+    assert handle.data(1) == "curved_control"
+    with mock.patch(
+        "chemvas.ui.scene.scene_decoration_service.prompt_arrow_labels",
+        return_value={"above": "k_1", "below": ""},
+    ) as prompt:
+        QTest.mouseDClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=point)
+        QApplication.processEvents()
+    prompt.assert_called_once()
+    assert arrow_state_dict_for(canvas, item)["labels"] == {"above": "k_1"}
+
+
+def _item_at_screen_offset(canvas, scene_pos, offset):
+    view_transform = canvas.viewportTransform()
+    inverse, invertible = view_transform.inverted()
+    assert invertible
+    return canvas.services.hit_testing_service.item_at_scene_pos(
+        inverse.map(view_transform.map(scene_pos) + offset)
+    )
+
+
+@pytest.mark.parametrize("zoom", [50, 100, 400])
+def test_a_handle_is_gripped_within_seven_screen_pixels(drawing, zoom):
+    window, canvas = drawing
+    item = _add(canvas)
+    set_zoom_percent_for_window(window, zoom)
+    canvas.services.handle_overlay_service.show_endpoint_handles(item)
+    handle = canvas.runtime_state.handle_state.active_handles[1]
+    for offset in (QPointF(6, 0), QPointF(-6, 0), QPointF(0, 6), QPointF(0, -6)):
+        assert _item_at_screen_offset(canvas, handle.pos(), offset) is handle
+    assert _item_at_screen_offset(canvas, handle.pos(), QPointF(9, 0)) is not handle
+
+
+def test_the_nearest_of_two_overlapping_handles_wins(drawing):
+    _, canvas = drawing
+    shape = add_shape_for(canvas, QRectF(0, 0, 12, 12), shape_kind="rect")
+    canvas.services.handle_overlay_service.show_shape_handles(shape)
+    hit = canvas.services.hit_testing_service
+    # The corner sits at x = 0 and the edge handle at x = 6.
+    assert hit.item_at_scene_pos(QPointF(2, -2)).data(1) == "shape_nw"
+    assert hit.item_at_scene_pos(QPointF(4, -2)).data(1) == "shape_n"
+    assert hit.item_at_scene_pos(QPointF(6, 6)) is shape
+
+
+def test_a_short_arrow_with_handles_still_moves_by_its_middle(drawing):
+    _, canvas = drawing
+    item = canvas.services.scene_decoration_service.add_arrow(
+        QPointF(0, 0), QPointF(12, 0), "line"
+    )
+    item.setSelected(True)
+    canvas.services.handle_overlay_service.show_endpoint_handles(item)
+    start, end = canvas.runtime_state.handle_state.active_handles
+    hit = canvas.services.hit_testing_service
+    assert hit.item_at_scene_pos(QPointF(-6, 0)) is start
+    assert hit.item_at_scene_pos(QPointF(18, 0)) is end
+    assert hit.item_at_scene_pos(QPointF(6, 0)) is item
+
+    middle = canvas.mapFromScene(QPointF(6, 0))
+    _drag(canvas, middle, middle + QPoint(24, 14))
+
+    state = arrow_state_dict_for(canvas, item)
+    assert (state["start"], state["end"]) == ((24, 14), (36, 14))
+
+
+@pytest.mark.parametrize("kind", ["curved_single", "arc_180_left"])
+def test_a_short_curved_arrow_keeps_its_end_handles(drawing, kind):
+    _, canvas = drawing
+    item = canvas.services.scene_decoration_service.add_arrow(
+        QPointF(0, 0), QPointF(14, 0), kind
+    )
+    item.setSelected(True)
+    if kind == "curved_single":
+        canvas.services.handle_overlay_service.show_curved_handles(item)
+    else:
+        canvas.services.handle_overlay_service.show_endpoint_handles(item)
+    ends = {
+        handle.data(1): handle
+        for handle in canvas.runtime_state.handle_state.active_handles
+    }
+    start = next(ends[name] for name in ends if name.endswith("_start"))
+    bulge = item.sceneBoundingRect().center().y()
+    grip = start.scenePos() + QPointF(4, -5 if bulge > 0 else 5)
+
+    # The middle of the chord is nearer, but the curve bulges away from it.
+    assert canvas.services.hit_testing_service.item_at_scene_pos(grip) is start
+
+
+def test_the_scale_grip_of_a_small_orbital_is_not_taken_for_its_middle(drawing):
+    _, canvas = drawing
+    orbital = canvas.services.scene_decoration_service.add_orbital(QPointF(0, 0))
+    orbital.setSelected(True)
+    canvas.services.handle_overlay_service.show_orbital_handles(orbital)
+    hit = canvas.services.hit_testing_service
+    for handle in canvas.runtime_state.handle_state.active_handles:
+        assert hit.item_at_scene_pos(handle.scenePos()) is handle

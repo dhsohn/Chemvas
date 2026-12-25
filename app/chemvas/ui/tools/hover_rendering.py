@@ -2,11 +2,13 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPen
 from PyQt6.QtWidgets import (
+    QAbstractGraphicsShapeItem,
     QGraphicsEllipseItem,
     QGraphicsItem,
+    QGraphicsPathItem,
     QGraphicsScene,
     QGraphicsTextItem,
 )
@@ -20,6 +22,7 @@ from chemvas.features.hover import (
     HOVER_PREVIEW_Z,
 )
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items, preview_color
+from chemvas.ui.selection.selection_outline_paths import atom_outline_path
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
@@ -46,14 +49,17 @@ def build_atom_hover_indicator(
         radius * 2.0,
         radius * 2.0,
     )
-    pen = QPen(_indicator_pen_color() if pen_color is None else QColor(pen_color))
-    pen.setWidthF(1.0)
-    circle.setPen(pen)
-    circle.setBrush(
-        _indicator_brush_color() if brush_color is None else QColor(brush_color)
-    )
+    _apply_indicator_style(circle, pen_color, brush_color)
     circle.setZValue(z_value)
     return circle
+
+
+def build_label_hover_indicator(rect: QRectF) -> QGraphicsPathItem:
+    """The hover mark of a labelled atom, in the shape selecting it draws."""
+    capsule = QGraphicsPathItem(atom_outline_path(rect))
+    _apply_indicator_style(capsule)
+    capsule.setZValue(ATOM_HOVER_Z)
+    return capsule
 
 
 def build_bond_hover_indicator(
@@ -109,6 +115,20 @@ def _apply_preview_style(item: QGraphicsItem, color: QColor) -> None:
             styleable.setBrush(brush)
 
 
+def _apply_indicator_style(
+    item: QAbstractGraphicsShapeItem,
+    pen_color: QColor | None = None,
+    brush_color: QColor | None = None,
+) -> None:
+    pen = QPen(_indicator_pen_color() if pen_color is None else QColor(pen_color))
+    pen.setWidthF(1.0)
+    pen.setCosmetic(True)
+    item.setPen(pen)
+    item.setBrush(
+        _indicator_brush_color() if brush_color is None else QColor(brush_color)
+    )
+
+
 # The hover mark speaks the selection's language at a lighter weight: the
 # same accent, faint, so what the pointer would pick previews what picking
 # it will show.
@@ -124,5 +144,6 @@ __all__ = [
     "add_hover_preview_items",
     "build_atom_hover_indicator",
     "build_bond_hover_indicator",
+    "build_label_hover_indicator",
     "clear_hover_items",
 ]

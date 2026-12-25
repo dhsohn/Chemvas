@@ -26,6 +26,8 @@ if TYPE_CHECKING:
 
 
 class ColorTool(Tool):
+    cursor_shape = Qt.CursorShape.PointingHandCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("color", canvas, context=context)
         self._last_color: str | None = None
@@ -93,6 +95,8 @@ class FlipTool(Tool):
 
 
 class DeleteTool(Tool):
+    cursor_shape = Qt.CursorShape.PointingHandCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("delete", canvas, context=context)
         self._erasing = False

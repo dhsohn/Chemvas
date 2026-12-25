@@ -10,7 +10,7 @@ from tests.runtime_state import canvas_runtime_state
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtWidgets import QApplication, QGraphicsScene
+from PyQt6.QtWidgets import QApplication, QGraphicsScene, QWidget
 
 import chemvas.ui.tools.edit_tools as edit_tools_module
 import chemvas.ui.tools.perspective_tool as perspective_tool_module
@@ -658,6 +658,12 @@ class _ControllerCanvas:
     def scene(self):
         return object()
 
+    def viewport(self):
+        # The tool controller shows the active tool's cursor on the viewport.
+        if not hasattr(self, "_viewport"):
+            self._viewport = QWidget()
+        return self._viewport
+
 
 class _PreviewScene:
     def __init__(self) -> None:
@@ -705,6 +711,12 @@ class _ToolControllerPreviewCanvas:
     def scene(self):
         return self.scene_obj
 
+    def viewport(self):
+        # The tool controller shows the active tool's cursor on the viewport.
+        if not hasattr(self, "_viewport"):
+            self._viewport = QWidget()
+        return self._viewport
+
     def scene_pos_from_event(self, event):
         return event.position()
 
@@ -747,7 +759,7 @@ class ToolsAdditionalTest(unittest.TestCase):
         canvas.tool_settings_state.atom_symbol = " "
         canvas.find_atom_result = None
         with mock.patch.object(
-            text_tool_module.QInputDialog, "getText", return_value=("Cl", True)
+            text_tool_module, "prompt_atom_symbol", return_value="Cl"
         ):
             self.assertTrue(tool.on_mouse_press(_Event(QPointF(15.0, 25.0))))
         self.assertEqual(canvas.labelled_atoms, [("Cl", 15.0, 25.0)])
@@ -764,9 +776,7 @@ class ToolsAdditionalTest(unittest.TestCase):
 
         canvas.runtime_state.hover_preview_state.atom_id = 2  # the oxygen
         canvas.tool_settings_state.atom_symbol = " "
-        with mock.patch.object(
-            text_tool_module.QInputDialog, "getText", return_value=("", True)
-        ):
+        with mock.patch.object(text_tool_module, "prompt_atom_symbol", return_value=""):
             self.assertTrue(tool.on_mouse_press(_Event(QPointF(2.0, 2.0))))
 
         self.assertEqual(canvas.label_calls, [])
@@ -776,9 +786,7 @@ class ToolsAdditionalTest(unittest.TestCase):
         # Lowercase carbon follows the same carbon-dot fallback and may be
         # cleared without becoming an invisible, unselectable model atom.
         canvas.model.atoms[2].element = "c"
-        with mock.patch.object(
-            text_tool_module.QInputDialog, "getText", return_value=("", True)
-        ):
+        with mock.patch.object(text_tool_module, "prompt_atom_symbol", return_value=""):
             self.assertTrue(tool.on_mouse_press(_Event(QPointF(2.0, 2.0))))
 
         self.assertEqual(canvas.label_calls, [(2, "", True, True, True)])
@@ -792,7 +800,7 @@ class ToolsAdditionalTest(unittest.TestCase):
 
         canvas.tool_settings_state.atom_symbol = " "
         with mock.patch.object(
-            text_tool_module.QInputDialog, "getText", return_value=("ignored", False)
+            text_tool_module, "prompt_atom_symbol", return_value=None
         ):
             self.assertTrue(tool.on_mouse_press(_Event(QPointF(4.0, 5.0))))
         self.assertEqual(canvas.labelled_atoms, [])
@@ -808,7 +816,7 @@ class ToolsAdditionalTest(unittest.TestCase):
         canvas.runtime_state.hover_preview_state.atom_id = 1
         canvas.tool_settings_state.atom_symbol = " "
         with mock.patch.object(
-            text_tool_module.QInputDialog, "getText", return_value=("   ", True)
+            text_tool_module, "prompt_atom_symbol", return_value="   "
         ):
             self.assertTrue(tool.on_mouse_press(_Event(QPointF(2.0, 2.0))))
         self.assertEqual(canvas.label_calls[-1], (1, "", True, True, True))
@@ -819,7 +827,7 @@ class ToolsAdditionalTest(unittest.TestCase):
         canvas.tool_settings_state.atom_symbol = " "
         label_calls_before = len(canvas.label_calls)
         with mock.patch.object(
-            text_tool_module.QInputDialog, "getText", return_value=("   ", True)
+            text_tool_module, "prompt_atom_symbol", return_value="   "
         ):
             self.assertTrue(tool.on_mouse_press(_Event(QPointF(20.0, 21.0))))
         self.assertEqual(canvas.labelled_atoms, [])

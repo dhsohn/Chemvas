@@ -9,6 +9,7 @@ from chemvas.ui.window.main_window_config import (
 )
 from chemvas.ui.window.main_window_context_bar_page_factories import (
     AnnotationContextPage,
+    ColorContextPage,
     TextContextPage,
     bond_label_for_state,
     build_arrow_page,
@@ -26,6 +27,7 @@ from chemvas.ui.window.main_window_context_bar_page_factories import (
     build_text_page,
 )
 from chemvas.ui.window.main_window_ports import (
+    active_canvas_or_none_for_window,
     align_selection_for_window,
     bond_length_px_for_window,
     distribute_selection_for_window,
@@ -50,8 +52,7 @@ class ContextBarPages:
     pages: dict[str, QWidget]
     annotations: dict[str, AnnotationContextPage]
     text: TextContextPage
-    color_group: QButtonGroup
-    color_buttons: dict[str, QToolButton]
+    color: ColorContextPage
     bond_group: QButtonGroup | None
     bond_buttons: dict[str, QToolButton]
     ring_group: QButtonGroup | None
@@ -60,6 +61,8 @@ class ContextBarPages:
     mark_buttons: dict[str, QToolButton]
     arrow_group: QButtonGroup | None
     arrow_buttons: dict[str, QToolButton]
+    arrow_preset_group: QButtonGroup
+    arrow_presets: dict[str, QToolButton]
     arrow_width_slider: QSlider
     arrow_head_slider: QSlider
     bracket_group: QButtonGroup | None
@@ -108,6 +111,17 @@ class MainWindowContextBarPageBuilder:
             tool_mode_controller.get_atom_symbol(),
             lambda text: tool_mode_controller_for_window(window).set_atom_symbol(text),
         )
+
+        def focus_canvas() -> None:
+            # Tool keys go to the drawing again once a value has been entered.
+            canvas = active_canvas_or_none_for_window(window)
+            if canvas is not None:
+                canvas.setFocus()
+
+        atom_page.atom_input.returnPressed.connect(focus_canvas)
+        length_edit = bond_page.length_spin.lineEdit()
+        if length_edit is not None:
+            length_edit.returnPressed.connect(focus_canvas)
         ring_page = build_template_page(
             window,
             lambda ring_size, *, style: insert_controller_for_window(
@@ -178,8 +192,7 @@ class MainWindowContextBarPageBuilder:
             pages=pages,
             annotations=annotations,
             text=text_page,
-            color_group=color_page.group,
-            color_buttons=color_page.buttons,
+            color=color_page,
             bond_group=bond_page.group,
             bond_buttons=bond_page.buttons,
             ring_group=ring_page.group,
@@ -188,6 +201,8 @@ class MainWindowContextBarPageBuilder:
             mark_buttons=mark_page.buttons,
             arrow_group=arrow_page.group,
             arrow_buttons=arrow_page.buttons,
+            arrow_preset_group=arrow_page.preset_group,
+            arrow_presets=arrow_page.presets,
             arrow_width_slider=arrow_page.width_slider,
             arrow_head_slider=arrow_page.head_slider,
             bracket_group=bracket_page.group,

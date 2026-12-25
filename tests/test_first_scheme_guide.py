@@ -16,7 +16,6 @@ from pathlib import Path
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QInputDialog
 
 from tests.document_file_helpers import read_payload
 from tests.native_canvas_support import app as app
@@ -278,7 +277,8 @@ def _draw_side(
     _key_at(canvas, app, monkeypatch, QPointF(terminal.x, terminal.y), Qt.Key.Key_O)
     if hydroxymethyl:
         monkeypatch.setattr(
-            QInputDialog, "getText", lambda *_args, **_kwargs: ("OH", True)
+            "chemvas.ui.dialogs.atom_label_prompt.prompt_atom_symbol",
+            lambda *_args: "OH",
         )
         terminal = canvas.model.atoms[created[-1]]
         _key_at(

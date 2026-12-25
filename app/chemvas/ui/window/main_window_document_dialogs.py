@@ -182,9 +182,9 @@ def _export_columns(
 def _export_combo(name: str, options: Iterable[tuple[str, object]]) -> QComboBox:
     combo = QComboBox()
     combo.setObjectName(name)
-    combo.setMinimumWidth(210)
     for label, value in options:
         combo.addItem(label, value)
+    combo.setMinimumWidth(210)
     return combo
 
 
@@ -214,6 +214,11 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
     )
     dpi_combo.setCurrentIndex(DPI_OPTIONS.index(DEFAULT_DPI))
     rows.addRow("Resolution (DPI)", dpi_combo)
+
+    for combo in (format_combo, size_combo, scope_combo, background_combo, dpi_combo):
+        # Larger fonts need more than the usual width for the longest choice.
+        combo.ensurePolished()
+        combo.setMinimumWidth(max(combo.minimumWidth(), combo.sizeHint().width()))
 
     limits = _add_export_limits(rows, width=width_spin)
     previous = window.runtime_state.last_export_options

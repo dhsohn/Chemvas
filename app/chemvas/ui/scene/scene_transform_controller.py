@@ -12,7 +12,6 @@ from chemvas.domain.document import VALID_EQUILIBRIUM_KINDS
 from chemvas.features.rendering import refresh_bond_graphics
 from chemvas.features.selection import rotated_atom_positions, rotation_drag_angle
 from chemvas.ui.annotations.state import (
-    ARROW_KINDS,
     bond_state_dict,
     scene_item_history_state,
     scene_item_state_for,
@@ -65,7 +64,9 @@ from chemvas.ui.scene.scene_transform_apply_logic import (
     apply_standalone_flip_transform,
 )
 from chemvas.ui.selection.selection_queries import (
+    atom_bound_marks_for,
     independent_selection_items,
+    rotation_targets_for,
     selected_atom_ids_for_transform_for,
     selected_items_for_transform_for,
 )
@@ -78,16 +79,6 @@ if TYPE_CHECKING:
     from chemvas.core.history import HistoryCommand
     from chemvas.ui.canvas.canvas_view import CanvasView
     from chemvas.ui.molecule.native_edit_guard import GuardedNativeEdit
-
-
-ROTATION_STATE_ITEM_KINDS = ARROW_KINDS | {
-    "orbital",
-    "mark",
-    "note",
-    "image",
-    "ts_bracket",
-    "shape",
-}
 
 
 @dataclass(slots=True)
@@ -197,7 +188,7 @@ class SceneTransformController:
         before_coords = self._atom_coords_3d(atom_ids)
         # Bound marks and ring fills are moved by the atom operation. Record
         # them too, and restore them *after* their atoms in both directions.
-        dependent_items = self._atom_bound_marks(atom_ids) + [
+        dependent_items = atom_bound_marks_for(self.canvas, atom_ids) + [
             item
             for item in self.canvas.runtime_state.ring_items()
             if atom_ids.intersection(item.data(2) or ())
@@ -561,30 +552,9 @@ class SceneTransformController:
             changed = self._apply_object_deltas(objects, deltas)
         return False if edit.refused else changed
 
-    def _atom_bound_marks(self, atom_ids: set[int]) -> list:
-        marks: list = []
-        seen: set = set()
-        for atom_id in atom_ids:
-            for mark in self.marks.by_atom.get(atom_id, ()):
-                if mark is None or mark in seen:
-                    continue
-                seen.add(mark)
-                marks.append(mark)
-        return marks
-
-    @staticmethod
-    def _rotation_state_items(items: list) -> list:
-        return [item for item in items if item.data(0) in ROTATION_STATE_ITEM_KINDS]
-
     def _rotation_selection(self) -> tuple[set[int], list, list]:
-        atom_ids = selected_atom_ids_for_transform_for(self.canvas)
-        items = self._rotation_state_items(
-            independent_selection_items(
-                selected_items_for_transform_for(self.canvas), atom_ids
-            )
-        )
-        transform_items = self._atom_bound_marks(atom_ids) + items
-        return atom_ids, items, transform_items
+        atom_ids, bound_marks, items = rotation_targets_for(self.canvas)
+        return atom_ids, items, bound_marks + items
 
     def _rotation_center(self, atom_ids: set[int], items: list):
         return flip_center_for_selection(

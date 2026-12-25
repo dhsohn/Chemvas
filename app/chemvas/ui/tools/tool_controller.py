@@ -2,6 +2,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtGui import QCursor
+from PyQt6.QtWidgets import QApplication
+
+from chemvas.ui.canvas.input_view_access import scene_pos_from_global_pos_for
 from chemvas.ui.selection.select_tool import SelectTool
 from chemvas.ui.tools.benzene_tool import BenzeneTool
 from chemvas.ui.tools.bond_tool import BondTool
@@ -18,8 +23,11 @@ from chemvas.ui.tools.preview_tools import (
 )
 from chemvas.ui.tools.text_tool import TextTool
 from chemvas.ui.tools.tool_context import ToolContext
+from chemvas.ui.tools.tool_cursor import select_cursor_shape, set_canvas_cursor
 
 if TYPE_CHECKING:
+    from PyQt6.QtCore import QPointF
+
     from chemvas.ui.canvas.canvas_move_controller import CanvasMoveController
     from chemvas.ui.tools.tool_base import Tool
 
@@ -101,6 +109,8 @@ class ToolController:
         Perspective explicitly: normal tool switching intentionally commits it.
         Idle tools and focused text editors do not enter this boundary.
         """
+        # The edit may move or deselect what the resting pointer is over.
+        self.refresh_cursor_later()
         active = self.active
         if active is None or not active.has_active_gesture:
             return
@@ -113,6 +123,41 @@ class ToolController:
             self.active.deactivate()
         self.active = self.tools.get(name, self.tools["select"])
         self.active.activate()
+        self.update_cursor()
+        # A key can change the tool while the pointer rests on something.
+        self.refresh_cursor_later()
+
+    def update_cursor(self, scene_pos: QPointF | None = None) -> None:
+        """Show the active tool's pointer; Select's follows what is at scene_pos."""
+        active = self.active
+        if active is None:
+            return
+        shape = active.cursor_shape
+        if scene_pos is not None and isinstance(active, SelectTool):
+            shape = select_cursor_shape(self.canvas, self.context, scene_pos)
+        set_canvas_cursor(self.canvas, shape)
+
+    def refresh_cursor(self) -> None:
+        """Update the pointer where it rests, after a change it did not make."""
+        active = self.active
+        if (
+            active is None
+            or active.has_active_gesture
+            or QApplication.mouseButtons() != Qt.MouseButton.NoButton
+        ):
+            # A drag keeps its cursor until the release.
+            return
+        try:
+            scene_pos = scene_pos_from_global_pos_for(self.canvas, QCursor.pos())
+        except RuntimeError:
+            # A deferred refresh can outlive its closed canvas.
+            return
+        if scene_pos is not None:
+            self.update_cursor(scene_pos)
+
+    def refresh_cursor_later(self) -> None:
+        # Wait for the change in progress to finish updating outlines and handles.
+        QTimer.singleShot(0, self.refresh_cursor)
 
 
 __all__ = ["ToolController"]

@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsPolygonItem,
     QGraphicsScene,
+    QWidget,
 )
 
 import chemvas.ui.selection.select_tool as select_tool_module
@@ -306,6 +307,12 @@ class _FakeSelectCanvas:
 
     def scene(self):
         return self.scene_obj
+
+    def viewport(self):
+        # The tool controller shows the active tool's cursor on the viewport.
+        if not hasattr(self, "_viewport"):
+            self._viewport = QWidget()
+        return self._viewport
 
     @property
     def atom_items(self):

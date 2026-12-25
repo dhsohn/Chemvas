@@ -97,8 +97,9 @@ CONTEXT_ACTION_BUTTON_STYLE = (
     f" border-color: {_P['accent']};"
     "}"
     "QToolButton:disabled {"
-    f" color: {_P['text_faint']};"
-    f" border-color: {_P['border_strong']};"
+    f" color: {_P['disabled_text']};"
+    f" background-color: {_P['disabled_bg']};"
+    f" border-color: {_P['disabled_border']};"
     "}"
 )
 

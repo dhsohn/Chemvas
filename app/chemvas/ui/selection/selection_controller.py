@@ -41,6 +41,7 @@ from chemvas.ui.scene.scene_item_access import attached_canvas_scene_items
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
 from chemvas.ui.selection.selection_geometry_access import bounds_for_atoms_for
 from chemvas.ui.selection.selection_outline_items import selection_outline_pen
+from chemvas.ui.selection.selection_outline_paths import note_outline_rect
 from chemvas.ui.selection.selection_outline_service import (
     OBJECT_OVERLAY_KINDS,
     SelectionOutlineService,
@@ -442,18 +443,17 @@ class SelectionController:
 
     def update_note_selection_box(self, item: QGraphicsTextItem) -> None:
         sel = item.data(21)
-        # Trace the box the note draws, or hug the text when it draws none.
-        box = item.data(20)
-        rect = (
-            box.rect()
-            if isinstance(box, QGraphicsRectItem) and box.isVisible()
-            else item.boundingRect()
-        )
+        rect = note_outline_rect(item)
         selected = item in self.canvas.runtime_state.selection_state.selected_notes
         if not selected:
             if isinstance(sel, QGraphicsRectItem):
                 sel.setVisible(False)
             return
+        resized = (
+            isinstance(sel, QGraphicsRectItem)
+            and sel.isVisible()
+            and sel.rect() != rect
+        )
         if not isinstance(sel, QGraphicsRectItem):
             sel = NoSelectRectItem(item)
             sel.setData(0, "note_select")
@@ -465,6 +465,12 @@ class SelectionController:
             selection_outline_pen(self.canvas.runtime_state.selection_state.color)
         )
         sel.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        if resized and any(
+            (outline.data(2) or {}).get("kind") == "frame"
+            for outline in self.canvas.runtime_state.selection_state.outlines
+        ):
+            # Typing or restyling a selected note resizes the frame around it.
+            self._refresh_outline_for_note_change()
 
     def selection_rects_for_snapshot(
         self,
@@ -512,7 +518,12 @@ class SelectionController:
                 # Arrow halos scale with the drawing. Picking uses the same
                 # screen-space stroke corridor before and after selection.
                 continue
-            if outline.contains(outline.mapFromScene(pos)):
+            local_pos = outline.mapFromScene(pos)
+            # Testing the outline itself strokes its whole path, so ask only
+            # the ones the point could be in.
+            if outline.boundingRect().contains(local_pos) and outline.contains(
+                local_pos
+            ):
                 outline_hit = True
                 break
         item = self.hit_testing_service.item_at_scene_pos(pos)

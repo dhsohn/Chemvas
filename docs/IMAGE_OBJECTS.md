@@ -8,7 +8,7 @@ Chemvas allows embedding PNG and JPEG images directly into `.cdxml` documents al
 
 ![Embedded images walkthrough: insert a PNG, drag it with Select, resize and lighten it in Image Properties](images/walkthrough-images.gif)
 
-- **Insert Image**: Choose **Insert ▸ Insert Image…** and select a `.png`, `.jpg`, or `.jpeg` file.
+- **Insert Image**: Choose **Insert ▸ Image…** and select a `.png`, `.jpg`, or `.jpeg` file.
 - **Move & Select**: Use the **Select** tool (`Space`) to drag and position images across the canvas.
 - **Image Properties**: Select an image and choose **Edit ▸ Image Properties…** to adjust:
   - Position (X, Y) and dimensions (width, height in canvas units).

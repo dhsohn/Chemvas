@@ -22,6 +22,7 @@ from chemvas.ui.window.main_window_canvas_document_service import (
     MainWindowCanvasDocumentService,
 )
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from tests.confirm_helpers import patch_confirmations
 from tests.document_file_helpers import read_payload, write_document, write_payload_text
 from tests.test_session_recovery_service import _FakeStore, _FakeWindow, _service
 from tests.test_session_snapshot_store import _valid_state
@@ -206,6 +207,9 @@ def test_file_menu_recovers_copy_and_retries_failed_handoff(
     )
     original_save = current.save_documents
     monkeypatch.setattr(store_module, "_pid_alive", lambda pid: False)
+    confirmations = patch_confirmations()
+    for patcher in confirmations:
+        patcher.start()
     try:
         recovery.start(qt_application)
         monkeypatch.setattr(
@@ -280,6 +284,8 @@ def test_file_menu_recovers_copy_and_retries_failed_handoff(
         assert "Recovery warning" in status.autosave_error_label.text()
         assert "Quit paused" in status.autosave_error_label.text()
     finally:
+        for patcher in confirmations:
+            patcher.stop()
         if recovery._timer is not None:
             recovery._timer.stop()
         qt_application.setProperty("chemvasSessionRecovery", None)

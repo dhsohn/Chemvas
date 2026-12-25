@@ -342,7 +342,8 @@ def test_dialog_categories_are_distinct_collapsible_headings():
 def test_dialog_preview_follows_selection():
     dialog = StructureTemplateDialog()
     assert dialog.preview.template() is None
-    assert dialog.preview_name.text() == "No structure selected"
+    assert not dialog.preview_name.text().strip()
+    assert not dialog.preview_detail.text().strip()
     assert dialog.select_template("pyridine")
     assert dialog.preview.template() == structure_template("pyridine")
     assert dialog.preview_name.text() == "Pyridine"

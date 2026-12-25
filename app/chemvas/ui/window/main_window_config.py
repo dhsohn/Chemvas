@@ -48,6 +48,8 @@ HANDLE_ACCENT_COLOR = "#0d9488"
 # rather than in the document: a corner or endpoint handle is this wide at
 # any zoom, and an edge-midpoint resize handle is the smaller one.
 HANDLE_SCREEN_PX = 8.0
+# Every handle is gripped anywhere in this invisible circle around its centre.
+HANDLE_HIT_SCREEN_PX = 14.0
 
 # View magnification limits and the per-step multiplier shared by the toolbar
 # buttons and the Ctrl+= / Ctrl+- shortcuts. Ctrl+wheel uses a finer factor.
@@ -170,7 +172,7 @@ CONTEXT_PAGE_CAPTIONS = {
     "ring": "Ring",
     "mark": "Mark",
     "arrow": "Arrow",
-    "bracket": "Bracket",
+    "bracket": "Brackets",
     "atom": "Atom",
     "text": "Text",
     "orbital": "Orbital",
@@ -213,7 +215,7 @@ ARROW_MENU_SPECS: list[tuple[str, str]] = [
     ("Curved Single", "curved_single"),
     ("Curved Double", "curved_double"),
     ("Inhibition", "inhibit"),
-    ("Dotted", "dotted"),
+    ("Dashed", "dotted"),
     ("Arc 90°", "arc_90_left"),
     ("Arc 180°", "arc_180_left"),
     ("Arc 270°", "arc_270_left"),
@@ -322,7 +324,13 @@ TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
     ),
     ("text", "Atom", "text", "icon_text", "Atom (Shortcut: A)"),
     ("note", "Text", "note", "icon_note", "Text / Annotation (Shortcut: T)"),
-    ("mark", "Mark", "mark", "icon_mark", "Charge / Radical"),
+    (
+        "mark",
+        "Mark",
+        "mark",
+        "icon_mark",
+        f"Charge / Radical (Shortcut: {shortcut_text('Shift+E')})",
+    ),
     (
         "ts_bracket",
         "Brackets",
@@ -337,7 +345,13 @@ TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
         "icon_shape",
         "Shapes / decoration (circle, ellipse, box)",
     ),
-    ("orbital", "Orbital", "orbital", "icon_orbital", "Orbital"),
+    (
+        "orbital",
+        "Orbital",
+        "orbital",
+        "icon_orbital",
+        f"Orbital (Shortcut: {shortcut_text('Shift+G')})",
+    ),
     (
         "delete",
         "Eraser",
@@ -366,8 +380,8 @@ RING_FILL_TOOL_ACTION_SPEC: tuple[str, str, str, str] = (
 )
 
 MARK_TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
-    ("mark_plus", "Charge +", "plus", "icon_mark_plus", "Charge + (Atom Hotkey: +)"),
-    ("mark_minus", "Charge -", "minus", "icon_mark_minus", "Charge - (Atom Hotkey: -)"),
+    ("mark_plus", "Charge +", "plus", "icon_mark_plus", "Charge + (+ over an atom)"),
+    ("mark_minus", "Charge -", "minus", "icon_mark_minus", "Charge - (- over an atom)"),
     (
         "mark_circled_plus",
         "Circled Charge +",
@@ -410,6 +424,9 @@ TEXT_FONT_FAMILY_CHOICES: tuple[str, ...] = (
 
 TOOL_HINTS: dict[str, str] = {
     "select": f"{ALT_DRAG} for lasso · double-click arrows or lines to label",
+    # Select with something selected, without and with a rotation knob.
+    "select_selection": "Drag to move the selection · Backspace or Delete removes it",
+    "select_rotation": "Drag to move · drag the knob to rotate, Shift for 15° steps",
     "bond": f"Drag to draw a bond · {SHIFT_DRAG} with Single draws a chain",
     "text": "Click an atom or an empty spot to place the label",
     "mark": "Click an atom or label to add the mark",
@@ -436,8 +453,8 @@ BOND_ORDER_SEGMENTS = [
 BOND_MODIFIERS = [
     ("Bold", "icon_bond_bold", "Bold bond (B)"),
     ("Wedge", "icon_bond_wedge", "Wedge bond (W)"),
-    ("Hash", "icon_bond_hash", f"Hash bond ({shortcut_text('Shift+H')})"),
-    ("Dotted", "icon_bond_dotted", "Dotted bond"),
+    ("Hash", "icon_bond_hash", "Hash bond (H)"),
+    ("Dotted", "icon_bond_dotted", "Dotted bond (D)"),
     ("Wavy", "icon_bond_wavy", "Wavy bond (unknown stereochemistry)"),
 ]
 
@@ -489,7 +506,6 @@ ROTATE_ANGLE_DEFAULT = 15
 # The rotation knob sits this far above its selection frame, on a stem.
 ROTATION_HANDLE_STEM_PX = 14.0
 ROTATION_HANDLE_TYPE = "selection_rotate"
-SELECTION_FRAME_RADIUS = 2.0
 
 
 ALIGN_SPECS: tuple[tuple[str, str], ...] = (
@@ -541,6 +557,7 @@ __all__ = [
     "DOUBLE_BOND_CONTEXT_STYLES",
     "FIT_VIEW_MARGIN",
     "HANDLE_ACCENT_COLOR",
+    "HANDLE_HIT_SCREEN_PX",
     "HANDLE_SCREEN_PX",
     "MARK_TOOL_ACTION_SPECS",
     "RING_FILL_TOOL_ACTION_SPEC",
@@ -548,7 +565,6 @@ __all__ = [
     "ROTATE_ANGLE_RANGE",
     "ROTATION_HANDLE_STEM_PX",
     "ROTATION_HANDLE_TYPE",
-    "SELECTION_FRAME_RADIUS",
     "SHAPE_KIND_SPECS",
     "SHAPE_STROKE_SPECS",
     "SHIFT_DRAG",

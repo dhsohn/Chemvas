@@ -30,6 +30,7 @@ from chemvas.ui.window.main_window_cdxml_pages_actions import (
     offer_multipage_open,
     replace_page_for_window,
 )
+from tests.confirm_helpers import patch_confirmations
 from tests.test_cdxml_page_files import (
     MULTIPAGE,
     SINGLE,
@@ -66,6 +67,9 @@ class _PageActionTestCase(unittest.TestCase):
         self.file_dialog = mock.Mock()
         self.message_box = mock.Mock()
         self.open_path = mock.Mock(return_value=True)
+        for patcher in patch_confirmations():
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         documents = self.window.services.canvas_document_service

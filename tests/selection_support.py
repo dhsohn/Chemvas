@@ -72,6 +72,9 @@ class _FakeItem:
     def mapRectToScene(self, rect: QRectF) -> QRectF:
         return QRectF(rect)
 
+    def boundingRect(self):
+        return QRectF(-1000.0, -1000.0, 2000.0, 2000.0)
+
     def contains(self, _pos) -> bool:
         return self._contains
 

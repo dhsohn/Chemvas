@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
-from PyQt6.QtCore import QPointF
+from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QCursor
 
 from chemvas.features.hover import (
@@ -12,11 +12,17 @@ from chemvas.features.hover import (
     HoverUpdatePlan,
     plan_structure_hover_update,
 )
+from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
+from chemvas.ui.canvas.canvas_feedback_renderer import refresh_start_hint_for
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.input_view_access import scene_pos_from_global_pos_for
 from chemvas.ui.canvas.sheet_setup_access import scene_pos_in_sheet_for
 from chemvas.ui.molecule.bond_preview_access import (
     bond_hover_endpoint_for,
     build_bond_preview_items_for,
+)
+from chemvas.ui.selection.selection_style_access import (
+    selection_indicator_rect_for_atom_for,
 )
 from chemvas.ui.tools.hover_rendering import (
     add_hover_preview_items as add_hover_preview_items_to_scene,
@@ -27,7 +33,10 @@ from chemvas.ui.tools.hover_rendering import (
 from chemvas.ui.tools.hover_rendering import (
     build_bond_hover_indicator as build_bond_hover_indicator_item,
 )
-from chemvas.ui.tools.hover_rendering import clear_hover_items
+from chemvas.ui.tools.hover_rendering import (
+    build_label_hover_indicator,
+    clear_hover_items,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
@@ -100,6 +109,7 @@ class HoverController:
         self.mark_scene_service = mark_scene_service
         self._active_tool_name = active_tool_name_provider
         self._suspended = False
+        self._marked_label_rect: QRectF | None = None
 
     def suspend(self) -> None:
         """Clear drawing hover and keep it off while another mode owns the pointer.
@@ -136,6 +146,13 @@ class HoverController:
         )
         bond_preview_key = self._bond_preview_key(preferred_hit)
         state = self._state()
+        if (
+            state.atom_id is not None
+            and self._label_mark_rect(state.atom_id) != self._marked_label_rect
+        ):
+            # The label under a resting pointer changed, and the mark's shape
+            # with it.
+            self.clear_hover_highlight()
 
         plan = plan_structure_hover_update(
             has_atoms=has_atoms,
@@ -158,6 +175,9 @@ class HoverController:
         state.atom_id = None
         state.bond_id = None
         state.style = None
+        # Every press and release passes here, and a press that starts drawing
+        # need not change any item that would repaint the page.
+        refresh_start_hint_for(self.canvas)
 
     def add_hover_preview_items(self, items: Sequence[QGraphicsItem]) -> None:
         if not items:
@@ -169,10 +189,21 @@ class HoverController:
         atom = self._atom_for_id(atom_id)
         if atom is None:
             return
-        radius = self.canvas.renderer.style.bond_length_px * ATOM_HOVER_RADIUS_RATIO
-        indicator = build_atom_hover_indicator_item(QPointF(atom.x, atom.y), radius)
+        indicator: QGraphicsItem
+        self._marked_label_rect = self._label_mark_rect(atom_id)
+        if self._marked_label_rect is not None:
+            # A circle would cut through a label such as "OH".
+            indicator = build_label_hover_indicator(self._marked_label_rect)
+        else:
+            radius = self.canvas.renderer.style.bond_length_px * ATOM_HOVER_RADIUS_RATIO
+            indicator = build_atom_hover_indicator_item(QPointF(atom.x, atom.y), radius)
         self._scene().addItem(indicator)
         self._state().items.append(indicator)
+
+    def _label_mark_rect(self, atom_id: int) -> QRectF | None:
+        if not isinstance(visible_atom_item_for(self.canvas, atom_id), AtomLabelItem):
+            return None
+        return selection_indicator_rect_for_atom_for(self.canvas, atom_id)
 
     def add_bond_hover_indicator(self, bond_id: int | None) -> None:
         bond = self._bond_for_id(bond_id)

@@ -40,6 +40,7 @@ from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     history_service_for_window,
 )
+from tests.confirm_helpers import patch_confirmations
 from tests.document_file_helpers import write_document
 
 
@@ -54,6 +55,9 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
         self.window.show()
         self.app.processEvents()
         self.service = self.window.services.document_action_service
+        for patcher in patch_confirmations():
+            patcher.start()
+            self.addCleanup(patcher.stop)
 
     def tearDown(self) -> None:
         for canvas in self.window.tab_references.all_canvases():
@@ -1393,6 +1397,9 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
             self.assertEqual(alias.read_bytes(), b"<CDXML/>")
 
     def test_export_paths_do_not_reprompt_a_dialog_confirmed_target(self) -> None:
+        add_bond_between_points_for(
+            active_canvas_for_window(self.window), QPointF(-20, 0), QPointF(20, 0)
+        )
         # The normalizers round-trip through Path(), so the returned string can
         # differ from the typed one (collapsed slashes here, backslashes on
         # Windows) while naming the same file the dialog already confirmed —
@@ -1469,6 +1476,9 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
             self.assertEqual(existing.read_text(), "sentinel")
 
     def test_normalized_confirmation_is_bound_to_destination_and_bytes(self) -> None:
+        add_bond_between_points_for(
+            active_canvas_for_window(self.window), QPointF(-20, 0), QPointF(20, 0)
+        )
         for action, fmt in (
             ("save_canvas_as", "cdxml"),
             ("export_mol", "mol"),
@@ -1535,6 +1545,9 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
     def test_export_paths_confirm_overwrite_when_normalization_retargets(
         self,
     ) -> None:
+        add_bond_between_points_for(
+            active_canvas_for_window(self.window), QPointF(-20, 0), QPointF(20, 0)
+        )
         with tempfile.TemporaryDirectory() as temp_dir:
             cases = (
                 ("target.mol", "export_mol", "export_mol"),
@@ -1785,6 +1798,10 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                 self.assertEqual(list(root.iterdir()), [])
 
     def test_export_mol_refuses_directory_style_dialog_text(self) -> None:
+        add_bond_between_points_for(
+            active_canvas_for_window(self.window), QPointF(-20, 0), QPointF(20, 0)
+        )
+
         def run(raw, message_box):
             file_dialog = mock.Mock()
             file_dialog.getSaveFileName.return_value = (raw, "")
@@ -1877,7 +1894,7 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
         read_document.assert_not_called()
         message_box.warning.assert_called_once_with(
             self.window,
-            "Load Error",
+            "Open Error",
             "Unsupported file type. Open a .cdxml or .mol file.",
         )
         self.assertIsNone(
@@ -1905,7 +1922,7 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
         )
         message_box.warning.assert_called_once_with(
             self.window,
-            "Load Error",
+            "Open Error",
             "Unsupported file type. Open a .cdxml or .mol file.",
         )
 

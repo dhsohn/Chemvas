@@ -3,7 +3,7 @@
 import math
 
 import pytest
-from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
@@ -11,6 +11,12 @@ from PyQt6.QtWidgets import QApplication
 from chemvas.ui.canvas.pick_radius_access import atom_pick_radius_for
 from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
 from chemvas.ui.molecule.structure_mutation_access import add_bond_for
+from chemvas.ui.scene.scene_decoration_access import (
+    add_mark_for,
+    add_mark_for_atom_for,
+    add_shape_for,
+    add_ts_bracket_for,
+)
 from chemvas.ui.window.main_window_config import (
     HANDLE_SCREEN_PX,
     ROTATION_HANDLE_STEM_PX,
@@ -283,13 +289,13 @@ def test_the_knob_is_picked_through_the_view_transform(drawing, zoom):
     hit_testing = canvas.services.hit_testing_service
     knob_screen = _knob_screen_pos(canvas, knob)
 
-    # Three screen pixels off the knob's centre is inside its 8 px circle
+    # Six screen pixels off the knob's centre is inside its 14 px hit area
     # (and beside its stem), whatever the zoom.
-    for dx in (-3, 3):
+    for dx in (-6, 6):
         on_knob = canvas.mapToScene(knob_screen + QPoint(dx, 0))
         assert hit_testing.item_at_scene_pos(on_knob) is knob, (zoom, dx)
-    # Eight screen pixels to the side is off an 8 px knob; it would still be
-    # inside one drawn 8 units wide in the document (24 px at 300 %).
+    # Eight screen pixels to the side is off it; it would still be inside
+    # one 14 units wide in the document (42 px at 300 %).
     beside = canvas.mapToScene(knob_screen + QPoint(8, 0))
     assert hit_testing.item_at_scene_pos(beside) is not knob
 
@@ -410,3 +416,100 @@ def test_native_caption_rotation_drag_restores_the_whole_selection(drawing, tmp_
     assert session.snapshot_state() == before
     assert (tuple(history.history), tuple(history.redo_stack)) == (undo, redo)
     session.save_to_file(str(tmp_path / "after.cdxml"))
+
+
+def _frame_rect(canvas):
+    (frame,) = _outlines(canvas, "frame")
+    return frame.mapRectToScene(frame.path().boundingRect())
+
+
+def _mixed_drawing(canvas):
+    """Two bonded atoms with one of everything else a rotation turns."""
+    a, _b = _bonded_pair(canvas)
+    services = canvas.services
+    return [
+        add_mark_for_atom_for(canvas, a, QPointF(-32.0, -12.0), kind="plus"),
+        add_mark_for(canvas, QPointF(-50.0, 30.0), kind="minus"),
+        add_shape_for(canvas, QRectF(40.0, -40.0, 30.0, 20.0), shape_kind="rect"),
+        add_ts_bracket_for(canvas, QRectF(-90.0, -30.0, 20.0, 40.0)),
+        services.scene_decoration_service.add_arrow(
+            QPointF(40.0, 10.0), QPointF(80.0, 10.0), "arrow"
+        ),
+        services.note_controller.create_text_note(QPointF(-10.0, 40.0), "A caption"),
+    ]
+
+
+def test_the_frame_encloses_everything_the_knob_turns(drawing):
+    window, canvas = drawing
+    items = _mixed_drawing(canvas)
+    _select_all(window, canvas)
+
+    session = canvas.services.scene_transform_controller.begin_rotation_drag(ORIGIN)
+    turned = [item for item, _state in session.item_states]
+
+    assert set(turned) == set(items)
+    frame = _frame_rect(canvas)
+    for item in turned:
+        assert frame.contains(item.sceneBoundingRect()), item.data(0)
+
+
+def test_shapes_and_notes_alone_still_get_no_frame(drawing):
+    window, canvas = drawing
+    add_shape_for(canvas, QRectF(-40.0, -40.0, 60.0, 40.0), shape_kind="rect")
+    _select_all(window, canvas)
+    assert _outlines(canvas, "frame") == []
+    canvas.services.note_controller.create_text_note(QPointF(0.0, 40.0), "A caption")
+    _select_all(window, canvas)
+    assert _outlines(canvas, "frame") == []
+
+
+def test_the_frame_refreshes_when_only_the_selected_notes_change(drawing):
+    _window, canvas = drawing
+    a, b = _bonded_pair(canvas)
+    note = canvas.services.note_controller.create_text_note(
+        QPointF(-10.0, 40.0), "Short"
+    )
+    selection = canvas.services.selection
+    selection.restore_ids({a, b}, {0})
+    without_note = _frame_rect(canvas)
+    assert not without_note.contains(note.sceneBoundingRect())
+
+    selection.select_note(note, additive=True)
+    assert _frame_rect(canvas).contains(note.sceneBoundingRect())
+
+    canvas.services.note_controller.begin_note_edit(note)
+    note.textCursor().insertText("A caption much longer than it was before")
+    assert _frame_rect(canvas).contains(note.sceneBoundingRect())
+    canvas.services.note_controller.finish_note_edit()
+
+    selection.clear_note_selection()
+    assert _frame_rect(canvas) == without_note
+
+
+def test_the_whole_frame_follows_a_move_and_a_rotation_drag(drawing):
+    window, canvas = drawing
+    items = _mixed_drawing(canvas)
+    _select_all(window, canvas)
+    before = _frame_rect(canvas)
+    viewport = canvas.viewport()
+
+    def encloses_all() -> None:
+        frame = _frame_rect(canvas)
+        for item in items:
+            assert frame.contains(item.sceneBoundingRect()), item.data(0)
+
+    start = canvas.mapFromScene(QPointF(20.0, 0.0))
+    end = start + QPoint(36, 18)
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(viewport, end, 30)
+    encloses_all()
+    # The window shows the drawing at 180 %.
+    moved = _frame_rect(canvas).topLeft() - before.topLeft()
+    assert (moved.x(), moved.y()) == pytest.approx((20.0, 10.0), abs=0.6)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+
+    _drag_knob(
+        canvas, 40.0, center=_frame_rect(canvas).center(), after_move=encloses_all
+    )
+    encloses_all()

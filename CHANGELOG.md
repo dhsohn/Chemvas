@@ -30,6 +30,29 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- The Arrow options show which preset is in use, a custom color appears beside
+  **More colors…**, and the options no longer shift sideways when you change
+  tools. Enter in the bond length or atom field returns the keyboard to the
+  drawing, so tool keys work at once.
+- Note Appearance dims the fill and border rows that are switched off and shows
+  the fill opacity in percent. The atom label prompt matches the other dialogs.
+- The Insert menu lists **Image...** and **Structure Template...** without
+  repeating "Insert", and the arrow called Dotted is now named Dashed, as it is
+  drawn. More tooltips name their keys.
+- The pointer shows what it can do: a cross for the drawing tools, a text
+  cursor for notes, resize arrows on handles, a hand on the rotation knob and a
+  move cursor over a selection.
+- One click on an arrow, line or orbital shows its handles. Handles are easier
+  to grip, without being drawn larger, and the middle of a short arrow still
+  moves it.
+- The selection frame encloses everything its knob turns, notes, shapes and
+  images included. The status bar says how to move and rotate the selection.
+- The Line tool shows the angle while `Shift` locks it, and the bond count of a
+  chain is a badge like the angle's.
+- Save, Export and Open start in the folder of the latest drawing, and a new
+  drawing suggests its own name. File problems are explained in plain sentences,
+  questions name their action, such as **Replace** or **Recover**, and reading
+  or writing a file shows a busy pointer.
 - Right-clicking the canvas opens a menu with the commands that fit what is
   under the pointer: Cut, Copy, Paste, Delete, Group, Flip, Align and so on.
   Right-clicking inside a selection keeps all of it. Marks and double bonds

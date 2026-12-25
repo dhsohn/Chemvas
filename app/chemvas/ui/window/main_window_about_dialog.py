@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import (
     QGridLayout,
     QHBoxLayout,
     QLabel,
+    QLayout,
     QPushButton,
     QVBoxLayout,
     QWidget,
@@ -65,6 +66,7 @@ def show_about_dialog(window: QWidget) -> None:
     description_label = QLabel(DESCRIPTION)
     description_label.setObjectName("aboutDescription")
     description_label.setWordWrap(True)
+    description_label.setMinimumWidth(300)
     heading.addWidget(description_label)
     header.addLayout(heading, 1)
     layout.addLayout(header)
@@ -105,6 +107,7 @@ def show_about_dialog(window: QWidget) -> None:
     action_row.addWidget(close_button)
     layout.addLayout(action_row)
 
+    layout.setSizeConstraint(QLayout.SizeConstraint.SetFixedSize)
     dialog.exec()
 
 

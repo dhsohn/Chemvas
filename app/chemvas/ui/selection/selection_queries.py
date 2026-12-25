@@ -3,6 +3,7 @@ from __future__ import annotations
 from PyQt6 import sip
 from PyQt6.QtCore import QObject, QPointF, Qt
 
+from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.features.selection import (
     build_selection_snapshot,
     independent_selection_items,
@@ -22,6 +23,16 @@ STATUS_SELECTION_EXCLUDED_KINDS = {
     "note_box",
     "note_select",
     "selection_outline",
+}
+# The items a rotation turns together with the selected atoms. The selection
+# frame encloses the same ones, so what is inside it is what the knob turns.
+ROTATION_ITEM_KINDS = VALID_ARROW_KINDS | {
+    "orbital",
+    "mark",
+    "note",
+    "image",
+    "ts_bracket",
+    "shape",
 }
 
 
@@ -308,15 +319,43 @@ def selected_atom_ids_for_transform_for(canvas) -> set[int]:
     return atom_ids
 
 
+def atom_bound_marks_for(canvas, atom_ids: set[int]) -> list:
+    marks = mark_registry_for(canvas)
+    return list(
+        dict.fromkeys(
+            mark
+            for atom_id in atom_ids
+            for mark in marks.get_for_atom(atom_id) or ()
+            if mark is not None
+        )
+    )
+
+
+def rotation_targets_for(canvas) -> tuple[set[int], list, list]:
+    """What a rotation turns: atoms, the marks bound to them, and other items."""
+    atom_ids = selected_atom_ids_for_transform_for(canvas)
+    items = [
+        item
+        for item in independent_selection_items(
+            selected_items_for_transform_for(canvas), atom_ids
+        )
+        if item.data(0) in ROTATION_ITEM_KINDS
+    ]
+    return atom_ids, atom_bound_marks_for(canvas, atom_ids), items
+
+
 __all__ = [
     "COPY_SELECTION_EXCLUDED_KINDS",
+    "ROTATION_ITEM_KINDS",
     "STATUS_SELECTION_EXCLUDED_KINDS",
     "TRANSFORM_SELECTION_EXCLUDED_KINDS",
     "append_polygon_selection_atom_ids",
     "append_ring_selection_atom_ids",
     "append_selected_item_ids",
     "append_unique_scene_item",
+    "atom_bound_marks_for",
     "independent_selection_items",
+    "rotation_targets_for",
     "selected_atom_ids_for_transform_for",
     "selected_bond_atom_ids_for",
     "selected_chemical_ids_for",

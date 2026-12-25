@@ -11,6 +11,8 @@ from chemvas.ui.tools.tool_overlay_logic import activate_tool_no_drag
 
 
 class MarkTool(Tool):
+    cursor_shape = Qt.CursorShape.CrossCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("mark", canvas, context=context)
 
@@ -32,6 +34,8 @@ class MarkTool(Tool):
 
 
 class NoteTool(Tool):
+    cursor_shape = Qt.CursorShape.IBeamCursor
+
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("note", canvas, context=context)
         self._active_handle = None
