@@ -30,6 +30,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Right-clicking the canvas opens a menu with the commands that fit what is
+  under the pointer: Cut, Copy, Paste, Delete, Group, Flip, Align and so on.
+  Right-clicking inside a selection keeps all of it. Marks and double bonds
+  list their own choices first.
+- The bond length and rotation fields hold their arrows inside the field, and
+  whole lengths read `20 px` rather than `20.0 px`.
+- Dialogs share one layout: labels sit in a column left of their fields, with
+  the same margins throughout, and explanations are set in a quieter gray.
+  Numbers drop the zeros that say nothing, so an image is `120` wide rather
+  than `120.0000`; the stored value is unchanged. Check boxes, submenu arrows
+  and lists match the rest of the window, and the structure template dialog's
+  button says **Insert**.
 - A new window and a newly opened document show the whole page, at no more than
   100%, and keep it fitted as the window is resized until you choose another
   zoom. Before, the page opened at 100% with its lower edge cut off.
@@ -54,6 +66,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Right-clicking a selection no longer deselects it.
+- Typing a number right after opening a dialog such as Set Zoom, Image Properties
+  or Note Appearance replaces the old one. Before, the digits were added to it, so
+  typing `150` over a 94% zoom gave 194%.
 - Commands that open several scenes in one run, such as `compose-document`, no
   longer risk a rare crash in Qt while creating the next one.
 - On macOS, pressing Enter in the Export Figure dialog cancelled it. Enter now

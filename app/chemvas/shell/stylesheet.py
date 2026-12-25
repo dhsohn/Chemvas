@@ -245,6 +245,8 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
                 border-radius: 8px;
                 padding: 2px 6px;
                 color: {palette["text"]};
+                selection-background-color: {palette["checked_bg"]};
+                selection-color: {palette["checked_text"]};
             }}
             QComboBox {{
                 padding-right: 32px;
@@ -329,25 +331,6 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             QToolButton::menu-indicator:disabled, QPushButton::menu-indicator:disabled {{
                 image: url("{icons}/chevron-down-disabled.svg");
             }}
-            QFrame#spinFrame {{
-                background: {palette["surface_input"]};
-                border: 1px solid {palette["border_strong"]};
-                border-radius: 8px;
-            }}
-            QFrame#spinFrame QSpinBox, QFrame#spinFrame QDoubleSpinBox {{
-                background: transparent;
-                border: none;
-                padding: 2px 6px;
-                color: {palette["text"]};
-            }}
-            QToolButton#spinUpButton, QToolButton#spinDownButton {{
-                background: transparent;
-                border: none;
-                padding: 0px;
-            }}
-            QToolButton#spinUpButton:hover, QToolButton#spinDownButton:hover {{
-                background: {palette["hover"]};
-            }}
             QComboBox QAbstractItemView {{
                 background: {palette["surface_input"]};
                 color: {palette["text"]};
@@ -381,6 +364,25 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             }}
             QTreeView {{
                 show-decoration-selected: 1;
+            }}
+            QDialog QTreeWidget, QDialog QListWidget {{
+                border-radius: 8px;
+                padding: 4px;
+            }}
+            QDialog QListWidget::item {{
+                padding: 6px 8px;
+                border-radius: 5px;
+            }}
+            QHeaderView {{
+                background: transparent;
+                border: none;
+            }}
+            QHeaderView::section {{
+                background: {palette["surface_input"]};
+                color: {palette["text_muted"]};
+                border: none;
+                border-bottom: 1px solid {palette["border"]};
+                padding: 5px 6px;
             }}
             QTreeView::branch:selected {{
                 background: {palette["selection_bg"]};
@@ -435,6 +437,15 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             QMenu::indicator:checked {{
                 image: url("{icons}/check.svg");
             }}
+            QMenu::right-arrow {{
+                image: url("{icons}/chevron-right.svg");
+                width: 12px;
+                height: 12px;
+                right: 8px;
+            }}
+            QMenu::right-arrow:disabled {{
+                image: url("{icons}/chevron-right-disabled.svg");
+            }}
             QMenu::separator {{
                 height: 1px;
                 background: {palette["border"]};
@@ -446,14 +457,34 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             QDialog QLabel, QMessageBox QLabel {{
                 color: {palette["text"]};
             }}
-            QCheckBox::indicator:unchecked {{
+            QDialog QLabel[secondary="true"] {{
+                color: {palette["text_muted"]};
+            }}
+            QCheckBox {{
+                spacing: 7px;
+            }}
+            QCheckBox::indicator {{
+                width: 14px;
+                height: 14px;
                 background: {palette["surface_input"]};
                 border: 1px solid {palette["text_faint"]};
-                border-radius: 3px;
+                border-radius: 4px;
             }}
-            QCheckBox::indicator:unchecked:disabled {{
+            QCheckBox::indicator:hover, QCheckBox::indicator:focus {{
+                border-color: {palette["accent"]};
+            }}
+            QCheckBox::indicator:checked {{
+                background: {palette["accent_hover"]};
+                border-color: {palette["accent_hover"]};
+                image: url("{icons}/check-light.svg");
+            }}
+            QCheckBox::indicator:disabled {{
                 background: {palette["surface_app"]};
                 border-color: {palette["border_strong"]};
+            }}
+            QCheckBox::indicator:checked:disabled {{
+                background: {palette["disabled_text"]};
+                border-color: {palette["disabled_text"]};
             }}
             QDialog QLineEdit, QMessageBox QLineEdit {{
                 background: {palette["surface_input"]};

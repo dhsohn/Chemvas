@@ -5,7 +5,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer
 from PyQt6.QtGui import QCursor, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
@@ -188,6 +188,14 @@ def test_unrelated_buttons_do_not_show_boundary_warning(drawing, button):
     window, canvas = drawing
     canvas.services.tool_mode_controller.set_tool("bond")
     window.statusBar().clearMessage()
+
+    def close_menu():
+        popup = QApplication.activePopupWidget()
+        if popup is not None:
+            popup.close()
+
+    # The right button opens the edit menu, which waits for an answer.
+    QTimer.singleShot(50, close_menu)
     QTest.mouseClick(
         canvas.viewport(), button, pos=canvas.mapFromScene(QPointF(2500, 200))
     )

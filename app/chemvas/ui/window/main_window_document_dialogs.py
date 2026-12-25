@@ -3,7 +3,6 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -11,15 +10,11 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
-    QFrame,
-    QGridLayout,
     QHBoxLayout,
-    QLabel,
     QPushButton,
     QSizePolicy,
     QSpinBox,
     QVBoxLayout,
-    QWidget,
 )
 
 from chemvas.domain.document.sheet import (
@@ -38,7 +33,6 @@ from chemvas.features.export import (
     is_dpi_relevant,
     supports_minimum_font_check,
 )
-from chemvas.shell.toolbar_buttons import ArrowButton
 from chemvas.ui.canvas.sheet_setup_logic import (
     SHEET_DIMENSION_DECIMALS,
     SHEET_DIMENSION_STEP_MM,
@@ -46,10 +40,20 @@ from chemvas.ui.canvas.sheet_setup_logic import (
     SHEET_SETUP_TEXT,
     supported_sheet_sizes,
 )
+from chemvas.ui.dialogs.dialog_layout import (
+    TrimmedDoubleSpinBox,
+    align_checkbox,
+    dialog_column,
+    focus_for_typing,
+    form_rows,
+    secondary_label,
+)
 from chemvas.ui.dialogs.figure_export_preview import FigureExportPreview
 from chemvas.ui.window.main_window_ports import active_canvas_or_none_for_window
 
 if TYPE_CHECKING:
+    from collections.abc import Iterable
+
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 
@@ -87,7 +91,7 @@ class _ExportLimitControls:
 def _export_dimension_spin(
     name: str, *, value: float, maximum: float, suffix: str
 ) -> QDoubleSpinBox:
-    spin = QDoubleSpinBox()
+    spin = TrimmedDoubleSpinBox()
     spin.setObjectName(name)
     spin.setRange(0.01, maximum)
     spin.setDecimals(2)
@@ -97,33 +101,35 @@ def _export_dimension_spin(
     return spin
 
 
-def _add_export_limits(layout: QVBoxLayout) -> _ExportLimitControls:
-    controls_layout = QGridLayout()
-    controls_layout.setHorizontalSpacing(16)
-    controls_layout.setVerticalSpacing(10)
-    controls_layout.setColumnStretch(1, 1)
-    layout.addLayout(controls_layout)
-    width_label = QLabel("Custom width:")
-    width = _export_dimension_spin(
+def _custom_width_spin() -> QDoubleSpinBox:
+    return _export_dimension_spin(
         "exportWidthSpin", value=84.0, maximum=5080.0, suffix=" mm"
     )
-    width_label.setBuddy(width)
-    controls_layout.addWidget(width_label, 0, 0, Qt.AlignmentFlag.AlignVCenter)
-    controls_layout.addWidget(width, 0, 1)
+
+
+def _add_limit_row(rows: QFormLayout, check: QCheckBox, spin: QDoubleSpinBox) -> None:
+    # A form only centres plain labels on their field. A checkbox that may grow
+    # takes the height of the row and centres itself.
+    check.setSizePolicy(QSizePolicy.Policy.Preferred, QSizePolicy.Policy.Expanding)
+    align_checkbox(check)
+    rows.addRow(check, spin)
+
+
+def _add_export_limits(
+    rows: QFormLayout, *, width: QDoubleSpinBox
+) -> _ExportLimitControls:
     height_check = QCheckBox("Maximum height")
     height_check.setObjectName("exportMaxHeightCheck")
     height = _export_dimension_spin(
         "exportMaxHeightSpin", value=240.0, maximum=5080.0, suffix=" mm"
     )
-    controls_layout.addWidget(height_check, 1, 0, Qt.AlignmentFlag.AlignVCenter)
-    controls_layout.addWidget(height, 1, 1)
+    _add_limit_row(rows, height_check, height)
     font_check = QCheckBox("Minimum font size")
     font_check.setObjectName("exportMinFontCheck")
     font = _export_dimension_spin(
         "exportMinFontSpin", value=6.0, maximum=1000.0, suffix=" pt"
     )
-    controls_layout.addWidget(font_check, 2, 0, Qt.AlignmentFlag.AlignVCenter)
-    controls_layout.addWidget(font, 2, 1)
+    _add_limit_row(rows, font_check, font)
     return _ExportLimitControls(width, height_check, height, font_check, font)
 
 
@@ -159,68 +165,57 @@ def _add_action_row(
 
 def _export_columns(
     dialog: QDialog,
-) -> tuple[QVBoxLayout, QVBoxLayout, FigureExportPreview]:
-    root = QVBoxLayout(dialog)
+) -> tuple[QVBoxLayout, QFormLayout, FigureExportPreview]:
+    root = dialog_column(dialog)
     columns = QHBoxLayout()
     root.addLayout(columns)
-    controls = QWidget()
-    controls.setMinimumWidth(390)
-    layout = QVBoxLayout(controls)
-    layout.setContentsMargins(0, 0, 0, 0)
-    columns.addWidget(controls)
+    controls = QVBoxLayout()
+    rows = form_rows()
+    controls.addLayout(rows)
+    controls.addStretch(1)
+    columns.addLayout(controls, 1)
     preview_panel = FigureExportPreview()
-    columns.addWidget(preview_panel, 1)
+    columns.addWidget(preview_panel)
+    return root, rows, preview_panel
 
-    return root, layout, preview_panel
+
+def _export_combo(name: str, options: Iterable[tuple[str, object]]) -> QComboBox:
+    combo = QComboBox()
+    combo.setObjectName(name)
+    combo.setMinimumWidth(210)
+    for label, value in options:
+        combo.addItem(label, value)
+    return combo
 
 
 def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
     dialog = QDialog(window)
     dialog.setWindowTitle("Export Figure")
     dialog.setStyleSheet(window.styleSheet())
-    root, layout, preview_panel = _export_columns(dialog)
+    root, rows, preview_panel = _export_columns(dialog)
 
-    layout.addWidget(QLabel("Format:"))
-    format_combo = QComboBox()
-    format_combo.setObjectName("exportFormatCombo")
-    for label, fmt, _suffix in EXPORT_FORMATS:
-        format_combo.addItem(label, fmt)
+    format_combo = _export_combo(
+        "exportFormatCombo", ((label, fmt) for label, fmt, _suffix in EXPORT_FORMATS)
+    )
     format_combo.setCurrentIndex(
         max(0, format_combo.findData(window.runtime_state.last_export_format))
     )
-    layout.addWidget(format_combo)
-
-    layout.addWidget(QLabel("Size:"))
-    size_combo = QComboBox()
-    size_combo.setObjectName("exportSizeCombo")
-    for label, value in EXPORT_SIZES:
-        size_combo.addItem(label, value)
-    layout.addWidget(size_combo)
-
-    layout.addWidget(QLabel("Scope:"))
-    scope_combo = QComboBox()
-    scope_combo.setObjectName("exportScopeCombo")
-    for label, value in EXPORT_SCOPES:
-        scope_combo.addItem(label, value)
-    layout.addWidget(scope_combo)
-
-    layout.addWidget(QLabel("Background:"))
-    background_combo = QComboBox()
-    background_combo.setObjectName("exportBackgroundCombo")
-    for label, value in EXPORT_BACKGROUNDS:
-        background_combo.addItem(label, value)
-    layout.addWidget(background_combo)
-
-    dpi_label = QLabel("Resolution (DPI):")
-    layout.addWidget(dpi_label)
-    dpi_combo = QComboBox()
-    dpi_combo.setObjectName("exportDpiCombo")
-    for dpi_value in DPI_OPTIONS:
-        dpi_combo.addItem(str(dpi_value), dpi_value)
+    rows.addRow("Format", format_combo)
+    size_combo = _export_combo("exportSizeCombo", EXPORT_SIZES)
+    rows.addRow("Size", size_combo)
+    width_spin = _custom_width_spin()
+    rows.addRow("Custom width", width_spin)
+    scope_combo = _export_combo("exportScopeCombo", EXPORT_SCOPES)
+    rows.addRow("Scope", scope_combo)
+    background_combo = _export_combo("exportBackgroundCombo", EXPORT_BACKGROUNDS)
+    rows.addRow("Background", background_combo)
+    dpi_combo = _export_combo(
+        "exportDpiCombo", ((str(value), value) for value in DPI_OPTIONS)
+    )
     dpi_combo.setCurrentIndex(DPI_OPTIONS.index(DEFAULT_DPI))
-    layout.addWidget(dpi_combo)
+    rows.addRow("Resolution (DPI)", dpi_combo)
 
-    limits = _add_export_limits(layout)
+    limits = _add_export_limits(rows, width=width_spin)
     previous = window.runtime_state.last_export_options
     if previous is not None:
         for combo, previous_value in (
@@ -241,12 +236,14 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
 
     def sync_format_controls() -> None:
         fmt = format_combo.currentData()
-        dpi_enabled = is_dpi_relevant(fmt)
-        dpi_label.setEnabled(dpi_enabled)
-        dpi_combo.setEnabled(dpi_enabled)
+        dpi_combo.setEnabled(is_dpi_relevant(fmt))
         limits.sync(
             sizing=size_combo.currentData(), fmt=fmt, scope=scope_combo.currentData()
         )
+        for field in (dpi_combo, width_spin):
+            label = rows.labelForField(field)
+            if label is not None:
+                label.setEnabled(field.isEnabled())
 
     format_combo.currentIndexChanged.connect(sync_format_controls)
     size_combo.currentIndexChanged.connect(sync_format_controls)
@@ -311,48 +308,19 @@ def prompt_zoom_percent(
     dialog = QDialog(window)
     dialog.setWindowTitle("Set Zoom")
     dialog.setStyleSheet(window.styleSheet())
-    layout = QVBoxLayout(dialog)
-
-    layout.addWidget(QLabel("Zoom (%):"))
-
-    frame = QFrame()
-    frame.setObjectName("spinFrame")
-    frame_layout = QHBoxLayout(frame)
-    frame_layout.setContentsMargins(2, 2, 2, 2)
-    frame_layout.setSpacing(0)
-
+    column = dialog_column(dialog)
+    rows = form_rows()
+    column.addLayout(rows)
     spin = QSpinBox()
+    spin.setObjectName("zoomPercentSpin")
     spin.setRange(minimum, maximum)
     spin.setValue(max(minimum, min(maximum, current)))
     spin.setSingleStep(10)
-    spin.setButtonSymbols(QSpinBox.ButtonSymbols.NoButtons)
-    spin.setMinimumWidth(90)
-    spin.setAlignment(Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter)
-    frame_layout.addWidget(spin)
-
-    buttons_col = QVBoxLayout()
-    buttons_col.setContentsMargins(0, 0, 0, 0)
-    buttons_col.setSpacing(0)
-    up_btn = ArrowButton("up")
-    up_btn.setObjectName("spinUpButton")
-    up_btn.setFixedSize(18, 14)
-    down_btn = ArrowButton("down")
-    down_btn.setObjectName("spinDownButton")
-    down_btn.setFixedSize(18, 14)
-    buttons_col.addWidget(up_btn)
-    buttons_col.addWidget(down_btn)
-    frame_layout.addLayout(buttons_col)
-
-    layout.addWidget(frame)
-
-    _add_action_row(dialog, layout, accept_label="OK")
-
-    up_btn.clicked.connect(
-        lambda: spin.setValue(min(maximum, spin.value() + spin.singleStep()))
-    )
-    down_btn.clicked.connect(
-        lambda: spin.setValue(max(minimum, spin.value() - spin.singleStep()))
-    )
+    spin.setSuffix(" %")
+    spin.setMinimumWidth(130)
+    rows.addRow("Zoom", spin)
+    _add_action_row(dialog, column, accept_label="OK")
+    focus_for_typing(spin)
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
@@ -369,9 +337,10 @@ def prompt_sheet_setup(
     dialog = QDialog(window)
     dialog.setWindowTitle(SHEET_SETUP_TEXT["title"])
     dialog.setStyleSheet(window.styleSheet())
-    layout = QVBoxLayout(dialog)
-
-    layout.addWidget(QLabel(SHEET_SETUP_TEXT["size"]))
+    dialog.setMinimumWidth(340)
+    layout = dialog_column(dialog)
+    rows = form_rows()
+    layout.addLayout(rows)
 
     size_combo = QComboBox()
     size_combo.setObjectName("sheetSizeCombo")
@@ -379,9 +348,7 @@ def prompt_sheet_setup(
     size_index = size_combo.findText(current_size)
     if size_index >= 0:
         size_combo.setCurrentIndex(size_index)
-    layout.addWidget(size_combo)
-
-    layout.addWidget(QLabel(SHEET_SETUP_TEXT["orientation"]))
+    rows.addRow(SHEET_SETUP_TEXT["size"], size_combo)
 
     orientation_combo = QComboBox()
     orientation_combo.setObjectName("sheetOrientationCombo")
@@ -389,25 +356,20 @@ def prompt_sheet_setup(
         orientation_combo.addItem(label, value)
         if value == current_orientation:
             orientation_combo.setCurrentIndex(orientation_combo.count() - 1)
-    layout.addWidget(orientation_combo)
+    rows.addRow(SHEET_SETUP_TEXT["orientation"], orientation_combo)
 
-    dimensions = QFormLayout()
-    dimensions.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-    width = QDoubleSpinBox()
+    width = TrimmedDoubleSpinBox()
     width.setObjectName("sheetWidthSpin")
-    height = QDoubleSpinBox()
+    height = TrimmedDoubleSpinBox()
     height.setObjectName("sheetHeightSpin")
     for spin in (width, height):
         spin.setRange(MIN_SHEET_MM, MAX_SHEET_MM)
         spin.setDecimals(SHEET_DIMENSION_DECIMALS)
         spin.setSingleStep(SHEET_DIMENSION_STEP_MM)
         spin.setSuffix(" mm")
-    dimensions.addRow(SHEET_SETUP_TEXT["width"], width)
-    dimensions.addRow(SHEET_SETUP_TEXT["height"], height)
-    layout.addLayout(dimensions)
-    explanation = QLabel(SHEET_SETUP_TEXT["explanation"])
-    explanation.setWordWrap(True)
-    layout.addWidget(explanation)
+    rows.addRow(SHEET_SETUP_TEXT["width"], width)
+    rows.addRow(SHEET_SETUP_TEXT["height"], height)
+    layout.addWidget(secondary_label(SHEET_SETUP_TEXT["explanation"]))
 
     def update_dimensions() -> None:
         custom = size_combo.currentText() == CUSTOM_SHEET_SIZE

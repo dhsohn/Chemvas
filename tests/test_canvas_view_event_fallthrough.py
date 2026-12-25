@@ -99,6 +99,9 @@ class _FakeMenu:
     def exec(self, pos) -> None:
         self.exec_pos = pos
 
+    def deleteLater(self) -> None:
+        self.deleted = True
+
 
 class CanvasViewEventFallthroughTest(unittest.TestCase):
     @classmethod

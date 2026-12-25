@@ -10,9 +10,9 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QListWidget,
-    QVBoxLayout,
 )
 
+from chemvas.ui.dialogs.dialog_layout import dialog_column
 from chemvas.ui.window.cdxml_page_preview import CdxmlPagePreview
 
 if TYPE_CHECKING:
@@ -38,7 +38,7 @@ def prompt_cdxml_page(
     dialog = QDialog(parent)
     dialog.setObjectName("cdxmlPageDialog")
     dialog.setWindowTitle(title)
-    layout = QVBoxLayout(dialog)
+    layout = dialog_column(dialog)
 
     prompt = QLabel(message)
     prompt.setWordWrap(True)

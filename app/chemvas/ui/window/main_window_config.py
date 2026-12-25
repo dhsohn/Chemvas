@@ -438,9 +438,9 @@ ATOM_INPUT_SPEC: dict[str, str | int] = {
 
 IMAGE_PROPERTIES_SPEC: dict[str, Any] = {
     "title": "Image Properties",
-    "original": "Original: {width} \u00d7 {height} pixels",
+    "original": "Original: {width} \u00d7 {height} pixels. "
+    "Position and size are in canvas units.",
     "fields": (("x", "X"), ("y", "Y"), ("width", "Width"), ("height", "Height")),
-    "field_label": "{label} (canvas units)",
     "decimals": 4,
     "size_minimum": 0.0001,
     "coordinate_minimum": -1_000_000,

@@ -11,9 +11,7 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
-    QFormLayout,
     QInputDialog,
-    QLabel,
     QMessageBox,
 )
 
@@ -29,6 +27,14 @@ from chemvas.ui.annotations.projections import resolve_projection
 from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+from chemvas.ui.dialogs.dialog_layout import (
+    TrimmedDoubleSpinBox,
+    align_checkbox,
+    dialog_column,
+    focus_for_typing,
+    form_rows,
+    secondary_label,
+)
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     UpdateSceneItemCommand,
@@ -143,19 +149,21 @@ class ImagePropertiesDialog(QDialog):
         self.setWindowTitle(spec["title"])
         self._state = dict(state)
         self._ratio = state["pixel_width"] / state["pixel_height"]
-        layout = QFormLayout(self)
-        layout.setFieldGrowthPolicy(QFormLayout.FieldGrowthPolicy.AllNonFixedFieldsGrow)
-        layout.addRow(
-            QLabel(
+        column = dialog_column(self)
+        column.addWidget(
+            secondary_label(
                 spec["original"].format(
                     width=state["pixel_width"], height=state["pixel_height"]
-                )
+                ),
+                self,
             )
         )
+        layout = form_rows()
+        column.addLayout(layout)
         self.fields: dict[str, QDoubleSpinBox] = {}
         self._initial_values: dict[str, float] = {}
         for key, label in spec["fields"]:
-            spin = QDoubleSpinBox(self)
+            spin = TrimmedDoubleSpinBox(self)
             spin.setDecimals(spec["decimals"])
             spin.setRange(
                 spec["size_minimum"]
@@ -166,9 +174,10 @@ class ImagePropertiesDialog(QDialog):
             spin.setValue(state[key])
             self.fields[key] = spin
             self._initial_values[key] = spin.value()
-            layout.addRow(spec["field_label"].format(label=label), spin)
+            layout.addRow(label, spin)
         self.lock_aspect = QCheckBox(spec["lock_aspect"], self)
         self.lock_aspect.setChecked(state["lock_aspect"])
+        align_checkbox(self.lock_aspect)
         layout.addRow(self.lock_aspect)
         self.fields["width"].valueChanged.connect(
             lambda _value: self._sync_size("width")
@@ -179,7 +188,7 @@ class ImagePropertiesDialog(QDialog):
         self.lock_aspect.toggled.connect(
             lambda checked: self._sync_size("width") if checked else None
         )
-        self.opacity = QDoubleSpinBox(self)
+        self.opacity = TrimmedDoubleSpinBox(self)
         self.opacity.setRange(0, 100)
         self.opacity.setDecimals(spec["opacity_decimals"])
         self.opacity.setSuffix(spec["opacity_suffix"])
@@ -191,7 +200,8 @@ class ImagePropertiesDialog(QDialog):
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
-        layout.addRow(buttons)
+        column.addWidget(buttons)
+        focus_for_typing(self.fields["x"])
 
     def _sync_size(self, changed: str) -> None:
         if not self.lock_aspect.isChecked():

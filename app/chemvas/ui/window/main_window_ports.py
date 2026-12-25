@@ -269,6 +269,12 @@ def cut_selection_for_window(window: MainWindowLike) -> None:
         scene_delete_controller_for_window(window).delete_selected_items()
 
 
+def delete_selection_for_window(window: MainWindowLike) -> None:
+    _prepare_document_edit_for_window(window)
+    if active_canvas_or_none_for_window(window) is not None:
+        scene_delete_controller_for_window(window).delete_selected_items()
+
+
 def paste_selection_for_window(window: MainWindowLike) -> None:
     if _edit_text_for_window(window, "Paste"):
         return
@@ -478,6 +484,7 @@ __all__ = [
     "copy_selection_for_window",
     "current_zoom_percent_for_window",
     "cut_selection_for_window",
+    "delete_selection_for_window",
     "distribute_selection_for_window",
     "document_session_service_for_window",
     "edit_command_availability_for_window",

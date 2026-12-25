@@ -4,9 +4,10 @@ from typing import TYPE_CHECKING
 
 from PyQt6 import sip
 from PyQt6.QtGui import QColor, QPainterPath
-from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLabel, QVBoxLayout
+from PyQt6.QtWidgets import QComboBox, QDialog, QDialogButtonBox, QLabel
 
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.dialogs.dialog_layout import dialog_column, secondary_label
 from chemvas.ui.scene.mark_ownership import mark_owner_text_for
 from chemvas.ui.scene.scene_item_access import (
     add_item_to_canvas_scene,
@@ -47,12 +48,13 @@ class MarkReassignmentDialog(QDialog):
                 atom_id,
             )
         self.atoms.setCurrentIndex(self.atoms.findData(owner))
-        layout = QVBoxLayout(self)
+        layout = dialog_column(self)
         layout.addWidget(QLabel(mark_owner_text_for(canvas, item), self))
-        explanation = QLabel(
+        explanation = secondary_label(
             "Choose an atom; its outline is highlighted on the canvas.\nOnly Reassign changes the chemical owner.\nThe mark's position, kind and color stay unchanged.",
             self,
         )
+        explanation.setWordWrap(False)
         layout.addWidget(explanation)
         layout.addWidget(self.atoms)
         self.buttons = QDialogButtonBox(

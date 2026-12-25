@@ -6,12 +6,15 @@ from typing import TYPE_CHECKING
 if TYPE_CHECKING:
     from collections.abc import Callable
 
+    from PyQt6.QtWidgets import QMenu
+
 
 @dataclass(slots=True)
 class CanvasCallbackState:
     tool_change: Callable[[], None] | None = None
     error: Callable[[str], None] | None = None
     zoom: Callable[..., None] | None = None
+    context_menu: Callable[[QMenu], None] | None = None
     document_change: Callable[..., None] | None = None
     scene_selection_group: Callable[[], None] | None = None
     scene_selection_outline: Callable[[], None] | None = None
@@ -22,11 +25,13 @@ class CanvasCallbackState:
         error: Callable[[str], None] | None,
         tool_change: Callable[[], None] | None,
         zoom: Callable[..., None] | None,
+        context_menu: Callable[[QMenu], None] | None = None,
     ) -> None:
-        """The three callbacks a window binds to its active canvas, as one step."""
+        """The callbacks a window binds to its active canvas, as one step."""
         self.error = error
         self.tool_change = tool_change
         self.zoom = zoom
+        self.context_menu = context_menu
 
 
 def run_scene_selection_group_callback_for(canvas) -> None:

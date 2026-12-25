@@ -10,8 +10,8 @@ import re
 import unicodedata
 from typing import TYPE_CHECKING, override
 
-from PyQt6.QtCore import QEvent, QRectF, QSize, Qt
-from PyQt6.QtGui import QBrush, QColor, QIcon, QKeyEvent, QPainter, QPixmap
+from PyQt6.QtCore import QEvent, QSize, Qt
+from PyQt6.QtGui import QIcon, QKeyEvent
 from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
@@ -30,16 +30,13 @@ from PyQt6.QtWidgets import (
 
 from chemvas.domain.document import validate_clipboard_selection_payload
 from chemvas.domain.structure_templates import (
-    AROMATIC_HETEROCYCLES,
-    LIGANDS,
-    PROTECTING_GROUP_REAGENTS,
-    SATURATED_HETEROCYCLES,
     TEMPLATE_CATEGORIES,
     StructureTemplate,
     structure_template,
     templates_in_category,
 )
 from chemvas.ui.canvas.canvas_format_access import clipboard_selection_version_for
+from chemvas.ui.dialogs.dialog_layout import dialog_column, secondary_label
 from chemvas.ui.scene.scene_clipboard_logic import CLIPBOARD_SELECTION_FORMAT
 from chemvas.ui.scene.scene_clipboard_transaction_logic import (
     clipboard_paste_offset,
@@ -71,16 +68,6 @@ _RESULT_NAVIGATION_KEYS = frozenset(
     )
 )
 
-# One hue per category heading: a swatch plus a faint band of the same colour,
-# readable on light and dark window colours alike.
-_CATEGORY_ACCENTS = {
-    AROMATIC_HETEROCYCLES: "#3b82c4",
-    SATURATED_HETEROCYCLES: "#2a9d8f",
-    LIGANDS: "#8b5cc4",
-    PROTECTING_GROUP_REAGENTS: "#d28a1a",
-}
-_DEFAULT_ACCENT = "#7a8794"
-_HEADING_TINT_ALPHA = 40
 _HEADING_HEIGHT = 28
 
 _NON_ALNUM = re.compile(r"[^0-9a-z]+")
@@ -249,22 +236,6 @@ def _template_key(item: QTreeWidgetItem | None) -> str | None:
     return key if isinstance(key, str) else None
 
 
-def _accent_icon(color: QColor, ratio: float) -> QIcon:
-    side = 12
-    pixmap = QPixmap(round(side * ratio), round(side * ratio))
-    pixmap.setDevicePixelRatio(ratio)
-    pixmap.fill(Qt.GlobalColor.transparent)
-    painter = QPainter(pixmap)
-    try:
-        painter.setRenderHint(QPainter.RenderHint.Antialiasing, True)
-        painter.setPen(Qt.PenStyle.NoPen)
-        painter.setBrush(color)
-        painter.drawRoundedRect(QRectF(0.0, 0.0, side, side), 3.0, 3.0)
-    finally:
-        painter.end()
-    return QIcon(pixmap)
-
-
 class StructureTemplateDialog(QDialog):
     """Choose one template from the searchable, categorized library."""
 
@@ -287,9 +258,8 @@ class StructureTemplateDialog(QDialog):
         self.tree.setHeaderLabels(["Structure", "Formula"])
         self.tree.setIndentation(14)
         self.tree.setAccessibleName("Structure templates")
-        self.status = QLabel(self)
+        self.status = secondary_label(parent=self)
         self.status.setTextFormat(Qt.TextFormat.PlainText)
-        self.status.setWordWrap(True)
         self.status.setAccessibleName("Search results")
         self._populate_tree()
         self.tree.itemSelectionChanged.connect(self._sync_selection)
@@ -304,8 +274,7 @@ class StructureTemplateDialog(QDialog):
         name_font = self.preview_name.font()
         name_font.setBold(True)
         self.preview_name.setFont(name_font)
-        self.preview_detail = QLabel(self)
-        self.preview_detail.setWordWrap(True)
+        self.preview_detail = secondary_label(parent=self)
 
         self.buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -313,20 +282,23 @@ class StructureTemplateDialog(QDialog):
         )
         self.buttons.accepted.connect(self._accept_selection)
         self.buttons.rejected.connect(self.reject)
+        self._accept_button().setText("Insert")
         self._accept_button().setDefault(True)
 
         browser = QVBoxLayout()
+        browser.setSpacing(8)
         browser.addWidget(self.search)
         browser.addWidget(self.tree, 1)
         browser.addWidget(self.status)
         details = QVBoxLayout()
+        details.setSpacing(4)
         details.addWidget(self.preview, 1)
         details.addWidget(self.preview_name)
         details.addWidget(self.preview_detail)
         body = QHBoxLayout()
         body.addLayout(browser, 3)
         body.addLayout(details, 2)
-        layout = QVBoxLayout(self)
+        layout = dialog_column(self)
         layout.addLayout(body, 1)
         layout.addWidget(self.buttons)
         self.setTabOrder(self.search, self.tree)
@@ -340,18 +312,13 @@ class StructureTemplateDialog(QDialog):
         header_font = self.tree.font()
         header_font.setBold(True)
         for category in TEMPLATE_CATEGORIES:
-            accent = QColor(_CATEGORY_ACCENTS.get(category, _DEFAULT_ACCENT))
-            tint = QColor(accent)
-            tint.setAlpha(_HEADING_TINT_ALPHA)
             category_item = QTreeWidgetItem(self.tree, [category])
             category_item.setData(0, _CATEGORY_ROLE, category)
             # Category rows group the list; only templates can be chosen.
             category_item.setFlags(Qt.ItemFlag.ItemIsEnabled)
             category_item.setFont(0, header_font)
-            category_item.setBackground(0, QBrush(tint))
-            category_item.setIcon(0, _accent_icon(accent, ratio))
             category_item.setSizeHint(0, QSize(0, _HEADING_HEIGHT))
-            # One band across both columns, so the heading reads as a divider.
+            # The heading spans both columns, so it reads as a divider.
             category_item.setFirstColumnSpanned(True)
             for template in templates_in_category(category):
                 item = QTreeWidgetItem(
