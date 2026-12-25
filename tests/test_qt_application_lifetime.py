@@ -64,6 +64,8 @@ for command in ("first", "second", "third"):
             canvas.verticalScrollBar(),
             canvas.horizontalScrollBar(),
         ]
+    # Checked without keeping a reference, which would itself keep it alive.
+    assert QApplication.instance() is not None, command
     assert sip.isdeleted(canvas), command
     assert all(map(sip.isdeleted, children)), command
 """
