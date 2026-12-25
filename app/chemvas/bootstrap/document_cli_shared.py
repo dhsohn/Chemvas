@@ -20,6 +20,12 @@ if TYPE_CHECKING:
 
 MAX_GRAPHICS_RECORDS = 20_000
 
+# The application this module created, kept until the process ends. PyQt notices
+# that Qt deleted a viewport or scroll bar only under the first QApplication of
+# a process. Under a later one it can return the dead object for a new widget
+# allocated near it, which crashes.
+_process_application: QApplication | None = None
+
 
 def read_json_request(
     path: Path,
@@ -107,6 +113,7 @@ def offscreen_application(
     command: str,
     pin_locale: bool = False,
 ) -> Iterator[QApplication]:
+    global _process_application
     previous_qt_platform = os.environ.get("QT_QPA_PLATFORM")
     previous_font_dpi = os.environ.get("QT_FONT_DPI")
     windows = sys.platform == "win32"
@@ -130,11 +137,12 @@ def offscreen_application(
         existing = QApplication.instance()
         if existing is not None and not isinstance(existing, QApplication):
             raise RuntimeError(f"{command} requires a QApplication instance")
-        if existing is None:
+        application = existing
+        if application is None:
             # Match desktop scene typography, independently of the screen DPI.
             QApplication.setAttribute(Qt.ApplicationAttribute.AA_Use96Dpi)
-        application = existing or QApplication([f"chemvas-{command}"])
-        if existing is None:
+            application = QApplication([f"chemvas-{command}"])
+            _process_application = application
             # The offscreen plugin may name a missing generic family on macOS.
             # Use Qt's default family before text items initialize their layout.
             font = application.font()
