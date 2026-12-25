@@ -278,7 +278,7 @@ def test_feedback_survives_refresh_and_restores_latest_clipped_hint(
         service.set_autosave_error(window, None)
         bar.clearMessage()
         _wait_until(lambda: bar.toolTip() == TOOL_HINTS["bond"])
-        assert bar.currentMessage().startswith("Bond:")
+        assert bar.currentMessage().startswith("Drag to draw")
         assert service.selection_label.isVisible()
     finally:
         window.close()

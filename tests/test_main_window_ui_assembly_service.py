@@ -1,8 +1,10 @@
 import os
+import sys
 import unittest
 from types import SimpleNamespace
 from unittest import mock
 
+from tests.gui_workflow_support import menu_text
 from tests.runtime_services import canvas_runtime_services
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -103,7 +105,7 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
         )
 
     def _menu_action(self, menu: QMenu, text: str) -> QAction:
-        return next(action for action in menu.actions() if action.text() == text)
+        return next(action for action in menu.actions() if menu_text(action) == text)
 
     def test_init_menu_bar_builds_file_edit_insert_view_help_menus(self) -> None:
         window = _HarnessWindow()
@@ -163,7 +165,9 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
 
         edit_menu = self._menu(menu_bar, "Edit")
         edit_texts = [
-            action.text() for action in edit_menu.actions() if not action.isSeparator()
+            menu_text(action)
+            for action in edit_menu.actions()
+            if not action.isSeparator()
         ]
         self.assertEqual(
             edit_texts,
@@ -173,6 +177,7 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 "Cut",
                 "Copy",
                 "Paste",
+                "Delete",
                 "Select All",
                 "Group",
                 "Ungroup",
@@ -209,7 +214,15 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
         )
         # The canvas key-press path owns these sequences; the menu items must
         # not register competing window-level shortcuts.
-        for text in ("Cut", "Copy", "Paste", "Select All", "Group", "Ungroup"):
+        for text in (
+            "Cut",
+            "Copy",
+            "Paste",
+            "Delete",
+            "Select All",
+            "Group",
+            "Ungroup",
+        ):
             self.assertTrue(
                 self._menu_action(edit_menu, text).shortcut().isEmpty(), text
             )
@@ -323,15 +336,15 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 "Valence Checking",
             ],
         )
-        for text, key in (
-            ("Actual Size", "F5"),
-            ("Fit to Window", "F6"),
-            ("Zoom In", "F7"),
-            ("Zoom Out", "F8"),
+        for text, keys in (
+            ("Actual Size", ["Ctrl+0", "F5"]),
+            ("Fit to Window", ["F6"]),
+            ("Zoom In", ["Ctrl++", "F7"]),
+            ("Zoom Out", ["Ctrl+-", "F8"]),
         ):
             self.assertEqual(
-                self._menu_action(view_menu, text).shortcut(),
-                QKeySequence(key),
+                self._menu_action(view_menu, text).shortcuts(),
+                [QKeySequence(key) for key in keys],
             )
         with (
             mock.patch(
@@ -476,6 +489,9 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
         edit_menu = self._menu(assembly.menu_bar, "Edit")
 
         expected = {
+            "cut": "Cut",
+            "copy": "Copy",
+            "delete": "Delete",
             "group": "Group",
             "ungroup": "Ungroup",
             "flip_horizontal": "Flip Horizontal",
@@ -496,7 +512,7 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
         window.ui_references.apply_menu_bar_assembly(assembly)
         self.assertEqual(window.ui_references.edit_actions, assembly.edit_actions)
 
-    def test_edit_menu_status_tips_name_the_native_shortcut_text(self) -> None:
+    def test_edit_menu_shows_the_native_shortcut_text(self) -> None:
         window = _HarnessWindow()
         self.addCleanup(window.close)
 
@@ -508,32 +524,20 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
                 QKeySequence.SequenceFormat.NativeText
             )
 
-        for text, description, sequence in (
-            ("Cut", "Cut selected text or objects", QKeySequence.StandardKey.Cut),
-            ("Copy", "Copy selected text or objects", QKeySequence.StandardKey.Copy),
-            (
-                "Paste",
-                "Paste into the text editor or canvas",
-                QKeySequence.StandardKey.Paste,
-            ),
-            ("Group", "Group the selected items", "Ctrl+G"),
-            ("Ungroup", "Ungroup the selected group", "Ctrl+Shift+G"),
-            (
-                "Flip Horizontal",
-                "Flip the current selection horizontally",
-                "Ctrl+Shift+H",
-            ),
-            (
-                "Flip Vertical",
-                "Flip the current selection vertically",
-                "Ctrl+Shift+V",
-            ),
+        for text, sequence in (
+            ("Cut", QKeySequence.StandardKey.Cut),
+            ("Copy", QKeySequence.StandardKey.Copy),
+            ("Paste", QKeySequence.StandardKey.Paste),
+            ("Delete", "Backspace" if sys.platform == "darwin" else "Del"),
+            ("Select All", QKeySequence.StandardKey.SelectAll),
+            ("Group", "Ctrl+G"),
+            ("Ungroup", "Ctrl+Shift+G"),
+            ("Flip Horizontal", "Ctrl+Shift+H"),
+            ("Flip Vertical", "Ctrl+Shift+V"),
         ):
-            self.assertEqual(
-                self._menu_action(edit_menu, text).statusTip(),
-                f"{description} ({native(sequence)})",
-                text,
-            )
+            action = self._menu_action(edit_menu, text)
+            self.assertEqual(action.text(), f"{text}\t{native(sequence)}")
+            self.assertTrue(action.shortcut().isEmpty(), text)
 
     def test_apply_theme_sets_stylesheet(self) -> None:
         window = QMainWindow()

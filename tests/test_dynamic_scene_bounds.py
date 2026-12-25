@@ -205,8 +205,9 @@ def test_fit_repairs_stale_bounds_but_still_fits_only_the_physical_sheet(drawing
     assert canvas.sceneRect().contains(_bounds(canvas))
     sheet = sheet_setup_access.sheet_rect_for(canvas)
     viewport = canvas.viewport().rect()
+    room = canvas.maximumViewportSize()
     expected_zoom = (
-        min(viewport.width() / sheet.width(), viewport.height() / sheet.height()) * 0.92
+        min(room.width() / sheet.width(), room.height() / sheet.height()) * 0.92
     )
     assert float(canvas.runtime_state.input_view_state.zoom) == pytest.approx(
         expected_zoom

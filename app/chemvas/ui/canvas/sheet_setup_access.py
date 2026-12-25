@@ -10,6 +10,7 @@ from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.input_view_access import (
     CanvasSceneRectStateSnapshot,
     set_scene_rect_for,
+    sync_scroll_bars_for,
 )
 from chemvas.ui.canvas.sheet_setup_logic import (
     OFF_SHEET_EDIT_GUIDANCE,
@@ -150,6 +151,8 @@ def refresh_canvas_scroll_range_for(canvas) -> bool:
         ):
             raise
         return False
+    # Something moved off the sheet needs the scroll bars back.
+    sync_scroll_bars_for(canvas)
     return True
 
 

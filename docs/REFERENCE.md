@@ -238,6 +238,7 @@ Select tools from the canvas or edit hovered atoms/bonds with the shortcuts belo
 - **Transformations**: Flip Horizontal `Ctrl+Shift+H`, Flip Vertical `Ctrl+Shift+V`, Rotate `Alt+Up/Down` (15°) / `Alt+Left/Right` (1°), Nudge `Shift+Arrows` (10 pt)
 - **Alignment**: **Edit ▸ Align** (Left, Center, Right, Top, Middle, Bottom) and **Edit ▸ Distribute** (Horizontally, Vertically)
 - **General**: Save `Ctrl+S`, Open `Ctrl+O`, Select All `Ctrl+A`, Group `Ctrl+G`, Ungroup `Ctrl+Shift+G`, Undo `Ctrl+Z`, Redo (use shortcut displayed by Edit ▸ Redo, e.g. `Ctrl+Shift+Z` on Linux), Delete selection or hover `Backspace`/`Delete`
+- **View**: Actual Size `Ctrl+0` or `F5`, Fit to Window `F6`, Zoom In `Ctrl++` or `F7`, Zoom Out `Ctrl+-` or `F8`
 
 ### Atom-label hotkey map
 

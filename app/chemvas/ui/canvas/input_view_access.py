@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QTransform
 from PyQt6.QtWidgets import QGraphicsView
 
@@ -214,6 +214,8 @@ def scene_pos_from_global_pos_for(canvas, global_pos):
 def scroll_view_by_for(canvas, dx: int, dy: int) -> bool:
     if not dx and not dy:
         return False
+    if holds_whole_sheet_for(canvas):
+        return True
     horizontal = canvas.horizontalScrollBar()
     vertical = canvas.verticalScrollBar()
     horizontal.setValue(horizontal.value() + dx)
@@ -231,11 +233,49 @@ def _notify_zoom_changed_for(canvas) -> None:
         callback(zoom_percent_for(canvas))
 
 
+def holds_whole_sheet_for(canvas) -> bool:
+    """Whether the fitted sheet is all there is to see, so nothing scrolls."""
+    return canvas.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+
+def sync_scroll_bars_for(canvas) -> None:
+    """Show scroll bars unless the fitted view already holds everything.
+
+    The scene keeps a margin around the sheet to pan into, which alone would
+    put a scroll bar beside a page that is shown whole. Without the bars the
+    sheet stays centered.
+    """
+    from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+    from chemvas.ui.canvas.sheet_setup_logic import sheet_scene_bounds
+
+    fitted = False
+    if canvas.runtime_state.input_view_state.sheet_fit_limit is not None:
+        sheet = sheet_rect_for(canvas)
+        shown = canvas.mapFromScene(sheet).boundingRect().size()
+        room = canvas.maximumViewportSize()
+        fitted = (
+            shown.width() <= room.width()
+            and shown.height() <= room.height()
+            and canvas.sceneRect()
+            == QRectF(*sheet_scene_bounds(sheet.width(), sheet.height()))
+        )
+    policy = (
+        Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+        if fitted
+        else Qt.ScrollBarPolicy.ScrollBarAsNeeded
+    )
+    canvas.setHorizontalScrollBarPolicy(policy)
+    canvas.setVerticalScrollBarPolicy(policy)
+    if fitted:
+        canvas.centerOn(sheet.center())
+
+
 def set_zoom_for(canvas, factor: float, *, under_mouse: bool = False) -> float:
     state = canvas.runtime_state.input_view_state
     factor = max(ZOOM_MIN, min(ZOOM_MAX, float(factor)))
     state.zoom = factor
     state.sheet_fit_limit = None
+    sync_scroll_bars_for(canvas)
     if under_mouse:
         previous_anchor = canvas.transformationAnchor()
         canvas.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
@@ -296,10 +336,11 @@ def fit_canvas_to_view_for(
         * margin
     )
     set_zoom_for(canvas, min(factor, max_zoom))
-    canvas.centerOn(sheet.center())
     state = canvas.runtime_state.input_view_state
     state.sheet_fit_limit = max_zoom
     state.sheet_fit_basis = (viewport, sheet)
+    sync_scroll_bars_for(canvas)
+    canvas.centerOn(sheet.center())
     return float(canvas.runtime_state.input_view_state.zoom)
 
 
@@ -422,6 +463,7 @@ __all__ = [
     "chemdraw_shortcut_text_for",
     "fit_canvas_to_view_for",
     "focused_scene_item_for",
+    "holds_whole_sheet_for",
     "keep_sheet_fitted_for",
     "reset_view_transform_for",
     "reset_zoom_for",
@@ -434,6 +476,7 @@ __all__ = [
     "should_override_chemdraw_shortcut_for",
     "show_whole_sheet_for",
     "structure_edit_shortcut_matches",
+    "sync_scroll_bars_for",
     "update_view_transform_for",
     "viewport_center_scene_pos_for",
     "zoom_in_for",

@@ -73,17 +73,23 @@ class ArrowButton(QToolButton):
 
 
 class CornerMenuButton(ActionToolButton):
-    def __init__(self, parent: QWidget | None = None) -> None:
+    def __init__(
+        self, parent: QWidget | None = None, *, chevron_centered: bool = False
+    ) -> None:
         super().__init__(parent)
         self._menu_chevron = _chevron_icon("down")
+        self._chevron_centered = chevron_centered
 
     @override
     def paintEvent(self, event: QPaintEvent | None) -> None:
         super().paintEvent(event)
         painter = QPainter(self)
+        top = (
+            (self.height() - 10) // 2 if self._chevron_centered else self.height() - 10
+        )
         self._menu_chevron.paint(
             painter,
-            QRect(self.width() - 11, self.height() - 10, 10, 10),
+            QRect(self.width() - 11, top, 10, 10),
             Qt.AlignmentFlag.AlignCenter,
             QIcon.Mode.Normal if self.isEnabled() else QIcon.Mode.Disabled,
         )

@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-import sys
 from functools import partial
 from typing import TYPE_CHECKING
 
@@ -12,7 +11,12 @@ from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.ui.scene.image_actions import image_properties_for_window
 from chemvas.ui.scene.scene_group_operations import selection_forms_group_for
 from chemvas.ui.scene.stacking_actions import stack_selection_for_window
-from chemvas.ui.window.main_window_config import ALIGN_MENU_SPECS, DISTRIBUTE_MENU_SPECS
+from chemvas.ui.window.main_window_config import (
+    ALIGN_MENU_SPECS,
+    DELETE_KEY,
+    DISTRIBUTE_MENU_SPECS,
+    text_with_key,
+)
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     align_selection_for_window,
@@ -38,19 +42,12 @@ if TYPE_CHECKING:
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 _Key = QKeySequence.StandardKey
-# The key marked "delete" on a Mac keyboard is Backspace to Qt.
-_DELETE_KEY = "Backspace" if sys.platform == "darwin" else "Del"
 
 
 def _add(
     menu: QMenu, text: str, run: Callable[[], object], key: _Key | str | None = None
 ) -> None:
-    if key is not None:
-        # Text after a tab is drawn in the shortcut column. A real shortcut
-        # would take the key away from the canvas and from text fields.
-        shown = QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
-        text = f"{text}\t{shown}"
-    action = menu.addAction(text)
+    action = menu.addAction(text if key is None else text_with_key(text, key))
     assert action is not None
     action.triggered.connect(lambda _checked=False: run())
 
@@ -69,7 +66,7 @@ def add_edit_commands(menu: QMenu, window: MainWindowLike) -> None:
     _add(menu, "Cut", lambda: cut_selection_for_window(window), _Key.Cut)
     _add(menu, "Copy", lambda: copy_selection_for_window(window), _Key.Copy)
     _add(menu, "Paste", lambda: paste_selection_for_window(window), _Key.Paste)
-    _add(menu, "Delete", lambda: delete_selection_for_window(window), _DELETE_KEY)
+    _add(menu, "Delete", lambda: delete_selection_for_window(window), DELETE_KEY)
 
     available = edit_command_availability_for_window(window)
     canvas = active_canvas_for_window(window)

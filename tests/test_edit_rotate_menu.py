@@ -12,7 +12,7 @@ from tests.gui_workflow_support import drawing as drawing
 def _menu_action(window, menu_title: str, text: str):
     menu_bar = window.findChild(QMenuBar)
     menu = next(a.menu() for a in menu_bar.actions() if a.text() == menu_title)
-    return next(a for a in menu.actions() if a.text() == text)
+    return next(a for a in menu.actions() if a.text().split("\t")[0] == text)
 
 
 def test_edit_rotate_switches_the_canvas_to_the_select_tool(drawing):

@@ -18,6 +18,7 @@ from PyQt6.QtWidgets import (
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.shell.theme import TOOLBAR_ICON_SIZE, TOOLBAR_THICKNESS
+from chemvas.ui.window.main_window_config import TOOL_HINTS
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 
 
@@ -176,9 +177,7 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
             for widget in self.window.findChildren(QToolButton)
             if widget.toolTip() == "Color: Blue"
         )
-        self.assertEqual(
-            self.window.statusBar().currentMessage(), "Color: choose a swatch"
-        )
+        self.assertEqual(self.window.statusBar().currentMessage(), TOOL_HINTS["color"])
         self.assertIsNotNone(color_button)
 
         self.window.ui_references.tool_actions["ring_fill"].trigger()
@@ -332,7 +331,7 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
             )
             self.assertEqual(
                 self.window.statusBar().currentMessage(),
-                "Ring: click to place template",
+                TOOL_HINTS["benzene"],
             )
 
             self.window.ui_references.tool_actions["select"].trigger()

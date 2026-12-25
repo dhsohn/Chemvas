@@ -48,8 +48,7 @@ def test_select_all_action_refreshes_tool_hint(drawing):
     select_all_for_window(window)
 
     assert active_tool_name_for_window(window) == "select"
-    hint = window.statusBar().currentMessage()
-    assert "Backspace" in hint and "Delete" in hint
+    assert window.statusBar().currentMessage() == TOOL_HINTS["select"]
 
 
 def test_inactive_canvas_cannot_replace_active_tool_hint(drawing):

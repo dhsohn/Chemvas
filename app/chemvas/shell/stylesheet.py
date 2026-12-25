@@ -591,9 +591,13 @@ def main_window_status_stylesheet(palette: Mapping[str, str]) -> str:
             }}
             QStatusBar QToolButton#statusZoomLabel {{
                 color: {palette["text"]};
+                font-size: 12px;
                 font-weight: 500;
                 border: 1px solid transparent;
                 border-radius: 4px;
+            }}
+            QStatusBar QToolButton#statusRecoveryButton {{
+                font-size: 12px;
             }}
             QStatusBar QToolButton#statusZoomLabel:hover {{
                 background: {palette["hover"]};

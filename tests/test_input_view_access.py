@@ -1,7 +1,7 @@
 from types import SimpleNamespace
 from unittest import mock
 
-from PyQt6.QtCore import QRectF
+from PyQt6.QtCore import QRectF, Qt
 
 from chemvas.ui.canvas.input_view_access import (
     focused_scene_item_for,
@@ -147,6 +147,7 @@ def test_scroll_view_by_for_updates_scrollbars() -> None:
     canvas = SimpleNamespace(
         horizontalScrollBar=mock.Mock(return_value=horizontal),
         verticalScrollBar=mock.Mock(return_value=vertical),
+        verticalScrollBarPolicy=lambda: Qt.ScrollBarPolicy.ScrollBarAsNeeded,
     )
 
     assert scroll_view_by_for(canvas, 3, -5) is True
