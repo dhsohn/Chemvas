@@ -658,6 +658,10 @@ class _ControllerCanvas:
     def scene(self):
         return object()
 
+    def single_shot(self, _delay, _callback) -> None:
+        # The view's timer; these tests run no event loop.
+        pass
+
     def viewport(self):
         # The tool controller shows the active tool's cursor on the viewport.
         if not hasattr(self, "_viewport"):
@@ -710,6 +714,10 @@ class _ToolControllerPreviewCanvas:
 
     def scene(self):
         return self.scene_obj
+
+    def single_shot(self, _delay, _callback) -> None:
+        # The view's timer; these tests run no event loop.
+        pass
 
     def viewport(self):
         # The tool controller shows the active tool's cursor on the viewport.

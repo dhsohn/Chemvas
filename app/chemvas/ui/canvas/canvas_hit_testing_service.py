@@ -196,8 +196,9 @@ class CanvasHitTestingService:
         target = handle.data(2)
         if target is None:
             return handle
-        if str(handle.data(1)).startswith("curved_"):
-            # A handle sits at the middle of the curve already.
+        if target.data(0) == "orbital" or str(handle.data(1)).startswith("curved_"):
+            # Orbital grips keep their distance from its anchor, and a curve
+            # has a handle at its middle already.
             return handle
         middle = target.sceneBoundingRect().center()
         if screen_distance(middle, QPointF()) >= distance:

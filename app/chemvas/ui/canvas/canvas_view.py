@@ -85,6 +85,10 @@ class CanvasView(QGraphicsView):
     @pyqtSlot()
     def handle_scene_selection_outline_changed(self) -> None:
         run_scene_selection_outline_callback_for(self)
+        # Keys, menus and undo change the selection under a resting pointer.
+        pointer_controller = pointer_controller_for_view(self)
+        if pointer_controller is not None:
+            pointer_controller.refresh_cursor_later()
 
     @override
     def resizeEvent(self, event: QResizeEvent | None) -> None:
@@ -198,11 +202,11 @@ class CanvasView(QGraphicsView):
             return base_viewport_event(event)
         return pointer_controller.viewport_event(
             event,
-            single_shot=self._single_shot,
+            single_shot=self.single_shot,
             base_viewport_event=base_viewport_event,
         )
 
-    def _single_shot(self, delay: int, callback: Callable[[], None]) -> None:
+    def single_shot(self, delay: int, callback: Callable[[], None]) -> None:
         # A static singleShot retains a Python service callback after its canvas
         # is deleted. A child timer cancels that callback with the Qt view.
         timer = QTimer(self)

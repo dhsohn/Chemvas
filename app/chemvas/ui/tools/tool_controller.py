@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import Qt, QTimer
+from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QCursor
 from PyQt6.QtWidgets import QApplication
 
@@ -143,21 +143,19 @@ class ToolController:
         if (
             active is None
             or active.has_active_gesture
+            or not self.canvas.isVisible()
             or QApplication.mouseButtons() != Qt.MouseButton.NoButton
         ):
             # A drag keeps its cursor until the release.
             return
-        try:
-            scene_pos = scene_pos_from_global_pos_for(self.canvas, QCursor.pos())
-        except RuntimeError:
-            # A deferred refresh can outlive its closed canvas.
-            return
+        scene_pos = scene_pos_from_global_pos_for(self.canvas, QCursor.pos())
         if scene_pos is not None:
             self.update_cursor(scene_pos)
 
     def refresh_cursor_later(self) -> None:
         # Wait for the change in progress to finish updating outlines and handles.
-        QTimer.singleShot(0, self.refresh_cursor)
+        # The view's own timer ends with it, so no closed canvas is asked.
+        self.canvas.single_shot(0, self.refresh_cursor)
 
 
 __all__ = ["ToolController"]

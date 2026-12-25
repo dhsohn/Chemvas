@@ -533,7 +533,7 @@ class SelectionControllerAdditionalTest(unittest.TestCase):
         atom_item = _FakeItem("atom", data1=1)
         selected_bond_item = _FakeItem("bond", data1=0, selected=True)
         outline = _FakeItem(
-            "selection_outline", data2={"kind": "component"}, contains=True
+            "selection_outline", data2={"kind": "component"}, contains=False
         )
         snapshot = SimpleNamespace(
             selected_atom_ids={1, 2},
@@ -571,7 +571,7 @@ class SelectionControllerAdditionalTest(unittest.TestCase):
             )
 
         request = matches.call_args.args[0]
-        self.assertTrue(request.outline_hit)
+        self.assertFalse(request.outline_hit)
         self.assertEqual(request.hit, StructureHit(kind="bond", id=0))
         self.assertTrue(request.item_is_selected)
         self.assertEqual(request.selected_atom_ids, {1, 2})

@@ -505,11 +505,6 @@ class SelectionController:
         return tuple(rects)
 
     def selection_hit_test(self, pos: QPointF, snapshot=None) -> bool:
-        if snapshot is None:
-            snapshot = selection_snapshot_for(self.canvas)
-        if snapshot is None:
-            return False
-        outline_hit = False
         for outline in self.canvas.runtime_state.selection_state.outlines:
             data = outline.data(2) or {}
             if data.get("kind") not in {"component", "object", "group"}:
@@ -524,14 +519,19 @@ class SelectionController:
             if outline.boundingRect().contains(local_pos) and outline.contains(
                 local_pos
             ):
-                outline_hit = True
-                break
+                # The pointer asks on every move; the rest reads the whole
+                # selection.
+                return True
+        if snapshot is None:
+            snapshot = selection_snapshot_for(self.canvas)
+        if snapshot is None:
+            return False
         item = self.hit_testing_service.item_at_scene_pos(pos)
         hit, bond_atom_ids, ring_atom_ids = self.structure_hit_from_item(item)
         return selection_hit_matches(
             SelectionHitRequest(
                 point=(pos.x(), pos.y()),
-                outline_hit=outline_hit,
+                outline_hit=False,
                 rects=self.selection_rects_for_snapshot(snapshot),
                 pad=self.canvas.renderer.style.bond_length_px * 0.1,
                 hit=hit,

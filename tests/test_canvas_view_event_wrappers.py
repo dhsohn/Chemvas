@@ -513,7 +513,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
         self,
     ) -> None:
         with (
-            mock.patch.object(CanvasView, "_single_shot") as single_shot,
+            mock.patch.object(CanvasView, "single_shot") as single_shot,
             mock.patch.object(
                 QGraphicsView,
                 "viewportEvent",
@@ -521,6 +521,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
             ) as base_event,
         ):
             enter_view = self._new_view()
+            single_shot.reset_mock()
             base_event.reset_mock()
             enter_event = _FakeEvent(QEvent.Type.Enter)
             self.assertFalse(CanvasView.viewportEvent(enter_view, enter_event))

@@ -733,8 +733,7 @@ def build_color_palette_page(
         A palette that colors the selection has no current color to show.
         """
         nonlocal selected_color
-        if value is not None:
-            selected_color = QColor(value)
+        selected_color = QColor("#000000" if value is None else value)
         if checkable:
             for hex_value_key, button in buttons.items():
                 blocked = button.blockSignals(True)

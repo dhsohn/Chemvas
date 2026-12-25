@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest import mock
 
+from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QCursor, QEnterEvent, QKeySequence, QMouseEvent, QTransform
 from PyQt6.QtTest import QTest
@@ -368,3 +369,42 @@ def test_selection_hit_test_skips_outlines_away_from_the_pointer(drawing):
         type(outlines[0]), "contains", side_effect=AssertionError("strokes the path")
     ):
         assert not canvas.services.selection.selection_hit_test(QPointF(9000, 9000))
+
+
+def test_a_hit_outline_answers_without_reading_the_whole_selection(drawing):
+    _window, canvas = drawing
+    add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+    canvas.services.selection.select_all()
+
+    with mock.patch(
+        "chemvas.ui.selection.selection_controller.selection_snapshot_for",
+        side_effect=AssertionError("reads every selected item"),
+    ):
+        assert canvas.services.selection.selection_hit_test(QPointF(0, 0))
+
+
+def test_a_deleted_canvas_gets_no_late_cursor_refresh(app, monkeypatch):
+    canvas = build_canvas_view()
+    add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+    canvas.services.selection.select_all()
+    controller = canvas.services.tool_controller
+    QApplication.processEvents()
+    refreshed = []
+    monkeypatch.setattr(controller, "refresh_cursor", lambda: refreshed.append(1))
+
+    controller.refresh_cursor_later()
+    # Its scene drops the selected items while the view is torn down.
+    sip.delete(canvas)
+    QApplication.processEvents()
+
+    assert refreshed == []
+
+
+def test_a_hidden_canvas_keeps_its_cursor(drawing, monkeypatch):
+    _window, canvas = drawing
+    _rest_pointer(monkeypatch, canvas, QPointF(0, 0))
+    canvas.hide()
+    controller = canvas.services.tool_controller
+    with mock.patch.object(controller, "update_cursor") as update_cursor:
+        controller.refresh_cursor()
+    update_cursor.assert_not_called()

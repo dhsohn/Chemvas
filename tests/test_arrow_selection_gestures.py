@@ -513,3 +513,19 @@ def test_the_scale_grip_of_a_small_orbital_is_not_taken_for_its_middle(drawing):
     hit = canvas.services.hit_testing_service
     for handle in canvas.runtime_state.handle_state.active_handles:
         assert hit.item_at_scene_pos(handle.scenePos()) is handle
+
+
+@pytest.mark.parametrize("rotation", [0.0, 90.0, 180.0, 270.0])
+def test_a_lopsided_orbital_keeps_both_grips(drawing, rotation):
+    _, canvas = drawing
+    canvas.runtime_state.tool_settings_state.active_orbital_type = "sp"
+    orbital = canvas.services.scene_decoration_service.add_orbital(QPointF(0, 0))
+    orbital.apply_orbital_state({"rotation": rotation, "scale": 3.8})
+    assert orbital.orbital_state()["orbital_kind"] == "sp"
+    canvas.services.handle_overlay_service.show_orbital_handles(orbital)
+    hit = canvas.services.hit_testing_service
+
+    # Its large lobe can bring the middle of the drawing under a grip.
+    for handle in canvas.runtime_state.handle_state.active_handles:
+        for offset in (QPointF(0, 0), QPointF(3, 3), QPointF(-3, -3)):
+            assert hit.item_at_scene_pos(handle.scenePos() + offset) is handle

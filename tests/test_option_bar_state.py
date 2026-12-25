@@ -63,6 +63,10 @@ def test_custom_color_is_shown_on_the_button_that_chose_it(window, monkeypatch):
     QTest.qWait(1)
     assert more.icon().isNull()
     assert swatch.isChecked()
+    # A canvas without a color starts the dialog from black again.
+    window.services.context_bar_service._color_page.reflect(None)
+    more.click()
+    assert asked[-1] == "#000000"
 
 
 def test_ring_fill_does_not_claim_a_current_color(window, monkeypatch):

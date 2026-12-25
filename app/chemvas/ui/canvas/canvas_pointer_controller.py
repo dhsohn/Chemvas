@@ -74,10 +74,6 @@ class CanvasPointerController:
         self.tool_controller = tool_controller
         self.scene_transform = scene_transform_controller
         self._offsheet_gesture_notified = False
-        scene = canvas.scene()
-        if scene is not None:
-            # Keys, menus and undo change the selection under a resting pointer.
-            scene.selectionChanged.connect(self._refresh_cursor_later)
 
     @staticmethod
     def _accept_event(event) -> None:
@@ -102,7 +98,7 @@ class CanvasPointerController:
             scene_pos = self.hit_testing_service.scene_pos_from_event(event)
         update_cursor(scene_pos)
 
-    def _refresh_cursor_later(self) -> None:
+    def refresh_cursor_later(self) -> None:
         refresh_cursor_later = getattr(
             self.tool_controller, "refresh_cursor_later", None
         )
