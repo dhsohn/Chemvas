@@ -42,6 +42,9 @@ class MainWindowActionAvailabilityService:
         if edit_actions or transform_buttons:
             availability = edit_command_availability_for_window(window)
             states = {
+                "cut": availability.selection,
+                "copy": availability.selection,
+                "delete": availability.selection,
                 "group": availability.group,
                 "ungroup": availability.ungroup,
                 "flip_horizontal": availability.transform,

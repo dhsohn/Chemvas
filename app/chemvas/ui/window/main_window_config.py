@@ -18,6 +18,20 @@ def shortcut_text(portable: str) -> str:
     return QKeySequence(portable).toString(QKeySequence.SequenceFormat.NativeText)
 
 
+def text_with_key(text: str, key: QKeySequence.StandardKey | str) -> str:
+    """Menu text that names a key without binding it.
+
+    Text after a tab is drawn in the shortcut column. A real shortcut would take
+    the key away from the canvas and from text fields. The macOS menu bar reads
+    the text as its own key, but lets a text field have the key first.
+    """
+    shown = QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
+    return f"{text}\t{shown}"
+
+
+# The key marked "delete" on a Mac keyboard is Backspace to Qt.
+DELETE_KEY = "Backspace" if sys.platform == "darwin" else "Del"
+
 # Modifier names for drag hints; macOS calls Alt the Option key.
 SHIFT_DRAG = "Shift+drag"
 ALT_DRAG = "Option+drag" if sys.platform == "darwin" else "Alt+drag"
@@ -395,18 +409,19 @@ TEXT_FONT_FAMILY_CHOICES: tuple[str, ...] = (
 
 
 TOOL_HINTS: dict[str, str] = {
-    "select": f"{ALT_DRAG} lasso · Backspace/Delete · double-click labels",
-    "bond": f"Bond: click-drag to draw; {SHIFT_DRAG} chains (Single)",
-    "text": "Atom / Text: click to place label",
-    "mark": "Mark: click atom or label",
-    "benzene": "Ring: click to place template",
-    "arrow": "Arrow: drag to draw; double-click for labels",
-    "line": "Line: double-click for labels; Shift locks angle",
-    "note": "Text: click to add/edit; Esc to finish",
-    "ts_bracket": "Brackets: drag around selection",
-    "orbital": "Orbital: click to place",
-    "perspective": "Perspective: drag selection to rotate",
-    "color": "Color: choose a swatch",
+    "select": f"Drag to select · {ALT_DRAG} for lasso · double-click to edit",
+    "bond": f"Drag to draw a bond · {SHIFT_DRAG} for a chain of single bonds",
+    "text": "Click an atom or an empty spot to place the label",
+    "mark": "Click an atom or label to add the mark",
+    "benzene": "Click an atom, a bond or an empty spot to place the ring",
+    "arrow": "Drag to draw an arrow · double-click it to add labels",
+    "line": "Drag to draw a line · Shift locks the angle · double-click it to add labels",
+    "note": "Click to add or edit text · Esc to finish",
+    "ts_bracket": "Drag a box to place the bracket around it",
+    "shape": "Drag to draw the shape",
+    "orbital": "Click to place the orbital",
+    "perspective": "Drag the selection to turn it in space",
+    "color": "Choose a color, then click an item",
     "ring_fill": "Ring Fill: select a complete ring, then choose a fill color",
 }
 
@@ -522,6 +537,7 @@ __all__ = [
     "COLOR_PALETTE_SPECS",
     "COLOR_TARGET_KINDS",
     "CONTEXT_PAGE_CAPTIONS",
+    "DELETE_KEY",
     "DOUBLE_BOND_CONTEXT_STYLES",
     "FIT_VIEW_MARGIN",
     "HANDLE_ACCENT_COLOR",
@@ -551,4 +567,5 @@ __all__ = [
     "VIEW_FUNCTION_KEY_ACTIONS",
     "ZOOM_KEY_ACTIONS",
     "shortcut_text",
+    "text_with_key",
 ]

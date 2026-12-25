@@ -223,6 +223,7 @@ python examples/cdxml_pages.py replace figures.cdxml --page 2 \
 - **변형 및 조작**: 좌우 반전 `Ctrl+Shift+H`, 상하 반전 `Ctrl+Shift+V`, 회전 `Alt+Up/Down`(15°) / `Alt+Left/Right`(1°), 미세 이동 `Shift+방향키`(10 pt)
 - **정렬 및 배치**: **Edit ▸ Align** (좌, 우, 상, 하, 중앙) 및 **Edit ▸ Distribute** (가로, 세로)
 - **일반**: 저장 `Ctrl+S`, 열기 `Ctrl+O`, 전체 선택 `Ctrl+A`, 그룹화 `Ctrl+G`, 그룹 해제 `Ctrl+Shift+G`, 실행 취소 `Ctrl+Z`, 다시 실행 (Edit ▸ Redo에 표시된 단축키 사용, 예: Linux `Ctrl+Shift+Z`), 선택 또는 가리킨 항목 삭제 `Backspace`/`Delete`
+- **보기**: 실제 크기 `Ctrl+0` 또는 `F5`, 창에 맞추기 `F6`, 확대 `Ctrl++` 또는 `F7`, 축소 `Ctrl+-` 또는 `F8`
 
 ### 원자 라벨 단축키 표
 

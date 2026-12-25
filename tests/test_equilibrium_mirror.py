@@ -340,7 +340,8 @@ def test_shown_window_flip_menu_undo_save_reopen(app, kind, horizontal, tmp_path
         action = next(
             action
             for action in menu.actions()
-            if action.text() == ("Flip Horizontal" if horizontal else "Flip Vertical")
+            if action.text().split("\t")[0]
+            == ("Flip Horizontal" if horizontal else "Flip Vertical")
         )
         assert action.isEnabled()
         QTest.mouseClick(

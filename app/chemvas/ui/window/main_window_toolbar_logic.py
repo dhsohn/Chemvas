@@ -73,7 +73,7 @@ def tool_hint_text(
     if page == "ring_fill":
         return TOOL_HINTS["ring_fill"]
     if tool == "color" and color is not None:
-        return f"Color: {color} — click an item or choose a swatch"
+        return f"Click an item to color it {color}"
     return TOOL_HINTS.get(tool, f"{tool_display_name(tool)}: ready")
 
 

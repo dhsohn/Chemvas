@@ -10,6 +10,7 @@ from chemvas.ui.window.main_window_menu_bar import (
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 from tests.gui_workflow_support import (
+    menu_text,
     populate,
     release,
     start_drag,
@@ -56,7 +57,7 @@ def test_menu_transform_cancels_move_and_retains_one_exact_undo(
         menu = next(
             action.menu() for action in menu.actions() if action.text() == menu_name
         )
-    action = next(action for action in menu.actions() if action.text() == action_name)
+    action = next(a for a in menu.actions() if menu_text(a) == action_name)
     assert action.isEnabled()
     action.trigger()
     after = canvas.services.canvas_document_session_service.snapshot_state()

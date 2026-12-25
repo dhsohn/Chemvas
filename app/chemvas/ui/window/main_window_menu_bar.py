@@ -21,7 +21,12 @@ from chemvas.ui.scene.structure_template_actions import (
 from chemvas.ui.session.session_recovery_service import recover_unsaved_work_for_window
 from chemvas.ui.window.cdxml_pages_menu import build_multipage_cdxml_menu
 from chemvas.ui.window.main_window_about_dialog import GITHUB_URL, show_about_dialog
-from chemvas.ui.window.main_window_config import ALIGN_MENU_SPECS, DISTRIBUTE_MENU_SPECS
+from chemvas.ui.window.main_window_config import (
+    ALIGN_MENU_SPECS,
+    DELETE_KEY,
+    DISTRIBUTE_MENU_SPECS,
+    text_with_key,
+)
 from chemvas.ui.window.main_window_document_dialogs import prompt_sheet_setup
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
@@ -29,6 +34,7 @@ from chemvas.ui.window.main_window_ports import (
     align_selection_for_window,
     copy_selection_for_window,
     cut_selection_for_window,
+    delete_selection_for_window,
     distribute_selection_for_window,
     fit_canvas_to_view_for_window,
     flip_selection_for_window,
@@ -66,11 +72,6 @@ class MainWindowMenuBarAssembly:
     edit_actions: dict[str, QAction] = field(default_factory=dict)
 
 
-def _shortcut_tip(description: str, key: QKeySequence.StandardKey | str) -> str:
-    shortcut = QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
-    return f"{description} ({shortcut})"
-
-
 def _add_menu(menu_bar: QMenuBar, title: str) -> QMenu:
     menu = menu_bar.addMenu(title)
     if menu is None:
@@ -101,12 +102,19 @@ def _add_action(
     status_tip: str,
     triggered,
     shortcut: QKeySequence | QKeySequence.StandardKey | None = None,
+    shortcuts: tuple[str, ...] = (),
+    shown_key: QKeySequence.StandardKey | str | None = None,
     checkable: bool = False,
 ) -> QAction:
-    action = QAction(text, window)
+    action = QAction(
+        text if shown_key is None else text_with_key(text, shown_key), window
+    )
     action.setStatusTip(status_tip)
     if shortcut is not None:
         action.setShortcut(shortcut)
+    if shortcuts:
+        # The menu shows the first one.
+        action.setShortcuts([QKeySequence(keys) for keys in shortcuts])
     if checkable:
         action.setCheckable(True)
         action.triggered.connect(lambda checked=False: triggered(checked))
@@ -241,43 +249,46 @@ def _build_edit_menu(
     # Cut/Copy/Paste/Select All/Group keys are handled by the canvas key-press
     # path (and by native text fields while they have focus). Registering the
     # same sequences on these window-level actions would intercept them before
-    # the focused widget sees them, so the menu items stay shortcut-free and
-    # name the key in their status tip instead.
-    _add_action(
+    # the focused widget sees them, so the menu items only show the key.
+    edit_actions["cut"] = _add_action(
         edit_menu,
         window,
         "Cut",
-        status_tip=_shortcut_tip(
-            "Cut selected text or objects", QKeySequence.StandardKey.Cut
-        ),
+        status_tip="Cut selected text or objects",
+        shown_key=QKeySequence.StandardKey.Cut,
         triggered=lambda: cut_selection_for_window(window),
     )
-    _add_action(
+    edit_actions["copy"] = _add_action(
         edit_menu,
         window,
         "Copy",
-        status_tip=_shortcut_tip(
-            "Copy selected text or objects", QKeySequence.StandardKey.Copy
-        ),
+        status_tip="Copy selected text or objects",
+        shown_key=QKeySequence.StandardKey.Copy,
         triggered=lambda: copy_selection_for_window(window),
     )
     _add_action(
         edit_menu,
         window,
         "Paste",
-        status_tip=_shortcut_tip(
-            "Paste into the text editor or canvas", QKeySequence.StandardKey.Paste
-        ),
+        status_tip="Paste into the text editor or canvas",
+        shown_key=QKeySequence.StandardKey.Paste,
         triggered=lambda: paste_selection_for_window(window),
+    )
+    edit_actions["delete"] = _add_action(
+        edit_menu,
+        window,
+        "Delete",
+        status_tip="Delete selected text or objects",
+        shown_key=DELETE_KEY,
+        triggered=lambda: delete_selection_for_window(window),
     )
     edit_menu.addSeparator()
     _add_action(
         edit_menu,
         window,
         "Select All",
-        status_tip=_shortcut_tip(
-            "Select all text or canvas objects", QKeySequence.StandardKey.SelectAll
-        ),
+        status_tip="Select all text or canvas objects",
+        shown_key=QKeySequence.StandardKey.SelectAll,
         triggered=lambda: select_all_for_window(window),
     )
     edit_menu.addSeparator()
@@ -285,14 +296,16 @@ def _build_edit_menu(
         edit_menu,
         window,
         "Group",
-        status_tip=_shortcut_tip("Group the selected items", "Ctrl+G"),
+        status_tip="Group the selected items",
+        shown_key="Ctrl+G",
         triggered=lambda: group_selection_for_window(window),
     )
     edit_actions["ungroup"] = _add_action(
         edit_menu,
         window,
         "Ungroup",
-        status_tip=_shortcut_tip("Ungroup the selected group", "Ctrl+Shift+G"),
+        status_tip="Ungroup the selected group",
+        shown_key="Ctrl+Shift+G",
         triggered=lambda: ungroup_selection_for_window(window),
     )
     _add_action(
@@ -314,18 +327,16 @@ def _build_edit_menu(
         edit_menu,
         window,
         "Flip Horizontal",
-        status_tip=_shortcut_tip(
-            "Flip the current selection horizontally", "Ctrl+Shift+H"
-        ),
+        status_tip="Flip the current selection horizontally",
+        shown_key="Ctrl+Shift+H",
         triggered=lambda: flip_selection_for_window(window, horizontal=True),
     )
     edit_actions["flip_vertical"] = _add_action(
         edit_menu,
         window,
         "Flip Vertical",
-        status_tip=_shortcut_tip(
-            "Flip the current selection vertically", "Ctrl+Shift+V"
-        ),
+        status_tip="Flip the current selection vertically",
+        shown_key="Ctrl+Shift+V",
         triggered=lambda: flip_selection_for_window(window, horizontal=False),
     )
     edit_actions["rotate"] = _add_action(
@@ -405,7 +416,7 @@ def _build_view_menu(
         window,
         "Actual Size",
         status_tip="Reset the zoom to 100%",
-        shortcut=QKeySequence("F5"),
+        shortcuts=("Ctrl+0", "F5"),
         triggered=lambda: reset_zoom_for_window(window),
     )
     _add_action(
@@ -421,7 +432,7 @@ def _build_view_menu(
         window,
         "Zoom In",
         status_tip="Magnify the canvas",
-        shortcut=QKeySequence("F7"),
+        shortcuts=("Ctrl++", "F7"),
         triggered=lambda: zoom_in_for_window(window),
     )
     _add_action(
@@ -429,7 +440,7 @@ def _build_view_menu(
         window,
         "Zoom Out",
         status_tip="Reduce the canvas",
-        shortcut=QKeySequence("F8"),
+        shortcuts=("Ctrl+-", "F8"),
         triggered=lambda: zoom_out_for_window(window),
     )
     view_menu.addSeparator()

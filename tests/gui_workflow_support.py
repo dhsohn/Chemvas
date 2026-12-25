@@ -49,6 +49,11 @@ def drawing(app):
     app.processEvents()
 
 
+def menu_text(action):
+    """The text of a menu item without the key shown beside it."""
+    return action.text().split("\t")[0]
+
+
 def _tool(window, name):
     action = window.ui_references.tool_action_for_key(name)
     button = next(

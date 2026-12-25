@@ -5,7 +5,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QLineEdit
 
 from chemvas.ui.window.main_window_ports import history_service_for_window
-from tests.gui_workflow_support import _click, _key, _saved_note, _tool
+from tests.gui_workflow_support import _click, _key, _saved_note, _tool, menu_text
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 
@@ -17,7 +17,7 @@ def _edit_menu(window):
 def _action(window, name):
     menu = _edit_menu(window)
     menu.aboutToShow.emit()
-    return next(a for a in menu.actions() if a.text() == name)
+    return next(a for a in menu.actions() if menu_text(a) == name)
 
 
 def _atom_field(window):
@@ -81,6 +81,37 @@ def test_atom_field_menu_undo_redo_uses_text_history_then_canvas_history(drawing
     assert canvas.services.canvas_document_session_service.snapshot_state() == baseline
 
 
+def test_menu_delete_removes_selected_text_then_selected_objects(drawing):
+    window, canvas = drawing
+    field, baseline = _field_with_drawing(drawing)
+    field.setSelection(0, 2)
+    _action(window, "Delete").trigger()
+    assert field.text() == "N"
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    assert snapshot() == baseline
+    canvas.setFocus()
+    _action(window, "Delete").trigger()
+    assert not canvas.model.atoms
+    canvas.services.history_service.undo()
+    assert snapshot() == baseline
+
+
+def test_cut_copy_and_delete_need_a_selection_or_a_text_editor(drawing):
+    window, canvas = drawing
+    names = ("Cut", "Copy", "Delete")
+    _tool(window, "bond")
+    _click(canvas, QPointF(70, -35))
+    _tool(window, "select")
+    canvas.setFocus()
+    canvas.scene().clearSelection()
+    assert not any(_action(window, name).isEnabled() for name in names)
+    _key(canvas, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    assert all(_action(window, name).isEnabled() for name in names)
+    canvas.scene().clearSelection()
+    _atom_field(window).setFocus()
+    assert all(_action(window, name).isEnabled() for name in names)
+
+
 def test_empty_drawing_enables_menu_undo_for_typed_atom_label(drawing):
     window, _canvas = drawing
     field = _atom_field(window)
@@ -94,7 +125,7 @@ def test_empty_drawing_enables_menu_undo_for_typed_atom_label(drawing):
     assert _action(window, "Redo").isEnabled()
 
 
-@pytest.mark.parametrize("action", ["Copy", "Cut"])
+@pytest.mark.parametrize("action", ["Copy", "Cut", "Delete"])
 def test_empty_text_selection_does_not_use_selected_canvas_objects(drawing, action):
     window, canvas = drawing
     field, baseline = _field_with_drawing(drawing)
@@ -106,7 +137,7 @@ def test_empty_text_selection_does_not_use_selected_canvas_objects(drawing, acti
     assert canvas.services.canvas_document_session_service.snapshot_state() == baseline
 
 
-@pytest.mark.parametrize("action", ["Cut", "Paste", "Undo", "Redo"])
+@pytest.mark.parametrize("action", ["Cut", "Paste", "Delete", "Undo", "Redo"])
 def test_read_only_text_field_does_not_edit_drawing(drawing, action):
     window, canvas = drawing
     field, baseline = _field_with_drawing(drawing)

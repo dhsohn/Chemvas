@@ -324,5 +324,6 @@ def test_flip_hints_use_platform_native_modifiers(drawing):
         native = QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
         button = window.findChild(QToolButton, name)
         assert native in button.toolTip()
-        action = next(a for a in window.findChildren(QAction) if a.text() == title)
-        assert native in action.statusTip()
+        assert any(
+            a.text() == f"{title}\t{native}" for a in window.findChildren(QAction)
+        )

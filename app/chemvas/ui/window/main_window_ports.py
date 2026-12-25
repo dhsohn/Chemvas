@@ -172,6 +172,7 @@ class EditCommandAvailability:
     transform: bool = False
     stack: bool = False
     image_properties: bool = False
+    selection: bool = False
 
 
 def edit_command_availability_for_window(
@@ -185,14 +186,17 @@ def edit_command_availability_for_window(
     from chemvas.ui.scene.stacking_actions import has_stackable_selection
 
     canvas = active_canvas_or_none_for_window(window)
+    editing_text = _text_editor_for_window(window) is not None
     if canvas is None:
-        return EditCommandAvailability()
+        return EditCommandAvailability(selection=editing_text)
     return EditCommandAvailability(
         group=can_group_selection_for(canvas),
         ungroup=can_ungroup_selection_for(canvas),
         transform=canvas.services.scene_transform_controller.has_transformable_selection(),
         stack=has_stackable_selection(canvas),
         image_properties=has_selected_image(canvas),
+        selection=editing_text
+        or bool(selected_scene_items_for_window(window, excluded_kinds=set())),
     )
 
 
@@ -205,7 +209,10 @@ def _edit_text_for_window(window: MainWindowLike, operation: str) -> bool:
     if editor is None:
         return False
     if isinstance(editor, QLineEdit):
-        if not editor.isReadOnly() or operation in {"Copy", "SelectAll"}:
+        if operation == "Delete":
+            if not editor.isReadOnly():
+                editor.del_()
+        elif not editor.isReadOnly() or operation in {"Copy", "SelectAll"}:
             getattr(editor, operation[0].lower() + operation[1:])()
     else:
         # Reuse Qt's native rich-text editing, including its clipboard formats
@@ -270,6 +277,8 @@ def cut_selection_for_window(window: MainWindowLike) -> None:
 
 
 def delete_selection_for_window(window: MainWindowLike) -> None:
+    if _edit_text_for_window(window, "Delete"):
+        return
     _prepare_document_edit_for_window(window)
     if active_canvas_or_none_for_window(window) is not None:
         scene_delete_controller_for_window(window).delete_selected_items()

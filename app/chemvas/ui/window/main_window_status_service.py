@@ -361,7 +361,7 @@ class MainWindowStatusService:
         return metrics.elidedText(hint, Qt.TextElideMode.ElideRight, room) or "…"
 
     def _build_grid_control(self, window: MainWindowLike) -> QToolButton:
-        button = CornerMenuButton()
+        button = CornerMenuButton(chevron_centered=True)
         button.setObjectName("statusGridButton")
         button.setStyleSheet(_GRID_BUTTON_STYLE)
         button.setAutoRaise(True)
