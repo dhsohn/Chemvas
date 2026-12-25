@@ -10,6 +10,7 @@ from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.input_view_access import (
     fit_canvas_to_view_for,
     focused_scene_item_for,
+    holds_whole_sheet_for,
     reset_view_transform_for,
     reset_zoom_for,
     scene_pos_from_global_pos_for,
@@ -47,6 +48,18 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_clipboard_controller import SceneClipboardController
     from chemvas.ui.scene.scene_delete_controller import SceneDeleteController
     from chemvas.ui.tools.hover import HoverController
+
+# Keys that QGraphicsView scrolls with.
+_SCROLL_KEYS = frozenset(
+    {
+        Qt.Key.Key_Left,
+        Qt.Key.Key_Right,
+        Qt.Key.Key_Up,
+        Qt.Key.Key_Down,
+        Qt.Key.Key_PageUp,
+        Qt.Key.Key_PageDown,
+    }
+)
 
 
 class CanvasInputController:
@@ -160,6 +173,9 @@ class CanvasInputController:
             event.accept()
             return
         if self.handle_chemdraw_shortcut(event):
+            event.accept()
+            return
+        if event.key() in _SCROLL_KEYS and holds_whole_sheet_for(self.canvas):
             event.accept()
             return
         QGraphicsView.keyPressEvent(self.canvas, event)

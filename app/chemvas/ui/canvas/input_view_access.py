@@ -214,6 +214,8 @@ def scene_pos_from_global_pos_for(canvas, global_pos):
 def scroll_view_by_for(canvas, dx: int, dy: int) -> bool:
     if not dx and not dy:
         return False
+    if holds_whole_sheet_for(canvas):
+        return True
     horizontal = canvas.horizontalScrollBar()
     vertical = canvas.verticalScrollBar()
     horizontal.setValue(horizontal.value() + dx)
@@ -231,11 +233,17 @@ def _notify_zoom_changed_for(canvas) -> None:
         callback(zoom_percent_for(canvas))
 
 
+def holds_whole_sheet_for(canvas) -> bool:
+    """Whether the fitted sheet is all there is to see, so nothing scrolls."""
+    return canvas.verticalScrollBarPolicy() == Qt.ScrollBarPolicy.ScrollBarAlwaysOff
+
+
 def sync_scroll_bars_for(canvas) -> None:
     """Show scroll bars unless the fitted view already holds everything.
 
     The scene keeps a margin around the sheet to pan into, which alone would
-    put a scroll bar beside a page that is shown whole.
+    put a scroll bar beside a page that is shown whole. Without the bars the
+    sheet stays centered.
     """
     from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
     from chemvas.ui.canvas.sheet_setup_logic import sheet_scene_bounds
@@ -258,6 +266,8 @@ def sync_scroll_bars_for(canvas) -> None:
     )
     canvas.setHorizontalScrollBarPolicy(policy)
     canvas.setVerticalScrollBarPolicy(policy)
+    if fitted:
+        canvas.centerOn(sheet.center())
 
 
 def set_zoom_for(canvas, factor: float, *, under_mouse: bool = False) -> float:
@@ -453,6 +463,7 @@ __all__ = [
     "chemdraw_shortcut_text_for",
     "fit_canvas_to_view_for",
     "focused_scene_item_for",
+    "holds_whole_sheet_for",
     "keep_sheet_fitted_for",
     "reset_view_transform_for",
     "reset_zoom_for",

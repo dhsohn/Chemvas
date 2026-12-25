@@ -146,6 +146,19 @@ def _text_editor_for_window(
     return None
 
 
+def _text_field_for_window(
+    window: MainWindowLike,
+) -> QLineEdit | QGraphicsTextItem | None:
+    """The text being edited, including the number in a focused spin box."""
+    from PyQt6.QtWidgets import QAbstractSpinBox, QLineEdit, QWidget
+
+    if isinstance(window, QWidget):
+        widget = window.focusWidget()
+        if isinstance(widget, QAbstractSpinBox):
+            return widget.findChild(QLineEdit)
+    return _text_editor_for_window(window)
+
+
 def text_history_availability_for_window(
     window: MainWindowLike,
 ) -> tuple[bool, bool] | None:
@@ -186,7 +199,7 @@ def edit_command_availability_for_window(
     from chemvas.ui.scene.stacking_actions import has_stackable_selection
 
     canvas = active_canvas_or_none_for_window(window)
-    editing_text = _text_editor_for_window(window) is not None
+    editing_text = _text_field_for_window(window) is not None
     if canvas is None:
         return EditCommandAvailability(selection=editing_text)
     return EditCommandAvailability(
@@ -205,16 +218,21 @@ def _edit_text_for_window(window: MainWindowLike, operation: str) -> bool:
     from PyQt6.QtGui import QKeyEvent, QKeySequence
     from PyQt6.QtWidgets import QLineEdit
 
-    editor = _text_editor_for_window(window)
+    # Undo and Redo go past a spin box: its number is set by the drawing.
+    editor = (
+        _text_editor_for_window(window)
+        if operation in {"Undo", "Redo"}
+        else _text_field_for_window(window)
+    )
     if editor is None:
         return False
     if isinstance(editor, QLineEdit):
         if operation == "Delete":
-            if not editor.isReadOnly():
+            if editor.hasSelectedText() and not editor.isReadOnly():
                 editor.del_()
         elif not editor.isReadOnly() or operation in {"Copy", "SelectAll"}:
             getattr(editor, operation[0].lower() + operation[1:])()
-    else:
+    elif operation != "Delete" or editor.textCursor().hasSelection():
         # Reuse Qt's native rich-text editing, including its clipboard formats
         # and text undo stack, without reimplementing QTextControl operations.
         key = QKeySequence(getattr(QKeySequence.StandardKey, operation))[0]

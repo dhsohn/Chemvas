@@ -2,7 +2,7 @@ import pytest
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import QTextCursor, QTextDocument
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QLineEdit
+from PyQt6.QtWidgets import QAbstractSpinBox, QApplication, QLineEdit
 
 from chemvas.ui.window.main_window_ports import history_service_for_window
 from tests.gui_workflow_support import _click, _key, _saved_note, _tool, menu_text
@@ -110,6 +110,37 @@ def test_cut_copy_and_delete_need_a_selection_or_a_text_editor(drawing):
     canvas.scene().clearSelection()
     _atom_field(window).setFocus()
     assert all(_action(window, name).isEnabled() for name in names)
+
+
+def test_edit_menu_works_on_the_number_in_a_focused_spin_box(drawing):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _click(canvas, QPointF(70, -35))
+    _tool(window, "select")
+    _key(canvas, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    baseline = snapshot()
+    field = next(s for s in window.findChildren(QAbstractSpinBox) if s.isVisible())
+    line = field.findChild(QLineEdit)
+    field.setFocus()
+    number = field.cleanText()
+    field.selectAll()
+    _action(window, "Copy").trigger()
+    assert QApplication.clipboard().text() == number
+    _action(window, "Delete").trigger()
+    assert not field.cleanText()
+    _action(window, "Paste").trigger()
+    assert field.cleanText() == number
+    line.deselect()
+    _action(window, "Delete").trigger()
+    assert field.cleanText() == number
+    field.selectAll()
+    _action(window, "Cut").trigger()
+    assert not field.cleanText()
+    assert snapshot() == baseline
+    # The drawing set the number, so Undo still belongs to the drawing.
+    _action(window, "Undo").trigger()
+    assert not canvas.model.atoms
 
 
 def test_empty_drawing_enables_menu_undo_for_typed_atom_label(drawing):

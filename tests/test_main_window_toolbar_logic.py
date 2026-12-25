@@ -48,12 +48,10 @@ class MainWindowToolbarLogicTest(unittest.TestCase):
         )
         self.assertIn("(1)", single)
         self.assertIn(SHIFT_DRAG, single)
-        self.assertIn(
-            f"{SHIFT_DRAG} for a chain of single bonds", tool_hint_text("bond")
-        )
+        self.assertIn(f"{SHIFT_DRAG} with Single draws a chain", tool_hint_text("bond"))
         select_hint = tool_hint_text("select")
         self.assertIn(f"{ALT_DRAG} for lasso", select_hint)
-        self.assertIn("double-click", select_hint)
+        self.assertIn("double-click arrows or lines", select_hint)
 
     def test_status_hints_stay_compact(self) -> None:
         self.assertLess(len(TOOL_HINTS["select"]), 62)

@@ -37,8 +37,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The Edit menu shows the keys of its commands and offers **Delete**. Cut, Copy
   and Delete are dimmed while nothing is selected. Actual Size, Zoom In and Zoom
   Out show the usual zoom keys; F5, F7 and F8 still work.
-- A page that is shown whole no longer has a scroll bar beside it. The bars
-  come back when you zoom in or when something lies off the page.
+- A page that is shown whole stays centered and no longer has a scroll bar
+  beside it. The bars come back when you zoom in or when something lies off the
+  page.
+- Cut, Copy, Paste and Select All in the Edit menu act on the number while you
+  type in the bond length or rotation field, not on the drawing.
 - The hints in the status bar say what to do in plain sentences, and the Shape
   tool has one.
 - The bond length and rotation fields hold their arrows inside the field, and

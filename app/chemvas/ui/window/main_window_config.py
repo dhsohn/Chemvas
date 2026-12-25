@@ -409,8 +409,8 @@ TEXT_FONT_FAMILY_CHOICES: tuple[str, ...] = (
 
 
 TOOL_HINTS: dict[str, str] = {
-    "select": f"Drag to select · {ALT_DRAG} for lasso · double-click to edit",
-    "bond": f"Drag to draw a bond · {SHIFT_DRAG} for a chain of single bonds",
+    "select": f"{ALT_DRAG} for lasso · double-click arrows or lines to label",
+    "bond": f"Drag to draw a bond · {SHIFT_DRAG} with Single draws a chain",
     "text": "Click an atom or an empty spot to place the label",
     "mark": "Click an atom or label to add the mark",
     "benzene": "Click an atom, a bond or an empty spot to place the ring",
