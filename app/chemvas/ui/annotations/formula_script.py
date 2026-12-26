@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QMimeData, Qt
 from PyQt6.QtGui import QKeyEvent, QTextCharFormat, QTextCursor
 
 from chemvas.features.annotations import formula_count_spans
@@ -11,22 +11,26 @@ _SUBSCRIPT = QTextCharFormat.VerticalAlignment.AlignSubScript
 _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
 
 
-def reset_formula_typing(cursor: QTextCursor, event: QKeyEvent) -> bool:
+def reset_formula_typing(
+    cursor: QTextCursor, source: QKeyEvent | QMimeData | None
+) -> bool:
     """Return to the baseline when separating conditions after a formula.
 
     Moving the caret back to MnO₂ restores Qt's subscript typing format.
     Leave it in place for more digits, selections and non-formula scripts.
     """
-    if event.text() not in (" ", ",", ";") and event.key() not in (
-        Qt.Key.Key_Return,
-        Qt.Key.Key_Enter,
-    ):
+    if source is None or cursor.hasSelection():
         return False
-    if cursor.hasSelection() or cursor.charFormat().verticalAlignment() != _SUBSCRIPT:
+    typing = cursor.charFormat()
+    if typing.verticalAlignment() != _SUBSCRIPT:
+        return False
+    if not source.text().startswith((" ", ",", ";", "\r", "\n")) and not (
+        isinstance(source, QKeyEvent)
+        and source.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+    ):
         return False
     if not _after_formula_count(cursor):
         return False
-    typing = cursor.charFormat()
     typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
     cursor.setCharFormat(typing)
     return True

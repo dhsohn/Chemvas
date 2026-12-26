@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from typing import Any, override
 
-from PyQt6.QtCore import pyqtSignal
+from PyQt6.QtCore import QMimeData, pyqtSignal
 from PyQt6.QtGui import QFocusEvent, QKeyEvent, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import QTextEdit
 
@@ -55,9 +55,16 @@ class ArrowLabelEditor(QTextEdit):
     @override
     def keyPressEvent(self, event: QKeyEvent | None) -> None:
         cursor = self.textCursor()
-        if event is not None and reset_formula_typing(cursor, event):
+        if reset_formula_typing(cursor, event):
             self.setTextCursor(cursor)
         super().keyPressEvent(event)
+
+    @override
+    def insertFromMimeData(self, source: QMimeData | None) -> None:
+        cursor = self.textCursor()
+        if reset_formula_typing(cursor, source):
+            self.setTextCursor(cursor)
+        super().insertFromMimeData(source)
 
     def label_runs(self) -> tuple[LabelRun, ...]:
         runs: list[LabelRun] = []

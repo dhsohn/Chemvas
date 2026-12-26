@@ -1,7 +1,7 @@
 import time
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QMimeData, Qt
 from PyQt6.QtGui import QTextCharFormat, QTextCursor, QTextDocument
 from PyQt6.QtTest import QTest
 
@@ -118,6 +118,21 @@ def test_extending_a_reopened_label_after_a_formula(qt_application, separator):
         QTest.keyClicks(editor, separator)
     QTest.keyClicks(editor, "2 equiv")
     assert editor.label_value() == f"🧪 MnO_{{2}}{separator}2 equiv"
+
+
+@pytest.mark.parametrize("suffix", [", 2 equiv", "\n실온", "0"])
+def test_pasting_after_a_reopened_formula(qt_application, suffix):
+    editor = ArrowLabelEditor("MnO_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    source = QMimeData()
+    source.setText(suffix)
+    editor.insertFromMimeData(source)
+    expected = "MnO_{20}" if suffix == "0" else "MnO_{2}" + suffix
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == "MnO_{2}"
+    editor.redo()
+    assert editor.label_value() == expected
 
 
 def test_editing_counts_and_other_scripts_keeps_their_format(qt_application):

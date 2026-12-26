@@ -18,6 +18,7 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsItemGroup,
     QGraphicsRectItem,
@@ -303,18 +304,26 @@ class NoteItem(ExportTextItem):
     @override
     def keyPressEvent(self, event) -> None:
         cursor = self.textCursor()
-        if reset_formula_typing(cursor, event):
-            self.setTextCursor(cursor)
         if (
             event.matches(QKeySequence.StandardKey.Paste)
             and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
         ):
+            clipboard = QApplication.clipboard()
+            mime = clipboard.mimeData() if clipboard is not None else None
+            if (
+                mime is not None
+                and not mime.hasHtml()
+                and reset_formula_typing(cursor, mime)
+            ):
+                self.setTextCursor(cursor)
 
             def paste() -> None:
                 super(NoteItem, self).keyPressEvent(event)
 
             self._keep_line_height(paste)
             return
+        if reset_formula_typing(cursor, event):
+            self.setTextCursor(cursor)
         if (
             event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
             and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier

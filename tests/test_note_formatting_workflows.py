@@ -644,14 +644,21 @@ def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
     assert roles == [False, True, False, False, True, False]
 
 
-def test_continuing_a_note_after_returning_to_a_formula(drawing):
+@pytest.mark.parametrize("paste", [False, True])
+def test_continuing_a_note_after_returning_to_a_formula(drawing, paste):
     window, canvas = drawing
     _controller, note = _note(drawing, "K2CO3")
     _select(note, 5, 5)
     _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
     QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
     QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
-    QTest.keyClicks(canvas.viewport(), ", 2 equiv")
+    if paste:
+        QApplication.clipboard().setText(", 2 equiv")
+        QTest.keySequence(
+            canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Paste)
+        )
+    else:
+        QTest.keyClicks(canvas.viewport(), ", 2 equiv")
     assert note.toPlainText() == "K2CO3, 2 equiv"
     assert [
         i
