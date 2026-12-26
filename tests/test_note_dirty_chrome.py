@@ -3,12 +3,12 @@
 from unittest.mock import Mock
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 
 from chemvas.ui.canvas.canvas_document_metadata_state import mark_document_dirty_for
 from chemvas.ui.canvas.canvas_window_access import notify_document_change_for
-from tests.gui_workflow_support import _key, _redo, _saved_note
+from tests.gui_workflow_support import _click, _key, _redo, _saved_note, _tool
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 
@@ -54,6 +54,39 @@ def test_saving_during_edit_resets_the_baseline_for_native_undo(drawing, tmp_pat
     _redo(canvas)
     assert not window.isWindowModified()
     QTest.keyClicks(canvas, " next")
+    assert window.isWindowModified()
+
+
+@pytest.mark.parametrize("new_note", [True, False])
+def test_undo_stops_at_the_saved_text_when_typing_continues(
+    drawing, tmp_path, new_note
+):
+    window, canvas = drawing
+    if new_note:
+        assert window.services.document_action_service.save_canvas_to_path(
+            window, str(tmp_path / "draft.cdxml")
+        )
+        _tool(window, "note")
+        _click(canvas, QPointF(-80, 35))
+        note = canvas.runtime_state.note_items()[0]
+    else:
+        note = _saved_note(drawing, tmp_path)
+    before = note.toPlainText()
+    QTest.keyClicks(canvas, "EtOH")
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert not window.isWindowModified()
+    QTest.keyClicks(canvas, " 10 mL")
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus() and note.toPlainText() == before + "EtOH"
+    assert not window.isWindowModified()
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.toPlainText() == before
+    assert window.isWindowModified()
+    _redo(canvas)
+    assert note.toPlainText() == before + "EtOH"
+    assert not window.isWindowModified()
+    _redo(canvas)
+    assert note.toPlainText() == before + "EtOH 10 mL"
     assert window.isWindowModified()
 
 
@@ -113,5 +146,6 @@ def test_failed_save_keeps_the_previous_note_baseline(drawing, tmp_path, monkeyp
     )
     message_box.warning.assert_called_once()
     assert window.isWindowModified()
+    QTest.keyClicks(canvas, " continued")
     _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert not window.isWindowModified()

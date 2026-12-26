@@ -126,12 +126,17 @@ def _suggested_file_name(display_name: str, suffix: str) -> str:
     return f"{stem or 'Untitled'}{suffix}"
 
 
+def _focused_note(canvas: CanvasView) -> NoteItem | None:
+    scene = canvas.scene() if isinstance(canvas, CanvasView) else None
+    note = scene.focusItem() if scene is not None else None
+    return note if isinstance(note, NoteItem) else None
+
+
 @contextmanager
 def _keep_note_editor_during_output(canvas: CanvasView):
     """Save and export dialogs temporarily borrow focus from the note editor."""
-    scene = canvas.scene() if isinstance(canvas, CanvasView) else None
-    note = scene.focusItem() if scene is not None else None
-    if not isinstance(note, NoteItem):
+    note = _focused_note(canvas)
+    if note is None:
         yield
         return
     previous = note.format_popup_open
@@ -383,6 +388,11 @@ class MainWindowDocumentActionService:
             target, documents.display_name_for_path(path) or path
         )
         documents.mark_clean(target)
+        # Qt merges adjacent typing into one Undo step across a save unless
+        # the editor records its own clean point. Keep both sides undoable.
+        note = _focused_note(target)
+        if note is not None and (document := note.document()) is not None:
+            document.setModified(False)
         documents.refresh_tab_title(window, target)
         record_recent(path)
         # Refresh the autosave manifest now that this document has a (new) path,
