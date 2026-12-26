@@ -166,7 +166,9 @@ class CanvasHistoryRecordingService:
             # Undo captures before removal. Redo selects after groups and
             # projections have been restored.
             commands.append(
-                RestorePastedSelectionCommand(set(pasted_atom_ids), list(item_ids))
+                RestorePastedSelectionCommand(
+                    set(pasted_atom_ids), set(bond_states), list(item_ids)
+                )
             )
         command = commands[0] if len(commands) == 1 else CompositeCommand(commands)
         self._push_history(

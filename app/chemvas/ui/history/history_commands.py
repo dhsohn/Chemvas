@@ -536,13 +536,16 @@ class RestorePastedSelectionCommand(HistoryCommand):
 
     history_transaction_snapshot_covers_state = True
     atom_ids: set[int]
+    bond_ids: set[int]
     item_ids: list[int]
-    _selection: tuple[set[int], list[int]] | None = field(default=None, init=False)
+    _selection: tuple[set[int], set[int], list[int]] | None = field(
+        default=None, init=False
+    )
 
     @override
     def undo(self, operations: CanvasHistoryOperations) -> None:
         self._selection = operations.capture_pasted_selection(
-            self.atom_ids, self.item_ids
+            self.atom_ids, self.bond_ids, self.item_ids
         )
 
     @override

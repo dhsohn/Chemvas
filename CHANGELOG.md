@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Redo after a paste reselects the copied atoms along with the copied
-  annotations. Deleting that selection leaves the original structure intact.
+- Redo after a paste restores the selected atoms, individual bonds and
+  annotations of the copy. Deleting that selection leaves the original intact.
 - Undo after Delete reselects the atoms, bonds and notes that were selected
   alongside arrows and other objects. A second Delete acts on the same set.
 - Scheme layout keeps the original font names and labeled arrow previews

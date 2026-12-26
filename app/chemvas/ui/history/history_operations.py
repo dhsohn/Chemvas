@@ -452,11 +452,13 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         self.__canvas.services.selection.restore_ids(atom_ids, bond_ids, additive=True)
 
     def capture_pasted_selection(
-        self, atom_ids: set[int], item_ids: list[int]
-    ) -> tuple[set[int], list[int]]:
+        self, atom_ids: set[int], bond_ids: set[int], item_ids: list[int]
+    ) -> tuple[set[int], set[int], list[int]]:
         selected = set(selected_scene_items_for(self.__canvas, excluded_kinds=set()))
+        atoms, bonds = selected_ids_from_items_for(self.__canvas, selected)
         return (
-            atom_ids & selected_ids_from_items_for(self.__canvas, selected)[0],
+            atom_ids & atoms,
+            bond_ids & bonds,
             [
                 key
                 for key in item_ids
@@ -464,9 +466,15 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             ],
         )
 
-    def restore_pasted_selection(self, atom_ids: set[int], item_ids: list[int]) -> None:
-        if atom_ids or item_ids:
+    def restore_pasted_selection(
+        self, atom_ids: set[int], bond_ids: set[int], item_ids: list[int]
+    ) -> None:
+        if atom_ids or bond_ids or item_ids:
             items = [resolve_projection(self.__canvas, key) for key in item_ids]
+            # A directly selected bond can have several strokes and no selected atoms.
+            graphics = self.__canvas.runtime_state.bond_graphics_state.bond_items
+            for bond_id in bond_ids:
+                items.extend(graphics.get(bond_id, []))
             self.__canvas.services.scene_clipboard_controller.select_pasted_content(
                 atom_ids, items
             )

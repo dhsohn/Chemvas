@@ -371,6 +371,30 @@ def test_paste_redo_reselects_only_the_copy(drawing, clipboard, mixed):
     assert len(canvas.runtime_state.note_items()) == int(mixed)
 
 
+def test_paste_redo_restores_a_single_selected_bond_in_the_copy(drawing, clipboard):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _drag(canvas, QPointF(-90, -30), QPointF(-50, -30))
+    _tool(window, "select")
+    _click(canvas, QPointF(-80, -30))
+    assert selected_ids_for(canvas) == (set(), {0})
+    _ctrl(canvas, Qt.Key.Key_C)
+    _ctrl(canvas, Qt.Key.Key_V)
+    _click(canvas, QPointF(120, 120))
+    a, b = canvas.model.atoms[2], canvas.model.atoms[3]
+    _click(canvas, QPointF((a.x + b.x) / 2, (a.y + b.y) / 2))
+    assert selected_ids_for(canvas) == (set(), {1})
+
+    for select_original in (False, True):
+        _ctrl(canvas, Qt.Key.Key_Z)
+        if select_original:
+            _ctrl(canvas, Qt.Key.Key_A)
+        _redo(canvas)
+        assert selected_ids_for(canvas) == (set(), {1})
+    _key(canvas, Qt.Key.Key_Delete)
+    assert set(canvas.model.atoms) == {0, 1}
+
+
 def test_empty_paste_keeps_the_drawing_tool(drawing, clipboard):
     window, canvas = drawing
     _tool(window, "bond")
