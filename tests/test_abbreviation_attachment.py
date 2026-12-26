@@ -20,6 +20,7 @@ from PyQt6.QtGui import (
     QPainterPath,
     QPainterPathStroker,
     QRawFont,
+    QTransform,
 )
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QApplication
@@ -27,7 +28,9 @@ from PyQt6.QtWidgets import QApplication
 from chemvas.adapters.qt.renderer import Renderer
 from chemvas.domain.document import Atom, Bond, MoleculeModel
 from chemvas.ui.canvas.canvas_format_access import file_format_version_for
+from chemvas.ui.canvas.canvas_geometry_logic import glyph_clearance_radius
 from chemvas.ui.canvas.canvas_view import CanvasView
+from chemvas.ui.canvas.graphics_items import glyph_clearance_path
 from chemvas.ui.export.export_render_service import export_scene
 from tests.document_file_helpers import read_exact_document, write_document
 
@@ -218,16 +221,16 @@ def _assert_bond_meets_counted_carbon(canvas, displayed):
     stroke = stroker.createStroke(axis)
     ink = item.mapToScene(item.glyph_path())
     assert not stroke.intersects(ink)
-    # It stops close to the label: a little nearer, it would touch the ink.
-    margin = 0.25 * ink.boundingRect().height()
-    dx, dy = ends[0].x() - ends[1].x(), ends[0].y() - ends[1].y()
-    length = math.hypot(dx, dy)
-    stroke.addEllipse(
-        ends[0] + QPointF(dx, dy) * (margin / length),
-        margin / 2,
-        margin / 2,
-    )
-    assert stroke.intersects(ink)
+    # The space between C and its subscript varies by font. Measure the
+    # endpoint gap to the label silhouette, keeping the ink check above.
+    # Enlarge both paths so Qt resolves subpixel differences on curves.
+    zoom = QTransform.fromScale(64, 64)
+    silhouette = zoom.map(glyph_clearance_path(ink))
+    clearance = glyph_clearance_radius(bond.pen().widthF())
+    for radius, touches in ((clearance - 0.04, False), (clearance + 0.04, True)):
+        probe = QPainterPath()
+        probe.addEllipse(ends[0], radius, radius)
+        assert zoom.map(probe).intersects(silhouette) == touches
 
 
 @pytest.mark.parametrize("label,displayed", [("C6H5", "H5C6"), ("H5C6", "H5C6")])
