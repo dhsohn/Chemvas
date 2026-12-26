@@ -90,6 +90,14 @@ SELECTION_SECTION = ShortcutSection(
         ((DELETE_KEY,), "Delete"),
     ),
 )
+NOTE_SECTION = ShortcutSection(
+    "Editing a note",
+    (
+        (("Ctrl+B",), "Bold"),
+        (("Ctrl+I",), "Italic"),
+    ),
+    2,
+)
 LABEL_SECTION = ShortcutSection("Pointer on an atom: label", _label_rows(), 2)
 SPROUT_SECTION = ShortcutSection(
     "Pointer on an atom: add",
@@ -136,7 +144,7 @@ BOND_SECTION = ShortcutSection(
 SHORTCUT_COLUMNS = (
     (TOOL_SECTION, SELECTION_SECTION),
     (LABEL_SECTION,),
-    (SPROUT_SECTION,),
+    (SPROUT_SECTION, NOTE_SECTION),
     (BOND_SECTION,),
 )
 
