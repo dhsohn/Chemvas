@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from chemvas.ui.export.export_scope import exported_scene
+from chemvas.ui.export.export_scope import exported_scene, item_export_bounds
 from chemvas.ui.scene.scene_clipboard_copy_io import build_clipboard_mime_data
 from chemvas.ui.scene.scene_clipboard_transaction_logic import (
     build_clipboard_copy_plan,
@@ -25,8 +25,16 @@ def copy_selection_to_clipboard_for_canvas(
         return False
     payload = payload_provider()
     bond_line_width = canvas.renderer.style.bond_line_width
+    # Size the raster without invisible frames. Keep the full selection for
+    # native paste, including when only transparent images were selected.
+    raster_items = [
+        item
+        for item in items
+        if item.data(0) not in ("image", "note_box")
+        or not item_export_bounds(item).isNull()
+    ]
     plan = build_clipboard_copy_plan(
-        items,
+        raster_items or items,
         payload=payload,
         bond_line_width=bond_line_width,
         device_pixel_ratio=float(canvas.devicePixelRatioF()),

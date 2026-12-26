@@ -9,7 +9,6 @@ from chemvas.features.selection import (
     independent_selection_items,
 )
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
-from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.scene.scene_item_access import item_is_in_scene
 
 TRANSFORM_SELECTION_EXCLUDED_KINDS = {
@@ -238,10 +237,6 @@ def selection_items_for_copy_for(canvas) -> list:
     seen: set = set()
 
     def add_with_children(item) -> None:
-        # A disabled note box stays attached. Raster copy measures every
-        # selected item's scene rectangle, including any leftover padding.
-        if item.data(0) == "note_box" and item_export_bounds(item).isNull():
-            return
         if not append_unique_scene_item(
             items, seen, item, excluded_kinds=COPY_SELECTION_EXCLUDED_KINDS
         ):

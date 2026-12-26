@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A fully transparent image no longer adds padding to a copied figure or
+  trips the image size limit when copied alongside visible artwork. The
+  original image stays editable when pasted into Chemvas.
 - Copy and Export Figure no longer add blank margins around notes after
   turning off the border or setting the background to 0% opacity.
 - Redo after a paste restores the selected atoms, individual bonds and
