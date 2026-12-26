@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Canvas Size keeps custom dimensions when you switch to another size and
+  back. Confirming the dialog no longer rounds unchanged dimensions in
+  imported CDXML files or marks an unchanged drawing as modified.
 - Quick drags of the rotation handle now turn the selection to the point
   where you release the mouse. Returning to the starting point leaves
   the drawing and Undo history unchanged.

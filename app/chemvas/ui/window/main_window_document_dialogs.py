@@ -4,6 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -403,12 +404,48 @@ def prompt_sheet_setup(
     level_fields(rows)
     layout.addWidget(secondary_label(SHEET_SETUP_TEXT["explanation"]))
 
+    # A CDXML page can have more precision than the millimetre fields show.
+    # Keep its exact dimensions until the corresponding field actually changes.
+    custom_mm = None
+    if current_size == CUSTOM_SHEET_SIZE:
+        custom_mm = current_custom_size_mm or (297.0, 210.0)
+    other_orientation: int | None = None
+    displayed_custom: tuple[float, float] | None = None
+
+    def custom_dimensions() -> tuple[float, float]:
+        w, h = width.value(), height.value()
+        if custom_mm is not None and displayed_custom is not None:
+            if w == displayed_custom[0]:
+                w = custom_mm[0]
+            if h == displayed_custom[1]:
+                h = custom_mm[1]
+        return w, h
+
     def update_dimensions() -> None:
+        nonlocal custom_mm, other_orientation, displayed_custom
+        if displayed_custom is not None:
+            custom_mm = custom_dimensions()
         custom = size_combo.currentText() == CUSTOM_SHEET_SIZE
+        # Browsing presets must not change a custom sheet's disabled
+        # orientation. Keep the two choices separate when switching modes.
+        if custom != (displayed_custom is not None):
+            previous = orientation_combo.currentIndex()
+            if other_orientation is not None:
+                with QSignalBlocker(orientation_combo):
+                    orientation_combo.setCurrentIndex(other_orientation)
+            other_orientation = previous
         orientation_combo.setEnabled(not custom)
         width.setEnabled(custom)
         height.setEnabled(custom)
-        if not custom:
+        if custom:
+            # The first visit starts from the chosen preset. Later visits
+            # restore the custom values instead of overwriting them.
+            if custom_mm is not None:
+                width.setValue(custom_mm[0])
+                height.setValue(custom_mm[1])
+            displayed_custom = (width.value(), height.value())
+        else:
+            displayed_custom = None
             w, h = SHEET_SIZES_MM[size_combo.currentText()]
             if orientation_combo.currentData() == "landscape":
                 w, h = h, w
@@ -417,13 +454,7 @@ def prompt_sheet_setup(
 
     size_combo.currentIndexChanged.connect(update_dimensions)
     orientation_combo.currentIndexChanged.connect(update_dimensions)
-    if current_size == CUSTOM_SHEET_SIZE:
-        width.setValue(297)
-        height.setValue(210)
     update_dimensions()
-    if current_size == CUSTOM_SHEET_SIZE and current_custom_size_mm is not None:
-        width.setValue(current_custom_size_mm[0])
-        height.setValue(current_custom_size_mm[1])
     _add_action_row(dialog, layout, accept_label="OK")
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -431,9 +462,7 @@ def prompt_sheet_setup(
     return SheetSetupSelection(
         size=size_combo.currentText(),
         orientation=orientation_combo.currentData(),
-        custom_size_mm=(width.value(), height.value())
-        if size_combo.currentText() == CUSTOM_SHEET_SIZE
-        else None,
+        custom_size_mm=custom_dimensions() if displayed_custom is not None else None,
     )
 
 

@@ -211,3 +211,63 @@ def test_custom_dialog_dimensions_and_cancel(app):
     finally:
         window.deleteLater()
         app.processEvents()
+
+
+@pytest.mark.parametrize("visit_preset", [False, True])
+@pytest.mark.parametrize("edited_width", [None, 127.25])
+def test_canvas_size_keeps_exact_custom_dimensions(app, visit_preset, edited_width):
+    from chemvas.bootstrap.main_window import build_main_window
+    from chemvas.ui.canvas.sheet_setup_access import (
+        set_sheet_setup_for,
+        sheet_setup_for,
+    )
+    from chemvas.ui.window.main_window_menu_bar import run_sheet_setup_dialog
+    from chemvas.ui.window.main_window_ports import active_canvas_for_window
+
+    window = build_main_window()
+    canvas = active_canvas_for_window(window)
+    # A 200 x 100 pt CDXML page has more precision than the two decimal fields.
+    original = (200 / POINTS_PER_MM, 100 / POINTS_PER_MM)
+    set_sheet_setup_for(canvas, "Custom", "landscape", original)
+    window.services.canvas_document_service.mark_clean(canvas)
+    history = canvas.services.history_service
+
+    def confirm(dialog):
+        sizes = dialog.findChild(QComboBox, "sheetSizeCombo")
+        width = dialog.findChild(QDoubleSpinBox, "sheetWidthSpin")
+        height = dialog.findChild(QDoubleSpinBox, "sheetHeightSpin")
+        assert (width.value(), height.value()) == (70.56, 35.28)
+        if edited_width is not None:
+            width.setValue(edited_width)
+        if visit_preset:
+            sizes.setCurrentText("A3")
+            assert (width.value(), height.value()) == (420, 297)
+            orientation = dialog.findChild(QComboBox, "sheetOrientationCombo")
+            orientation.setCurrentIndex(orientation.findData("portrait"))
+            assert (width.value(), height.value()) == (297, 420)
+            sizes.setCurrentText("Custom")
+            assert (width.value(), height.value()) == (edited_width or 70.56, 35.28)
+            assert not orientation.isEnabled()
+            assert orientation.currentData() == "landscape"
+            sizes.setCurrentText("A3")
+            assert orientation.currentData() == "portrait"
+            sizes.setCurrentText("Custom")
+        return QDialog.DialogCode.Accepted
+
+    try:
+        with patch.object(QDialog, "exec", confirm):
+            run_sheet_setup_dialog(window)
+        expected = (edited_width or original[0], original[1])
+        assert sheet_setup_for(canvas) == ("Custom", "landscape", expected)
+        if edited_width is None:
+            assert not history.state.history
+            assert not window.services.canvas_document_service.is_dirty(canvas)
+        else:
+            assert len(history.state.history) == 1
+            history.undo()
+            assert sheet_setup_for(canvas)[2] == original
+            history.redo()
+            assert sheet_setup_for(canvas)[2] == expected
+    finally:
+        window.deleteLater()
+        app.processEvents()
