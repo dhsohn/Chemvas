@@ -13,6 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the active note's text selection, cursor and text undo history.
 - Shapes with no outline or visible fill no longer add blank space to
   copied images. They remain editable when pasted into Chemvas.
+- Clearing a note and saving before leaving its editor no longer leaves
+  a blank note in the file or marks the drawing as changed on exit.
 - When you keep typing in a note after saving, Undo returns to the saved
   text before undoing earlier edits.
 - Redoing an image insertion or a paste from another app reselects the

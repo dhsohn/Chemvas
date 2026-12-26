@@ -1,11 +1,13 @@
 """Typing updates the unsaved marker without resnapshotting image payloads."""
 
+import xml.etree.ElementTree as ET
 from unittest.mock import Mock
 
 import pytest
 from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 
+from chemvas.features.cdxml_document import parse_cdxml_document
 from chemvas.ui.canvas.canvas_document_metadata_state import mark_document_dirty_for
 from chemvas.ui.canvas.canvas_window_access import notify_document_change_for
 from tests.gui_workflow_support import _click, _key, _redo, _saved_note, _tool
@@ -149,3 +151,71 @@ def test_failed_save_keeps_the_previous_note_baseline(drawing, tmp_path, monkeyp
     QTest.keyClicks(canvas, " continued")
     _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert not window.isWindowModified()
+
+
+@pytest.mark.parametrize("native", [True, False])
+def test_save_cleared_note_before_focus_out_preserves_other_notes_and_undo(
+    drawing, tmp_path, native
+):
+    window, canvas = drawing
+    session = canvas.services.canvas_document_session_service
+    if native:
+        state = parse_cdxml_document(
+            b'<CDXML BondLength="20"><page id="1" BoundingBox="0 0 400 300">'
+            b'<group id="2"><fragment id="3">'
+            b'<n id="4" p="100 100"/><n id="5" p="120 100"/>'
+            b'<b id="6" B="4" E="5"/></fragment>'
+            b'<t id="7" p="100 140"><s size="12">Sample</s></t>'
+            b'<t id="8" p="220 160"><s size="12">MeOH</s></t>'
+            b"</group></page></CDXML>"
+        ).state
+    else:
+        state = session.snapshot_state()
+        state["notes"] = [
+            {"text": "Sample", "x": -80, "y": 0},
+            {"text": "MeOH", "x": 30, "y": 0},
+            {"text": "", "x": 90, "y": 40},
+        ]
+        state["groups"] = [{"atoms": [], "items": [["notes", 0], ["notes", 1]]}]
+    session.restore_state(state)
+    path = tmp_path / "grouped.cdxml"
+    assert window.services.document_action_service.save_canvas_to_path(
+        window, str(path)
+    )
+    note = canvas.runtime_state.note_items()[0]
+    _tool(window, "note")
+    canvas.centerOn(note)
+    _click(canvas, note.sceneBoundingRect().center())
+    assert note.hasFocus()
+    _key(canvas, Qt.Key.Key_A, Qt.KeyboardModifier.ControlModifier)
+    _key(canvas, Qt.Key.Key_Backspace)
+    assert not note.toPlainText() and window.isWindowModified()
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    saved = path.read_bytes()
+    reopened = parse_cdxml_document(saved).state
+    remaining = ["MeOH"] if native else ["MeOH", ""]
+    assert [n["text"] for n in reopened["notes"]] == remaining
+    assert reopened["groups"][0]["items"] == [["notes", 0]]
+    if native:
+        group = ET.fromstring(saved).find('.//group[@id="2"]')
+        assert group is not None and [child.get("id") for child in group] == ["3", "8"]
+        assert reopened["cdxml_source"]["items"]["notes"] == ["8"]
+    assert note.hasFocus() and not window.isWindowModified()
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.toPlainText() == "Sample" and window.isWindowModified()
+    _redo(canvas)
+    assert not note.toPlainText() and not window.isWindowModified()
+    _key(canvas, Qt.Key.Key_Escape)
+    assert not window.isWindowModified()
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    restored = session.snapshot_state()
+    assert [n["text"] for n in restored["notes"]] == ["Sample", *remaining]
+    assert restored["groups"] == state["groups"]
+    if native:
+        assert restored["cdxml_source"]["items"]["notes"] == ["7", "8"]
+    assert window.isWindowModified()
+    _redo(canvas)
+    assert not window.isWindowModified()
+    session.restore_state(reopened)
+    assert [n.toPlainText() for n in canvas.runtime_state.note_items()] == remaining
+    assert session.snapshot_state()["groups"] == reopened["groups"]

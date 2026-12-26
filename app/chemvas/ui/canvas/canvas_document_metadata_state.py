@@ -146,7 +146,7 @@ def note_chrome_dirty_for(
     if metadata.clean_digest == _RECOVERED_DIRTY_DIGEST:
         return True
     if isinstance(item, NoteItem) and item.empty_draft:
-        # Returning to an empty new note removes its slot from the snapshot.
+        # Empty drafts have no slot in the snapshot.
         return document_is_dirty_for(canvas, snapshot(canvas))
     session = metadata.note_chrome_session
     if session is None or session.item is not item:

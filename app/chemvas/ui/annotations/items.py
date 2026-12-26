@@ -175,10 +175,17 @@ class NoteItem(ExportTextItem):
         # Document reset can dispose an editor after its record has gone.
         current = self.notes.records.get(self.record_id)
         if current is not None:
+            text = self.toPlainText()
+            draft = current.draft
+            if self._last_text.strip() and self.hasFocus():
+                # Clearing an existing note deletes it on blur. Stage that
+                # deletion now while keeping the live editor for text Undo.
+                draft = not text.strip()
             updated = replace(
                 current,
-                text=self.toPlainText(),
+                text=text,
                 html=sanitize_note_html(self.toHtml()) or "",
+                draft=draft,
             )
             if updated != current:
                 self.notes.records[self.record_id] = updated
