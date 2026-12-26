@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Copy and Export Figure no longer add blank margins around notes after
+  turning off the border or setting the background to 0% opacity.
 - Redo after a paste restores the selected atoms, individual bonds and
   annotations of the copy. Deleting that selection leaves the original intact.
 - Undo after Delete reselects the atoms, bonds and notes that were selected

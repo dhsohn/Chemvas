@@ -3,6 +3,7 @@ from __future__ import annotations
 import json
 import math
 import os
+import xml.etree.ElementTree as ET
 from unittest.mock import Mock, patch
 
 import pytest
@@ -174,6 +175,40 @@ def test_note_copy_matches_deselected_render_without_changing_note(canvas):
     assert _image_bytes(selected_image) == _image_bytes(unselected_image)
     assert (note.toPlainText(), note.toHtml()) == (text, html)
     assert not note._outline_mode
+
+
+@pytest.mark.parametrize("border", [True, False], ids=["border-off", "fill-at-zero"])
+def test_only_painted_note_boxes_expand_copy_and_figure_bounds(canvas, border):
+    note = canvas.services.scene_item_controller.create_scene_item_from_state(
+        {"text": "1a  92%", "x": 10, "y": 10, "kind": "note"}
+    )
+    note.setSelected(True)
+    session = canvas.services.canvas_document_session_service
+
+    def dimensions():
+        selection = session.plan_figure_export(scope="selection", sizing="col1")
+        sheet = session.plan_figure_export(scope="sheet", sizing="col1")
+        assert selection == sheet
+        mime = _copy(canvas)
+        svg = ET.fromstring(bytes(mime.data("image/svg+xml")))
+        return selection, mime.imageData().size(), svg.attrib["viewBox"]
+
+    plain = dimensions()
+    style = canvas.services.style_controller
+    style.set_note_appearance(
+        {
+            "note_padding": 26.0,
+            "note_border_enabled": border,
+            "note_box_enabled": not border,
+            "note_box_alpha": 0.5,
+        }
+    )
+    decorated = dimensions()
+    assert decorated[0].source_w > plain[0].source_w
+    assert decorated[1].width() > plain[1].width()
+    assert decorated[2] != plain[2]
+    style.set_note_appearance({"note_border_enabled": False, "note_box_alpha": 0.0})
+    assert dimensions() == plain
 
 
 def test_qt_rubber_band_note_copy_omits_selection_frame(canvas, app):
