@@ -254,6 +254,8 @@ _GRAPHICS_ITEM_DIRECT_ATTRIBUTES = (
     "_stack",
     "_stack_element_rect",
     "_glyph_run",
+    "head_start",
+    "head_width",
 )
 
 

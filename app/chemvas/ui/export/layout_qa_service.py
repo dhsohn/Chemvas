@@ -32,7 +32,7 @@ from chemvas.domain.document.graph import (
 )
 from chemvas.features.rendering import overvalent_atom_ids
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
-from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+from chemvas.ui.canvas.graphics_items import ArrowPathItem, note_paint_scene_path
 from chemvas.ui.export.export_scope import EXPORT_EXCLUDED_KINDS, item_export_bounds
 from chemvas.ui.export.layout_spatial import (
     MAX_INTERSECTION_COMPLEXITY,
@@ -722,7 +722,11 @@ def _graphics_paint_scene_path(item: Any) -> QPainterPath:
         path.addRect(item.rect())
     else:
         path = item.path()
-    painted = _stroke_path(path, item.pen())
+    if isinstance(item, ArrowPathItem) and item.pen().dashPattern():
+        shafts, path, head_pen = item.dashed_parts()
+        painted = _stroke_path(shafts, item.pen()).united(_stroke_path(path, head_pen))
+    else:
+        painted = _stroke_path(path, item.pen())
     if not isinstance(item, QGraphicsLineItem):
         brush = item.brush()
         if brush.style() != Qt.BrushStyle.NoBrush and brush.color().alpha() > 0:

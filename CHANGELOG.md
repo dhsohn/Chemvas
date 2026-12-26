@@ -34,6 +34,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Orbitals are drawn as drop-shaped lobes that point where they should. The
+  lobes of sp2, sp3 and d orbitals all lay flat before, so sp3 and d looked like
+  a pair of p orbitals. Orbitals in existing documents change with them; their
+  position, scale and rotation do not.
+- Parentheses are circular arcs, and braces have straight arms and one point.
+  Existing documents show the new outlines too.
+- A minus charge is as wide as a plus instead of a short hyphen.
+- The orbital, bracket and bold icons show what the tools draw, and the Brackets
+  options list the pairs, the left brackets and the daggers in that order.
 - Messages use flat icons in the colors of the app. Number fields in dialogs
   are as tall as the lists beside them, and both panels of the structure
   template dialog end at the same height.
@@ -110,6 +119,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A dashed arrow has a whole head. The dashes ran on into the head and cut it.
 - Right-clicking a selection no longer deselects it.
 - Typing a number right after opening a dialog such as Set Zoom, Image Properties
   or Note Appearance replaces the old one. Before, the digits were added to it, so

@@ -1,19 +1,24 @@
 from __future__ import annotations
 
+import math
+
 from chemvas.domain.document.schema import VALID_TS_BRACKET_KINDS
 
 DEFAULT_BRACKET_KIND = "square_pair"
 # The dagger kinds are glyphs in the document font rather than strokes.
 BRACKET_SYMBOLS = {"dagger": "\u2020", "double_dagger": "\u2021"}
 
+# The control distance that makes a cubic follow a quarter of an ellipse.
+_QUARTER = 0.5523
+
 BRACKET_MENU_SPECS: list[tuple[str, str]] = [
     ("Square Brackets", "square_pair"),
     ("Parentheses", "parentheses_pair"),
     ("Braces", "braces_pair"),
-    ("Double Dagger", "double_dagger"),
     ("Left Square Bracket", "square_left"),
     ("Left Parenthesis", "parenthesis_left"),
     ("Left Brace", "brace_left"),
+    ("Double Dagger", "double_dagger"),
     ("Dagger", "dagger"),
 ]
 
@@ -36,6 +41,76 @@ __all__ = [
     "bracket_symbol_layout",
     "normalized_bracket_kind",
 ]
+
+
+def _arc_commands(
+    outer_x: float, inner_x: float, top: float, bottom: float
+) -> list[tuple[str, tuple[float, ...]]]:
+    """A circular arc from the top end over ``outer_x`` to the bottom end.
+
+    An arc deeper than half its height would curl back, so a low box gets half
+    an ellipse.
+    """
+    half = (bottom - top) / 2
+    middle = top + half
+    depth = inner_x - outer_x
+    if abs(depth) >= half:
+        end_dx, end_dy = depth * _QUARTER, 0.0
+        middle_dy = half * _QUARTER
+    else:
+        # Half the angle the arc spans; its sine cannot leave the valid range.
+        angle = 2 * math.atan2(abs(depth), half)
+        reach = (
+            half / math.sin(angle) * 4 / 3 * math.tan(angle / 4) if depth else half / 3
+        )
+        end_dx = math.copysign(reach * math.sin(angle), depth)
+        end_dy = reach * math.cos(angle)
+        middle_dy = reach
+    return [
+        (
+            "C",
+            (inner_x - end_dx, top + end_dy)
+            + (outer_x, middle - middle_dy)
+            + (outer_x, middle),
+        ),
+        (
+            "C",
+            (outer_x, middle + middle_dy)
+            + (inner_x - end_dx, bottom - end_dy)
+            + (inner_x, bottom),
+        ),
+    ]
+
+
+def _brace_commands(
+    outer_x: float, inner_x: float, top: float, bottom: float
+) -> list[tuple[str, tuple[float, ...]]]:
+    """Two arms on a straight spine that meet in a point at ``outer_x``."""
+    middle = (top + bottom) / 2
+    spine_x = (outer_x + inner_x) / 2
+    turn = min(abs(inner_x - outer_x) * 0.8, (bottom - top) / 4)
+    bend = turn * _QUARTER
+    side = (inner_x - spine_x) * _QUARTER
+    # The arms come in at a slant, so the point stays sharp.
+    point_x, slant = outer_x + side, turn * 0.2
+    return [
+        ("C", (inner_x - side, top, spine_x, top + turn - bend, spine_x, top + turn)),
+        ("L", (spine_x, middle - turn)),
+        (
+            "C",
+            (spine_x, middle - turn + bend, point_x, middle - slant, outer_x, middle),
+        ),
+        (
+            "C",
+            (point_x, middle + slant, spine_x, middle + turn - bend)
+            + (spine_x, middle + turn),
+        ),
+        ("L", (spine_x, bottom - turn)),
+        (
+            "C",
+            (spine_x, bottom - turn + bend, inner_x - side, bottom, inner_x, bottom),
+        ),
+    ]
 
 
 def bracket_path_commands(
@@ -69,90 +144,11 @@ def bracket_path_commands(
                 ]
             )
         elif kind in {"parentheses_pair", "parenthesis_left"}:
-            middle = top + height / 2
-            control = height * 0.22
-            commands.extend(
-                [
-                    ("M", (inner_x, top)),
-                    (
-                        "C",
-                        (
-                            outer_x,
-                            top + control,
-                            outer_x,
-                            middle - control,
-                            outer_x,
-                            middle,
-                        ),
-                    ),
-                    (
-                        "C",
-                        (
-                            outer_x,
-                            middle + control,
-                            outer_x,
-                            bottom - control,
-                            inner_x,
-                            bottom,
-                        ),
-                    ),
-                ]
-            )
+            commands.append(("M", (inner_x, top)))
+            commands.extend(_arc_commands(outer_x, inner_x, top, bottom))
         else:
-            mid = top + height / 2
-            quarter = height / 4.0
-            sign = 1.0 if left else -1.0
-            waist_x = outer_x + sign * hook * 0.18
-            shoulder_x = outer_x + sign * hook * 0.62
-            commands.extend(
-                [
-                    ("M", (inner_x, top)),
-                    (
-                        "C",
-                        (
-                            outer_x,
-                            top,
-                            outer_x,
-                            top + quarter * 0.55,
-                            waist_x,
-                            top + quarter,
-                        ),
-                    ),
-                    (
-                        "C",
-                        (
-                            shoulder_x,
-                            top + quarter * 1.32,
-                            shoulder_x,
-                            mid - quarter * 0.35,
-                            outer_x,
-                            mid,
-                        ),
-                    ),
-                    (
-                        "C",
-                        (
-                            shoulder_x,
-                            mid + quarter * 0.35,
-                            shoulder_x,
-                            bottom - quarter * 1.32,
-                            waist_x,
-                            bottom - quarter,
-                        ),
-                    ),
-                    (
-                        "C",
-                        (
-                            outer_x,
-                            bottom - quarter * 0.55,
-                            outer_x,
-                            bottom,
-                            inner_x,
-                            bottom,
-                        ),
-                    ),
-                ]
-            )
+            commands.append(("M", (inner_x, top)))
+            commands.extend(_brace_commands(outer_x, inner_x, top, bottom))
     return commands
 
 

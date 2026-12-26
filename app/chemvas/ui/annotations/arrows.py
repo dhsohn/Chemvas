@@ -18,6 +18,7 @@ from chemvas.features.rendering import (
 from chemvas.ui.canvas.graphics_items import (
     ArrowLabelItem,
     ArrowPathItem,
+    drawn_element_count,
 )
 from chemvas.ui.scene.scene_record_ids import (
     bind_scene_record,
@@ -102,6 +103,9 @@ class ArrowRenderer:
             pen.setColor(QColor(record.color))
         item.setPen(pen)
         item.setBrush(rebuilt.brush())
+        if isinstance(item, ArrowPathItem):
+            item.head_start = rebuilt.head_start
+            item.head_width = None
         native = self.context.state.native_arrow_styles.get(item.data(ARROW_ID_ROLE))
         if native is not None and record.kind in {
             "line",
@@ -113,11 +117,14 @@ class ArrowRenderer:
         }:
             from chemvas.ui.annotations.native_arrows import native_arrow_paint
 
-            path, pen, brush = native_arrow_paint(record, native)
+            paint = native_arrow_paint(record, native)
             item.setZValue(native.z)
-            item.setPath(path)
-            item.setPen(pen)
-            item.setBrush(brush)
+            if isinstance(item, ArrowPathItem):
+                item.head_start = paint.head_start
+                item.head_width = paint.head_width
+            item.setPath(paint.path)
+            item.setPen(paint.pen)
+            item.setBrush(paint.brush)
         item.setData(0, record.kind)
         self.render_labels(item)
 
@@ -202,6 +209,10 @@ class ArrowRenderer:
             else self.arrow_pen(dotted=kind in {"dotted", "line_dashed"})
         )
         item.setBrush(QBrush(Qt.BrushStyle.NoBrush))
+        if kind == "dotted":
+            shaft = QPainterPath(start)
+            shaft.lineTo(end)
+            item.head_start = drawn_element_count(shaft)
         return item
 
     def build_curved_arrow_path(

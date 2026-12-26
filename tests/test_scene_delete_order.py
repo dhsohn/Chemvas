@@ -5,7 +5,6 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QPointF
-from PyQt6.QtWidgets import QApplication
 
 from chemvas.ui.annotations.state import scene_item_state_for
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
@@ -22,9 +21,9 @@ from tests.canvas_factory import build_canvas_view
 
 
 @pytest.fixture
-def canvas():
-    app = QApplication.instance() or QApplication([])
-    app.setQuitOnLastWindowClosed(False)
+def canvas(qt_application):
+    # One application for the file: a canvas made under a second one can be given
+    # a viewport that Qt has already deleted.
     view = build_canvas_view()
     yield view
     sip.delete(view)

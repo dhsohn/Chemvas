@@ -8,7 +8,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QDialogButtonBox,
-    QGraphicsEllipseItem,
+    QGraphicsLineItem,
     QSlider,
     QToolButton,
 )
@@ -68,13 +68,14 @@ def test_document_arrow_style_restyles_existing_items_and_undo(drawing, kind):
     assert [(i.path(), i.pen()) for i in canvas.runtime_state.arrow_items()] == expected
 
 
-@pytest.mark.parametrize("kind", ["p", "mo_bonding", "mo_antibonding"])
+@pytest.mark.parametrize("kind", ["p", "sp", "mo_bonding", "mo_antibonding"])
 def test_orbital_phase_restyles_live_lobes_and_survives_undo(drawing, kind):
     _window, canvas, controller = drawing
     controller.set_orbital_type(kind)
     item = canvas.services.scene_decoration_service.add_orbital(QPointF(0, 0))
     children = item.childItems()
-    lobes = [child for child in children if isinstance(child, QGraphicsEllipseItem)]
+    lobes = [child for child in children if not isinstance(child, QGraphicsLineItem)]
+    assert len(lobes) == 2
     assert all(child.brush().style() == Qt.BrushStyle.NoBrush for child in lobes)
     before = scene_item_state_for(canvas, item)
     controller.set_orbital_phase_enabled(True)
@@ -91,7 +92,7 @@ def test_orbital_phase_restyles_live_lobes_and_survives_undo(drawing, kind):
     assert [
         child.brush()
         for child in canvas.runtime_state.orbital_items()[0].childItems()
-        if isinstance(child, QGraphicsEllipseItem)
+        if not isinstance(child, QGraphicsLineItem)
     ] == brushes
 
 
@@ -304,11 +305,8 @@ def test_refused_style_publication_restores_settings_graphics_and_stacks(
     scene_items = set(canvas.scene().items())
     selection = set(canvas.scene().selectedItems())
     before_graphics = arrow.path(), arrow.pen()
-    lobes = [
-        child
-        for child in orbital.childItems()
-        if isinstance(child, QGraphicsEllipseItem)
-    ]
+    lobes = orbital.childItems()
+    assert len(lobes) == 2
     before_brushes = [child.brush() for child in lobes]
     stacks = history.capture_stack_snapshot()
     width, head = [

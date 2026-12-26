@@ -29,6 +29,7 @@ from chemvas.domain.document import Bond, MoleculeModel, connected_atom_componen
 from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
+from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.cdxml_native_transfer_policy import set_label_alignment
 from chemvas.features.cdxml_native_writer import explicit_ambiguous_number
 from chemvas.features.export import (
@@ -1451,7 +1452,7 @@ def _validated_attached_marks(
                 object_id,
                 "mark owner must be a chemical node in the export set",
             )
-        expected = "+" if metadata["kind"] == "plus" else "-"
+        expected = charge_mark_glyph(CHARGE_MARK_TEXT[metadata["kind"]])
         if not isinstance(item, QGraphicsTextItem) or item.toPlainText() != expected:
             raise CdxmlUnsupportedObjectError(
                 "mark", object_id, "mark does not paint its recorded plus/minus glyph"

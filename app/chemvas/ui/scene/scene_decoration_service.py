@@ -9,7 +9,11 @@ from PyQt6.QtWidgets import QGraphicsTextItem
 from chemvas.domain.document import Shape, TSBracket
 from chemvas.domain.document.orbitals import Orbital, orbital_to_state
 from chemvas.domain.transactions import run_rollback_step
-from chemvas.features.annotations import cleaned_arrow_labels, normalized_bracket_kind
+from chemvas.features.annotations import (
+    CHARGE_MARK_TEXT,
+    cleaned_arrow_labels,
+    normalized_bracket_kind,
+)
 from chemvas.ui.annotations.materialize import create_orbital_item_from_state
 from chemvas.ui.annotations.records import (
     discard_shape_record_for,
@@ -106,7 +110,7 @@ class SceneDecorationService:
                 data["dx"] = offset.x()
                 data["dy"] = offset.y()
             if isinstance(item, QGraphicsTextItem):
-                data["text"] = item.toPlainText()
+                data["text"] = CHARGE_MARK_TEXT[kind]
             item.setData(0, "mark")
             item.setData(1, data)
             track(item)
