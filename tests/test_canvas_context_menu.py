@@ -141,6 +141,39 @@ def test_group_then_ungroup(drawing):
     assert "Group" in _right_click(canvas, UPPER_ARROW)
 
 
+def test_marquee_commits_the_whole_note_group_only_on_release(drawing):
+    _, canvas = drawing
+    create = canvas.services.note_controller.create_text_note
+    first = create(QPointF(-130, -45), "First")
+    second = create(QPointF(60, -45), "Second")
+    selection = canvas.services.selection
+    selection.select_note(first)
+    selection.select_note(second, additive=True)
+    point = first.sceneBoundingRect().center()
+    _right_click(canvas, point, "Group")
+    selection.clear()
+    before = _state(canvas)
+    rect = first.sceneBoundingRect().adjusted(-8, -8, 8, 8)
+    start, end = (
+        canvas.mapFromScene(rect.topLeft()),
+        canvas.mapFromScene(rect.bottomRight()),
+    )
+    view = canvas.viewport()
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view, end, 20)
+    assert not second.isSelected()
+    QTest.mouseMove(view, start - (end - start), 20)
+    assert not _kinds(canvas)
+    QTest.mouseMove(view, end, 20)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+
+    assert _kinds(canvas) == ["note", "note"]
+    _right_click(canvas, point, "Delete")
+    assert not _state(canvas)["notes"]
+    canvas.services.history_service.undo()
+    assert _state(canvas) == before
+
+
 def test_double_bond_positions_come_before_the_edit_commands(drawing):
     _window, canvas = drawing
     canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)

@@ -461,11 +461,15 @@ class CanvasPointerController:
                 self.hover.refresh()
                 self._accept_event(event)
                 return
-        if active_tool and active_tool.on_mouse_release(event):
-            self.hover.refresh()
-        else:
+        if not (active_tool and active_tool.on_mouse_release(event)):
+            marquee = (
+                event.button() == Qt.MouseButton.LeftButton
+                and not self.canvas.rubberBandRect().isEmpty()
+            )
             base_mouse_release_event(event)
-            self.hover.refresh()
+            if marquee:
+                self.canvas.services.selection.finish_note_group_selection()
+        self.hover.refresh()
         if event.buttons() == Qt.MouseButton.NoButton:
             self._update_cursor(event)
 

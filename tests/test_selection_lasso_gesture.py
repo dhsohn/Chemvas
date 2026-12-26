@@ -209,6 +209,45 @@ def test_lasso_touching_one_group_member_selects_the_whole_group(drawing):
     assert corner.isSelected()
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [
+        Qt.KeyboardModifier.NoModifier,
+        Qt.KeyboardModifier.ShiftModifier,
+        Qt.KeyboardModifier.ControlModifier,
+    ],
+)
+def test_lasso_copies_a_whole_group_of_notes_and_respects_additive_selection(
+    drawing, extra
+):
+    _, canvas = drawing
+    create = canvas.services.note_controller.create_text_note
+    first = create(_scene(canvas, -80, 10), "First")
+    second = create(_scene(canvas, 80, -60), "Second")
+    selection = canvas.services.selection
+    selection.select_all()
+    assert group_selection_for(canvas)
+    selection.clear()
+    other = _add_line(canvas, _scene(canvas, -30, -110), _scene(canvas, 30, -110))
+    other.setSelected(True)
+
+    _lasso(canvas, _triangle(canvas), ALT | extra)
+
+    assert set(canvas.runtime_state.selection_state.selected_notes) == {first, second}
+    assert other.isSelected() == bool(extra)
+    payload = (
+        canvas.services.scene_clipboard_controller.selection_payload_for_clipboard()
+    )
+    assert {i["text"] for i in payload["scene_items"] if i["kind"] == "note"} == {
+        "First",
+        "Second",
+    }
+    assert len(payload["groups"][0]["items"]) == 2
+    _lasso(canvas, [_scene(canvas, x, y) for x, y in [(0, 90), (30, 90), (30, 120)]])
+    assert not canvas.scene().selectedItems()
+    assert not canvas.runtime_state.selection_state.selected_notes
+
+
 def test_plain_drag_on_empty_canvas_keeps_the_marquee(drawing):
     _, canvas = drawing
     inside, corner = _inside_and_corner_lines(canvas)
