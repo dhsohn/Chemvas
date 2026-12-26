@@ -5,7 +5,13 @@ from __future__ import annotations
 from typing import Any, override
 
 from PyQt6.QtCore import QMimeData, pyqtSignal
-from PyQt6.QtGui import QFocusEvent, QKeyEvent, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import (
+    QFocusEvent,
+    QInputMethodEvent,
+    QKeyEvent,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PyQt6.QtWidgets import QTextEdit
 
 from chemvas.features.annotations import (
@@ -58,6 +64,13 @@ class ArrowLabelEditor(QTextEdit):
         if reset_formula_typing(cursor, event):
             self.setTextCursor(cursor)
         super().keyPressEvent(event)
+
+    @override
+    def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
+        cursor = self.textCursor()
+        if reset_formula_typing(cursor, event):
+            self.setTextCursor(cursor)
+        super().inputMethodEvent(event)
 
     @override
     def insertFromMimeData(self, source: QMimeData | None) -> None:

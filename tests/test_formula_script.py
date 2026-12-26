@@ -2,7 +2,7 @@ import time
 
 import pytest
 from PyQt6.QtCore import QMimeData, Qt
-from PyQt6.QtGui import QTextCharFormat, QTextCursor, QTextDocument
+from PyQt6.QtGui import QInputMethodEvent, QTextCharFormat, QTextCursor, QTextDocument
 from PyQt6.QtTest import QTest
 
 from chemvas.features.annotations import formula_count_spans
@@ -108,7 +108,7 @@ def test_text_typed_after_the_command_is_not_subscript(qt_application, typed, ex
     assert editor.label_value() == expected
 
 
-@pytest.mark.parametrize("separator", [", ", " ", "; ", "\n"])
+@pytest.mark.parametrize("separator", [", ", " ", "; ", "\n", " + ", "(s), "])
 def test_extending_a_reopened_label_after_a_formula(qt_application, separator):
     editor = ArrowLabelEditor("🧪 MnO_{2}")
     editor.moveCursor(QTextCursor.MoveOperation.End)
@@ -120,7 +120,7 @@ def test_extending_a_reopened_label_after_a_formula(qt_application, separator):
     assert editor.label_value() == f"🧪 MnO_{{2}}{separator}2 equiv"
 
 
-@pytest.mark.parametrize("suffix", [", 2 equiv", "\n실온", "0"])
+@pytest.mark.parametrize("suffix", [", 2 equiv", "\n실온", "와 반응", "0"])
 def test_pasting_after_a_reopened_formula(qt_application, suffix):
     editor = ArrowLabelEditor("MnO_{2}")
     editor.moveCursor(QTextCursor.MoveOperation.End)
@@ -133,6 +133,26 @@ def test_pasting_after_a_reopened_formula(qt_application, suffix):
     assert editor.label_value() == "MnO_{2}"
     editor.redo()
     assert editor.label_value() == expected
+
+
+def test_composing_korean_after_a_formula(qt_application):
+    editor = ArrowLabelEditor("🧪 MnO_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    editor.inputMethodEvent(QInputMethodEvent("와", []))
+    assert editor.label_value() == "🧪 MnO_{2}"
+    event = QInputMethodEvent()
+    event.setCommitString("와 반응")
+    editor.inputMethodEvent(event)
+    assert editor.label_value() == "🧪 MnO_{2}와 반응"
+    editor.undo()
+    assert editor.label_value() == "🧪 MnO_{2}"
+
+
+def test_extending_a_formula_with_the_next_element(qt_application):
+    editor = ArrowLabelEditor("H_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    QTest.keyClicks(editor, "O")
+    assert editor.label_value() == "H_{2}O"
 
 
 def test_editing_counts_and_other_scripts_keeps_their_format(qt_application):

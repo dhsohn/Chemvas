@@ -14,9 +14,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   example now passes its integrity check on Linux without Arial.
 - Open Recent displays ampersands in file and folder names so `R&D.cdxml`
   and `RD.cdxml` are distinguishable.
-- In notes and arrow labels, conditions typed or pasted as plain text after
-  a formula such as MnO₂ stay on the baseline when separated by a space,
-  comma, semicolon or line break. They used to inherit the last subscript.
+- In notes and arrow labels, continuing a formula such as H₂ with O or
+  adding conditions after MnO₂ returns to the baseline. This also works
+  with input methods and plain text paste. Extra count digits stay subscripted.
 - Pasting a Chemvas selection activates Select so the first drag moves the
   copy. With Bond active, dragging a pasted atom used to add a bond.
 - A selected orbital no longer has a black rectangular border in exported

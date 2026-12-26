@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QMimeData, Qt
-from PyQt6.QtGui import QKeyEvent, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QInputMethodEvent, QKeyEvent, QTextCharFormat, QTextCursor
 
 from chemvas.features.annotations import formula_count_spans
 
@@ -12,9 +12,9 @@ _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
 
 
 def reset_formula_typing(
-    cursor: QTextCursor, source: QKeyEvent | QMimeData | None
+    cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | None
 ) -> bool:
-    """Return to the baseline when separating conditions after a formula.
+    """Return to the baseline when continuing text after a formula count.
 
     Moving the caret back to MnO₂ restores Qt's subscript typing format.
     Leave it in place for more digits, selections and non-formula scripts.
@@ -24,9 +24,20 @@ def reset_formula_typing(
     typing = cursor.charFormat()
     if typing.verticalAlignment() != _SUBSCRIPT:
         return False
-    if not source.text().startswith((" ", ",", ";", "\r", "\n")) and not (
-        isinstance(source, QKeyEvent)
-        and source.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
+    if isinstance(source, QInputMethodEvent):
+        # Preedit may be cancelled or replaced. Wait for a committed character.
+        text = source.commitString()
+    elif isinstance(source, QKeyEvent) and source.key() in (
+        Qt.Key.Key_Return,
+        Qt.Key.Key_Enter,
+    ):
+        text = "\n"
+    else:
+        text = source.text()
+    if (
+        not text
+        or text[0].isdecimal()
+        or not (text[0].isprintable() or text[0].isspace())
     ):
         return False
     if not _after_formula_count(cursor):

@@ -10,6 +10,7 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QImage,
+    QInputMethodEvent,
     QKeySequence,
     QPainter,
     QPen,
@@ -339,6 +340,13 @@ class NoteItem(ExportTextItem):
             event.accept()
             return
         super().keyPressEvent(event)
+
+    @override
+    def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
+        cursor = self.textCursor()
+        if reset_formula_typing(cursor, event):
+            self.setTextCursor(cursor)
+        super().inputMethodEvent(event)
 
     @override
     def dropEvent(self, event) -> None:

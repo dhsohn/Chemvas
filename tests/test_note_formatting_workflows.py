@@ -2,7 +2,14 @@
 
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QKeySequence, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QInputMethodEvent,
+    QKeySequence,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -644,22 +651,28 @@ def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
     assert roles == [False, True, False, False, True, False]
 
 
-@pytest.mark.parametrize("paste", [False, True])
-def test_continuing_a_note_after_returning_to_a_formula(drawing, paste):
+@pytest.mark.parametrize("method", ["type", "paste", "ime"])
+def test_continuing_a_note_after_returning_to_a_formula(drawing, method):
     window, canvas = drawing
     _controller, note = _note(drawing, "K2CO3")
     _select(note, 5, 5)
     _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
     QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
     QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
-    if paste:
-        QApplication.clipboard().setText(", 2 equiv")
+    suffix = "를 첨가" if method == "ime" else ", 2 equiv"
+    if method == "ime":
+        QApplication.sendEvent(canvas, QInputMethodEvent("를", []))
+        event = QInputMethodEvent()
+        event.setCommitString(suffix)
+        QApplication.sendEvent(canvas, event)
+    elif method == "paste":
+        QApplication.clipboard().setText(suffix)
         QTest.keySequence(
             canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Paste)
         )
     else:
-        QTest.keyClicks(canvas.viewport(), ", 2 equiv")
-    assert note.toPlainText() == "K2CO3, 2 equiv"
+        QTest.keyClicks(canvas.viewport(), suffix)
+    assert note.toPlainText() == "K2CO3" + suffix
     assert [
         i
         for i in range(len(note.toPlainText()))
