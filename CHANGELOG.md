@@ -14,6 +14,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the drawing without rotating it. Undo works on the drawing after Rotate.
 - Cancelling Open or using Save As, Export Figure or Export MOL keeps
   the active note's text selection, cursor and text undo history.
+- Rotated orbitals keep their usual margins when copied or exported.
+  Turning a circular orbital no longer shrinks it in a fixed-width figure.
 - Shapes with no outline or visible fill no longer add blank space to
   copied images. They remain editable when pasted into Chemvas.
 - Opening a saved blank note and leaving it untouched now keeps it in

@@ -199,7 +199,11 @@ def build_clipboard_paste_plan(
 def _copy_bounds_for_items(items: Sequence[QGraphicsItem]) -> QRectF | None:
     bounds = None
     for item in items:
-        rect = item.sceneBoundingRect()
+        export_bounds = getattr(item, "export_scene_bounding_rect", None)
+        if callable(export_bounds) and item.data(0) == "orbital":
+            rect = export_bounds()
+        else:
+            rect = item.sceneBoundingRect()
         if not rect.isValid():
             continue
         bounds = rect if bounds is None else bounds.united(rect)

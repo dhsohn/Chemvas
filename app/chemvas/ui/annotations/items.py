@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsItem,
     QGraphicsItemGroup,
+    QGraphicsPathItem,
     QGraphicsRectItem,
     QStyleOptionGraphicsItem,
     QWidget,
@@ -570,6 +571,25 @@ class OrbitalItem(QGraphicsItemGroup):
 
     def orbital_state(self) -> dict[str, object]:
         return orbital_to_state(self.document.records[self.record_id])
+
+    def export_scene_bounding_rect(self) -> QRectF:
+        # Rotating the group's enclosing rectangle would include empty corners.
+        bounds = QRectF()
+        for child in self.childItems():
+            bounds = bounds.united(self.lobe_export_bounds(child))
+        return bounds
+
+    def lobe_export_bounds(self, child: QGraphicsItem) -> QRectF:
+        if not child.isVisible() or child.effectiveOpacity() == 0:
+            return QRectF()
+        if isinstance(child, QGraphicsPathItem):
+            # The round pen extends equally in every direction. Measuring the
+            # curve first avoids Qt's coarser stroked hit path at large scales.
+            rect = child.mapToScene(child.path()).boundingRect()
+            radius = abs(self.scale()) * child.pen().widthF() / 2
+            return rect.adjusted(-radius, -radius, radius, radius)
+        # The antibonding orbital also has a nodal line with round caps.
+        return child.mapToScene(child.shape()).boundingRect()
 
     def apply_orbital_state(self, state: Mapping[str, object]) -> None:
         record = orbital_from_state({**self.orbital_state(), **state})

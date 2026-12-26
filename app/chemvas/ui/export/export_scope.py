@@ -6,7 +6,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtWidgets import QAbstractGraphicsShapeItem
 
-from chemvas.ui.annotations.items import NoteItem
+from chemvas.ui.annotations.items import NoteItem, OrbitalItem
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -39,6 +39,9 @@ def collect_export_items(scene: QGraphicsScene) -> list[QGraphicsItem]:
 
 
 def item_export_bounds(item: QGraphicsItem) -> QRectF:
+    # Expanded export scopes also include the individual orbital lobes.
+    if item.data(0) is None and isinstance(parent := item.parentItem(), OrbitalItem):
+        return parent.lobe_export_bounds(item)
     if item.data(0) in ("shape", "note_box") and isinstance(
         item, QAbstractGraphicsShapeItem
     ):
