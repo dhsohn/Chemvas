@@ -20,6 +20,14 @@ from .brackets import (
     bracket_symbol_layout,
     normalized_bracket_kind,
 )
+from .formula_text import formula_count_spans
+from .label_groups import (
+    attachment_anchor_token,
+    attachment_at_end,
+    attachment_group_at_end,
+    facing_display_text,
+    reversed_display_text,
+)
 from .label_layout import (
     ATOM_LABEL_DOCUMENT_MARGIN,
     ATOM_LABEL_HIT_PADDING_RATIO,
@@ -29,8 +37,6 @@ from .label_layout import (
     LabelRun,
     atom_label_baseline_offset,
     atom_label_presentation,
-    attachment_anchor_token,
-    attachment_group_at_end,
     charge_mark_glyph,
     hydride_display_text,
     hydride_hydrogen_text,
@@ -39,7 +45,6 @@ from .label_layout import (
     parse_atom_label,
     place_hydride_stack,
     place_runs,
-    reversed_display_text,
     split_hydride_label,
     uses_compact_label_hit_shape,
 )
@@ -72,6 +77,7 @@ __all__ = [
     "atom_label_baseline_offset",
     "atom_label_presentation",
     "attachment_anchor_token",
+    "attachment_at_end",
     "attachment_group_at_end",
     "bracket_path_commands",
     "bracket_rect_from_points",
@@ -79,7 +85,9 @@ __all__ = [
     "bracket_symbol_layout",
     "charge_mark_glyph",
     "cleaned_arrow_labels",
+    "facing_display_text",
     "flip_annotation",
+    "formula_count_spans",
     "hydride_display_text",
     "hydride_hydrogen_text",
     "label_bounding_rect",

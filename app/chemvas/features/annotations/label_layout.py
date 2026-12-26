@@ -18,9 +18,16 @@ import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.graph import connected_atom_unit_vectors
+
+from .label_groups import (
+    attachment_anchor_token,
+    attachment_at_end,
+    facing_display_text,
+    is_abbreviation,
+    reversed_display_text,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -113,97 +120,6 @@ def hydride_display_text(element: str, h_count: int, *, face_left: bool) -> str:
 def hydride_hydrogen_text(h_count: int) -> str:
     """The hydrogen part of a hydride label: ``"H"``, ``"H2"``, ..."""
     return "H" if h_count == 1 else f"H{h_count}"
-
-
-# An element-like token at one extreme of a multi-part label: an uppercase
-# letter with an optional lowercase one ("C", "Ph", "Me"). Purely typographic —
-# no chemical validation is implied.
-_LEADING_TOKEN_RE = re.compile(r"^[A-Z][a-z]?")
-_TRAILING_TOKEN_RE = re.compile(r"[A-Z][a-z]?$")
-
-
-def attachment_anchor_token(text: str, *, at_end: bool) -> str | None:
-    """The anchorable token at the start or end of a multi-part label.
-
-    ``"CF3"`` -> ``"C"`` from the start, ``"Ph3P"`` -> ``"P"`` from the end.
-    Returns ``None`` when that extreme is not an element-like token (``"CF3"``
-    from the end stops at the subscript digit) or when the token is the whole
-    label (a bare element keeps its centred layout).
-    """
-    source = text or ""
-    if parse_isotope_label(source) is not None:
-        return None
-    match = (_TRAILING_TOKEN_RE if at_end else _LEADING_TOKEN_RE).search(source)
-    if match is None:
-        return None
-    token = match.group(0)
-    if token == source:
-        return None
-    return token
-
-
-# One typographic atom group of a reversible label: an element-like token plus
-# its subscript digits ("F3", "Ph", "O2").
-_LABEL_GROUP_RE = re.compile(r"[A-Z][a-z]?\d*")
-
-
-def _label_groups(text: str) -> list[str] | None:
-    """The label as element-like groups, or ``None`` if it has other content."""
-    source = text or ""
-    groups = _LABEL_GROUP_RE.findall(source)
-    if not groups or "".join(groups) != source:
-        return None
-    return groups
-
-
-def _is_hydrogen_group(group: str) -> bool:
-    return group[0] == "H" and (len(group) == 1 or group[1:].isdigit())
-
-
-def attachment_group_at_end(text: str) -> bool | None:
-    """Which end of a cleanly tokenized label holds its attachment group.
-
-    Two syntactic signals decide: hydrogens are never the attachment when the
-    other end is a heavy atom ("HO" and "H3C" attach at the far end), and a
-    subscripted terminal group cannot be the attachment while an unsubscripted
-    one can ("Ph3P" and "F3C" attach at their trailing atom, "SiMe3" at its
-    leading one). Returns ``None`` when neither signal applies ("OMe" vs "MeO"
-    are syntactically identical — callers need chemistry knowledge, e.g. the
-    alias table, to tell them apart) or when the label does not tokenize
-    cleanly into element-like groups (parentheses, charges, hyphens).
-    """
-    groups = _label_groups(text)
-    if groups is None:
-        return None
-    first, last = groups[0], groups[-1]
-    if first == last:
-        return None
-    if _is_hydrogen_group(first) != _is_hydrogen_group(last):
-        return _is_hydrogen_group(first)
-    first_subscripted = first[-1].isdigit()
-    last_subscripted = last[-1].isdigit()
-    if first_subscripted != last_subscripted:
-        return first_subscripted
-    return None
-
-
-def reversed_display_text(text: str) -> str | None:
-    """The label with its atom groups in reverse order: ``"CF3"`` -> ``"F3C"``.
-
-    Lets a label face bonds arriving from the side its typed order cannot
-    serve, ChemDraw-style (``"PPh3"`` on the left of a bond renders
-    ``"Ph3P"``). Only labels that tokenize cleanly into element-like groups
-    reverse (``"CO2Me"`` -> ``"MeO2C"``); parentheses, charge signs, hyphens or
-    a lowercase start return ``None``, as does a label whose reversal would not
-    change anything. Display-only: callers never store the reversed text.
-    """
-    groups = _label_groups(text)
-    if groups is None:
-        return None
-    flipped = "".join(reversed(groups))
-    if flipped == (text or ""):
-        return None
-    return flipped
 
 
 # A subscript/superscript glyph is drawn at this fraction of the base font size.
@@ -578,7 +494,7 @@ def _token_anchor_layout(
     # Compact aliases and two-letter element labels keep their spelling.
     # Align the facing terminal glyph rather than the whole word, using
     # the same layout for the canvas and exported document scene.
-    compact = text in {"Me", "Ar", "tBu", "t-Bu", "i-Pr"} or (
+    compact = is_abbreviation(text) or (
         len(text) == 2 and text[0].isupper() and text[1].islower()
     )
     # The native Ar label uses its leading glyph for vertical attachments and
@@ -591,48 +507,26 @@ def _token_anchor_layout(
         body_direction = -1.0 if at_end else 1.0
         if not any(dx * body_direction > 0.95 for dx, _ in vectors):
             return text, text[-1] if at_end else text[0], at_end, None
-    attachment_at_end = _attachment_at_end(text)
+    bonded_at_end = attachment_at_end(text)
     if abs(open_y) > abs(open_x) and (
-        attachment_at_end is None or reversed_display_text(text) is None
+        bonded_at_end is None or reversed_display_text(text) is None
     ):
         return text, None, False, None
     anchor_at_end = (
-        attachment_at_end
-        if attachment_at_end is not None and abs(open_x) < 1e-6
+        bonded_at_end
+        if bonded_at_end is not None and abs(open_x) < 1e-6
         else open_x < 0.0
     )
-    display = text
-    if attachment_at_end is not None and attachment_at_end != anchor_at_end:
-        flipped = reversed_display_text(text)
-        if flipped is not None:
-            display = flipped
+    display = facing_display_text(text, at_end=anchor_at_end)
     token = attachment_anchor_token(display, at_end=anchor_at_end)
     if token is None:
-        return text, None, False, None
+        return display, None, False, None
     # Same guard as the horizontal hydride layout: a bond running almost
     # straight along the label body would sit under the text.
     body_direction = -1.0 if anchor_at_end else 1.0
     if any(dx * body_direction > 0.95 for dx, _ in vectors):
         return text, None, False, None
     return display, token, anchor_at_end, None
-
-
-def _attachment_at_end(text: str) -> bool | None:
-    # The alias table is the chemistry authority: its keys are typed
-    # attachment-first, so a label matching a key attaches at the start and
-    # a label whose group-reversal matches a key ("Ph3P" -> "PPh3", "MeO"
-    # -> "OMe") attaches at the end. Unknown labels fall back to the
-    # syntactic signals; None means the end is genuinely ambiguous.
-    # Generic substituent R is not an expandable molecular alias. Its
-    # display still has an unambiguous oxygen attachment in OR / RO.
-    if text in {"OR", "RO"}:
-        return text == "RO"
-    if text in ATOM_ALIAS_DEFINITIONS:
-        return False
-    flipped = reversed_display_text(text)
-    if flipped is not None and flipped in ATOM_ALIAS_DEFINITIONS:
-        return True
-    return attachment_group_at_end(text)
 
 
 # The text a document stores for a plain charge mark.
@@ -665,8 +559,6 @@ __all__ = [
     "PlacedRun",
     "atom_label_baseline_offset",
     "atom_label_presentation",
-    "attachment_anchor_token",
-    "attachment_group_at_end",
     "charge_mark_glyph",
     "hydride_display_text",
     "hydride_hydrogen_text",
@@ -674,6 +566,5 @@ __all__ = [
     "parse_atom_label",
     "place_hydride_stack",
     "place_runs",
-    "reversed_display_text",
     "split_hydride_label",
 ]

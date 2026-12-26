@@ -94,7 +94,7 @@ def _change(canvas, change):
 @pytest.mark.parametrize(
     "change,expected",
     [
-        ("family", ("DejaVu Serif", 12, 400, "#222222")),
+        ("family", ("DejaVu Serif", 12, 400, "#000000")),
         ("color", ("Arial", 12, 400, "#604090")),
     ],
 )

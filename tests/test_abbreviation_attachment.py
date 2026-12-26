@@ -129,7 +129,7 @@ def test_configured_label_offset_is_applied_to_oxygen_not_abbreviation_center(
     _assert_oxygen_attachment(canvas, "OMe", 90)
 
 
-@pytest.mark.parametrize("label,angle", [("PhO", 90), ("NH4+", 0), ("NH4+", 90)])
+@pytest.mark.parametrize("label,angle", [("NCS", 90), ("NH4+", 0), ("NH4+", 90)])
 def test_unknown_vertical_and_unreversible_labels_keep_centered_fallback(
     canvas, label, angle
 ):

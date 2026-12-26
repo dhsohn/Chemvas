@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   the field, and the Ring options have a flat cyclohexane next to the chairs.
 - An empty page shows a short hint on how to begin. It goes away with the first
   object and is never part of an export.
+- **H₂** in the Text options and **H₂O** in the Arrow Labels dialog subscript the
+  numbers of formulas in one step, so `H2SO4, 10 mol%` reads "H₂SO₄, 10 mol%".
+  They act on the selection, or on the whole text without one. Names such as TS1
+  and charges such as Fe3+ stay.
 - Draw molecules from SMILES in `compose-document`. Composition version 3
   adds a `molecules` array of `{"smiles": ..., "x": ..., "y": ...}` entries;
   positions are optional, and without them the molecules are set in a row.
@@ -34,6 +38,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Group labels on the left of a structure read towards their bond in more cases:
+  `CN` shows as NC, `CHO` as OHC, `CO2Et` as EtO₂C, `OTBS` as TBSO, `NHBoc` as
+  BocHN, `B(OH)2` as (HO)₂B and `N(CH3)2` as (H₃C)₂N. Before, the bond ran to the
+  wrong atom of the label or into its middle. A label typed for the left, such as
+  `PhO`, `EtO2C` or `HOCH2`, turns the same way when it is on the right. Names
+  such as THF and DBU and groups with two possible ends, such as NCS, stay as
+  typed. Labels in existing documents show the new order; the stored text does
+  not change.
+- Notes and arrow labels in new documents are black like the bonds and atom
+  labels instead of dark gray. Existing documents keep their color, and text pasted
+  into a document takes the color of that document.
 - Both lines of a C=O and of other centered double bonds now reach the bonds
   beside them, and those bonds close the corner between the lines. Before, the
   double bond seemed to float above its carbon. The wide end of a wedge follows

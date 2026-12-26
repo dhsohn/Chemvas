@@ -64,8 +64,16 @@ class ReversedDisplayTextTest(unittest.TestCase):
     def test_formula_style_label_reverses_group_wise(self):
         self.assertEqual(reversed_display_text("C10H21"), "H21C10")
 
-    def test_hyphen_and_lowercase_start_do_not_reverse(self):
-        self.assertIsNone(reversed_display_text("t-Bu"))
+    def test_one_branched_group_does_not_reverse(self):
+        for text in ("t-Bu", "tBu", "iPr", "nBu"):
+            with self.subTest(text=text):
+                self.assertIsNone(reversed_display_text(text))
+
+    def test_words_are_never_taken_apart(self):
+        for text in ("THF", "DMSO", "DMAP", "IPr", "SIMes", "Boc", "TBDPS", "Lin"):
+            with self.subTest(text=text):
+                self.assertIsNone(reversed_display_text(text))
+                self.assertIsNone(attachment_group_at_end(text))
 
     def test_charge_sign_does_not_reverse(self):
         self.assertIsNone(reversed_display_text("NH4+"))
@@ -90,10 +98,15 @@ class AttachmentGroupAtEndTest(unittest.TestCase):
         self.assertIs(attachment_group_at_end("H3C"), True)
         self.assertIs(attachment_group_at_end("C10H21"), False)
 
-    def test_symmetric_unsubscripted_labels_are_ambiguous(self):
-        self.assertIsNone(attachment_group_at_end("OMe"))
-        self.assertIsNone(attachment_group_at_end("PhO"))
-        self.assertIsNone(attachment_group_at_end("CO2Me"))
+    def test_group_with_one_bond_closes_the_label(self):
+        self.assertIs(attachment_group_at_end("OMe"), False)
+        self.assertIs(attachment_group_at_end("PhO"), True)
+        self.assertIs(attachment_group_at_end("CO2Me"), False)
+
+    def test_labels_bonded_through_either_end_are_ambiguous(self):
+        for text in ("NCS", "SCN", "NC", "OCN", "COO"):
+            with self.subTest(text=text):
+                self.assertIsNone(attachment_group_at_end(text))
 
     def test_unclean_or_single_group_labels_are_ambiguous(self):
         self.assertIsNone(attachment_group_at_end("t-Bu"))

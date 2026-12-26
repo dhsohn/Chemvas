@@ -32,12 +32,12 @@ chemvas
 
 | Field | Enter | Appearance |
 | --- | --- | --- |
-| Above | Type `MnO2`, select only `2`, then click **Subscript x₂** | MnO₂ |
+| Above | Type `MnO2`, then click **H₂O** | MnO₂ |
 | Below | `oxidation` | oxidation |
 
 3. Click **OK**. The labels are bound to the arrow and move along with it.
-   - Format selected characters with **Subscript x₂** or **Superscript x²**. Use **Symbols** to insert symbols such as Δ and ‡.
-   - The editor accepts visible text and formatting. Typing `MnO_2` does not apply a subscript and disables **OK**; remove the underscore and format the `2` as above.
+   - **H₂O** subscripts the numbers of every formula in the field, or only in the selected text. Format selected characters with **Subscript x₂** or **Superscript x²**. Use **Symbols** to insert symbols such as Δ and ‡.
+   - The editor accepts visible text and formatting. Typing `MnO_2` does not apply a subscript and disables **OK**; remove the underscore and click **H₂O**.
 
 ## 3. Align and save
 

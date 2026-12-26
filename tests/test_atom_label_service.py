@@ -1062,10 +1062,10 @@ class AtomLabelServiceTest(unittest.TestCase):
         canvas.deleteLater()
 
     def test_ambiguous_label_anchors_as_typed_without_reversal(self) -> None:
-        # "PhO" is neither an alias nor syntactically decidable, so the typed
-        # order stands and the bond-facing O anchors (no flip to "OPh").
-        item = self._multi_part_label_item("PhO", 20.0, 0.0)
-        self.assertEqual(item.toPlainText(), "PhO")
+        # "NCS" may be bonded through N or S, so the typed order stands and the
+        # letter facing the bond anchors (no flip to "SCN").
+        item = self._multi_part_label_item("NCS", 20.0, 0.0)
+        self.assertEqual(item.toPlainText(), "NCS")
         anchor = item.anchor_scene_rect()
         self.assertIsNotNone(anchor)
         self.assertGreater(anchor.center().x(), item.sceneBoundingRect().center().x())

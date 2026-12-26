@@ -13,6 +13,7 @@ from chemvas.features.annotations import (
     parse_arrow_label,
     serialize_arrow_label,
 )
+from chemvas.ui.annotations.formula_script import subscript_formula_counts
 
 _ALIGNMENTS = {
     "normal": QTextCharFormat.VerticalAlignment.AlignNormal,
@@ -89,6 +90,11 @@ class ArrowLabelEditor(QTextEdit):
         if runs == self._initial_runs:
             return self._original
         return serialize_arrow_label(runs)
+
+    def subscript_formula_counts(self) -> None:
+        cursor = self.textCursor()
+        subscript_formula_counts(cursor)
+        self.setTextCursor(cursor)
 
     def toggle_script(self, role: str) -> None:
         cursor = self.textCursor()

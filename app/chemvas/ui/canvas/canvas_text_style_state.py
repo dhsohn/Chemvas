@@ -13,7 +13,7 @@ class CanvasTextStyleState:
     text_font_size: int = 12
     text_font_weight: int | QFont.Weight = QFont.Weight.Normal
     text_italic: bool = False
-    text_color: QColor = field(default_factory=lambda: QColor("#222222"))
+    text_color: QColor = field(default_factory=lambda: QColor("#000000"))
     text_alignment: Qt.AlignmentFlag = Qt.AlignmentFlag.AlignLeft
     text_line_spacing: float = 1.0
     note_box_enabled: bool = False

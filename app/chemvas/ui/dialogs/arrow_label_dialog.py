@@ -23,6 +23,7 @@ from chemvas.shell.toolbar_styles import (
 )
 from chemvas.ui.dialogs.arrow_label_editor import ArrowLabelEditor
 from chemvas.ui.dialogs.dialog_layout import dialog_column
+from chemvas.ui.window.main_window_config import FORMULA_ACTION_TIP
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -31,7 +32,7 @@ if TYPE_CHECKING:
 _FORMAT_BUTTON_HEIGHT = CONTEXT_BAR_BUTTON_HEIGHT
 _SCRIPT_BUTTON_WIDTH = 34
 _FORMAT_BUTTON_SPACING = 4
-# Outlined context-bar button, so the three controls share one visual family.
+# Outlined context-bar button, so the controls share one visual family.
 _FORMAT_BUTTON_STYLE = CONTEXT_ACTION_BUTTON_STYLE + (
     "QToolButton { padding: 0px 10px; }"
     'QToolButton[scriptButton="true"] { padding: 0px; font-size: 15px; }'
@@ -86,6 +87,20 @@ def _label_format_controls(
 
         button.clicked.connect(toggle)
         format_row.addWidget(button)
+
+    formula = _format_button(
+        "H₂O", "arrowLabelFormula", "Label formula", "formulaButton"
+    )
+    formula.setToolTip(FORMULA_ACTION_TIP)
+    formula.setAccessibleDescription(FORMULA_ACTION_TIP)
+
+    def format_formula() -> None:
+        field = active_field()
+        field.subscript_formula_counts()
+        field.setFocus(Qt.FocusReason.OtherFocusReason)
+
+    formula.clicked.connect(format_formula)
+    format_row.addWidget(formula)
 
     symbols = _format_button(
         "Symbols", "arrowLabelSymbols", "Label symbols", "symbolsButton"
