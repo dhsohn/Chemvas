@@ -253,6 +253,60 @@ class AlignGuiTest(unittest.TestCase):
             bottom.orbital_state()["center"][1] - top.orbital_state()["center"][1], 30
         )
 
+    def test_note_frame_aligns_and_distributes_by_its_visible_edges(self) -> None:
+        canvas = self.canvas
+        note = canvas.services.scene_item_controller.create_scene_item_from_state(
+            {"kind": "note", "text": "EtOH", "x": -102, "y": -33}
+        )
+        canvas.services.style_controller.set_note_appearance(
+            {
+                "note_border_enabled": True,
+                "note_padding": 11.5,
+                "note_border_width": 1.0,
+            }
+        )
+        frame = note.data(20)
+        add = canvas.services.scene_decoration_service.add_arrow
+        middle = add(QPointF(-18, 20), QPointF(2, 20), "line")
+        right = add(QPointF(80, 3), QPointF(110, 3), "line")
+        self._select(note, middle, right)
+        controller = canvas.services.scene_transform_controller
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertTrue(controller.distribute_selected_items("horizontal"))
+        a, b, c = [item.sceneBoundingRect() for item in (frame, middle, right)]
+        self.assertAlmostEqual(a.top(), b.top())
+        self.assertAlmostEqual(a.top(), c.top())
+        self.assertAlmostEqual(b.left() - a.right(), c.left() - b.right())
+        self.assertFalse(controller.align_selected_items("top"))
+        self.assertFalse(controller.distribute_selected_items("horizontal"))
+
+    def test_note_fill_counts_for_group_alignment_only_while_visible(self) -> None:
+        canvas = self.canvas
+        note = canvas.services.scene_item_controller.create_scene_item_from_state(
+            {"kind": "note", "text": "EtOH", "x": -102, "y": -33}
+        )
+        line = canvas.services.scene_decoration_service.add_arrow(
+            QPointF(-80, 20), QPointF(20, 20), "line"
+        )
+        self._select(note, line)
+        self.assertTrue(group_selection_for(canvas))
+        controller = canvas.services.scene_transform_controller
+        for enabled, alpha in [(True, 0.5), (True, 0.0), (False, 0.5)]:
+            with self.subTest(enabled=enabled, alpha=alpha):
+                canvas.services.style_controller.set_note_appearance(
+                    {
+                        "note_box_enabled": enabled,
+                        "note_box_alpha": alpha,
+                        "note_padding": 12.0,
+                    }
+                )
+                self._select(note, line)
+                (group,) = controller.alignment_objects()
+                expected = note.data(20) if enabled and alpha else note
+                self.assertAlmostEqual(
+                    group.rect.top(), expected.sceneBoundingRect().top()
+                )
+
     def test_distribute_spreads_three_arrows_evenly_and_ignores_pairs(self) -> None:
         canvas = self.canvas
         arrows = [

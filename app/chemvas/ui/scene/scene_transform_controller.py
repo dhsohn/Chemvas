@@ -11,7 +11,7 @@ from chemvas.core.model_commands import SetAtomPositionsCommand
 from chemvas.domain.document import VALID_EQUILIBRIUM_KINDS
 from chemvas.features.rendering import refresh_bond_graphics
 from chemvas.features.selection import rotated_atom_positions, rotation_drag_angle
-from chemvas.ui.annotations.items import OrbitalItem
+from chemvas.ui.annotations.items import NoteItem, OrbitalItem
 from chemvas.ui.annotations.state import (
     bond_state_dict,
     scene_item_history_state,
@@ -21,6 +21,7 @@ from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     SetSceneGeometryCommand,
     UpdateSceneItemCommand,
@@ -479,11 +480,14 @@ class SceneTransformController:
                 atom_rect = QRectF(atom.x, atom.y, 0.0, 0.0)
             rect = atom_rect if rect is None else rect.united(atom_rect)
         for item in items:
-            item_rect = (
-                item.export_scene_bounding_rect()
-                if isinstance(item, OrbitalItem)
-                else item.sceneBoundingRect()
-            )
+            if isinstance(item, OrbitalItem):
+                item_rect = item.export_scene_bounding_rect()
+            else:
+                item_rect = item.sceneBoundingRect()
+                if isinstance(item, NoteItem) and (box := item.data(20)) is not None:
+                    # The note's own rectangle excludes padding and border.
+                    # A hidden or fully transparent box contributes no bounds.
+                    item_rect = item_rect.united(item_export_bounds(box))
             rect = item_rect if rect is None else rect.united(item_rect)
         return rect
 

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Align and Distribute include a note's visible border and background
+  padding, even when the note belongs to a group.
 - Align and Distribute follow the outlines of rotated orbitals, including
   those in groups. Rotating a round orbital no longer shifts it out of line.
 - Edit > Rotate now selects the angle field so typing a number cannot
