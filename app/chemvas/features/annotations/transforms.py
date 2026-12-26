@@ -20,6 +20,35 @@ from chemvas.domain.document.orbitals import Orbital
 from .arrow_label import arrow_label_normal
 
 
+def arrow_labels_for_endpoints(
+    record: Arrow,
+    start: tuple[float, float],
+    end: tuple[float, float],
+    *,
+    reflected: bool = False,
+) -> tuple[tuple[str, str], ...]:
+    """Keep equilibrium labels attached to their respective harpoons."""
+    if not record.labels or record.kind not in VALID_EQUILIBRIUM_KINDS:
+        return record.labels
+
+    def above_side(a: tuple[float, float], b: tuple[float, float]) -> float:
+        # Above is screen-relative (left for vertical arrows). The cross
+        # product tells which side of the directed shaft that puts it on.
+        dx, dy = b[0] - a[0], b[1] - a[1]
+        nx, ny = arrow_label_normal(dx, dy)
+        return dx * ny - dy * nx
+
+    previous = above_side(record.start, record.end)
+    if reflected:
+        previous = -previous
+    if previous * above_side(start, end) < 0:
+        return tuple(
+            ("below" if side == "above" else "above", text)
+            for side, text in record.labels
+        )
+    return record.labels
+
+
 @overload
 def rotate_annotation(
     record: Shape, *, center: tuple[float, float], angle_degrees: float
@@ -76,11 +105,13 @@ def rotate_annotation(
             record, x=x, y=y, rotation=(record.rotation + angle_degrees) % 360.0
         )
     if isinstance(record, Arrow):
+        start, end = rotate(record.start), rotate(record.end)
         return replace(
             record,
-            start=rotate(record.start),
-            end=rotate(record.end),
+            start=start,
+            end=end,
             control=None if record.control is None else rotate(record.control),
+            labels=arrow_labels_for_endpoints(record, start, end),
         )
     # Shapes and brackets stay axis-aligned; their centers orbit the pivot.
     width, height = record.right - record.left, record.bottom - record.top
@@ -146,18 +177,7 @@ def flip_annotation(
             bottom=max(first[1], second[1]),
         )
     start, end = flip(record.start), flip(record.end)
-    labels = record.labels
     equilibrium = record.kind in VALID_EQUILIBRIUM_KINDS
-    if equilibrium:
-        nx, ny = arrow_label_normal(
-            record.end[0] - record.start[0], record.end[1] - record.start[1]
-        )
-        mirrored_normal = (-nx, ny) if horizontal else (nx, -ny)
-        ax, ay = arrow_label_normal(end[0] - start[0], end[1] - start[1])
-        if mirrored_normal[0] * ax + mirrored_normal[1] * ay < 0:
-            labels = tuple(
-                ("below" if side == "above" else "above", text) for side, text in labels
-            )
     return replace(
         record,
         kind=mirrored_arc_kind(record.kind)
@@ -167,7 +187,7 @@ def flip_annotation(
         end=end,
         control=None if record.control is None else flip(record.control),
         mirrored=not record.mirrored if equilibrium else record.mirrored,
-        labels=labels,
+        labels=arrow_labels_for_endpoints(record, start, end, reflected=True),
     )
 
 

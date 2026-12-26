@@ -200,6 +200,52 @@ def test_mirror_survives_native_and_clipboard_roundtrip_with_same_ink(
 
 
 @pytest.mark.parametrize("kind", KINDS)
+def test_half_turn_keeps_rate_labels_with_the_same_harpoons(canvas, kind):
+    item = _arrow(canvas, kind)
+    services = canvas.services
+    snapshot = services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    services.scene_transform_controller.rotate_selected_items(180)
+
+    # With the forward shaft now pointing left below the reverse shaft,
+    # k1 must be below the arrow, still upright.
+    path = item.mapToScene(item.path())
+    assert path.elementAt(0).x > path.elementAt(1).x
+    labels = _labels(item)
+    assert (
+        labels["k1"].y() > path.elementAt(0).y > path.elementAt(4).y > labels["k-1"].y()
+    )
+    assert all(child.rotation() == 0 for child in item.childItems())
+    after = snapshot()
+    copied = services.scene_clipboard_controller.selection_payload_for_clipboard()
+    assert copied["scene_items"][0]["labels"] == {"below": "k_1", "above": "k_-1"}
+    services.history_service.undo()
+    assert snapshot() == before
+    services.history_service.redo()
+    assert snapshot() == after
+
+
+@pytest.mark.parametrize("kind", KINDS)
+def test_dragging_an_endpoint_across_vertical_keeps_rate_labels_paired(canvas, kind):
+    item = _arrow(canvas, kind)
+    canvas.services.scene_transform_controller.flip_selected_items(True)
+    pressed = canvas.render_context.arrows.record(item)
+    original = dict(pressed.labels)
+    moved = {"below": "k_1", "above": "k_-1"}
+    # Starting from a reflected arrow pointing left, drag past the start
+    # and continue moving on the right before returning to the press point.
+    for end, expected in [
+        ((135, 80), moved),
+        ((160, 70), moved),
+        (pressed.end, original),
+    ]:
+        canvas.services.handle_mutation_service.update_arrow_endpoint(
+            item, QPointF(*end), "end", pressed=pressed
+        )
+        assert scene_item_state_for(canvas, item)["labels"] == expected
+
+
+@pytest.mark.parametrize("kind", KINDS)
 def test_endpoint_and_rotation_rebuilds_keep_mirrored_ink(canvas, kind):
     item = _arrow(canvas, kind)
     controller = canvas.services.scene_transform_controller

@@ -39,6 +39,25 @@ def test_arrow_reflection_is_involutive_and_preserves_label_side(kind, horizonta
 
 
 @pytest.mark.parametrize(
+    "kind,angle,side",
+    [
+        ("equilibrium", 89, "above"),
+        ("equilibrium", 90, "below"),
+        ("equilibrium", -90, "above"),
+        ("equilibrium", -91, "below"),
+        ("equilibrium", 360, "above"),
+        ("arrow", 180, "above"),
+    ],
+)
+def test_rotation_keeps_a_single_rate_label_on_its_harpoon(kind, angle, side):
+    arrow = Arrow(kind=kind, start=(-20, 0), end=(20, 0), labels=(("above", "k_1"),))
+    turned = rotate_annotation(arrow, center=(0, 0), angle_degrees=angle)
+    assert turned.labels == ((side, "k_1"),)
+    restored = rotate_annotation(turned, center=(0, 0), angle_degrees=-angle)
+    assert restored.labels == arrow.labels
+
+
+@pytest.mark.parametrize(
     "record",
     [
         Shape(

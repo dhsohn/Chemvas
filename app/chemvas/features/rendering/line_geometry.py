@@ -11,6 +11,7 @@ from chemvas.domain.document import (
     VALID_LINE_KINDS,
     Arrow,
 )
+from chemvas.features.annotations import arrow_labels_for_endpoints
 
 Point2D = tuple[float, float]
 PathCommand = tuple[str, tuple[float, ...]]
@@ -152,10 +153,13 @@ def arrow_with_moved_endpoint(
     )
     if math.hypot(moved[0] - anchor[0], moved[1] - anchor[1]) < min_length:
         return record
+    start = moved if endpoint == "start" else anchor
+    end = moved if endpoint == "end" else anchor
     updated = replace(
         record,
-        start=moved if endpoint == "start" else anchor,
-        end=moved if endpoint == "end" else anchor,
+        start=start,
+        end=end,
+        labels=arrow_labels_for_endpoints(pressed, start, end),
     )
     if updated.kind in VALID_CURVED_ARROW_KINDS:
         assert pressed.control is not None
