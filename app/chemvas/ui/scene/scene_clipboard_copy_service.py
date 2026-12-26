@@ -25,12 +25,12 @@ def copy_selection_to_clipboard_for_canvas(
         return False
     payload = payload_provider()
     bond_line_width = canvas.renderer.style.bond_line_width
-    # Size the raster without invisible frames. Keep the full selection for
-    # native paste, including when only transparent images were selected.
+    # Ignore unpainted frames and shapes when sizing a raster. Keep the
+    # full native selection, even when none of its items paint.
     raster_items = [
         item
         for item in items
-        if item.data(0) not in ("image", "note_box")
+        if item.data(0) not in ("image", "note_box", "shape")
         or not item_export_bounds(item).isNull()
     ]
     plan = build_clipboard_copy_plan(

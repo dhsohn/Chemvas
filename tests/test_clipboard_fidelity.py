@@ -13,8 +13,8 @@ from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPointF, Qt
-from PyQt6.QtGui import QImage
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -209,6 +209,45 @@ def test_only_painted_note_boxes_expand_copy_and_figure_bounds(canvas, border):
     assert decorated[2] != plain[2]
     style.set_note_appearance({"note_border_enabled": False, "note_box_alpha": 0.0})
     assert dimensions() == plain
+
+
+@pytest.mark.parametrize("x", [200, 11_000])
+def test_unpainted_shape_preserves_copy_bounds_and_native_payload(canvas, x):
+    _ring(canvas)
+    assert canvas.services.selection.select_all()
+    original = _copy(canvas).imageData()
+    canvas.services.scene_decoration_service.add_shape(
+        QRectF(x, -60, 80, 120), shape_kind="rect", stroke_style="none"
+    )
+    assert canvas.services.selection.select_all()
+    mime = _copy(canvas)
+    assert mime.imageData() == original
+    payload = json.loads(bytes(mime.data(canvas.CLIPBOARD_SELECTION_MIME)))
+    (shape,) = payload["scene_items"]
+    assert shape["kind"] == "shape" and shape["stroke_style"] == "none"
+
+
+@pytest.mark.parametrize("paint", ["outline", "fill"])
+def test_unpainted_shape_can_be_copied_alone_and_painted(canvas, paint):
+    services = canvas.services
+    shape = services.scene_decoration_service.add_shape(
+        QRectF(200, -60, 80, 120), shape_kind="rect", stroke_style="none"
+    )
+    shape.setSelected(True)
+    assert services.scene_clipboard_controller.copy_selection_to_clipboard()
+    assert services.scene_clipboard_controller.paste_selection_from_clipboard()
+    (pasted,) = canvas.scene().selectedItems()
+    assert pasted is not shape and pasted.data(0) == "shape"
+    if paint == "outline":
+        services.tool_mode_controller.set_shape_stroke("solid")
+    else:
+        services.canvas_color_mutation_service.apply_color_to_item(
+            pasted, QColor("red")
+        )
+    image = _copy(canvas).imageData()
+    assert any(_image_bytes(image)[3::4])
+    assert services.selection.select_all()
+    assert _copy(canvas).imageData() == image
 
 
 def test_qt_rubber_band_note_copy_omits_selection_frame(canvas, app):
