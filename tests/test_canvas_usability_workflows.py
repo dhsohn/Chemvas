@@ -92,7 +92,7 @@ def test_undo_delete_restores_the_whole_mixed_selection(drawing, tmp_path):
     deleted = snapshot()
     assert not canvas.model.atoms and not deleted["notes"] and not deleted["arrows"]
 
-    for _ in range(2):
+    for clear_selection in (True, False):
         _ctrl(canvas, Qt.Key.Key_Z)
         assert snapshot() == original
         assert not window.isWindowModified()
@@ -102,6 +102,9 @@ def test_undo_delete_restores_the_whole_mixed_selection(drawing, tmp_path):
             == canvas.runtime_state.note_items()
         )
         assert canvas.runtime_state.arrow_items()[0].isSelected()
+        if clear_selection:
+            _click(canvas, QPointF(140, 80))
+            assert selection_status_count_for(canvas) == 0
         _redo(canvas)
         assert snapshot() == deleted
     _ctrl(canvas, Qt.Key.Key_Z)

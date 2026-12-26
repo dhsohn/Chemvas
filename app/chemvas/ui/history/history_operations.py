@@ -564,14 +564,21 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             after_mutation=restore_runtime,
         )
 
-    def remove_scene_items(self, item_ids: list[int], states: list[dict]) -> None:
+    def remove_scene_items(
+        self,
+        item_ids: list[int],
+        states: list[dict],
+        *,
+        capture_selection: bool = False,
+    ) -> None:
         items = [
             resolve_projection(self.__canvas, key, state)
             for key, state in zip(item_ids, states, strict=True)
         ]
         selection = [
-            item.isSelected() if isinstance(item, QGraphicsItem) else None
-            for item in items
+            (state, item.isSelected())
+            for state, item in zip(states, items, strict=True)
+            if capture_selection and isinstance(item, QGraphicsItem)
         ]
         mutate_existing_scene_items_atomically(
             self.__canvas,
@@ -579,9 +586,8 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             remove_scene_item,
             unknown_was_attached=True,
         )
-        for state, selected in zip(states, selection, strict=True):
-            if selected is not None:
-                state["_selected"] = selected
+        for state, selected in selection:
+            state["_selected"] = selected
 
     def restore_note_text(self, item_id: int, state: NoteTextState) -> None:
         state.apply(restore_active_projection(self.__canvas, item_id))

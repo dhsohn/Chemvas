@@ -65,7 +65,9 @@ class HistorySceneCollectionOperations(Protocol):
         *,
         after_mutation: Callable[[], None] | None = None,
     ) -> None: ...
-    def remove_scene_items(self, item_ids: list[int], states: list[dict]) -> None: ...
+    def remove_scene_items(
+        self, item_ids: list[int], states: list[dict], *, capture_selection: bool
+    ) -> None: ...
 
 
 class HistoryGroupOperations(Protocol):
@@ -456,7 +458,14 @@ class _SceneItemsCommand(HistoryCommand):
             [require_scene_record_id(item) for item in items],
         )
 
-    def _apply(self, operations, *, restore: bool, after_mutation=None) -> None:
+    def _apply(
+        self,
+        operations,
+        *,
+        restore: bool,
+        after_mutation=None,
+        capture_selection: bool = False,
+    ) -> None:
         transaction = capture_history_transaction_for_command(operations)
         previous_ids = list(self.item_ids)
         try:
@@ -468,7 +477,9 @@ class _SceneItemsCommand(HistoryCommand):
                         self.item_ids, self.item_states, after_mutation=after_mutation
                     )
             else:
-                operations.remove_scene_items(self.item_ids, self.item_states)
+                operations.remove_scene_items(
+                    self.item_ids, self.item_states, capture_selection=capture_selection
+                )
             release_history_transaction_for_command(transaction)
         except Exception as original_error:
             self.item_ids[:] = previous_ids
@@ -483,7 +494,9 @@ class AddSceneItemsCommand(_SceneItemsCommand):
 
     @override
     def undo(self, operations: HistorySceneCollectionOperations) -> None:
-        self._apply(operations, restore=False)
+        # Paste selects the new items after recording them. Capture that selection
+        # here. A Delete command already knows the original selection at capture.
+        self._apply(operations, restore=False, capture_selection=True)
 
 
 @dataclass
