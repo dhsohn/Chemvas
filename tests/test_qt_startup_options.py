@@ -10,6 +10,7 @@ from pathlib import Path
 import pytest
 
 from chemvas.bootstrap import application
+from tests.subprocess_support import CHILD_TIMEOUT
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 VALUE_OPTIONS = (
@@ -125,7 +126,7 @@ def _desktop_process(
         check=False,
         env=env,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
 
 
@@ -241,7 +242,7 @@ def test_rejected_option_never_loads_qt_in_a_fresh_process(tmp_path: Path) -> No
         capture_output=True,
         env=env,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2, result.stderr
     assert "unrecognized argument:" in result.stderr

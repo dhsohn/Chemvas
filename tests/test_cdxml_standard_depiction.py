@@ -13,6 +13,8 @@ from typing import TYPE_CHECKING
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -150,6 +152,7 @@ def test_headless_depiction_module_imports_neither_qt_nor_rdkit() -> None:
                 "for name in sys.modules)"
             ),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         text=True,
@@ -172,6 +175,7 @@ def test_render_document_graph_only_without_prepass(tmp_path: Path) -> None:
             "--output",
             str(output),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         text=True,
@@ -207,6 +211,7 @@ def test_render_document_preserves_coordinates_and_shows_oh(tmp_path: Path) -> N
             "--output",
             str(output),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         text=True,

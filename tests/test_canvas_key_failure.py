@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 
 @pytest.mark.parametrize("kind", ["shape", "ts_bracket"])
 def test_failed_key_edit_preserves_document_and_history(kind):
@@ -23,7 +25,7 @@ def test_failed_key_edit_preserves_document_and_history(kind):
         },
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "key failure recovered" in result.stdout

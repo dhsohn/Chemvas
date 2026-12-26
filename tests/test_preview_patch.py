@@ -9,6 +9,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = "examples/preview_patch.py"
 PNG_SIGNATURE = b"\x89PNG\r\n\x1a\n"
@@ -66,7 +68,7 @@ def _run_cli(*args: object) -> dict:
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr or result.stdout
     return json.loads(result.stdout)
@@ -91,7 +93,7 @@ def _run_preview(
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
     )
 
 

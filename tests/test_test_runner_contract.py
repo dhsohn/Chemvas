@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.document_file_helpers import read_payload
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[1]
 RUNNER = ROOT / "scripts" / "run_test_files.sh"
@@ -40,6 +41,7 @@ def _run_runner(
         _runner_command(*files, coverage_dir=coverage_dir),
         # A checkout and its temporary tests can be on different Windows drives.
         # Keep pytest's root discovery inside the synthetic suite.
+        timeout=CHILD_TIMEOUT,
         cwd=files[0].parent,
         env=environment,
         check=False,
@@ -192,7 +194,7 @@ def test_runner_reports_failure_while_another_file_is_still_running(tmp_path) ->
         "import time\nfrom pathlib import Path\n"
         "def test_waiting():\n"
         f"    Path({started.as_posix()!r}).touch()\n"
-        "    deadline = time.monotonic() + 30\n"
+        f"    deadline = time.monotonic() + {2 * CHILD_TIMEOUT}\n"
         f"    while not Path({release.as_posix()!r}).exists():\n"
         "        assert time.monotonic() < deadline\n"
         "        time.sleep(0.01)\n",
@@ -209,7 +211,7 @@ def test_runner_reports_failure_while_another_file_is_still_running(tmp_path) ->
         )
         visible_while_running = False
         try:
-            deadline = time.monotonic() + 10
+            deadline = time.monotonic() + CHILD_TIMEOUT
             while process.poll() is None and time.monotonic() < deadline:
                 if started.exists() and "immediate-failure-detail" in log.read_text():
                     visible_while_running = True
@@ -217,7 +219,12 @@ def test_runner_reports_failure_while_another_file_is_still_running(tmp_path) ->
                 time.sleep(0.01)
         finally:
             release.touch()
-            process.wait(timeout=10)
+            try:
+                process.wait(timeout=CHILD_TIMEOUT)
+            except subprocess.TimeoutExpired:
+                process.kill()
+                process.wait()
+                raise
     assert visible_while_running, log.read_text()
     assert process.returncode == 1
 
@@ -234,7 +241,7 @@ def test_coverage_keeps_child_execution_and_reports_failed_runs(tmp_path, fail):
         "import subprocess, sys\n"
         "def test_child():\n"
         f"    result = subprocess.run([sys.executable, '-I', '-c', {child!r}], "
-        "capture_output=True, text=True, check=True)\n"
+        f"capture_output=True, text=True, check=True, timeout={CHILD_TIMEOUT})\n"
         "    assert result.stdout.startswith('chemvas ')\n"
         + ("    assert False, 'measured-failure'\n" if fail else ""),
         encoding="utf-8",
@@ -254,6 +261,7 @@ def test_coverage_keeps_child_execution_and_reports_failed_runs(tmp_path, fail):
             "Selected synthetic test",
             str(result.returncode),
         ],
+        timeout=CHILD_TIMEOUT,
         capture_output=True,
         text=True,
         env={**os.environ, "GITHUB_STEP_SUMMARY": str(step_summary)},

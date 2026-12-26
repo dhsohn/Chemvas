@@ -14,6 +14,7 @@ import pytest
 from chemvas.bootstrap import reaction_assembly
 from chemvas.features.cdxml_document import parse_cdxml_document
 from chemvas.features.reaction_assembly import assemble_reaction_cdxml
+from tests.subprocess_support import CHILD_TIMEOUT
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
@@ -67,7 +68,7 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
         check=False,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
 
 
@@ -212,7 +213,7 @@ def test_application_help_includes_assemble_reaction(
         text=True,
         check=False,
         env=env,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     assert "assemble-reaction" in result.stdout

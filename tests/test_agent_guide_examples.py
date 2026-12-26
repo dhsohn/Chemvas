@@ -11,6 +11,7 @@ from pathlib import Path
 import pytest
 
 from tests.document_file_helpers import write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -38,7 +39,7 @@ def _run(*arguments: str) -> dict:
         text=True,
         check=False,
         env=env,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     return json.loads(result.stdout)
@@ -171,7 +172,7 @@ def test_documented_id_inspection_block_runs_on_cdxml(tmp_path: Path) -> None:
         text=True,
         check=False,
         env=env,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     lines = result.stdout.splitlines()

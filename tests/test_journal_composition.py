@@ -21,6 +21,7 @@ from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.features.document_composition import compose_document_state
 from tests.canvas_factory import build_canvas_view
 from tests.document_file_helpers import read_document, write_document
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 @pytest.fixture(scope="module")
@@ -49,7 +50,7 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
 

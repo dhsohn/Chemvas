@@ -15,7 +15,7 @@ from chemvas.domain.document.inspection import (
     inspect_component_inventory,
     inspect_components,
 )
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 def _state(kinds=(), annotation=None):
@@ -242,7 +242,7 @@ def test_generic_inspection_consumers_do_not_import_calculation_or_optional_back
         env=source_subprocess_env({"PYTHONDONTWRITEBYTECODE": "1"}),
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
     assert result.returncode == 0, result.stderr

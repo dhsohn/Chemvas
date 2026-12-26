@@ -51,8 +51,8 @@ OS suites run locally through `make check`, not on GitHub. Report both line and 
 with a change's verification results. A failed test remains a gate
 failure even if a coverage report was generated. `scripts/run_test_files.sh`
 runs each `test_*.py` file in its own pytest process, larger files first and as
-many at a time as the machine has cores, up to eight. Set `CHECK_JOBS` to a
-smaller number when other work needs the machine.
+many at a time as the machine has cores, up to four. Set `CHECK_JOBS` to another
+number, up to eight, to change that.
 `scripts/check.sh` runs the host-native files from its own list one at a time
 on the native Qt backend.
 

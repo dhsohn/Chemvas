@@ -7,7 +7,7 @@ import pytest
 from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.features.document_composition import compose_document_state
 from tests.document_file_helpers import write_document
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 def _state(text):
@@ -98,7 +98,7 @@ def test_desktop_launch_never_reopens_previous_documents(tmp_path, mode):
         env=source_subprocess_env(),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "FRESH_START_AND_RETAINED_SNAPSHOTS_PASS" in result.stdout

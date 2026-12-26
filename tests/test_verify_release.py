@@ -16,6 +16,8 @@ from scripts.verify_release import (
     workflow_runs_url,
 )
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 if TYPE_CHECKING:
     from pathlib import Path
 
@@ -23,6 +25,7 @@ if TYPE_CHECKING:
 def _git(repo: Path, *args: str) -> str:
     result = subprocess.run(
         ["git", *args],
+        timeout=CHILD_TIMEOUT,
         cwd=repo,
         check=True,
         capture_output=True,

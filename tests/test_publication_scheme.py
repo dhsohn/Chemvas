@@ -22,6 +22,7 @@ from chemvas.bootstrap import (
     document_template,
 )
 from tests.document_file_helpers import read_payload, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[1]
 RECIPE = ROOT / "examples" / "publication_scheme.py"
@@ -74,7 +75,7 @@ def publication(tmp_path_factory):
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": str(ROOT / "app")},
     )
     assert result.returncode == 0, result.stderr
@@ -172,7 +173,7 @@ def test_publication_recipe_refuses_existing_directory_without_changes(publicati
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2
     with pytest.raises(FileExistsError) as error:

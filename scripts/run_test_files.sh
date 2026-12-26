@@ -7,7 +7,7 @@
 # between those processes; it never merges two files into one.
 #
 # Usage: run_test_files.sh [--python PATH] [--coverage-dir DIR] FILE [FILE...]
-# Environment: CHECK_JOBS overrides the concurrency.
+# Environment: CHECK_JOBS overrides the concurrency, up to eight.
 set -euo pipefail
 
 PYTHON="${PYTHON_BIN:-python3}"
@@ -39,6 +39,11 @@ if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
 fi
 if [[ ${#jobs} -gt 1 || "$jobs" == "9" ]]; then
   jobs=8
+fi
+# More than four at a time did not finish sooner on a machine with four fast and
+# four slow cores, and it left nothing for other work.
+if [[ -z "${CHECK_JOBS:-}" && "$jobs" -gt 4 ]]; then
+  jobs=4
 fi
 
 logs="$(mktemp -d)"

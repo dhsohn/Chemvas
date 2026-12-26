@@ -14,6 +14,7 @@ import pytest
 
 from chemvas.bootstrap import document_composition, document_layout_check
 from tests.document_file_helpers import read_payload, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 # The in-process commands must share one application: creating and
 # destroying a QApplication per call crashes Qt on Linux.
@@ -40,7 +41,7 @@ def _run(
         check=False,
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
         env=env,
     )
 

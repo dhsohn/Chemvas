@@ -16,7 +16,7 @@ from chemvas.core.model_commands import UpdateAtomColorCommand, UpdateBondComman
 from chemvas.domain.transactions import RestoreOutcome
 from chemvas.ui.canvas.canvas_history_service import CanvasHistoryService
 from chemvas.ui.canvas.canvas_history_state import CanvasHistoryState
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 def test_relative_stack_replay_needs_only_one_bound_operation():
@@ -119,7 +119,7 @@ print(json.dumps({'cases': 5, 'source': namespace['CanvasHistoryService'].__modu
         capture_output=True,
         text=True,
         check=False,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""

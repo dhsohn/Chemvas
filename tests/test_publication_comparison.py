@@ -13,6 +13,7 @@ from pathlib import Path
 import pytest
 
 from tests.document_file_helpers import read_payload, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 from tests.test_publication_scheme import _command_in_process
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -36,7 +37,7 @@ def comparison(tmp_path_factory):
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         env={
             **os.environ,
             "PYTHONPATH": str(ROOT / "app"),
@@ -244,7 +245,7 @@ def test_comparison_refuses_existing_directory_without_changes(comparison):
         capture_output=True,
         text=True,
         check=False,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2
     with pytest.raises(FileExistsError) as error:

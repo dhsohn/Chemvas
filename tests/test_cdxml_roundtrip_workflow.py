@@ -14,6 +14,7 @@ from chemvas.features.export import (
     recover_native_cdxml_palette,
 )
 from tests.document_file_helpers import read_payload
+from tests.subprocess_support import CHILD_TIMEOUT
 
 FIXTURE = read_payload(
     (Path(__file__).parent / "fixtures/native_cdxml_roundtrip.json").read_text()
@@ -152,7 +153,7 @@ def _cli(tmp_path, *args):
         env=os.environ | {"PYTHONPATH": os.pathsep.join([str(tmp_path), str(APP)])},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
 
 

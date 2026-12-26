@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from tests.document_file_helpers import write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 def test_scene_fonts_and_glyph_paths_do_not_depend_on_screen_logical_dpi():
@@ -53,7 +54,7 @@ assert os.environ.get("QT_FONT_DPI") == original_dpi
             env=env,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=CHILD_TIMEOUT,
         )
         assert result.returncode == 0, result.stderr
         results.append(json.loads(result.stdout))
@@ -117,7 +118,7 @@ def test_public_render_bytes_and_readability_are_dpi_independent(
             env=env,
             capture_output=True,
             text=True,
-            timeout=15,
+            timeout=CHILD_TIMEOUT,
         )
         assert result.returncode == 0, result.stderr
         report = json.loads(result.stdout)

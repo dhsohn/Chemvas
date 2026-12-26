@@ -9,6 +9,7 @@ from pathlib import Path
 import pytest
 
 from chemvas.features.cdxml_document import parse_cdxml_document
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -21,7 +22,7 @@ def invoke(script, output, *args):
         env={**os.environ, "PYTHONPATH": str(ROOT / "app")},
         capture_output=True,
         text=True,
-        timeout=240,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
 
@@ -219,7 +220,7 @@ def test_structure_issue_stops_route_for_review(example, tmp_path):
         env={**os.environ, "PYTHONPATH": str(ROOT / "app")},
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
     assert result.returncode == 0, result.stderr

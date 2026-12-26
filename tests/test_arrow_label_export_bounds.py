@@ -18,7 +18,7 @@ from chemvas.ui.annotations.items import NoteItem
 from chemvas.ui.canvas.graphics_items import ArrowLabelItem
 from chemvas.ui.export.export_render_service import resolve_export_plan
 from chemvas.ui.export.export_scope import content_bounds, item_export_bounds
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -262,7 +262,7 @@ def _run_color_glyph_probe(mode):
         capture_output=True,
         text=True,
         check=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
         env=source_subprocess_env({"QT_QPA_PLATFORM": "offscreen"}),
     )
     return json.loads(result.stdout)

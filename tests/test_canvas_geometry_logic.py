@@ -11,6 +11,7 @@ from chemvas.ui.canvas.canvas_geometry_logic import (
     ray_rect_exit_distance,
     segment_intersection_t,
 )
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 class CanvasGeometryLogicTest(unittest.TestCase):
@@ -131,6 +132,7 @@ class CanvasGeometryLogicTest(unittest.TestCase):
                 ),
                 str(Path(__file__).resolve().parents[1] / "app"),
             ],
+            timeout=CHILD_TIMEOUT,
             check=False,
             capture_output=True,
             text=True,

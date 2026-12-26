@@ -19,6 +19,7 @@ from chemvas.core.document_io import (
 from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.features.document_files import read_exact_document as read_cdxml_exact
 from tests.document_file_helpers import encode_payload
+from tests.subprocess_support import CHILD_TIMEOUT
 
 FIXTURE_ROOT = Path(__file__).parent / "fixtures" / "document-v7"
 
@@ -60,7 +61,7 @@ assert json.loads(canonicalize_precomplex_state(value)[1]) == value
         },
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 

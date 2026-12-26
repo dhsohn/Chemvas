@@ -13,6 +13,7 @@ from chemvas.bootstrap.document_cli_shared import json_text
 from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.features.document_composition import compose_document_state
 from tests.document_file_helpers import write_document, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 @pytest.mark.parametrize("surrogate", ["\ud800", "\udce9", "\udfff"])
@@ -87,7 +88,7 @@ def test_public_cli_unicode_paths_with_cp1252_stdout_emit_parseable_utf8_json(
         [sys.executable, "-m", "chemvas", *args],
         capture_output=True,
         env=environment,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr.decode("utf-8", errors="replace")
     stdout = result.stdout.decode("utf-8")
@@ -150,7 +151,7 @@ def test_public_cli_byte_paths_emit_parseable_utf8_json(
         [sys.executable, "-m", "chemvas", *args],
         capture_output=True,
         env=environment,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout.decode("utf-8"))

@@ -14,7 +14,7 @@ import pytest
 
 from chemvas.core import history, model_commands
 from chemvas.domain.transactions import RestoreOutcome
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 FAMILIES = (
     "move",
@@ -234,7 +234,7 @@ print(json.dumps({'cases': len(namespace['FAMILIES']) * 2, 'source': namespace['
         capture_output=True,
         text=True,
         check=False,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     assert result.stderr == ""

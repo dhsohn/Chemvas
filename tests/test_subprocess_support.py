@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 @pytest.mark.parametrize("ambient", ["absent", "foreign"])
@@ -33,7 +33,7 @@ def test_python_child_imports_this_checkout_without_ambient_source_binding(
         cwd=tmp_path,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
         check=True,
     )
     imported = Path(json.loads(completed.stdout)).resolve()

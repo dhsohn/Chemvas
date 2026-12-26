@@ -7,6 +7,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[1]
 SAMPLE = ROOT / "examples/first-scheme.cdxml"
 SCRIPT = ROOT / "examples/repair_figure.py"
@@ -23,7 +25,7 @@ def invoke(*args):
         env={**os.environ, "PYTHONPATH": str(ROOT / "app")},
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
 

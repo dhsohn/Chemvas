@@ -19,6 +19,7 @@ from tests.document_file_helpers import (
     write_document,
     write_payload_text,
 )
+from tests.subprocess_support import CHILD_TIMEOUT
 
 # The in-process commands must share one application: creating and
 # destroying a QApplication per call crashes Qt on Linux.
@@ -69,7 +70,7 @@ def _run(source, request, *destination):
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": "app", "PYTHONDONTWRITEBYTECODE": "1"},
     )
 

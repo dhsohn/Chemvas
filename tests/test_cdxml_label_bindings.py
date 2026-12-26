@@ -24,6 +24,7 @@ from chemvas.features.export.cdxml_label_bindings import (
     CdxmlLabelBindings,
     parse_cdxml_label_bindings,
 )
+from tests.subprocess_support import CHILD_TIMEOUT
 
 SOURCE_SHA256 = hashlib.sha256(b"synthetic source document").hexdigest()
 OTHER_SHA256 = hashlib.sha256(b"another synthetic document").hexdigest()
@@ -202,6 +203,7 @@ def test_module_import_is_qt_and_rdkit_free() -> None:
                 "for name in sys.modules)"
             ),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         env=env,

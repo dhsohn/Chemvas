@@ -25,7 +25,7 @@ from chemvas.features.insertion import (
     annotation_mark_direction,
 )
 from chemvas.ui.export.layout_qa_service import check_canvas_layout, check_scene_layout
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -126,7 +126,7 @@ def test_compose_then_check_layout_public_cli_accepts_default_charges(tmp_path, 
         env=source_subprocess_env(),
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert composed.returncode == 0, composed.stderr
     document = output.read_bytes()
@@ -135,7 +135,7 @@ def test_compose_then_check_layout_public_cli_accepts_default_charges(tmp_path, 
         env=source_subprocess_env(),
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert checked.returncode == 0, (checked.stdout, checked.stderr)
     assert json.loads(checked.stdout)["counts"]["charge-bond-overlap"] == 0

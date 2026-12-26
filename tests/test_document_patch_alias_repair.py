@@ -26,6 +26,7 @@ from tests.document_file_helpers import (
     write_document,
     write_payload_text,
 )
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 def _state(alias="OH", repair="relabel"):
@@ -141,7 +142,7 @@ def _cli(*arguments):
         [sys.executable, "-m", "chemvas", *map(str, arguments)],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=CHILD_TIMEOUT,
     )
 
 
