@@ -1,12 +1,10 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import stat
 import sys
-from collections import Counter
 from pathlib import Path
-from typing import TYPE_CHECKING, Any, cast
+from typing import Any, cast
 
 from chemvas.bootstrap.document_cli_shared import (
     encode_cli_document,
@@ -14,6 +12,8 @@ from chemvas.bootstrap.document_cli_shared import (
     offscreen_application,
     offscreen_document_scene,
     read_json_request,
+    sha256_hex,
+    validate_cdxml_output,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
@@ -22,15 +22,12 @@ from chemvas.domain.document import (
     MAX_IMAGE_BYTES,
     build_normalized_document_payload,
 )
-from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_document import parse_cdxml_document
 from chemvas.features.document_composition import (
     compose_document,
     verify_composed_molecules,
 )
-
-if TYPE_CHECKING:
-    from chemvas.ui.scene.scene_render_context import SceneRenderContext
+from chemvas.ui.scene.composition_marks import mark_candidates, space_marks
 
 MAX_COMPOSITION_BYTES = 1024 * 1024
 
@@ -42,7 +39,7 @@ def run(argv: list[str]) -> int:
         request = Path(args.composition)
         output = Path(validate_output_path_text(args.output))
         _validate_request(request)
-        _validate_output(output)
+        validate_cdxml_output(output)
         composition = _read_composition(request)
         if isinstance(composition, dict) and composition.get("molecules"):
             # Candidate scoring opens a scene per drawing; share one application.
@@ -88,7 +85,7 @@ def _compose(request: Path, output: Path, composition: object) -> dict[str, obje
         "version": 1,
         "composition": str(request),
         "output": str(output),
-        "output_sha256": hashlib.sha256(output_bytes).hexdigest(),
+        "output_sha256": sha256_hex(output_bytes),
         "chemvas_document_version": CANVAS_FILE_VERSION,
         "atom_count": len(cast("dict[object, object]", model["atoms"])),
         "bond_count": len(cast("list[object]", model["bonds"])),
@@ -109,122 +106,18 @@ def _layout_warning_count(state: dict[str, Any]) -> int:
     with offscreen_document_scene(state, command="compose-document") as context:
         from chemvas.ui.export.layout_qa_service import check_scene_layout
 
-        _space_marks(state, context)
+        space_marks(state, context, mark_candidates(state))
         report = check_scene_layout(context)
     counts = cast("dict[str, int]", report["counts"])
     return cast("int", report["warning_count"]) - counts.get("outside-sheet", 0)
 
 
-def _mark_candidates(state: dict[str, Any]) -> list[int]:
-    atoms = state["model"]["atoms"]
-    marks = state["marks"]
-    counts = Counter(mark["atom_id"] for mark in marks)
-    return [
-        index
-        for index, mark in enumerate(marks)
-        if len(atoms[mark["atom_id"]]["element"]) > 1
-        or (mark["kind"] == "minus" and counts[mark["atom_id"]] == 1)
-    ]
-
-
 def _clear_group_labels(state: dict[str, Any]) -> None:
-    """Adjust only the freshly generated composition marks before encoding."""
-    if not _mark_candidates(state):
-        return
-    with offscreen_document_scene(state, command="compose-document") as context:
-        _space_marks(state, context)
-
-
-def _space_marks(state: dict[str, Any], context: SceneRenderContext) -> None:
-    """Move new marks off multicharacter labels in an open document scene."""
-    candidates = _mark_candidates(state)
-    if not candidates:
-        return
-
-    from chemvas.ui.scene.scene_geometry import (
-        mark_clearance_shift,
-        mark_is_clear_at,
-        superscript_shift,
-    )
-
-    atoms = state["model"]["atoms"]
-    marks = state["marks"]
-    counts = Counter(mark["atom_id"] for mark in marks)
-    labels = context.state.atom_graphics_state.atom_items
-    items = context.state.scene_items("mark_items")
-    for index in candidates:
-        mark = marks[index]
-        atom_id = mark["atom_id"]
-        atom = atoms[atom_id]
-        label = labels.get(atom_id)
-        if label is None:
-            continue
-        item = items[index]
-        ink = label.export_scene_bounding_rect()
-        symbol = item.export_scene_bounding_rect()
-        if ink.isEmpty() or symbol.isEmpty():
-            continue
-
-        dx, dy = mark["dx"], mark["dy"]
-        single_letter = len(atom["element"]) == 1
-        above_mass = (
-            dy < 0
-            and counts[atom_id] == 1
-            and mark["kind"] in {"plus", "minus"}
-            and parse_isotope_label(atom["element"]) is not None
-        )
-        gap = 2.5 if above_mass else 1.0
-        box = ink.adjusted(-gap, -gap, gap, gap)
-        if (
-            not single_letter
-            and not (above_mass and dx == 0)
-            and not box.intersects(symbol)
-        ):
-            continue
-
-        shifts = []
-        if above_mass:
-            # Prefer a flank of the base letter to stacking signs on digits.
-            vertical = atom["y"] - symbol.center().y()
-            shifts.extend(
-                [
-                    (ink.right() + 1.5 - symbol.left(), vertical),
-                    (ink.left() - 1.5 - symbol.right(), vertical),
-                ]
-            )
-        elif single_letter and dx != 0 and dy < 0:
-            shifts.append(superscript_shift(box, ink, symbol, dx))
-        radial = mark_clearance_shift(box, symbol, dx, dy)
-        shifts.append(radial)
-        if above_mass:
-            # When both flanks and the original ray are occupied, try
-            # the other open axis before falling back to owner clearance.
-            shifts.append(
-                (atom["x"] - symbol.center().x(), box.bottom() - symbol.top())
-            )
-        elif single_letter:
-            # Another sign or bond may hold that place: try the other corners.
-            for side in (-dx or -1.0, dx or 1.0):
-                flank, top = superscript_shift(box, ink, symbol, side)
-                shifts.extend([(flank, top), (flank, top + ink.height())])
-        for sx, sy in shifts:
-            if (single_letter or above_mass) and not mark_is_clear_at(
-                item, label, (sx, sy)
-            ):
-                continue
-            break
-        else:
-            if not above_mass or not ink.intersects(symbol):
-                continue
-            sx, sy = radial
-        mark.update(
-            dx=dx + sx,
-            dy=dy + sy,
-            x=atom["x"] + (dx + sx),
-            y=atom["y"] + (dy + sy),
-        )
-        # Keep subsequent scene collision queries current.
-        item.moveBy(sx, sy)
+    """Avoid opening a scene when there are no marks to adjust."""
+    candidates = mark_candidates(state)
+    if candidates:
+        with offscreen_document_scene(state, command="compose-document") as context:
+            space_marks(state, context, candidates)
 
 
 def _argument_parser() -> argparse.ArgumentParser:
@@ -275,15 +168,6 @@ def _validate_request(path: Path) -> None:
         raise ValueError("composition input must use the .json filename extension")
     if not path.is_file():
         raise ValueError(f"composition does not exist: {path}")
-
-
-def _validate_output(path: Path) -> None:
-    if path.suffix.lower() != ".cdxml":
-        raise ValueError("output must use the .cdxml filename extension")
-    if path.exists() or path.is_symlink():
-        raise ValueError(f"output path already exists: {path}")
-    if not path.parent.is_dir():
-        raise ValueError(f"output parent directory does not exist: {path.parent}")
 
 
 __all__ = ["MAX_COMPOSITION_BYTES", "run"]

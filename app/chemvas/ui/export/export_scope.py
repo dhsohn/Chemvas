@@ -91,6 +91,17 @@ def export_item_closure(items: Sequence[QGraphicsItem]) -> list[QGraphicsItem]:
     return expanded
 
 
+def visible_atom_ids(items: Sequence[QGraphicsItem]) -> set[int]:
+    """Collect the atom IDs visible in an expanded export scope."""
+    atom_ids: set[int] = set()
+    for item in items:
+        if item.data(0) == "atom" and item.isVisible():
+            atom_id = item.data(1)
+            if isinstance(atom_id, int):
+                atom_ids.add(atom_id)
+    return atom_ids
+
+
 @contextmanager
 def exported_scene(
     scene: QGraphicsScene, export_items: Sequence[QGraphicsItem]
@@ -119,4 +130,5 @@ __all__ = [
     "exported_scene",
     "item_export_bounds",
     "set_label_outline_mode",
+    "visible_atom_ids",
 ]

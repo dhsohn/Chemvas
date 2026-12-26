@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import sys
 from pathlib import Path
 from typing import Any, cast
@@ -14,6 +13,8 @@ from chemvas.bootstrap.document_cli_shared import (
     json_text,
     offscreen_canvas,
     read_json_request,
+    sha256_hex,
+    validate_cdxml_output,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
@@ -71,9 +72,9 @@ def run(argv: list[str]) -> int:
                     "version": 1,
                     "source": str(source),
                     "source_sha256": source_sha256,
-                    "layout_sha256": hashlib.sha256(layout_bytes).hexdigest(),
+                    "layout_sha256": sha256_hex(layout_bytes),
                     "output": str(output),
-                    "output_sha256": hashlib.sha256(output_bytes).hexdigest(),
+                    "output_sha256": sha256_hex(output_bytes),
                     "chemvas_document_version": version,
                     "written": True,
                     **analysis,
@@ -110,12 +111,7 @@ def _validate_paths(source: Path, layout: Path, output: Path) -> None:
         raise ValueError("input must be an existing .cdxml document")
     if layout.suffix.lower() != ".json" or not layout.is_file():
         raise ValueError("layout must be an existing .json request")
-    if output.suffix.lower() != ".cdxml":
-        raise ValueError("output must use the .cdxml filename extension")
-    if output.exists() or output.is_symlink():
-        raise ValueError(f"output path already exists: {output}")
-    if not output.parent.is_dir():
-        raise ValueError(f"output parent directory does not exist: {output.parent}")
+    validate_cdxml_output(output)
 
 
 __all__ = ["run"]

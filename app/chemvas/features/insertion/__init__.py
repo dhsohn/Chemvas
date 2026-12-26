@@ -31,8 +31,10 @@ from .template_preview import (
     build_template_preview_geometry,
     plan_template_preview_update,
 )
+from .template_request import MAX_TEMPLATE_POSITION, parse_template_request
 
 __all__ = [
+    "MAX_TEMPLATE_POSITION",
     "Point2D",
     "TemplateInsertPlan",
     "TemplateInsertRequest",
@@ -51,6 +53,7 @@ __all__ = [
     "normalize_template_ring_style",
     "normalized_atom_annotation",
     "opposite_charge_mark",
+    "parse_template_request",
     "plan_mark_rebind",
     "plan_template_commit",
     "plan_template_preview",

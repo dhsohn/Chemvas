@@ -13,6 +13,7 @@ if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
 
 from .cdxml_caption_clearance import require_clear_translation
+from .cdxml_consumer_scene import numbers
 from .cdxml_consumer_validation import parse_consumer_xml, validate_consumer_objects
 from .cdxml_text_geometry import Rect, Sizes, TextGeometry, unrotated_sizes
 
@@ -196,16 +197,6 @@ def parse_cdxml_text_layout_reference(
     )
 
 
-def _numbers(value: str, count: int) -> tuple[float, ...]:
-    try:
-        values = tuple(map(float, value.split()))
-    except ValueError as exc:
-        raise ValueError("CDXML consumer geometry must be numeric") from exc
-    if len(values) != count or not all(math.isfinite(v) for v in values):
-        raise ValueError("CDXML consumer geometry must be finite")
-    return values
-
-
 def _union(rects: list[Rect]) -> Rect:
     return (
         min(r[0] for r in rects),
@@ -226,7 +217,7 @@ def _overlap(a: Rect, b: Rect) -> bool:
 def _anchor_pad(text: ET.Element) -> float:
     """Side bearings can leave the pen just outside tight glyph ink."""
     sizes = [
-        _numbers(run.get("size", ""), 1)[0] for run in text.findall("s") if run.text
+        numbers(run.get("size", ""), 1)[0] for run in text.findall("s") if run.text
     ]
     return max(_ROUNDING, max(sizes, default=0.0))
 
@@ -245,7 +236,7 @@ def _require_measured_anchors(
     """
     for caption in captions:
         for source, ink in zip(caption.texts, inks[caption.note_index], strict=True):
-            x, y = _numbers(source.get("p", ""), 2)
+            x, y = numbers(source.get("p", ""), 2)
             if not _anchor_meets_ink(x, y, ink, source):
                 raise ValueError(
                     "CDXML consumer reference has a displaced caption bounding box"
@@ -266,9 +257,9 @@ def _commit_caption_positions(
             continue
         dx, dy = offsets[caption.note_index]
         for element in caption.texts:
-            x, y = _numbers(element.get("p", ""), 2)
+            x, y = numbers(element.get("p", ""), 2)
             position = f"{x + dx:.12g} {y + dy:.12g}"
-            final_x, final_y = _numbers(position, 2)
+            final_x, final_y = numbers(position, 2)
             if not (0 <= final_x <= width and 0 <= final_y <= height):
                 raise ValueError("CDXML caption baseline falls outside the fixed page")
             planned.append((element, position))
@@ -279,7 +270,7 @@ def _commit_caption_positions(
 def _styles(text: ET.Element) -> list[tuple[float, str]]:
     styles: list[tuple[float, str]] = []
     for run in text.findall("s"):
-        size = _numbers(run.get("size", ""), 1)[0]
+        size = numbers(run.get("size", ""), 1)[0]
         if size <= 0:
             raise ValueError("CDXML consumer font size must be positive")
         styles.extend([(size, run.get("face", "0"))] * len(run.text or ""))
@@ -300,8 +291,8 @@ def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
         for (sa, fa), (sb, fb) in zip(a, b, strict=True)
     ):
         raise ValueError("CDXML consumer reference changed caption size or face")
-    original = _numbers(source.get("p", ""), 2)
-    baseline = _numbers(measured.get("p", ""), 2)
+    original = numbers(source.get("p", ""), 2)
+    baseline = numbers(measured.get("p", ""), 2)
     if any(abs(a - b) > _ROUNDING for a, b in zip(original, baseline, strict=True)):
         raise ValueError("CDXML consumer reference changed caption position")
     rotation = 360 * 65536
@@ -346,7 +337,7 @@ def reflow_cdxml_captions(
         raise ValueError("CDXML layout reference changed producer frame")
     native_page = native.find("page")
     assert native_page is not None
-    actual_frame = _numbers(native_page.get("BoundingBox", ""), 4)
+    actual_frame = numbers(native_page.get("BoundingBox", ""), 4)
     if any(
         abs(a - b) > 1e-8
         for a, b in zip(actual_frame, reference.consumer_frame, strict=True)

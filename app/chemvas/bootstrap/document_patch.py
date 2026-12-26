@@ -11,6 +11,7 @@ from chemvas.bootstrap.document_cli_shared import (
     json_text,
     read_json_request,
     sha256_hex,
+    validate_output_available,
     validate_source_document,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
@@ -184,10 +185,7 @@ def _validate_new_output(source: Path, output: Path) -> None:
         raise ValueError(
             "apply-patch writes a new document; output must differ from input"
         )
-    if output.exists() or output.is_symlink():
-        raise ValueError(f"output path already exists: {output}")
-    if not output.parent.is_dir():
-        raise ValueError(f"output parent directory does not exist: {output.parent}")
+    validate_output_available(output)
 
 
 __all__ = ["MAX_PATCH_BYTES", "run"]

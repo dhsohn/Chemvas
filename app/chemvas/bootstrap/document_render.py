@@ -16,6 +16,8 @@ from chemvas.bootstrap.document_cli_shared import (
     offscreen_document_scene,
     read_json_request,
     sha256_hex,
+    validate_output_available,
+    validate_source_document,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.features.cdxml_render_preprocessing import native_annotation_render_state
@@ -300,19 +302,13 @@ def _read_label_bindings(path: Path, source_sha256: str | None) -> CdxmlLabelBin
 
 
 def _validate_paths(source: Path, output: Path) -> str:
-    if source.suffix.lower() != ".cdxml":
-        raise ValueError("input must use the .cdxml filename extension")
-    if not source.is_file():
-        raise ValueError(f"input document does not exist: {source}")
+    validate_source_document(source)
     output_format = output.suffix.lower().removeprefix(".")
     if output_format not in {"svg", "pdf", "png", "cdxml"}:
         raise ValueError(
             "output must use the .svg, .pdf, .png, or .cdxml filename extension"
         )
-    if output.exists() or output.is_symlink():
-        raise ValueError(f"output path already exists: {output}")
-    if not output.parent.is_dir():
-        raise ValueError(f"output parent directory does not exist: {output.parent}")
+    validate_output_available(output)
     return output_format
 
 

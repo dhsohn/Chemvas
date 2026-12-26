@@ -120,14 +120,9 @@ class FigureExportService:
             LABEL_BINDING_FIELD_NAMES,
         )
         from chemvas.ui.export.export_cdxml import CdxmlLabelBinding
-        from chemvas.ui.export.export_scope import export_item_closure
+        from chemvas.ui.export.export_scope import export_item_closure, visible_atom_ids
 
-        exported_atom_ids: set[int] = set()
-        for item in export_item_closure(list(items)):
-            if item.data(0) == "atom" and item.isVisible():
-                atom_id = item.data(1)
-                if isinstance(atom_id, int):
-                    exported_atom_ids.add(atom_id)
+        exported_atom_ids = visible_atom_ids(export_item_closure(items))
         atoms = self.context.model.atoms
         typed: dict[int, CdxmlLabelBinding] = {}
         for entry in label_bindings.entries:

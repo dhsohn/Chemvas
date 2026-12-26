@@ -34,16 +34,6 @@ DOCUMENT_TEMPLATE_COMMANDS = frozenset(("insert-template",))
 DOCUMENT_RENDER_COMMANDS = frozenset(("render-document",))
 CDXML_REVIEW_COMMANDS = frozenset(("review-cdxml",))
 REACTION_ASSEMBLY_COMMANDS = frozenset(("assemble-reaction",))
-HEADLESS_DISPATCH_COMMANDS = frozenset().union(
-    DOCUMENT_PATCH_COMMANDS,
-    DOCUMENT_COMPOSITION_COMMANDS,
-    DOCUMENT_LAYOUT_COMMANDS,
-    SCHEME_LAYOUT_COMMANDS,
-    DOCUMENT_TEMPLATE_COMMANDS,
-    DOCUMENT_RENDER_COMMANDS,
-    CDXML_REVIEW_COMMANDS,
-    REACTION_ASSEMBLY_COMMANDS,
-)
 HEADLESS_SUBCOMMAND_HELP = (
     ("apply-patch", "validate or apply a Chemvas graph patch"),
     ("compose-document", "create a Chemvas document from a strict composition"),
@@ -55,6 +45,7 @@ HEADLESS_SUBCOMMAND_HELP = (
     ("review-cdxml", "inspect native font changes and palette stability"),
     ("assemble-reaction", "layout a normalized one-step reaction to native CDXML"),
 )
+HEADLESS_DISPATCH_COMMANDS = frozenset(name for name, _ in HEADLESS_SUBCOMMAND_HELP)
 
 
 def _should_filter_stderr(platform: str | None = None) -> bool:
@@ -229,6 +220,40 @@ def _filtered_stderr(stderr_fd: int = 2, platform: str | None = None) -> Iterato
         thread.join(timeout=1.0)
 
 
+def _run_headless(argv: list[str]) -> int:
+    # Keep imports local so each command loads only its own dependencies.
+    command = argv[0]
+    if command in DOCUMENT_COMPOSITION_COMMANDS:
+        from chemvas.bootstrap.document_composition import run
+
+        return run(argv)
+    if command in DOCUMENT_PATCH_COMMANDS:
+        from chemvas.bootstrap.document_patch import run
+
+        return run(argv)
+    if command in CDXML_REVIEW_COMMANDS:
+        from chemvas.bootstrap.cdxml_roundtrip import run
+
+        return run(argv)
+    if command in REACTION_ASSEMBLY_COMMANDS:
+        from chemvas.bootstrap.reaction_assembly import run
+
+        return run(argv)
+
+    if command in DOCUMENT_LAYOUT_COMMANDS:
+        from chemvas.bootstrap.document_layout_check import run
+    elif command in SCHEME_LAYOUT_COMMANDS:
+        from chemvas.bootstrap.document_layout import run
+    elif command in DOCUMENT_TEMPLATE_COMMANDS:
+        from chemvas.bootstrap.document_template import run
+    elif command in DOCUMENT_RENDER_COMMANDS:
+        from chemvas.bootstrap.document_render import run
+    else:
+        raise ValueError(f"Unknown headless command: {command}")
+    with _filtered_stderr():
+        return run(argv)
+
+
 def main() -> None:
     # `--ui qt` stays accepted for existing launchers; the browser editor is retired
     # (ADR 0068). Decide before importing Qt or starting its event loop.
@@ -246,8 +271,7 @@ def main() -> None:
         sys.platform == "win32"
         and sys.stdout is None
         and len(sys.argv) > 1
-        and sys.argv[1]
-        in {"-h", "--help", "--version", *dict(HEADLESS_SUBCOMMAND_HELP)}
+        and sys.argv[1] in {"-h", "--help", "--version", *HEADLESS_DISPATCH_COMMANDS}
     ):
         _windows_console_notice()
 
@@ -261,54 +285,7 @@ def main() -> None:
 
     if len(sys.argv) > 1 and sys.argv[1] in HEADLESS_DISPATCH_COMMANDS:
         _configure_headless_stdout_encoding()
-
-    if len(sys.argv) > 1 and sys.argv[1] in DOCUMENT_COMPOSITION_COMMANDS:
-        from chemvas.bootstrap.document_composition import run
-
-        raise SystemExit(run(sys.argv[1:]))
-
-    if len(sys.argv) > 1 and sys.argv[1] in DOCUMENT_LAYOUT_COMMANDS:
-        from chemvas.bootstrap.document_layout_check import run
-
-        with _filtered_stderr():
-            result = run(sys.argv[1:])
-        raise SystemExit(result)
-
-    if len(sys.argv) > 1 and sys.argv[1] in SCHEME_LAYOUT_COMMANDS:
-        from chemvas.bootstrap.document_layout import run
-
-        with _filtered_stderr():
-            result = run(sys.argv[1:])
-        raise SystemExit(result)
-
-    if len(sys.argv) > 1 and sys.argv[1] in DOCUMENT_TEMPLATE_COMMANDS:
-        from chemvas.bootstrap.document_template import run
-
-        with _filtered_stderr():
-            result = run(sys.argv[1:])
-        raise SystemExit(result)
-
-    if len(sys.argv) > 1 and sys.argv[1] in DOCUMENT_PATCH_COMMANDS:
-        from chemvas.bootstrap.document_patch import run
-
-        raise SystemExit(run(sys.argv[1:]))
-
-    if len(sys.argv) > 1 and sys.argv[1] in DOCUMENT_RENDER_COMMANDS:
-        from chemvas.bootstrap.document_render import run
-
-        with _filtered_stderr():
-            result = run(sys.argv[1:])
-        raise SystemExit(result)
-
-    if len(sys.argv) > 1 and sys.argv[1] in CDXML_REVIEW_COMMANDS:
-        from chemvas.bootstrap.cdxml_roundtrip import run
-
-        raise SystemExit(run(sys.argv[1:]))
-
-    if len(sys.argv) > 1 and sys.argv[1] in REACTION_ASSEMBLY_COMMANDS:
-        from chemvas.bootstrap.reaction_assembly import run
-
-        raise SystemExit(run(sys.argv[1:]))
+        raise SystemExit(_run_headless(sys.argv[1:]))
 
     _validate_desktop_arguments(sys.argv[1:])
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any, cast
 
 from PyQt6.QtCore import (
@@ -23,8 +24,9 @@ from chemvas.ui.export.export_painting import paint_scene_region
 from chemvas.ui.export.export_scope import exported_scene
 
 if TYPE_CHECKING:
-    from collections.abc import Sequence
+    from collections.abc import Iterator, Sequence
 
+    from PyQt6.QtGui import QPaintDevice
     from PyQt6.QtWidgets import QGraphicsItem, QGraphicsScene
 
 
@@ -58,6 +60,28 @@ def configure_pdf_writer(
         writer.setTitle(title)
 
 
+@contextmanager
+def _vector_painter(device: QPaintDevice, error: str) -> Iterator[QPainter]:
+    painter = QPainter()
+    if not painter.begin(device):
+        raise ValueError(error)
+    try:
+        yield painter
+    finally:
+        painter.end()
+
+
+@contextmanager
+def _clipboard_buffer(data: QByteArray, fmt: str) -> Iterator[QBuffer]:
+    buffer = QBuffer(data)
+    if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
+        raise ValueError(f"Failed to open {fmt} clipboard buffer.")
+    try:
+        yield buffer
+    finally:
+        buffer.close()
+
+
 def export_svg_file(
     scene: QGraphicsScene,
     path: str,
@@ -71,15 +95,12 @@ def export_svg_file(
         generator.setFileName(path)
         # Render at 72 dpi so 1 SVG user unit = 1 point => physical size = out_pt.
         configure_svg_generator(generator, plan, title)
-        painter = QPainter()
-        if not painter.begin(generator):
-            raise ValueError("Failed to open SVG output for writing.")
-        try:
+        with _vector_painter(
+            generator, "Failed to open SVG output for writing."
+        ) as painter:
             paint_scene_region(
                 painter, scene, plan, plan.out_w_pt, plan.out_h_pt, background
             )
-        finally:
-            painter.end()
 
 
 def render_svg_bytes(
@@ -90,25 +111,19 @@ def render_svg_bytes(
     title: str | None,
 ) -> bytes:
     buffer_data = QByteArray()
-    buffer = QBuffer(buffer_data)
-    if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
-        raise ValueError("Failed to open SVG clipboard buffer.")
-    try:
-        with exported_scene(scene, export_items):
-            generator = QSvgGenerator()
-            generator.setOutputDevice(buffer)
-            configure_svg_generator(generator, plan, title)
-            painter = QPainter()
-            if not painter.begin(generator):
-                raise ValueError("Failed to render SVG clipboard data.")
-            try:
-                paint_scene_region(
-                    painter, scene, plan, plan.out_w_pt, plan.out_h_pt, background
-                )
-            finally:
-                painter.end()
-    finally:
-        buffer.close()
+    with (
+        _clipboard_buffer(buffer_data, "SVG") as buffer,
+        exported_scene(scene, export_items),
+    ):
+        generator = QSvgGenerator()
+        generator.setOutputDevice(buffer)
+        configure_svg_generator(generator, plan, title)
+        with _vector_painter(
+            generator, "Failed to render SVG clipboard data."
+        ) as painter:
+            paint_scene_region(
+                painter, scene, plan, plan.out_w_pt, plan.out_h_pt, background
+            )
     return bytes(cast("Any", buffer_data))
 
 
@@ -127,13 +142,10 @@ def export_pdf_file(
         # Qt rounds custom pages to whole points. Fit the source to the actual
         # device so a downward rounding cannot crop the right/bottom edge.
         target_w, target_h = writer.width(), writer.height()
-        painter = QPainter()
-        if not painter.begin(writer):
-            raise ValueError("Failed to open PDF output for writing.")
-        try:
+        with _vector_painter(
+            writer, "Failed to open PDF output for writing."
+        ) as painter:
             paint_scene_region(painter, scene, plan, target_w, target_h, background)
-        finally:
-            painter.end()
 
 
 def render_pdf_bytes(
@@ -144,24 +156,16 @@ def render_pdf_bytes(
     title: str | None,
 ) -> bytes:
     buffer_data = QByteArray()
-    buffer = QBuffer(buffer_data)
-    if not buffer.open(QIODevice.OpenModeFlag.WriteOnly):
-        raise ValueError("Failed to open PDF clipboard buffer.")
-    try:
-        with exported_scene(scene, export_items):
-            writer = QPdfWriter(buffer)
-            configure_pdf_writer(writer, plan, int(POINTS_PER_INCH), title)
-            painter = QPainter()
-            if not painter.begin(writer):
-                raise ValueError("Failed to render PDF clipboard data.")
-            try:
-                paint_scene_region(
-                    painter, scene, plan, writer.width(), writer.height(), background
-                )
-            finally:
-                painter.end()
-    finally:
-        buffer.close()
+    with (
+        _clipboard_buffer(buffer_data, "PDF") as buffer,
+        exported_scene(scene, export_items),
+    ):
+        writer = QPdfWriter(buffer)
+        configure_pdf_writer(writer, plan, int(POINTS_PER_INCH), title)
+        with _vector_painter(writer, "Failed to render PDF clipboard data.") as painter:
+            paint_scene_region(
+                painter, scene, plan, writer.width(), writer.height(), background
+            )
     return bytes(cast("Any", buffer_data))
 
 

@@ -5,29 +5,26 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from .cdxml_consumer_scene import numbers
+
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
-
-
-def _coordinates(value: str, count: int) -> tuple[float, ...]:
-    try:
-        result = tuple(map(float, value.split()))
-    except ValueError as exc:
-        raise ValueError("CDXML paint geometry must be numeric") from exc
-    if len(result) != count or not all(math.isfinite(n) for n in result):
-        raise ValueError("CDXML paint geometry must be finite")
-    return result
 
 
 def line_overlaps_filled_rectangle(
     arrow: ET.Element, rectangle: ET.Element, width: str
 ) -> bool:
     """Positive-area overlap of the flat-capped stroke and the rectangle fill."""
-    tx, ty, _ = _coordinates(arrow.get("Tail3D", ""), 3)
-    hx, hy, _ = _coordinates(arrow.get("Head3D", ""), 3)
-    stroke = _coordinates(width, 1)[0]
+    tx, ty, _ = numbers(arrow.get("Tail3D", ""), 3, context="paint")
+    hx, hy, _ = numbers(arrow.get("Head3D", ""), 3, context="paint")
+    stroke = numbers(width, 1, context="paint")[0]
     return stroke_overlaps_box(
-        tx, ty, hx, hy, stroke, _coordinates(rectangle.get("BoundingBox", ""), 4)
+        tx,
+        ty,
+        hx,
+        hy,
+        stroke,
+        numbers(rectangle.get("BoundingBox", ""), 4, context="paint"),
     )
 
 

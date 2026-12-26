@@ -14,6 +14,7 @@ from chemvas.domain.document import (
     is_document_number,
     is_hex_color,
 )
+from chemvas.domain.document.source_digest import validate_source_digest
 from chemvas.features.annotations import sanitize_note_html
 
 MAX_LAYOUT_ROWS = 128
@@ -79,15 +80,7 @@ def validate_layout_request(
         raise ValueError(f"layout format must be {_FORMAT!r}")
     if type(root["version"]) is not int or root["version"] != 1:
         raise ValueError("layout version must be 1")
-    digest = root["source_sha256"]
-    if (
-        not isinstance(digest, str)
-        or len(digest) != 64
-        or any(character not in "0123456789abcdef" for character in digest)
-    ):
-        raise ValueError("source_sha256 must be 64 lowercase hexadecimal characters")
-    if digest != source_sha256:
-        raise ValueError("source_sha256 does not match the exact input document bytes")
+    digest = validate_source_digest(root["source_sha256"], source_sha256)
     if state.get("calculation_plan") is not None:
         raise ValueError(
             "explicit scheme layout supports 2D drawings without a Calculation Plan; "

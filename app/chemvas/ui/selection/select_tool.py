@@ -79,6 +79,11 @@ class SelectTool(SelectionDragMixin, Tool):
         self._active_handle = None
         self._handle_target = None
         self._handle_before_state = None
+        self._reset_handle_toggle()
+
+    def _reset_handle_toggle(self) -> None:
+        self._clear_pending_handle_toggle()
+        self._reset_selection_drag_state()
 
     def _cancel_handle_drag(
         self,
@@ -86,37 +91,10 @@ class SelectTool(SelectionDragMixin, Tool):
         *,
         token=None,
     ) -> None:
-        if token is None:
-            if self._drag_transaction is None:
-                self._clear_handle_drag_state()
-                self._clear_pending_handle_toggle()
-                self._reset_selection_drag_state()
-                return
-            token = self._require_drag_token()
-        try:
-            self._cancel_drag_transaction(token, original_error)
-        finally:
-            if self._drag_transaction is None:
-                self._clear_handle_drag_state()
-                self._clear_pending_handle_toggle()
-                self._reset_selection_drag_state()
+        self._cancel_drag(self._clear_handle_drag_state, original_error, token=token)
 
-    def _cancel_rotation_drag(
-        self,
-        original_error: BaseException | None = None,
-        *,
-        token=None,
-    ) -> None:
-        if token is None:
-            if self._drag_transaction is None:
-                self._rotation_session = None
-                return
-            token = self._require_drag_token()
-        try:
-            self._cancel_drag_transaction(token, original_error)
-        finally:
-            if self._drag_transaction is None:
-                self._rotation_session = None
+    def _reset_rotation_drag(self) -> None:
+        self._rotation_session = None
 
     def _commit_rotation_drag(self) -> None:
         session = self._rotation_session
@@ -186,7 +164,7 @@ class SelectTool(SelectionDragMixin, Tool):
             self._cancel_lasso()
             return
         if self._rotation_session is not None:
-            self._cancel_rotation_drag()
+            self._cancel_drag(self._reset_rotation_drag)
             return
         if self._active_handle is not None:
             self._cancel_handle_drag()
@@ -199,8 +177,6 @@ class SelectTool(SelectionDragMixin, Tool):
                     self._clear_pending_handle_toggle()
             return
         self._clear_handle_drag_state()
-        self._clear_pending_handle_toggle()
-        self._reset_selection_drag_state()
 
     def _commit_handle_drag(self) -> None:
         target = self._handle_target
@@ -221,37 +197,29 @@ class SelectTool(SelectionDragMixin, Tool):
                     ),
                 )
 
-        try:
-            self._commit_drag_transaction(commit)
-        except Exception:
-            if self._drag_transaction is None:
-                self._clear_handle_drag_state()
-                self._clear_pending_handle_toggle()
-                self._reset_selection_drag_state()
-            raise
-        self._clear_handle_drag_state()
-        self._clear_pending_handle_toggle()
-        self._reset_selection_drag_state()
+        self._commit_drag_and_reset(commit, self._clear_handle_drag_state)
 
-    def _commit_pending_handle_toggle(self, operation) -> None:
+    def _commit_pending_handle_toggle(self, item, action, *, arrow: bool) -> None:
         self._require_drag_token()
 
         def commit(owner) -> None:
-            operation()
+            if action == "show":
+                if arrow:
+                    self._show_arrow_handles_for_item(self.canvas, item)
+                elif item.data(0) == "orbital":
+                    self.canvas.services.handle_overlay_service.show_orbital_handles(
+                        item
+                    )
+                else:
+                    self.canvas.services.handle_overlay_service.show_shape_handles(item)
+            elif action == "hide":
+                self.canvas.services.handle_overlay_service.clear_handles()
             self._ensure_drag_owner(
                 owner,
                 phase="applying its pending handle toggle",
             )
 
-        try:
-            self._commit_drag_transaction(commit)
-        except Exception:
-            if self._drag_transaction is None:
-                self._clear_pending_handle_toggle()
-                self._reset_selection_drag_state()
-            raise
-        self._clear_pending_handle_toggle()
-        self._reset_selection_drag_state()
+        self._commit_drag_and_reset(commit, self._reset_handle_toggle)
 
     def _handle_toggle_action_for_item(self, item) -> str:
         if self.canvas.runtime_state.handle_state.target is item and bool(
@@ -260,56 +228,42 @@ class SelectTool(SelectionDragMixin, Tool):
             return "hide"
         return "show"
 
-    def _begin_object_handle_toggle_or_drag(
-        self,
-        item,
-        press_pos,
-        *,
-        snapshot=None,
-    ) -> bool:
+    def _prepare_handle_toggle_or_drag(self, item, press_pos, snapshot) -> str | None:
         if snapshot is None:
             snapshot = selection_snapshot_for(self.canvas)
         atom_ids, selection_items = self._selection_drag_context(snapshot)
         if not atom_ids and not selection_items:
-            return False
+            return None
         handle_target = self.canvas.runtime_state.handle_state.target
         action = self._handle_toggle_action_for_item(item)
         if not self._begin_selection_drag(atom_ids, selection_items, press_pos):
-            return False
+            return None
         try:
             if handle_target is not None and handle_target is not item:
                 self.canvas.services.handle_overlay_service.clear_handles()
-            self._pending_object_handle_item = item
-            self._pending_object_handle_action = action
         except Exception as original_error:
             self._cancel_selection_drag(original_error)
             raise
+        return action
+
+    def _begin_object_handle_toggle_or_drag(
+        self, item, press_pos, *, snapshot=None
+    ) -> bool:
+        action = self._prepare_handle_toggle_or_drag(item, press_pos, snapshot)
+        if action is None:
+            return False
+        self._pending_object_handle_item = item
+        self._pending_object_handle_action = action
         return True
 
     def _begin_arrow_handle_toggle_or_drag(
-        self,
-        item,
-        press_pos,
-        *,
-        snapshot=None,
+        self, item, press_pos, *, snapshot=None
     ) -> bool:
-        if snapshot is None:
-            snapshot = selection_snapshot_for(self.canvas)
-        atom_ids, selection_items = self._selection_drag_context(snapshot)
-        if not atom_ids and not selection_items:
+        action = self._prepare_handle_toggle_or_drag(item, press_pos, snapshot)
+        if action is None:
             return False
-        handle_target = self.canvas.runtime_state.handle_state.target
-        action = self._handle_toggle_action_for_item(item)
-        if not self._begin_selection_drag(atom_ids, selection_items, press_pos):
-            return False
-        try:
-            if handle_target is not None and handle_target is not item:
-                self.canvas.services.handle_overlay_service.clear_handles()
-            self._pending_arrow_handle_item = item
-            self._pending_arrow_handle_action = action
-        except Exception as original_error:
-            self._cancel_selection_drag(original_error)
-            raise
+        self._pending_arrow_handle_item = item
+        self._pending_arrow_handle_action = action
         return True
 
     def _selected_arrow_item_for_handle_toggle(self, snapshot) -> object | None:
@@ -475,7 +429,9 @@ class SelectTool(SelectionDragMixin, Tool):
                 )
                 self._ensure_drag_owner(token, phase="turning its selection")
             except Exception as original_error:
-                self._cancel_rotation_drag(original_error, token=token)
+                self._cancel_drag(
+                    self._reset_rotation_drag, original_error, token=token
+                )
                 raise
             return True
         if self._active_handle is not None:
@@ -551,37 +507,21 @@ class SelectTool(SelectionDragMixin, Tool):
         # The final pointer position matters even when Qt coalesces every move
         # frame. Resolve it before deciding whether this was a handle click.
         self._move_selection_to(self.context.scene_pos_from_event(event))
-        if self._pending_arrow_handle_item is not None and not self._moved:
-            item = self._pending_arrow_handle_item
-            action = self._pending_arrow_handle_action
-
-            def apply_toggle() -> None:
-                if action == "show":
-                    self._show_arrow_handles_for_item(self.canvas, item)
-                elif action == "hide":
-                    self.canvas.services.handle_overlay_service.clear_handles()
-
-            self._commit_pending_handle_toggle(apply_toggle)
-            return True
-        if self._pending_object_handle_item is not None and not self._moved:
-            item = self._pending_object_handle_item
-            action = self._pending_object_handle_action
-
-            def apply_toggle() -> None:
-                if action == "show":
-                    if item.data(0) == "orbital":
-                        self.canvas.services.handle_overlay_service.show_orbital_handles(
-                            item
-                        )
-                    else:
-                        self.canvas.services.handle_overlay_service.show_shape_handles(
-                            item
-                        )
-                elif action == "hide":
-                    self.canvas.services.handle_overlay_service.clear_handles()
-
-            self._commit_pending_handle_toggle(apply_toggle)
-            return True
+        if not self._moved:
+            if self._pending_arrow_handle_item is not None:
+                self._commit_pending_handle_toggle(
+                    self._pending_arrow_handle_item,
+                    self._pending_arrow_handle_action,
+                    arrow=True,
+                )
+                return True
+            if self._pending_object_handle_item is not None:
+                self._commit_pending_handle_toggle(
+                    self._pending_object_handle_item,
+                    self._pending_object_handle_action,
+                    arrow=False,
+                )
+                return True
         if self._start_pos is None and not self._drag_selection:
             self._clear_pending_handle_toggle()
             return False

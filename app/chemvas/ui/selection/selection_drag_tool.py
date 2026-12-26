@@ -252,6 +252,17 @@ class SelectionDragMixin:
             raise
         self._release_drag_transaction(token)
 
+    def _commit_drag_and_reset(
+        self, commit: Callable[[_DragTransactionToken], None], reset: Callable[[], None]
+    ) -> None:
+        try:
+            self._commit_drag_transaction(commit)
+        except Exception:
+            if self._drag_transaction is None:
+                reset()
+            raise
+        reset()
+
     def _push_drag_history(
         self,
         owner: _DragTransactionToken,
@@ -263,22 +274,30 @@ class SelectionDragMixin:
         push_savable_native_geometry(self.canvas, owner.history_service, command)
         owner.pushed = True
 
+    def _cancel_drag(
+        self,
+        reset: Callable[[], None],
+        original_error: BaseException | None = None,
+        *,
+        token: _DragTransactionToken | None = None,
+    ) -> None:
+        # A restore can start another gesture. Never clear its state.
+        if token is None:
+            token = self._drag_transaction
+        try:
+            if token is not None:
+                self._cancel_drag_transaction(token, original_error)
+        finally:
+            if self._drag_transaction is None:
+                reset()
+
     def _cancel_selection_drag(
         self,
         original_error: BaseException | None = None,
         *,
         token: _DragTransactionToken | None = None,
     ) -> None:
-        if token is None:
-            if self._drag_transaction is None:
-                self._reset_selection_drag_state()
-                return
-            token = self._require_drag_token()
-        try:
-            self._cancel_drag_transaction(token, original_error)
-        finally:
-            if self._drag_transaction is None:
-                self._reset_selection_drag_state()
+        self._cancel_drag(self._reset_selection_drag_state, original_error, token=token)
 
     def _begin_selection_drag(
         self, atom_ids: set[int], selection_items: list, start_pos
