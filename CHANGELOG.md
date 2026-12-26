@@ -18,6 +18,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   original image stays editable when pasted into Chemvas.
 - Copy and Export Figure no longer add blank margins around notes after
   turning off the border or setting the background to 0% opacity.
+- Saving a drawing with orbitals keeps the active note's cursor and its
+  Undo and Redo history.
 - Saving while a new note is empty keeps the text cursor ready without
   saving a blank note. Leaving it empty no longer prompts to save changes.
 - Redo after a paste restores the selected atoms, individual bonds and

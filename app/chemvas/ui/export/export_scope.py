@@ -123,11 +123,23 @@ def exported_scene(
         item for item in scene.items() if item.isVisible() and item not in export_set
     ]
     outlined = set_label_outline_mode(expanded_export_items, True)
-    for item in hidden:
-        item.setVisible(False)
+    editor = scene.focusItem()
+    if isinstance(editor, NoteItem) and editor in hidden:
+        # Hiding a focused note ends its edit and may delete an empty draft.
+        # Keep the caret and text Undo alive while painting another object.
+        hidden.remove(editor)
+        original_opacity = editor.opacity()
+    else:
+        editor = None
     try:
+        if editor is not None:
+            editor.setOpacity(0.0)
+        for item in hidden:
+            item.setVisible(False)
         yield
     finally:
+        if editor is not None:
+            editor.setOpacity(original_opacity)
         for item in hidden:
             item.setVisible(True)
         set_label_outline_mode(outlined, False)

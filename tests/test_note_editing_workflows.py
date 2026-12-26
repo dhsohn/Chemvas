@@ -19,7 +19,7 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QToolButton
+from PyQt6.QtWidgets import QApplication, QMessageBox, QToolButton
 
 from chemvas.ui.annotations.materialize import create_note_item_from_state
 from chemvas.ui.annotations.state import note_state_dict
@@ -783,6 +783,60 @@ def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
     assert not canvas.runtime_state.note_items()
     assert not window.services.canvas_document_service.is_dirty(canvas)
     assert not window.isWindowModified()
+    history.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize("blank", [False, True])
+@pytest.mark.parametrize("fail_render", [False, True])
+def test_orbital_save_preserves_live_note_and_text_history(
+    drawing, tmp_path, monkeypatch, blank, fail_render
+):
+    window, canvas = drawing
+    _tool(window, "orbital")
+    _click(canvas, QPointF(-80, 0))
+    path = tmp_path / "orbital.cdxml"
+    assert window.services.document_action_service.save_canvas_to_path(
+        window, str(path)
+    )
+    original = path.read_bytes()
+    assert b"<embeddedobject" in original
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    _tool(window, "note")
+    _click(canvas, QPointF(40, 40))
+    note = canvas.runtime_state.note_items()[0]
+    QTest.keyClicks(canvas, "reagent")
+    if blank:
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    if fail_render:
+        note.setOpacity(0.625)
+
+        def fail(*args, **kwargs):
+            assert note.hasFocus() and note.effectiveOpacity() == 0
+            raise RuntimeError("orbital rendering failed")
+
+        monkeypatch.setattr(canvas.scene(), "render", fail)
+
+    # Check the renderer's cleanup before a modal warning can take focus.
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus()
+    assert note.opacity() == (0.625 if fail_render else 1.0)
+    history.verify_stack_snapshot(stacks)
+    if fail_render:
+        assert len(warnings) == 1 and "orbital rendering failed" in warnings[0]
+        assert path.read_bytes() == original
+    else:
+        assert not warnings
+        notes = read_payload(path.read_bytes())["state"]["notes"]
+        assert [n["text"] for n in notes] == ([] if blank else ["reagent"])
+    if blank:
+        _redo(canvas)
+    else:
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus()
+    assert note.toPlainText() == ("reagent" if blank else "")
     history.verify_stack_snapshot(stacks)
 
 
