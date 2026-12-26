@@ -688,8 +688,9 @@ class CanvasNoteController:
         cursor.select(QTextCursor.SelectionType.Document)
         return cursor
 
-    def text_format_state(self) -> dict[str, bool | float | None]:
-        """Only mark a format active when the entire current target shares it."""
+    def _target_formats(
+        self,
+    ) -> tuple[list[QTextCharFormat], list[float], list[Qt.AlignmentFlag]]:
         formats = []
         sizes = []
         alignments = []
@@ -719,6 +720,11 @@ class CanvasNoteController:
                         sizes.append(self._text_point_size(fragment.charFormat(), item))
                     iterator = iterator.__iadd__(1)
                 block = block.next()
+        return formats, sizes, alignments
+
+    def text_format_state(self) -> dict[str, bool | float | None]:
+        """Only mark a format active when the entire current target shares it."""
+        formats, sizes, alignments = self._target_formats()
         return {
             "size": sizes[0] if sizes and len(set(sizes)) == 1 else None,
             "bold": bool(formats)
@@ -870,6 +876,9 @@ class CanvasNoteController:
         self._apply_to_target_notes(apply)
 
     def set_text_font_family(self, family: str) -> None:
+        formats, _, _ = self._target_formats()
+        if formats and all(fmt.fontFamilies() == [family] for fmt in formats):
+            return
         self._merge_text_char_format(
             lambda _current, fmt: fmt.setFontFamilies([family])
         )

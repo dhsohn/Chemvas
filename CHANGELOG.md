@@ -16,7 +16,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Clicking the current paragraph alignment again in a note keeps Redo.
+- Choosing the current font or paragraph alignment again in a note keeps Redo.
 - Aligning a selected line in a note leaves the next paragraph alone when
   the selection stops at the start of that paragraph.
 - Canvas Size keeps custom dimensions when you switch to another size and

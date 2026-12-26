@@ -206,6 +206,35 @@ def test_actual_font_menu_preserves_selected_text_scope_and_editor(drawing):
     assert note.toHtml() == before
 
 
+def test_reselecting_the_font_keeps_redo_but_still_updates_mixed_text(
+    drawing, tmp_path
+):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "Pd/C")
+    _select(note, 0, 2)
+    _font_menu(window, "Courier New")
+    actions = window.services.document_action_service
+    assert actions.save_canvas_to_path(window, str(tmp_path / "catalyst.cdxml"))
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    QTest.keyClicks(canvas, " 5%")
+    _window_key(window, keys.Undo)
+    assert note.toPlainText() == "Pd/C" and note.document().isRedoAvailable()
+    _select(note, 2, 0)
+    _font_menu(window, "Courier New")
+    assert note.textCursor().selectedText() == "Pd" and not window.isWindowModified()
+    _window_key(window, keys.Redo)
+    assert note.toPlainText() == "Pd/C 5%"
+
+    # The cursor ends in the matching part, but the rest still needs formatting.
+    _select(note, 4, 0)
+    assert _char_format(note, 3).fontFamilies() != ["Courier New"]
+    _font_menu(window, "Courier New")
+    assert _char_format(note, 3).fontFamilies() == ["Courier New"]
+    _window_key(window, keys.Undo)
+    assert _char_format(note, 3).fontFamilies() != ["Courier New"]
+
+
 @pytest.mark.parametrize("exit_route", ["tool", "other-widget"])
 def test_font_popup_cancel_keeps_editor_until_a_real_focus_exit(drawing, exit_route):
     window, canvas = drawing
