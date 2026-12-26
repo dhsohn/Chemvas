@@ -480,6 +480,9 @@ class OrbitalItem(QGraphicsItemGroup):
         base_handle_dist: float,
     ) -> None:
         super().__init__()
+        # The children paint the orbital. Qt's group would add a selection
+        # rectangle even in figure exports, outside our selection overlays.
+        self.setFlag(self.GraphicsItemFlag.ItemHasNoContents, True)
         for lobe in lobes:
             self.addToGroup(lobe)
         record = orbital_from_state(state)

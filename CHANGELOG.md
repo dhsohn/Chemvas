@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A selected orbital no longer has a black rectangular border in exported
+  figures. Both Whole canvas and Selection only keep the orbital's outline.
+
 ## [0.35.1] - 2026-12-27
 
 ### Fixed

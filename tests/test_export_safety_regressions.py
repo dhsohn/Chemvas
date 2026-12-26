@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 
 import pytest
 from PIL import Image, PngImagePlugin
-from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QImage, QPen
 from PyQt6.QtWidgets import QApplication, QGraphicsScene
 
@@ -41,6 +41,22 @@ def _state(atoms=()):
             "bonds": [],
         }
     )
+
+
+@pytest.mark.parametrize("scope", ["sheet", "selection"])
+def test_selected_orbital_exports_without_a_selection_rectangle(tmp_path, scope):
+    with offscreen_canvas(_state(), command="orbital-export") as (canvas, service):
+        canvas.services.tool_mode_controller.set_orbital_type("p")
+        orbital = canvas.services.scene_decoration_service.add_orbital(QPointF(0, 0))
+        clean = tmp_path / "unselected.png"
+        selected = tmp_path / "selected.png"
+        service.export_figure(str(clean), fmt="png")
+        orbital.setSelected(True)
+        service.export_figure(str(selected), fmt="png", scope=scope)
+        assert orbital.isSelected()
+        with Image.open(clean) as reference, Image.open(selected) as result:
+            assert reference.getbbox() is not None
+            assert result == reference
 
 
 @pytest.mark.parametrize("image_format", ["PNG", "JPEG"])
