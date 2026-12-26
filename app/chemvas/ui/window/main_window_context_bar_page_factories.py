@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QColor, QKeySequence
+from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
@@ -208,6 +208,7 @@ def build_select_page(
 
     def apply_rotation() -> None:
         rotate_selection(window, float(angle_input.value()))
+        focus_canvas()
 
     apply_button = action_button("Rotate", "Rotate the selection by the entered angle")
     apply_button.setObjectName("rotateApplyButton")
@@ -216,7 +217,9 @@ def build_select_page(
     line_edit = angle_input.lineEdit()
     if line_edit is not None:
         line_edit.returnPressed.connect(apply_button.click)
-        line_edit.returnPressed.connect(focus_canvas)
+    cancel = QShortcut(QKeySequence(Qt.Key.Key_Escape), angle_input)
+    cancel.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+    cancel.activated.connect(focus_canvas)
     layout.addWidget(apply_button)
 
     layout.addWidget(divider())

@@ -86,3 +86,31 @@ def test_rotate_menu_takes_an_angle_without_sending_digits_to_the_drawing(
     assert abs(y1 - y0) == pytest.approx(abs(u1 - u0))
     QTest.keyClick(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert positions() == before
+
+
+@pytest.mark.parametrize("finish", ["cancel", "button"])
+def test_leaving_angle_input_returns_shortcuts_to_the_canvas(drawing, finish):
+    window, canvas = drawing
+    populate(canvas, "bond")
+    canvas.services.selection.select_all()
+    _menu_action(window, "Edit", "Rotate...").trigger()
+    QApplication.processEvents()
+    angle = window.findChild(QSpinBox, "rotateAngleInput")
+    history = canvas.services.history_service.state.history
+    size = len(history)
+    QTest.keyClicks(angle, "60")
+    if finish == "cancel":
+        QTest.keyClick(angle, Qt.Key.Key_Escape)
+    else:
+        button = window.findChild(QToolButton, "rotateApplyButton")
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert len(history) == size + 1
+    QApplication.processEvents()
+    assert canvas.hasFocus()
+    if finish == "button":
+        QTest.keyClick(
+            QApplication.focusWidget(),
+            Qt.Key.Key_Z,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+    assert len(history) == size
