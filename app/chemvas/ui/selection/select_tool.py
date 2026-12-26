@@ -96,6 +96,23 @@ class SelectTool(SelectionDragMixin, Tool):
     def _reset_rotation_drag(self) -> None:
         self._rotation_session = None
 
+    def _update_rotation_drag(self, scene_pos, modifiers) -> None:
+        token = self._require_drag_token()
+        snap_step = (
+            ROTATION_SNAP_STEP_DEGREES
+            if modifiers & Qt.KeyboardModifier.ShiftModifier
+            else None
+        )
+        try:
+            self._prepare_drag_mutation(token)
+            self.context.update_rotation_drag(
+                self._rotation_session, scene_pos, snap_step=snap_step
+            )
+            self._ensure_drag_owner(token, phase="turning its selection")
+        except Exception as original_error:
+            self._cancel_drag(self._reset_rotation_drag, original_error, token=token)
+            raise
+
     def _commit_rotation_drag(self) -> None:
         session = self._rotation_session
         self._require_drag_token()
@@ -415,24 +432,9 @@ class SelectTool(SelectionDragMixin, Tool):
             self._lasso.extend(self.context.scene_pos_from_event(event))
             return True
         if self._rotation_session is not None:
-            scene_pos = self.context.scene_pos_from_event(event)
-            token = self._require_drag_token()
-            snap_step = (
-                ROTATION_SNAP_STEP_DEGREES
-                if event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-                else None
+            self._update_rotation_drag(
+                self.context.scene_pos_from_event(event), event.modifiers()
             )
-            try:
-                self._prepare_drag_mutation(token)
-                self.context.update_rotation_drag(
-                    self._rotation_session, scene_pos, snap_step=snap_step
-                )
-                self._ensure_drag_owner(token, phase="turning its selection")
-            except Exception as original_error:
-                self._cancel_drag(
-                    self._reset_rotation_drag, original_error, token=token
-                )
-                raise
             return True
         if self._active_handle is not None:
             # The press captures the target's state together with the handle.
@@ -499,6 +501,13 @@ class SelectTool(SelectionDragMixin, Tool):
                 self._finish_lasso(self.context.scene_pos_from_event(event))
             return True
         if self._rotation_session is not None:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return True
+            # Qt can omit the final move. Keep a snapped preview if Shift
+            # alone was released after the pointer stopped.
+            scene_pos = self.context.scene_pos_from_event(event)
+            if scene_pos != self._rotation_session.last_pos:
+                self._update_rotation_drag(scene_pos, event.modifiers())
             self._commit_rotation_drag()
             return True
         if self._active_handle is not None:

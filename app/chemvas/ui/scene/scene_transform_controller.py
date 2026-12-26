@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QPointF, QRectF
@@ -98,6 +98,10 @@ class RotationDragSession:
     item_states: tuple[tuple[QGraphicsItem, dict], ...]
     before_coords_3d: dict[int, tuple[float, float, float]]
     angle_degrees: float = 0.0
+    last_pos: QPointF = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.last_pos = QPointF(self.press_pos)
 
 
 class SceneTransformController:
@@ -675,6 +679,7 @@ class SceneTransformController:
         angle = rotation_drag_angle(
             session.center, session.press_pos, pos, snap_step=snap_step
         )
+        session.last_pos = QPointF(pos)
         if angle == session.angle_degrees:
             return
         session.angle_degrees = angle

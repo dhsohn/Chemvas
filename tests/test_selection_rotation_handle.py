@@ -184,6 +184,43 @@ def test_dragging_the_knob_rotates_the_selection_as_one_history_step(drawing):
     _assert_rotated(canvas, (a, b), before, 90.0)
 
 
+@pytest.mark.parametrize("preview", [False, True])
+def test_group_rotation_uses_release_when_the_last_move_is_missing(drawing, preview):
+    window, canvas = drawing
+    ids = _bonded_pair(canvas)
+    # The arrow spans the group, so the pivot stays at the origin.
+    canvas.services.scene_decoration_service.add_arrow(
+        QPointF(-80, -65), QPointF(80, 65), "arrow"
+    )
+    note = canvas.services.note_controller.create_text_note(QPointF(-48, 20), "A")
+    _select_all(window, canvas)
+    _ctrl(canvas, Qt.Key.Key_G)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    assert before["groups"]
+    positions = _positions(canvas, *ids)
+    viewport = canvas.viewport()
+    start = _knob_screen_pos(canvas, _knob(canvas))
+    end = _swept(canvas, start, ORIGIN, 80)
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    if preview:
+        QTest.mouseMove(viewport, _swept(canvas, start, ORIGIN, 30), 30)
+        assert 25 < note.rotation() < 35
+    QTest.mouseRelease(
+        viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, end
+    )
+    QApplication.processEvents()
+
+    _assert_rotated(canvas, ids, positions, 75)
+    assert note.rotation() == 75
+    after = snapshot()
+    assert after["groups"] == before["groups"]
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert snapshot() == before
+    _redo(canvas)
+    assert snapshot() == after
+
+
 def test_escape_cancels_a_rotation_drag(drawing, tmp_path):
     window, canvas = drawing
     set_zoom_percent_for_window(window, 200)
@@ -225,7 +262,10 @@ def test_a_click_on_the_knob_without_moving_changes_nothing(drawing, tmp_path):
     assert not window.isWindowModified()
 
 
-def test_a_drag_back_to_its_start_restores_the_positions_exactly(drawing):
+@pytest.mark.parametrize("preview_return", [False, True])
+def test_a_drag_back_to_its_start_restores_the_positions_exactly(
+    drawing, preview_return
+):
     window, canvas = drawing
     set_zoom_percent_for_window(window, 200)
     # Coordinates that floating-point rotation by zero does not reproduce.
@@ -244,7 +284,8 @@ def test_a_drag_back_to_its_start_restores_the_positions_exactly(drawing):
     QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
     QTest.mouseMove(viewport, away, 30)
     assert _positions(canvas, a, b) != before
-    QTest.mouseMove(viewport, start, 30)
+    if preview_return:
+        QTest.mouseMove(viewport, start, 30)
     QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=start)
     QApplication.processEvents()
 
@@ -253,7 +294,8 @@ def test_a_drag_back_to_its_start_restores_the_positions_exactly(drawing):
     assert len(history.state.history) == count
 
 
-def test_shift_snaps_the_sweep_to_fifteen_degree_steps(drawing):
+@pytest.mark.parametrize("release_shift_first", [False, True])
+def test_shift_snaps_the_sweep_to_fifteen_degree_steps(drawing, release_shift_first):
     window, canvas = drawing
     set_zoom_percent_for_window(window, 200)
     a, b = _bonded_pair(canvas)
@@ -273,9 +315,12 @@ def test_shift_snaps_the_sweep_to_fifteen_degree_steps(drawing):
         Qt.KeyboardModifier.ShiftModifier,
     )
     QApplication.sendEvent(viewport, move)
-    QTest.mouseRelease(
-        viewport, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.ShiftModifier, end
+    modifiers = (
+        Qt.KeyboardModifier.NoModifier
+        if release_shift_first
+        else Qt.KeyboardModifier.ShiftModifier
     )
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, modifiers, end)
     QApplication.processEvents()
 
     _assert_rotated(canvas, (a, b), before, 75.0)

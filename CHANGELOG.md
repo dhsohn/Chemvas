@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Quick drags of the rotation handle now turn the selection to the point
+  where you release the mouse. Returning to the starting point leaves
+  the drawing and Undo history unchanged.
 - In a note, confirming the current font size or pressing a size button
   at the 6 or 96 pt limit no longer clears Redo.
 - A dialog belonging to the current drawing, such as Open Error or About,
