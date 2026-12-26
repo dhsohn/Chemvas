@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Cancelling Close Window, including cancelling Save As from the close
+  prompt, keeps the selected text and undo history in the note being edited.
 - Changing the zoom percentage or cancelling the zoom dialog keeps the
   current note selection and text Undo history.
 - The note formatting buttons now follow the cursor when you move with

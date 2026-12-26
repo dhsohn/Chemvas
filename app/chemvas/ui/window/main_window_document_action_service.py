@@ -1029,17 +1029,18 @@ class MainWindowDocumentActionService:
         name = documents.display_name(canvas)
         window.raise_()
         window.activateWindow()
-        choice = message_box.question(
-            window,
-            "Save Changes",
-            f"Save changes to {name} before closing?",
-            (
-                QMessageBox.StandardButton.Save
-                | QMessageBox.StandardButton.Discard
-                | QMessageBox.StandardButton.Cancel
-            ),
-            QMessageBox.StandardButton.Save,
-        )
+        with keep_note_editor_during_dialog(canvas):
+            choice = message_box.question(
+                window,
+                "Save Changes",
+                f"Save changes to {name} before closing?",
+                (
+                    QMessageBox.StandardButton.Save
+                    | QMessageBox.StandardButton.Discard
+                    | QMessageBox.StandardButton.Cancel
+                ),
+                QMessageBox.StandardButton.Save,
+            )
         if choice == QMessageBox.StandardButton.Save:
             return self.save_canvas(window, canvas=canvas)
         if choice == QMessageBox.StandardButton.Discard:

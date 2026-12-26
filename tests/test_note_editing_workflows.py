@@ -880,6 +880,51 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     assert not window.isWindowModified()
 
 
+@pytest.mark.parametrize("choose_save", [False, True])
+def test_cancel_close_returns_to_selected_note_text(drawing, monkeypatch, choose_save):
+    window, canvas = drawing
+    _tool(window, "note")
+    _click(canvas, QPointF(-80, 35))
+    QTest.keyClicks(canvas, "Pd/C 10%")
+    note = canvas.runtime_state.note_items()[0]
+    for _ in range(3):
+        _key(canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+    assert note.textCursor().selectedText() == "10%"
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    dialogs = []
+
+    def cancel_dialog(parent, title, *args, **kwargs):
+        dialogs.append(title)
+        dialog = QDialog(parent)
+        QTimer.singleShot(60, dialog.reject)
+        dialog.exec()
+        return "", ""
+
+    def confirm(*args, **kwargs):
+        cancel_dialog(*args, **kwargs)
+        return (
+            QMessageBox.StandardButton.Save
+            if choose_save
+            else QMessageBox.StandardButton.Cancel
+        )
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", cancel_dialog)
+    assert not window.close()
+    assert len(dialogs) == (2 if choose_save else 1)
+    assert window.isVisible() and window.isWindowModified()
+    history.verify_stack_snapshot(stacks)
+    activate(window)
+    assert note.hasFocus() and not note.format_popup_open
+    assert note.textCursor().selectedText() == "10%"
+    QTest.keyClicks(canvas, "5%")
+    assert note.toPlainText() == "Pd/C 5%"
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.toPlainText() == "Pd/C 10%"
+    history.verify_stack_snapshot(stacks)
+
+
 @pytest.mark.parametrize("blank", [False, True])
 @pytest.mark.parametrize("fail_render", [False, True])
 def test_orbital_save_preserves_live_note_and_text_history(
