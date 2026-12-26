@@ -141,8 +141,9 @@ def alignment_objects(
     for item in items:
         if id(item) in claimed_items:
             continue
-        rect = item.sceneBoundingRect()
-        if rect.isValid():
+        # Use the same geometry for a standalone item and a group member.
+        rect = object_rect(set(), [item])
+        if rect is not None and rect.isValid():
             objects.append(AlignObject(rect, str(item.data(0)), frozenset(), (item,)))
     return objects
 

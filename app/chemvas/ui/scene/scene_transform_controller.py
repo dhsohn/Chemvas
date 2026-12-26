@@ -11,6 +11,7 @@ from chemvas.core.model_commands import SetAtomPositionsCommand
 from chemvas.domain.document import VALID_EQUILIBRIUM_KINDS
 from chemvas.features.rendering import refresh_bond_graphics
 from chemvas.features.selection import rotated_atom_positions, rotation_drag_angle
+from chemvas.ui.annotations.items import OrbitalItem
 from chemvas.ui.annotations.state import (
     bond_state_dict,
     scene_item_history_state,
@@ -478,7 +479,11 @@ class SceneTransformController:
                 atom_rect = QRectF(atom.x, atom.y, 0.0, 0.0)
             rect = atom_rect if rect is None else rect.united(atom_rect)
         for item in items:
-            item_rect = item.sceneBoundingRect()
+            item_rect = (
+                item.export_scene_bounding_rect()
+                if isinstance(item, OrbitalItem)
+                else item.sceneBoundingRect()
+            )
             rect = item_rect if rect is None else rect.united(item_rect)
         return rect
 

@@ -198,6 +198,61 @@ class AlignGuiTest(unittest.TestCase):
         )
         self.assertEqual(arrow_state_dict_for(canvas, far)["start"], (200.0, 100.0))
 
+    def test_align_and_distribute_use_rotated_orbital_outlines(self) -> None:
+        canvas = self.canvas
+        canvas.services.tool_mode_controller.set_orbital_type("s")
+        add = canvas.services.scene_decoration_service.add_orbital
+        left = add(QPointF(-80, -24))
+        middle = add(QPointF(-32, 12))
+        right = add(QPointF(70, 31))
+        controller = canvas.services.scene_transform_controller
+        self._select(right)
+        controller.rotate_selected_items(45)
+        before = [item.orbital_state() for item in (left, middle, right)]
+        self._select(left, middle, right)
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertTrue(controller.distribute_selected_items("horizontal"))
+
+        def check_layout():
+            rects = [i.export_scene_bounding_rect() for i in (left, middle, right)]
+            a, b, c = rects
+            self.assertAlmostEqual(a.top(), c.top(), places=6)
+            self.assertAlmostEqual(b.left() - a.right(), c.left() - b.right(), places=6)
+
+        check_layout()
+        self.assertFalse(controller.align_selected_items("top"))
+        self.assertFalse(controller.distribute_selected_items("horizontal"))
+        history = canvas.runtime_state.history_service
+        history.undo()
+        history.undo()
+        self.assertEqual([i.orbital_state() for i in (left, middle, right)], before)
+        history.redo()
+        history.redo()
+        check_layout()
+
+    def test_align_group_uses_rotated_orbital_outline(self) -> None:
+        canvas = self.canvas
+        canvas.services.tool_mode_controller.set_orbital_type("s")
+        add = canvas.services.scene_decoration_service.add_orbital
+        left = add(QPointF(-80, -24))
+        top = add(QPointF(70, 31))
+        bottom = add(QPointF(70, 61))
+        controller = canvas.services.scene_transform_controller
+        self._select(top)
+        controller.rotate_selected_items(45)
+        self._select(top, bottom)
+        self.assertTrue(group_selection_for(canvas))
+        self._select(left, top, bottom)
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertAlmostEqual(
+            left.export_scene_bounding_rect().top(),
+            top.export_scene_bounding_rect().top(),
+            places=6,
+        )
+        self.assertAlmostEqual(
+            bottom.orbital_state()["center"][1] - top.orbital_state()["center"][1], 30
+        )
+
     def test_distribute_spreads_three_arrows_evenly_and_ignores_pairs(self) -> None:
         canvas = self.canvas
         arrows = [
