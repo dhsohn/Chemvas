@@ -788,14 +788,17 @@ def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
     history.verify_stack_snapshot(stacks)
 
 
-@pytest.mark.parametrize("prompt", ["cancel", "error", "overwrite", "figure", "mol"])
+@pytest.mark.parametrize(
+    "prompt", ["cancel", "error", "overwrite", "figure", "mol", "open"]
+)
 def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt):
     window, canvas = drawing
     note = _saved_note(drawing, tmp_path)
     before = note.toPlainText()
     QTest.keyClicks(canvas, " Pd/C")
-    _key(canvas, Qt.Key.Key_Left)
+    _key(canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
     position = note.textCursor().position()
+    assert note.textCursor().selectedText() == "C"
     history = history_service_for_window(window)
     stacks = history.capture_stack_snapshot()
     dialogs = []
@@ -812,6 +815,9 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     if prompt == "cancel":
         monkeypatch.setattr(QFileDialog, "getSaveFileName", dismiss)
         assert not actions.save_canvas_as(window)
+    elif prompt == "open":
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", dismiss)
+        assert not actions.load_canvas(window)
     elif prompt == "figure":
         options = FigureExportOptions(
             fmt="png", sizing="col1", scope="canvas", dpi=300, background="transparent"
@@ -867,6 +873,7 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     assert len(dialogs) == 1
     assert note.hasFocus() and not note.format_popup_open
     assert note.textCursor().position() == position
+    assert note.textCursor().selectedText() == "C"
     history.verify_stack_snapshot(stacks)
     _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert note.hasFocus() and note.toPlainText() == before

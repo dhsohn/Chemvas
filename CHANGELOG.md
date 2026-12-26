@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Save As, Export Figure, Export MOL and their error dialogs keep the
-  active note's cursor and text undo history.
+- Cancelling Open or using Save As, Export Figure or Export MOL keeps
+  the active note's text selection, cursor and text undo history.
 - Shapes with no outline or visible fill no longer add blank space to
   copied images. They remain editable when pasted into Chemvas.
 - When you keep typing in a note after saving, Undo returns to the saved

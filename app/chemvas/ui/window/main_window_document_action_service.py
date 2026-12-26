@@ -83,6 +83,7 @@ from chemvas.ui.window.main_window_path_logic import (
 )
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
+    active_canvas_or_none_for_window,
     document_session_service_for_window,
     status_bar_for,
 )
@@ -126,15 +127,15 @@ def _suggested_file_name(display_name: str, suffix: str) -> str:
     return f"{stem or 'Untitled'}{suffix}"
 
 
-def _focused_note(canvas: CanvasView) -> NoteItem | None:
+def _focused_note(canvas: CanvasView | None) -> NoteItem | None:
     scene = canvas.scene() if isinstance(canvas, CanvasView) else None
     note = scene.focusItem() if scene is not None else None
     return note if isinstance(note, NoteItem) else None
 
 
 @contextmanager
-def _keep_note_editor_during_output(canvas: CanvasView):
-    """Save and export dialogs temporarily borrow focus from the note editor."""
+def _keep_note_editor_during_file_dialog(canvas: CanvasView | None):
+    """File dialogs temporarily borrow focus from the note editor."""
     note = _focused_note(canvas)
     if note is None:
         yield
@@ -282,7 +283,7 @@ class MainWindowDocumentActionService:
             )
             return False
         target = active_canvas_for_window(window) if canvas is None else canvas
-        with _keep_note_editor_during_output(target):
+        with _keep_note_editor_during_file_dialog(target):
             return self._save_document(window, target, path, message_box)
 
     def _save_document(
@@ -470,7 +471,7 @@ class MainWindowDocumentActionService:
         )
         target = active_canvas_for_window(window) if canvas is None else canvas
         # Appending .cdxml can open a second overwrite prompt.
-        with _keep_note_editor_during_output(target):
+        with _keep_note_editor_during_file_dialog(target):
             return self._prompt_save_as(
                 window, target, file_dialog, resolve_save_as_path, message_box
             )
@@ -550,7 +551,7 @@ class MainWindowDocumentActionService:
         message_box = QMessageBox if message_box is None else message_box
         dialog_parent = window if dialog_parent is None else dialog_parent
 
-        with _keep_note_editor_during_output(active_canvas_for_window(window)):
+        with _keep_note_editor_during_file_dialog(active_canvas_for_window(window)):
             self._export_mol(
                 window,
                 file_dialog=file_dialog,
@@ -631,7 +632,7 @@ class MainWindowDocumentActionService:
     def export_figure(
         self, window: MainWindowLike, *, file_dialog=None, message_box=None
     ) -> None:
-        with _keep_note_editor_during_output(active_canvas_for_window(window)):
+        with _keep_note_editor_during_file_dialog(active_canvas_for_window(window)):
             self._export_figure(
                 window,
                 file_dialog=QFileDialog if file_dialog is None else file_dialog,
@@ -758,12 +759,14 @@ class MainWindowDocumentActionService:
         target_provider=None,
     ) -> bool:
         file_dialog = QFileDialog if file_dialog is None else file_dialog
-        dialog_path, _ = file_dialog.getOpenFileName(
-            window,
-            "Open Drawing",
-            _default_directory(),
-            "CDXML / MDL Molfile (*.cdxml *.mol);;ChemDraw XML (*.cdxml);;MDL Molfile (*.mol);;All Files (*)",
-        )
+        canvas = active_canvas_or_none_for_window(window)
+        with _keep_note_editor_during_file_dialog(canvas):
+            dialog_path, _ = file_dialog.getOpenFileName(
+                window,
+                "Open Drawing",
+                _default_directory(),
+                "CDXML / MDL Molfile (*.cdxml *.mol);;ChemDraw XML (*.cdxml);;MDL Molfile (*.mol);;All Files (*)",
+            )
         path = (
             resolve_load_path(dialog_path)
             if resolve_load_path is not None
