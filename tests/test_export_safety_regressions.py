@@ -46,6 +46,48 @@ def _state(atoms=()):
     )
 
 
+@pytest.mark.parametrize("fail_render", [False, True])
+def test_saving_overlapping_orbitals_keeps_selection_and_opacity(
+    tmp_path, monkeypatch, fail_render
+):
+    with offscreen_canvas(_state(), command="orbital-save") as (canvas, service):
+        scene = canvas.scene()
+        canvas.services.tool_mode_controller.set_orbital_type("s")
+        add = canvas.services.scene_decoration_service.add_orbital
+        left = add(QPointF(0, 0))
+        right = add(QPointF(5, 0))
+        right.setOpacity(0.625)
+        scene.clearSelection()
+        reference = tmp_path / "reference.cdxml"
+        service.save_to_file(str(reference))
+        left.setSelected(True)
+        right.setSelected(True)
+        changes = []
+        scene.selectionChanged.connect(lambda: changes.append(True))
+        selected = tmp_path / "selected.cdxml"
+        if fail_render:
+
+            def fail(*args, **kwargs):
+                raise RuntimeError("projection failed")
+
+            monkeypatch.setattr(scene, "render", fail)
+            with pytest.raises(RuntimeError, match="projection failed"):
+                service.save_to_file(str(selected))
+        else:
+            service.save_to_file(str(selected))
+
+            def previews(path):
+                return [
+                    item.attrib["PNG"] for item in ET.parse(path).iter("embeddedobject")
+                ]
+
+            assert len(previews(reference)) == 2
+            assert previews(selected) == previews(reference)
+        assert set(scene.selectedItems()) == {left, right}
+        assert not changes
+        assert left.opacity() == 1.0 and right.opacity() == 0.625
+
+
 @pytest.mark.parametrize("scope", ["sheet", "selection"])
 def test_selected_orbital_exports_without_a_selection_rectangle(tmp_path, scope):
     with offscreen_canvas(_state(), command="orbital-export") as (canvas, service):

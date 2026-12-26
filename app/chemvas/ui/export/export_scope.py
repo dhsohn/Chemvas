@@ -122,27 +122,28 @@ def exported_scene(
 ) -> Iterator[None]:
     expanded_export_items = export_item_closure(export_items)
     export_set = set(expanded_export_items)
-    hidden = [
-        item for item in scene.items() if item.isVisible() and item not in export_set
-    ]
-    outlined = set_label_outline_mode(expanded_export_items, True)
     editor = scene.focusItem()
-    if isinstance(editor, NoteItem) and editor in hidden:
-        # Hiding a focused note ends its edit and may delete an empty draft.
-        # Keep the caret and text Undo alive while painting another object.
-        hidden.remove(editor)
-        original_opacity = editor.opacity()
-    else:
-        editor = None
+    hidden = []
+    muted = {}
+    for item in scene.items():
+        if not item.isVisible() or item in export_set:
+            continue
+        # Qt deselects hidden items and ends a focused note's edit. Suppress
+        # their paint while rendering another object's CDXML preview.
+        if item.isSelected() or (item is editor and isinstance(item, NoteItem)):
+            muted[item] = item.opacity()
+        else:
+            hidden.append(item)
+    outlined = set_label_outline_mode(expanded_export_items, True)
     try:
-        if editor is not None:
-            editor.setOpacity(0.0)
+        for item in muted:
+            item.setOpacity(0.0)
         for item in hidden:
             item.setVisible(False)
         yield
     finally:
-        if editor is not None:
-            editor.setOpacity(original_opacity)
+        for item, opacity in muted.items():
+            item.setOpacity(opacity)
         for item in hidden:
             item.setVisible(True)
         set_label_outline_mode(outlined, False)
