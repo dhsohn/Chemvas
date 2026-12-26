@@ -636,6 +636,40 @@ def test_text_option_highlights_follow_formatting_cursor_and_native_undo(drawing
     assert not service._text_buttons["subscript"].isChecked()
 
 
+def test_note_format_highlights_track_window_keys_and_partial_rich_paste(drawing):
+    window, _canvas = drawing
+    _controller, note = _note(drawing, "conditions\nH2O")
+    subscript = window.services.context_bar_service._text_buttons["subscript"]
+
+    def key(command):
+        # Let Qt deliver keyboard input to the focused widget.
+        QTest.keySequence(window.windowHandle(), QKeySequence(command))
+        QApplication.processEvents()
+
+    keys = QKeySequence.StandardKey
+    key(keys.MoveToEndOfDocument)
+    key(keys.MoveToPreviousChar)
+    key(keys.SelectPreviousChar)
+    assert note.textCursor().selectedText() == "2"
+    _button(window, "Subscript the selected text")
+    assert subscript.isChecked()
+    key(keys.MoveToEndOfLine)
+    assert not subscript.isChecked()
+    key(keys.SelectStartOfLine)
+    assert note.textCursor().selectedText() == "H2O"
+    key(keys.Copy)
+    key(keys.MoveToEndOfLine)
+    key(keys.InsertParagraphSeparator)
+    key(keys.Paste)
+    assert note.toPlainText() == "conditions\nH2O\nH2O"
+    assert not subscript.isChecked()
+    key(keys.MoveToPreviousChar)
+    assert subscript.isChecked()
+    key(keys.Undo)
+    assert note.hasFocus() and note.toPlainText() == "conditions\nH2O\n"
+    assert not subscript.isChecked()
+
+
 def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
     window, canvas = drawing
     _controller, note = _note(drawing, "K2CO3")
@@ -659,6 +693,9 @@ def test_continuing_a_note_after_returning_to_a_formula(drawing, method):
     _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
     QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
     QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
+    QApplication.processEvents()
+    subscript = window.services.context_bar_service._text_buttons["subscript"]
+    assert subscript.isChecked()
     suffix = "를 첨가" if method == "ime" else ", 2 equiv"
     if method == "ime":
         QApplication.sendEvent(canvas, QInputMethodEvent("를", []))
@@ -672,6 +709,8 @@ def test_continuing_a_note_after_returning_to_a_formula(drawing, method):
         )
     else:
         QTest.keyClicks(canvas.viewport(), suffix)
+    QApplication.processEvents()
+    assert not subscript.isChecked()
     assert note.toPlainText() == "K2CO3" + suffix
     assert [
         i

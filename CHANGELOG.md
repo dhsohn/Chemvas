@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The note formatting buttons now follow the cursor when you move with
+  the keyboard, paste rich text, undo an edit or use an input method.
 - Rotating an equilibrium arrow or dragging either endpoint keeps each
   label beside the same reaction direction.
 - The first click on the zoom percentage after entering a value resets
