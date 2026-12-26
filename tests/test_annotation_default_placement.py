@@ -166,6 +166,169 @@ def test_default_directions_are_distinct_and_ignore_bond_storage_order():
     ] == directions
 
 
+def _around(*degrees):
+    """A charged atom at the origin with neighbors at these compass angles."""
+    model = MoleculeModel()
+    center = model.add_atom("N", 0.0, 0.0)
+    for angle in degrees:
+        x, y = math.cos(math.radians(angle)), -math.sin(math.radians(angle))
+        model.add_bond(center, model.add_atom("C", 20.0 * x, 20.0 * y), 1)
+    return annotation_mark_direction(0, model=model, atom_id=center)
+
+
+def _hexagons(center_angles, turn=0.0):
+    """Regular rings around a nitrogen at the origin, sharing atoms and bonds."""
+    model = MoleculeModel()
+    seen: dict[tuple[float, float], int] = {}
+
+    def atom_at(x, y):
+        key = (round(x, 3) + 0.0, round(y, 3) + 0.0)
+        if key not in seen:
+            seen[key] = model.add_atom("C" if seen else "N", x, y)
+        return seen[key]
+
+    atom_at(0.0, 0.0)
+    bonds = set()
+    for degrees in center_angles:
+        angle = math.radians(degrees + turn)
+        cx, cy = 20 * math.cos(angle), -20 * math.sin(angle)
+        ring = [
+            atom_at(
+                cx + 20 * math.cos(angle + math.radians(60 * i)),
+                cy - 20 * math.sin(angle + math.radians(60 * i)),
+            )
+            for i in range(6)
+        ]
+        bonds |= {frozenset(p) for p in zip(ring, ring[1:] + ring[:1], strict=True)}
+    for a, b in sorted(map(sorted, bonds)):
+        model.add_bond(a, b, 1)
+    return model
+
+
+@pytest.mark.parametrize(
+    ("degrees", "expected"),
+    [
+        ((), (1.0, -1.0)),
+        ((180,), (1.0, -1.0)),
+        ((270,), (1.0, -1.0)),
+        # A nitro nitrogen: the upper right is free between two bonds.
+        ((90, 210, 330), (1.0, -1.0)),
+        # A bond in the upper right sends the sign to the upper left.
+        ((30,), (-1.0, -1.0)),
+        ((60,), (-1.0, -1.0)),
+        ((30, 150), (1.0, 1.0)),
+    ],
+)
+def test_a_charge_takes_the_superscript_side_that_is_free(degrees, expected):
+    assert _around(*degrees) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("turn", range(-180, 180, 15))
+@pytest.mark.parametrize("centers", [(30,), (30, 150)])
+def test_a_charge_on_a_ring_atom_stays_outside_every_ring(centers, turn):
+    model = _hexagons(centers, turn)
+    x, y = annotation_mark_direction(0, model=model, atom_id=0)
+    pointing = math.degrees(math.atan2(-y, x))
+    for degrees in centers:
+        # A hexagon seen from its corner fills 60 degrees either side of its center.
+        away = (pointing - degrees - turn + 180) % 360 - 180
+        assert abs(away) >= 60 - 1e-6
+
+
+def test_a_minus_kept_out_of_a_ring_is_not_moved_back_into_it():
+    ring = [(0, 0), (0, -20), (17.32, -30), (34.64, -20), (34.64, 0), (17.32, 10)]
+    atoms = [
+        {"id": i, "element": "C", "x": 100 + x, "y": 100 + y}
+        for i, (x, y) in enumerate([*ring, (-17.32, 10)])
+    ]
+    atoms[0].update(element="S", formal_charge=-1, explicit_label=True)
+    pairs = [(0, 1), (1, 2), (2, 3), (3, 4), (4, 5), (5, 0), (0, 6)]
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": atoms,
+            "bonds": [{"a": a, "b": b, "order": 1} for a, b in pairs],
+        }
+    )
+    _clear_group_labels(state)
+    (mark,) = state["marks"]
+    assert mark["dx"] == pytest.approx(0.0)
+    assert mark["dy"] > 0
+
+
+def test_a_corner_lying_on_the_atom_does_not_hide_its_ring():
+    model = MoleculeModel()
+    square = [(0, 0), (20, 0), (20, -20), (0, -20), (0, 0)]
+    ids = [model.add_atom("N", float(x), float(y)) for x, y in square]
+    for a, b in zip(ids, ids[1:] + ids[:1], strict=True):
+        model.add_bond(a, b, 1)
+    x, y = annotation_mark_direction(0, model=model, atom_id=ids[0])
+    assert not (x > 0 and y < 0)
+
+
+def test_two_minus_signs_never_share_a_place():
+    """Oxygens of two anions close together, each with a free upper right."""
+    atoms = [("O", 60, 60), ("C", 40, 60), ("O", 82, 60), ("C", 99.32, 50)]
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": i, "element": element, "x": x, "y": y}
+                | (
+                    {"explicit_label": True, "formal_charge": -1}
+                    if element == "O"
+                    else {}
+                )
+                for i, (element, x, y) in enumerate(atoms)
+            ],
+            "bonds": [{"a": 0, "b": 1, "order": 1}, {"a": 2, "b": 3, "order": 1}],
+        }
+    )
+    _clear_group_labels(state)
+    with offscreen_document_scene(state, command="test-anions") as context:
+        first, second = [
+            mark.export_scene_bounding_rect()
+            for mark in context.state.scene_items("mark_items")
+        ]
+        assert not first.intersects(second)
+        counts = check_scene_layout(context)["counts"]
+        assert counts["charge-bond-overlap"] == counts["charge-atom-overlap"] == 0
+
+
+@pytest.mark.parametrize("element", ["O", "S", "N"])
+@pytest.mark.parametrize(("neighbor", "side"), [((-20, 0), 1), ((17.3, -10), -1)])
+def test_cli_minus_sits_beside_the_top_of_a_single_letter(element, neighbor, side):
+    x, y = neighbor
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {
+                    "id": 0,
+                    "element": element,
+                    "formal_charge": -1,
+                    "explicit_label": True,
+                    "x": 40,
+                    "y": 50,
+                },
+                {"id": 1, "element": "C", "x": 40 + x, "y": 50 + y},
+            ],
+            "bonds": [{"a": 0, "b": 1, "order": 1}],
+        }
+    )
+    _clear_group_labels(state)
+    with offscreen_document_scene(state, command="test-minus") as context:
+        label = context.state.atom_graphics_state.atom_items[0]
+        ink = label.export_scene_bounding_rect()
+        symbol = context.state.scene_items("mark_items")[0].export_scene_bounding_rect()
+        gap = symbol.left() - ink.right() if side > 0 else ink.left() - symbol.right()
+        assert gap == pytest.approx(1.0)
+        assert symbol.center().y() == pytest.approx(ink.top())
+
+
 @pytest.mark.parametrize("neighbor", [(-20, 0), (0, 20), (-14.14, 14.14), (0, -20)])
 def test_cli_terminal_oxygen_minus_hugs_ink_on_open_ray(neighbor):
     x, y = neighbor

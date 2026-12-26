@@ -8,6 +8,9 @@ from .bond_style import DOUBLE_STYLE_OUTER
 LineSegment = tuple[float, float, float, float]
 Point2D = tuple[float, float]
 
+# Puts the furthest meeting point where a neighbor at 150 degrees has it.
+_FURTHEST_MEETING = 2.0 * math.sqrt(3.0)
+
 
 def normalize_3d(dx: float, dy: float, dz: float) -> tuple[float, float, float] | None:
     """Unit vector of ``(dx, dy, dz)``, or ``None`` for a degenerate length.
@@ -30,24 +33,54 @@ def offset_segment(
     return (x1 + ox, y1 + oy, x2 + ox, y2 + oy)
 
 
+def meeting_cotangent(cosine: float) -> float:
+    """How far a line beside the axis runs before it meets a neighbor's line.
+
+    ``cosine`` is that of the angle between the bond, seen from the shared atom,
+    and the neighbor. The result is in units of the line's distance from the
+    axis; a negative one lies past the atom. It is exact up to 150 degrees and
+    falls back to zero as the neighbor straightens out, where the crossing would
+    run away along the bond.
+    """
+    sine = math.sqrt(max(0.0, 1.0 - cosine * cosine))
+    if sine <= 1e-9:
+        return 0.0
+    return max(cosine / sine, -_FURTHEST_MEETING * sine)
+
+
 def endpoint_cotangent(
-    axis: Point2D, normal: Point2D, vectors: tuple[Point2D, ...]
+    axis: Point2D,
+    normal: Point2D,
+    vectors: tuple[Point2D, ...],
+    *,
+    meeting: bool = False,
 ) -> float | None:
-    """Largest half-angle cotangent among neighbors on this side."""
+    """Where a stroke on this side ends, as a cotangent, among its neighbors.
+
+    A stroke beside a full-length one stops at the bisector (the half-angle
+    cotangent); one of a centered pair ends on the neighbor itself.
+    """
     dx, dy = axis
     nx, ny = normal
     length = math.hypot(dx, dy)
     if length <= 1e-9:
         return None
-    values = []
+    # Both cotangents grow with the cosine, so the neighbor nearest the bond
+    # decides. Choosing it first keeps the near-straight fallback of another
+    # neighbor from overriding it.
+    nearest: float | None = None
     for vx, vy in vectors:
         distance = math.hypot(vx, vy)
         if distance <= 1e-9 or vx * nx + vy * ny <= 1e-9:
             continue
         cosine = max(-1.0, min(1.0, (dx * vx + dy * vy) / (length * distance)))
-        if cosine < 1.0 - 1e-9:
-            values.append(math.sqrt((1.0 + cosine) / (1.0 - cosine)))
-    return max(values, default=None)
+        if cosine < 1.0 - 1e-9 and (nearest is None or cosine > nearest):
+            nearest = cosine
+    if nearest is None:
+        return None
+    if meeting:
+        return meeting_cotangent(nearest)
+    return math.sqrt((1.0 + nearest) / (1.0 - nearest))
 
 
 def inset_segment(
@@ -56,16 +89,21 @@ def inset_segment(
     offset: float,
     begin: tuple[Point2D, ...],
     end: tuple[Point2D, ...],
+    *,
+    meeting: bool = False,
 ) -> LineSegment:
-    """Offset a double stroke and stop it at the adjacent bond bisectors."""
+    """Offset a double stroke and end it at the adjacent bonds.
+
+    It stops at their bisectors, or runs on to the bonds when ``meeting``.
+    """
     x1, y1, x2, y2 = offset_segment(segment, *normal, offset)
     dx, dy = segment[2] - segment[0], segment[3] - segment[1]
     length = math.hypot(dx, dy)
     if abs(offset) <= 1e-9 or length <= 1e-9:
         return x1, y1, x2, y2
     side = normal if offset > 0 else (-normal[0], -normal[1])
-    left = endpoint_cotangent((dx, dy), side, begin) or 0.0
-    right = endpoint_cotangent((-dx, -dy), side, end) or 0.0
+    left = endpoint_cotangent((dx, dy), side, begin, meeting=meeting) or 0.0
+    right = endpoint_cotangent((-dx, -dy), side, end, meeting=meeting) or 0.0
     start = min(0.45, abs(offset) * left / length)
     stop = min(0.45, abs(offset) * right / length)
     return x1 + dx * start, y1 + dy * start, x2 - dx * stop, y2 - dy * stop
@@ -219,6 +257,7 @@ __all__ = [
     "inset_segment",
     "line_intersection",
     "line_normal",
+    "meeting_cotangent",
     "normal_away_from_parallel_segment",
     "normalize_3d",
     "offset_segment",

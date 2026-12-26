@@ -34,6 +34,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Both lines of a C=O and of other centered double bonds now reach the bonds
+  beside them, and those bonds close the corner between the lines. Before, the
+  double bond seemed to float above its carbon. The wide end of a wedge follows
+  the bond it meets instead of sticking out past it. Existing documents show the
+  new ends; atoms and bonds do not move
+  ([ADR 0096](docs/adr/0096-centered-double-and-wedge-junctions.md)).
+- `compose-document` and structure import put a new charge at the upper right of
+  its atom when no bond is close, otherwise on another free side, and outside a
+  ring. A single minus sits beside the top of a one-letter label. Marks already
+  drawn in a document stay where they are. A charge that a CDXML file stores
+  without drawing it is rendered at the new place.
 - Orbitals are drawn as drop-shaped lobes that point where they should. The
   lobes of sp2, sp3 and d orbitals all lay flat before, so sp3 and d looked like
   a pair of p orbitals. Orbitals in existing documents change with them; their
@@ -66,7 +77,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to grip, without being drawn larger, and the middle of a short arrow still
   moves it.
 - The selection frame encloses everything its knob turns, notes, shapes and
-  images included. The status bar says how to move and rotate the selection.
+  images included, with the same margin on every side. The status bar says how to
+  move and rotate the selection.
 - The Line tool shows the angle while `Shift` locks it, and the bond count of a
   chain is a badge like the angle's.
 - Save, Export and Open start in the folder of the latest drawing, and a new

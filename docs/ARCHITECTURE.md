@@ -472,3 +472,4 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0093: Edit multipage CDXML one page at a time](adr/0093-multipage-cdxml.md)
 - [ADR 0094: SMILES molecules in compositions](adr/0094-smiles-molecules-in-compositions.md)
 - [ADR 0095: Check obscured bonds, valence and bond lengths](adr/0095-obscured-bond-valence-and-length-checks.md)
+- [ADR 0096: Centered double bonds and wedges meet the bonds beside them](adr/0096-centered-double-and-wedge-junctions.md)

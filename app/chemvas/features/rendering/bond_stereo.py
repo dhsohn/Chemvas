@@ -26,8 +26,13 @@ def trimmed_line_segment(
 
 
 def wedge_triangle_from_segment(
-    segment: LineSegment, *, max_width: float
+    segment: LineSegment, *, max_width: float, shifts: Point2D = (0.0, 0.0)
 ) -> tuple[Point2D, Point2D, Point2D]:
+    """The wedge's tip and its two wide corners.
+
+    ``shifts`` slides each corner back toward the tip, in units of the half
+    width, so the end can follow the line of the bond it meets.
+    """
     base_x1, base_y1, base_x2, base_y2 = segment
     dx = base_x2 - base_x1
     dy = base_y2 - base_y1
@@ -35,10 +40,20 @@ def wedge_triangle_from_segment(
     nx = -dy / length
     ny = dx / length
     half_width = max_width * 0.5 * 0.95
+    # Limiting both by one factor keeps the cut straight through the atom.
+    furthest = max(map(abs, shifts)) * half_width / length
+    scale = half_width / length * min(1.0, 0.45 / max(furthest, 0.45))
+    left, right = shifts[0] * scale, shifts[1] * scale
     return (
         (base_x1, base_y1),
-        (base_x2 + nx * half_width, base_y2 + ny * half_width),
-        (base_x2 - nx * half_width, base_y2 - ny * half_width),
+        (
+            base_x2 + nx * half_width - dx * left,
+            base_y2 + ny * half_width - dy * left,
+        ),
+        (
+            base_x2 - nx * half_width - dx * right,
+            base_y2 - ny * half_width - dy * right,
+        ),
     )
 
 

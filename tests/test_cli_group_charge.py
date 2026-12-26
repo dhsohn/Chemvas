@@ -45,14 +45,15 @@ def _compose(tmp_path: Path, composition: dict[str, Any]) -> dict[str, Any]:
     return dict(read_document(output).state)
 
 
-def test_h3n_charge_clears_subscript_along_original_diagonal(tmp_path: Path) -> None:
+def test_h3n_charge_clears_the_label_along_original_diagonal(tmp_path: Path) -> None:
     composition = _composition("H3N", 1)
     original = compose_document_state(composition)["marks"][0]
     state = _compose(tmp_path, composition)
     (mark,) = state["marks"]
     assert mark["kind"] == "plus"
-    assert mark["dx"] == pytest.approx(-mark["dy"])
-    assert mark["dy"] >= original["dy"] > 0
+    # The bond leaves to the upper right, so the charge is on the upper left.
+    assert mark["dx"] == pytest.approx(mark["dy"])
+    assert mark["dy"] <= original["dy"] < 0
     assert mark["x"] == pytest.approx(-27.713 + mark["dx"])
     assert mark["y"] == pytest.approx(16 + mark["dy"])
 
@@ -64,9 +65,9 @@ def test_h3n_charge_clears_subscript_along_original_diagonal(tmp_path: Path) -> 
         assert not ink.isEmpty() and not charge.isEmpty()
         assert not ink.intersects(charge)
         box, symbol = ink.boundingRect(), charge.boundingRect()
-        gap = max(box.left() - symbol.right(), symbol.top() - box.bottom())
+        gap = max(box.left() - symbol.right(), box.top() - symbol.bottom())
         # Fonts vary by host. A clear mark stays put, a moved one stops at 1 px.
-        shift = mark["dy"] - original["dy"]
+        shift = original["dy"] - mark["dy"]
         assert gap == pytest.approx(max(1.0, gap - shift), abs=1e-5)
 
 
