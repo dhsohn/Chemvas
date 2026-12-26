@@ -8,6 +8,8 @@ import os
 import shutil
 import subprocess
 import sys
+from concurrent.futures import ProcessPoolExecutor
+from multiprocessing import get_context
 from pathlib import Path
 
 from coverage import Coverage
@@ -56,21 +58,53 @@ def _drop_old_reports(output: Path, reports: Path) -> None:
             shutil.rmtree(report, ignore_errors=True)
 
 
+def _write_html(
+    data_file: Path, config_file: Path, directory: Path, title: str
+) -> None:
+    """Build the HTML report from the saved data, which is only read here."""
+    coverage = Coverage(config_file=str(config_file), data_file=str(data_file))
+    coverage.load()
+    coverage.html_report(directory=str(directory), title=title)
+
+
+def _write_json_and_text(coverage: Coverage, output: Path) -> None:
+    coverage.json_report(outfile=str(output / "coverage.json"))
+    with (output / "coverage.txt").open("w", encoding="utf-8") as report:
+        coverage.report(file=report)
+
+
+def _write_reports(
+    coverage: Coverage, output: Path, config_file: Path, title: str
+) -> None:
+    """Write all reports, building HTML in one other process unless serial."""
+    html = (output / ".coverage", config_file, output / "html", title)
+    if os.environ.get("CHECK_JOBS") == "1":
+        _write_json_and_text(coverage, output)
+        _write_html(*html)
+        return
+    # Spawn on every platform: this process has loaded Qt, so it must not fork.
+    with ProcessPoolExecutor(max_workers=1, mp_context=get_context("spawn")) as pool:
+        pending = pool.submit(_write_html, *html)
+        try:
+            _write_json_and_text(coverage, output)
+        finally:
+            # Also raises after a failure above, so that neither error is lost.
+            pending.result()
+
+
 def main() -> None:
     output = Path(sys.argv[1]).resolve()
     scope = sys.argv[2]
     outcome = "passed" if sys.argv[3] == "0" else "FAILED (partial execution)"
     root = Path(__file__).resolve().parents[1]
     os.chdir(root)
+    config_file = root / "pyproject.toml"
     coverage = Coverage(
-        config_file=str(root / "pyproject.toml"), data_file=str(output / ".coverage")
+        config_file=str(config_file), data_file=str(output / ".coverage")
     )
     coverage.combine(strict=True)
     coverage.save()
-    coverage.json_report(outfile=str(output / "coverage.json"))
-    coverage.html_report(directory=str(output / "html"), title=scope)
-    with (output / "coverage.txt").open("w", encoding="utf-8") as report:
-        coverage.report(file=report)
+    _write_reports(coverage, output, config_file, scope)
     totals = json.loads((output / "coverage.json").read_text(encoding="utf-8"))[
         "totals"
     ]

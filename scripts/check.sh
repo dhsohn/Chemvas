@@ -4,6 +4,28 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 cd "$ROOT"
 
+# --test-only is the quick iteration path: the named files or nodes, without
+# Ruff, format, mypy or coverage. Selectors are validated before any setup so a
+# mistyped one can never widen the run to test discovery.
+test_only=false
+if [[ "${1:-}" == "--test-only" ]]; then
+  shift
+  test_only=true
+  usage="Usage: check.sh --test-only tests/test_x.py [tests/test_y.py::test_name ...]"
+  if [[ $# -eq 0 ]]; then
+    echo "[check] ERROR: --test-only requires at least one test file. $usage" >&2
+    exit 1
+  fi
+  for selector in "$@"; do
+    file="${selector%%::*}"
+    # pytest reads "-..." as an option and "@..." as an argument file.
+    if [[ "$selector" == [-@]* || "$file" != *.py || ! -f "$file" ]]; then
+      echo "[check] ERROR: --test-only accepts existing .py files or pytest node selectors, not '$selector'. $usage" >&2
+      exit 1
+    fi
+  done
+fi
+
 # Prints "MAJOR.MINOR" for an interpreter, or nothing when it does not run.
 python_version() {
   local version
@@ -182,23 +204,26 @@ if [[ "${1:-}" == "--native-smoke" ]]; then
   native_smoke=true
   set -- tests/test_native_document_editability.py tests/test_note_formatting_workflows.py tests/test_session_recovery_integration.py
 fi
-case "$platform" in
-  linux) echo "[check] Scope: Linux/WSL common suite and Linux filesystem cases (Qt offscreen)." ;;
-  darwin) echo "[check] Scope: macOS common suite (Qt offscreen) and serial Cocoa editing, menu/focus and recovery workflows." ;;
-  win32) echo "[check] Scope: Windows common suite (Qt offscreen) and serial native Windows editing, recovery and text-measuring files." ;;
-  *) echo "[check] Scope: $platform common suite (Qt offscreen); platform support is not established." ;;
-esac
-echo "[check] Platform/dependency skips are reported by pytest; GitHub CI runs quick checks only."
+if [[ "$test_only" == true ]]; then
+  echo "[check] Running selected tests only ($platform)."
+else
+  case "$platform" in
+    linux) echo "[check] Scope: Linux/WSL common suite and Linux filesystem cases (Qt offscreen)." ;;
+    darwin) echo "[check] Scope: macOS common suite (Qt offscreen) and serial Cocoa editing, menu/focus and recovery workflows." ;;
+    win32) echo "[check] Scope: Windows common suite (Qt offscreen) and serial native Windows editing, recovery and text-measuring files." ;;
+    *) echo "[check] Scope: $platform common suite (Qt offscreen); platform support is not established." ;;
+  esac
+  echo "[check] Platform/dependency skips are reported by pytest; GitHub CI runs quick checks only."
 
+  echo "[check] Ruff"
+  "$PYTHON" -m ruff check .
 
-echo "[check] Ruff"
-"$PYTHON" -m ruff check .
+  echo "[check] Ruff format"
+  "$PYTHON" -m ruff format --check .
 
-echo "[check] Ruff format"
-"$PYTHON" -m ruff format --check .
-
-echo "[check] mypy"
-"$PYTHON" -m mypy
+  echo "[check] mypy"
+  "$PYTHON" -m mypy
+fi
 
 # scripts/run_test_files.sh owns how the files are run — one pytest process
 # each, several at a time — so this script and the CI test job
@@ -286,21 +311,37 @@ esac
 common_files=()
 native_files=()
 for file in "${files[@]}"; do
-  if [[ "$native_smoke" == true || " ${native_names[*]:-} " == *" ${file##*/} "* ]]; then
+  # A pytest node selector routes with its file.
+  name="${file%%::*}"
+  # Git Bash also accepts backslash paths; normalize only the name to route by.
+  if [[ "$platform" == win32 ]]; then
+    name="${name//\\//}"
+  fi
+  if [[ "$native_smoke" == true || " ${native_names[*]:-} " == *" ${name##*/} "* ]]; then
     native_files+=("$file")
   else
     common_files+=("$file")
   fi
 done
-mkdir -p "$ROOT/htmlcov"
-coverage_dir="$(mktemp -d "$ROOT/htmlcov/check.XXXXXX")"
+runner=(bash "$ROOT/scripts/run_test_files.sh" --python "$PYTHON")
+if [[ "$test_only" == false ]]; then
+  mkdir -p "$ROOT/htmlcov"
+  coverage_dir="$(mktemp -d "$ROOT/htmlcov/check.XXXXXX")"
+  runner+=(--coverage-dir "$coverage_dir")
+fi
 status=0
 if [[ ${#common_files[@]} -gt 0 ]]; then
-  QT_QPA_PLATFORM=offscreen bash "$ROOT/scripts/run_test_files.sh" --python "$PYTHON" --coverage-dir "$coverage_dir" "${common_files[@]}" || status=1
+  QT_QPA_PLATFORM=offscreen "${runner[@]}" "${common_files[@]}" || status=1
 fi
 if [[ ${#native_files[@]} -gt 0 ]]; then
   echo "[check] Native $native_backend files: ${#native_files[@]}, one at a time."
-  QT_QPA_PLATFORM="$native_backend" CHECK_JOBS=1 bash "$ROOT/scripts/run_test_files.sh" --python "$PYTHON" --coverage-dir "$coverage_dir" "${native_files[@]}" || status=1
+  QT_QPA_PLATFORM="$native_backend" CHECK_JOBS=1 "${runner[@]}" "${native_files[@]}" || status=1
 fi
-"$PYTHON" "$ROOT/scripts/report_coverage.py" "$coverage_dir" "$coverage_scope" "$status" || status=1
+if [[ "$test_only" == true ]]; then
+  result=passed
+  [[ "$status" -eq 0 ]] || result=FAILED
+  echo "[check] Tests only $result. Skipped Ruff, formatting, mypy and coverage."
+else
+  "$PYTHON" "$ROOT/scripts/report_coverage.py" "$coverage_dir" "$coverage_scope" "$status" || status=1
+fi
 exit "$status"

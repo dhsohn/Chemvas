@@ -73,7 +73,7 @@ def _run_probe_gate(tmp_path, platform, failing=None, *, arguments=()):
     interpreter = tmp_path / "python-probe"
     probe = tmp_path / "python_probe.py"
     probe.write_text(
-        "import json, os, pathlib, sys\n"
+        "import json, os, pathlib, re, sys\n"
         "args = sys.argv[1:]\n"
         "coverage = []\n"
         "if args[:3] == ['-m', 'coverage', 'run']:\n"
@@ -84,15 +84,18 @@ def _run_probe_gate(tmp_path, platform, failing=None, *, arguments=()):
         "    basetemp = args[6]\n"
         "    args = args[:5] + args[7:]\n"
         "    target = pathlib.Path(os.environ['GATE_PROBE_OUTPUT']) / "
-        "(pathlib.Path(args[5]).name + '.json')\n"
+        "(re.sub(r'[^A-Za-z0-9_.-]', '_', args[5]) + '.json')\n"
         "    target.write_text(json.dumps({'args': args, 'basetemp': basetemp, 'coverage': coverage, "
         "'qt': os.environ['QT_QPA_PLATFORM'], "
         "'jobs': os.environ['CHECK_JOBS']}), encoding='utf-8')\n"
         "    sys.exit(1 if pathlib.Path(args[5]).name == os.environ['GATE_PROBE_FAIL'] else 0)\n"
         "elif args == ['-c', 'import sys; print(sys.platform)']:\n"
         "    sys.stdout.buffer.write((os.environ['GATE_PROBE_PLATFORM'] + chr(13) + chr(10)).encode())\n"
-        "elif args[:1] == ['-c'] or args[:2] in "
-        "(['-m', 'ruff'], ['-m', 'mypy']):\n"
+        "elif args[:2] in (['-m', 'ruff'], ['-m', 'mypy']):\n"
+        "    log = pathlib.Path(os.environ['GATE_PROBE_OUTPUT']).parent / 'quality-calls'\n"
+        "    with log.open('a', encoding='utf-8') as handle:\n"
+        "        handle.write(args[1] + chr(10))\n"
+        "elif args[:1] == ['-c']:\n"
         "    pass\n"
         "elif pathlib.Path(args[0]).name == 'report_coverage.py':\n"
         "    target = pathlib.Path(os.environ['GATE_PROBE_OUTPUT']).parent / 'coverage-report.json'\n"
@@ -101,10 +104,12 @@ def _run_probe_gate(tmp_path, platform, failing=None, *, arguments=()):
         "    raise AssertionError(args)\n",
         encoding="utf-8",
     )
+    # -S: this stdlib-only fake needs no site, whose coverage startup hook would
+    # slow each call and leave an empty data shard. Real gate runs are unaffected.
     interpreter.write_text(
         "#!/usr/bin/env bash\nexec "
         + shlex.quote(Path(sys.executable).as_posix())
-        + " "
+        + " -S "
         + shlex.quote(probe.as_posix())
         + ' "$@"\n',
         encoding="utf-8",
@@ -205,6 +210,146 @@ def test_native_smoke_refuses_unsupported_host_or_extra_files(
     assert not observed
 
 
+# Node selectors route by the file in front of "::", whatever the node id holds.
+_SELECTORS = (
+    "tests/test_root.py::test_a",
+    "tests/nested folder/test_nested.py",
+    "tests/test_note_formatting_workflows.py::test_b[a/b]",
+    "tests/test_native_document_editability.py",
+)
+
+
+@pytest.mark.parametrize(
+    ("platform", "failing"),
+    [
+        ("linux", None),
+        ("darwin", "test_root.py::test_a"),
+        ("darwin", None),
+        ("win32", "test_native_document_editability.py"),
+    ],
+)
+def test_test_only_runs_selectors_without_quality_or_reports(
+    tmp_path, platform, failing
+):
+    result, observed = _run_probe_gate(
+        tmp_path, platform, failing, arguments=("--test-only", *_SELECTORS)
+    )
+    assert result.returncode == (1 if failing else 0), result.stdout + result.stderr
+    # One process per selector, and a failure does not stop the remaining ones.
+    assert sorted(entry["args"] for entry in observed) == [
+        ["-m", "pytest", "-q", "-ra", "--capture=tee-sys", selector]
+        for selector in sorted(_SELECTORS)
+    ]
+    backend, native_names = _NATIVE.get(platform, ("offscreen", set()))
+    for entry in observed:
+        file = entry["args"][5].split("::")[0]
+        native = Path(file).name in native_names
+        assert entry["coverage"] == []
+        assert entry["qt"] == (backend if native else "offscreen")
+        assert entry["jobs"] == ("1" if native else "2")
+    assert not (tmp_path / "quality-calls").exists()
+    assert not (tmp_path / "coverage-report.json").exists()
+    assert not (tmp_path / "htmlcov").exists()
+    verdict = "FAILED" if failing else "passed"
+    assert (
+        f"[check] Tests only {verdict}. Skipped Ruff, formatting, mypy and coverage."
+        in result.stdout
+    )
+
+
+@pytest.mark.parametrize(
+    "selectors",
+    [
+        (),
+        ("",),
+        ("tests",),
+        ("-k",),
+        ("tests/test_missing.py",),
+        ("tests/test_missing.py::test_a",),
+        ("scripts/check.sh",),
+        ("tests/test_root.py", "tests"),
+        ("tests/test_root.py", "--maxfail=1"),
+    ],
+)
+def test_test_only_refuses_anything_but_existing_test_files(tmp_path, selectors):
+    result, observed = _run_probe_gate(
+        tmp_path, "linux", arguments=("--test-only", *selectors)
+    )
+    assert result.returncode == 1
+    assert "[check] ERROR: --test-only" in result.stderr
+    assert not observed
+    assert not (tmp_path / "quality-calls").exists()
+    assert not (tmp_path / "htmlcov").exists()
+
+
+def test_selected_gate_keeps_quality_and_coverage_for_a_node(tmp_path):
+    selector = "tests/test_note_formatting_workflows.py::test_b"
+    result, observed = _run_probe_gate(tmp_path, "darwin", arguments=(selector,))
+    assert result.returncode == 0, result.stdout + result.stderr
+    [entry] = observed
+    assert entry["args"][5] == selector
+    assert entry["coverage"][:3] == ["-m", "coverage", "run"]
+    assert entry["qt"] == "cocoa"
+    assert entry["jobs"] == "1"
+    assert (tmp_path / "quality-calls").read_text().split() == ["ruff", "ruff", "mypy"]
+    report = read_payload((tmp_path / "coverage-report.json").read_text())
+    assert report[1:] == ["Selected test files (darwin)", "0"]
+
+
+def test_win32_gate_routes_a_backslash_node_to_the_native_backend(tmp_path):
+    # Explicit arguments skip the -f check of --test-only, so every host can
+    # probe the routing that both paths share.
+    selector = r"tests\test_gui_smoke.py::test_a"
+    result, observed = _run_probe_gate(tmp_path, "win32", arguments=(selector,))
+    assert result.returncode == 0, result.stdout + result.stderr
+    [entry] = observed
+    assert entry["args"][5] == selector
+    assert entry["qt"] == "windows"
+    assert entry["jobs"] == "1"
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs POSIX argument passing")
+def test_make_test_passes_the_selector_as_one_unevaluated_argument(tmp_path):
+    make = shutil.which("make")
+    if make is None:
+        pytest.skip("make is not installed")
+    shutil.copyfile(ROOT / "Makefile", tmp_path / "Makefile")
+    (tmp_path / "scripts").mkdir()
+    (tmp_path / "scripts" / "check.sh").write_text(
+        "printf '%s\\0' \"$@\" > arguments\n", encoding="utf-8"
+    )
+    selector = (
+        "tests/a b/test_x.py::test_a[' \" ; touch semicolon # $HOME "
+        "$(shell touch from-make) $(touch from-shell) `touch backtick`]"
+    )
+    environment = {
+        key: value
+        for key, value in os.environ.items()
+        if key not in ("MAKEFLAGS", "MFLAGS", "MAKELEVEL", "TEST")
+    }
+
+    result = subprocess.run(
+        [make, "test", f"TEST={selector}"],
+        cwd=tmp_path,
+        env=environment,
+        capture_output=True,
+        text=True,
+        timeout=CHILD_TIMEOUT,
+    )
+
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert (tmp_path / "arguments").read_text().split("\0") == [
+        "--test-only",
+        selector,
+        "",
+    ]
+    assert sorted(path.name for path in tmp_path.iterdir()) == [
+        "Makefile",
+        "arguments",
+        "scripts",
+    ]
+
+
 def test_native_file_lists_name_existing_tests():
     source = (ROOT / "scripts" / "check.sh").read_text(encoding="utf-8")
     names = re.findall(r"(?m)^      (test_\w+\.py)$", source)
@@ -271,11 +416,12 @@ def _write_stub(
     path: Path, probe: Path, log: Path, version: str, *, venv: bool = False
 ) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
+    # -S, as in _run_probe_gate: no site or coverage startup for this fake.
     path.write_text(
         "#!/usr/bin/env bash\n"
         f"STUB_VENV={'1' if venv else ''} STUB_EXE={shlex.quote(path.as_posix())} "
         f"STUB_VERSION={shlex.quote(version)} STUB_LOG={shlex.quote(log.as_posix())} "
-        f"exec {shlex.quote(Path(sys.executable).as_posix())} "
+        f"exec {shlex.quote(Path(sys.executable).as_posix())} -S "
         f'{shlex.quote(probe.as_posix())} "$@"\n',
         encoding="utf-8",
     )

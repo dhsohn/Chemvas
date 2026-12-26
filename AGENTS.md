@@ -21,7 +21,7 @@ PyQt6 기반 2D 화학 구조 드로잉 데스크톱 앱이자 오픈소스 연�
 make check
 ```
 
-매 검사에서 줄·분기 커버리지를 수집하고 새 `htmlcov/check.*/`에 HTML·JSON·텍스트
+매 게이트 검사에서 줄·분기 커버리지를 수집하고 새 `htmlcov/check.*/`에 HTML·JSON·텍스트
 보고서를 남긴다. 완료 보고에는 두 수치와 실행 플랫폼·전체/선별 범위·후보 커밋·
 Python/PyQt6/Qt 버전을 적는다. 선별 검사 수치를 전체 기준선으로 보고하지 않는다. GitHub CI는 `quality`(Ruff·format·mypy), `package-smoke`, 비밀정보 검사만 실행한다.
 OS별 전체 테스트는 CI에서 실행하지 않으며, 로컬 `make check`로 검증한다.
@@ -51,15 +51,27 @@ worktree에서도 준비 없이 돌고, 맞는 인터프리터가 없거나 `.ve
 아닌 이 체크아웃의 코드를 쓴다. Qt가 모듈 간에 완전히 리셋되지 않는 전역 상태를 유지하므로, 전체를
 한 프로세스에 몰아넣은 실행은 통과해도 CI를 대표하지 않는다 — 이 루프가 게이트다.
 `make check`는 `machine.json` 적합성 검증을 하지 않는다. 그 스냅샷과 화학 provider는
-제거되었다. 만진 파일만 좁혀 돌리려면:
+제거되었다.
+
+패치 중에는 파일이나 pytest node ID를 지정해 테스트만 실행할 수 있다.
+파일별 격리와 운영체제별 Qt 백엔드 선택을 유지하고 Ruff·포맷·mypy·커버리지 수집을
+생략한다. 제출 전에는 전체 `make check`를 실행한다.
 
 ```bash
-bash scripts/check.sh tests/test_<area>.py
+make test TEST=tests/test_selection_center_logic.py
+bash scripts/check.sh --test-only tests/test_selection_center_logic.py tests/test_atom_label_service.py
+```
+
+선별 검사에도 정적 검사와 커버리지 보고서가 필요하면 다음 명령을 쓴다.
+
+```bash
+bash scripts/check.sh tests/test_selection_center_logic.py
 ```
 
 입력·포커스·저장·복구 변경의 작은 네이티브 확인은 `make check-native`로 실행한다.
-macOS와 네이티브 Windows에서만 지원하며, 기존 편집·텍스트·복구 테스트를 호스트
-백엔드에서 파일별 직렬 실행한다. 로컬 전체 `make check`를 대체하지 않는다.
+정적 검사와 커버리지를 유지한 게이트 명령으로, macOS와 네이티브 Windows에서만
+지원하며 기존 편집·텍스트·복구 테스트를 호스트 백엔드에서 파일별 직렬 실행한다.
+로컬 전체 `make check`를 대체하지 않는다.
 
 ## 고치기 전에 읽을 것
 
