@@ -13,7 +13,14 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QByteArray, QEvent, QPointF, Qt
-from PyQt6.QtGui import QFontMetricsF, QImage, QPainter, QPainterPath, QRawFont
+from PyQt6.QtGui import (
+    QFontMetricsF,
+    QImage,
+    QPainter,
+    QPainterPath,
+    QPainterPathStroker,
+    QRawFont,
+)
 from PyQt6.QtSvg import QSvgRenderer
 from PyQt6.QtWidgets import QApplication
 
@@ -176,6 +183,66 @@ def test_movement_rotation_and_native_reopen_refresh_attachment_only(canvas, tmp
     assert canvas.model.bonds == original_model.bonds
     assert canvas.model.atom_annotations == original_model.atom_annotations
     assert canvas.model.atoms[1].element == "OMe"
+
+
+def _assert_bond_meets_counted_carbon(canvas, displayed):
+    """The bond aims at the C of "H5C6" and stops in front of its label."""
+    item = canvas.runtime_state.atom_graphics_state.atom_items[1]
+    assert item.toPlainText() == displayed
+    letters = next(run for run in reversed(item._layout.runs) if run.role == "normal")
+    assert letters.text.endswith("C")
+    metrics = QFontMetricsF(item.font())
+    middle = (
+        item.document().documentMargin()
+        + letters.x
+        + metrics.horizontalAdvance(letters.text)
+        - metrics.horizontalAdvance("C") / 2
+    )
+    atom, neighbor = canvas.model.atoms[1], canvas.model.atoms[0]
+    offset = canvas.renderer.style.atom_label_offset_px
+    assert item.mapToScene(QPointF(middle, 0)).x() == pytest.approx(
+        atom.x + offset, abs=0.6
+    )
+    (bond,) = canvas.runtime_state.bond_graphics_state.bond_items[0]
+    line = bond.line()
+    ends = sorted(
+        (bond.mapToScene(point) for point in (line.p1(), line.p2())),
+        key=lambda point: math.hypot(point.x() - atom.x, point.y() - atom.y),
+    )
+    assert ends[1].x() == pytest.approx(neighbor.x)
+    assert ends[1].y() == pytest.approx(neighbor.y)
+    axis = QPainterPath(ends[0])
+    axis.lineTo(ends[1])
+    stroker = QPainterPathStroker()
+    stroker.setWidth(bond.pen().widthF())
+    stroke = stroker.createStroke(axis)
+    ink = item.mapToScene(item.glyph_path())
+    assert not stroke.intersects(ink)
+    # It stops close to the label: a little nearer, it would touch the ink.
+    margin = 0.25 * ink.boundingRect().height()
+    dx, dy = ends[0].x() - ends[1].x(), ends[0].y() - ends[1].y()
+    length = math.hypot(dx, dy)
+    stroke.addEllipse(
+        ends[0] + QPointF(dx, dy) * (margin / length),
+        margin / 2,
+        margin / 2,
+    )
+    assert stroke.intersects(ink)
+
+
+@pytest.mark.parametrize("label,displayed", [("C6H5", "H5C6"), ("H5C6", "H5C6")])
+@pytest.mark.parametrize("angle", [0, 30, 60, 300, 330])
+def test_bond_meets_a_counted_carbon_at_the_end_of_its_label(
+    canvas, tmp_path, label, displayed, angle
+):
+    session = _draw(canvas, label, angle)
+    _assert_bond_meets_counted_carbon(canvas, displayed)
+    state = deepcopy(session.snapshot_state())
+    path = tmp_path / "counted.cdxml"
+    write_document(path, state, file_format_version_for(canvas))
+    session.apply_state(read_exact_document(path).document.state)
+    _assert_bond_meets_counted_carbon(canvas, displayed)
+    assert canvas.model.atoms[1].element == label
 
 
 def _blue_glyph_components(image):

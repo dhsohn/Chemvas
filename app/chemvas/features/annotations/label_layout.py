@@ -518,7 +518,9 @@ def _token_anchor_layout(
         else open_x < 0.0
     )
     display = facing_display_text(text, at_end=anchor_at_end)
-    token = attachment_anchor_token(display, at_end=anchor_at_end)
+    token = attachment_anchor_token(
+        display, at_end=anchor_at_end, counted=bonded_at_end is not None
+    )
     if token is None:
         return display, None, False, None
     # Same guard as the horizontal hydride layout: a bond running almost
