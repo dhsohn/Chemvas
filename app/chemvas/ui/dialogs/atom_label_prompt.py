@@ -22,7 +22,7 @@ def prompt_atom_symbol(parent: QWidget | None, initial: str) -> str | None:
     field = QLineEdit(initial, dialog)
     field.setMinimumWidth(180)
     field.selectAll()
-    rows.addRow("Atom symbol", field)
+    rows.addRow("Atom or group", field)
     buttons = QDialogButtonBox(
         QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
         dialog,

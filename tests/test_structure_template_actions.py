@@ -354,6 +354,17 @@ def test_dialog_preview_follows_selection():
     dialog.close()
 
 
+def test_the_list_and_the_preview_end_at_the_same_height():
+    dialog = StructureTemplateDialog()
+    dialog.show()
+    QApplication.processEvents()
+    assert dialog.tree.geometry().bottom() == dialog.preview.geometry().bottom()
+    assert dialog.select_template("pyridine")
+    QApplication.processEvents()
+    assert dialog.tree.geometry().bottom() == dialog.preview.geometry().bottom()
+    dialog.close()
+
+
 def test_double_click_accepts_a_row_but_not_a_heading():
     dialog = StructureTemplateDialog()
     assert dialog.select_template("pyridine")

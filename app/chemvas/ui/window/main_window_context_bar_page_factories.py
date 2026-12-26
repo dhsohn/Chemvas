@@ -56,6 +56,7 @@ from chemvas.ui.window.main_window_context_bar_widgets import (
     bond_length_input,
     color_swatch_button,
     divider,
+    field_label,
     hint_label,
     icon_button,
     new_context_page,
@@ -270,6 +271,7 @@ def build_bond_page(
     _add_group_buttons(group, layout, buttons, bond_entries(_BOND_MODIFIERS))
 
     layout.addSpacing(GROUP_GAP)
+    layout.addWidget(field_label("Length"))
     length_widget, length_spin = bond_length_input(
         current_bond_length_px,
         lambda value: set_bond_length_value_for_window(window, value),
@@ -790,6 +792,7 @@ def build_color_palette_page(
             lambda _checked=False, value=hex_value: apply_color(value)
         )
         layout.addWidget(button)
+    layout.addSpacing(GROUP_GAP)
     custom = action_button("More colors…", f"{tooltip_prefix}: choose a custom color")
     custom.setObjectName(f"{tooltip_prefix.lower().replace(' ', '_')}_more_colors")
     custom.setFocusPolicy(Qt.FocusPolicy.NoFocus)

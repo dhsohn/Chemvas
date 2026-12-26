@@ -3,13 +3,15 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import QColor, QImage, QPainter
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
+    QAbstractSpinBox,
     QComboBox,
     QDialog,
     QFrame,
+    QMessageBox,
     QPushButton,
     QToolButton,
 )
@@ -256,3 +258,36 @@ def test_the_text_page_shows_the_size_a_new_note_will_use(app, window):
     style = active_canvas_for_window(window).runtime_state.text_style_state
     assert size.text() == f"{style.text_font_size:g} pt"
     assert not size.isEnabled()
+
+
+def test_number_fields_are_as_tall_as_the_lists_beside_them(app, window):
+    heights = {}
+
+    def measure():
+        dialog = app.activeModalWidget()
+        for kind in (QComboBox, QAbstractSpinBox):
+            heights[kind] = {field.height() for field in dialog.findChildren(kind)}
+        dialog.reject()
+
+    QTimer.singleShot(50, measure)
+    prompt_export_options(window)
+    assert heights[QComboBox] == heights[QAbstractSpinBox]
+    assert len(heights[QComboBox]) == 1
+
+
+@pytest.mark.parametrize(
+    "icon, color",
+    [
+        (QMessageBox.Icon.Information, "#d6ece7"),
+        (QMessageBox.Icon.Question, "#d6ece7"),
+        (QMessageBox.Icon.Warning, "#fbe9c6"),
+        (QMessageBox.Icon.Critical, "#f8dcd8"),
+    ],
+)
+def test_messages_use_the_icons_of_the_app(app, window, icon, color):
+    box = QMessageBox(icon, "Title", "Text", parent=window)
+    image = box.iconPixmap().toImage()
+    # Inside every shape and beside its sign.
+    inside = image.pixelColor(image.width() * 23 // 64, image.height() * 43 // 64)
+    assert inside.name() == color
+    box.deleteLater()

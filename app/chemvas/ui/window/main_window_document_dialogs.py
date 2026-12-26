@@ -46,6 +46,7 @@ from chemvas.ui.dialogs.dialog_layout import (
     dialog_column,
     focus_for_typing,
     form_rows,
+    level_fields,
     secondary_label,
 )
 from chemvas.ui.dialogs.figure_export_preview import FigureExportPreview
@@ -221,6 +222,7 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
         combo.setMinimumWidth(max(combo.minimumWidth(), combo.sizeHint().width()))
 
     limits = _add_export_limits(rows, width=width_spin)
+    level_fields(rows)
     previous = window.runtime_state.last_export_options
     if previous is not None:
         for combo, previous_value in (
@@ -374,6 +376,7 @@ def prompt_sheet_setup(
         spin.setSuffix(" mm")
     rows.addRow(SHEET_SETUP_TEXT["width"], width)
     rows.addRow(SHEET_SETUP_TEXT["height"], height)
+    level_fields(rows)
     layout.addWidget(secondary_label(SHEET_SETUP_TEXT["explanation"]))
 
     def update_dimensions() -> None:

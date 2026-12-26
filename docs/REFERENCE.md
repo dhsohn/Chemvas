@@ -230,7 +230,7 @@ Export publication-grade figures in plain SVG, PDF, PNG, or TIFF formats:
 
 ## Keyboard shortcuts
 
-Select tools from the canvas or edit hovered atoms/bonds with the shortcuts below. Move the pointer over blank canvas to use a tool shortcut without editing an atom or bond.
+**Help ▸ Keyboard Shortcuts** lists the tool, atom, bond and selection keys in the app. The list can stay open while you draw. Select tools from the canvas or edit hovered atoms/bonds with the shortcuts below. Move the pointer over blank canvas to use a tool shortcut without editing an atom or bond.
 
 - **Canvas & Tools**: Select `Space`, Bond `X`, Atom `A`, Text `T`, Arrow `E`, Benzene `J`, Brackets `Shift+T`, Orbitals `Shift+G`, Charge/Radical `Shift+E`, Perspective `Alt+D`
 - **Atom Editing (hover over atom)**: Change element via [Atom-label hotkey map](#atom-label-hotkey-map), charge `+`/`-`, edit label `Enter`, sprout bonds/groups/rings via [Atom structure-sprouting hotkeys](#atom-structure-sprouting-hotkeys) (`0`–`9`, `a`, `u`, `v`, `z`)

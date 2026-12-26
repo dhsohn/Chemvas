@@ -16,7 +16,7 @@ from PyQt6.QtWidgets import (
     QApplication,
     QDialog,
     QDialogButtonBox,
-    QHBoxLayout,
+    QGridLayout,
     QHeaderView,
     QLabel,
     QLineEdit,
@@ -36,7 +36,11 @@ from chemvas.domain.structure_templates import (
     templates_in_category,
 )
 from chemvas.ui.canvas.canvas_format_access import clipboard_selection_version_for
-from chemvas.ui.dialogs.dialog_layout import dialog_column, secondary_label
+from chemvas.ui.dialogs.dialog_layout import (
+    DIALOG_SPACING,
+    dialog_column,
+    secondary_label,
+)
 from chemvas.ui.scene.scene_clipboard_logic import CLIPBOARD_SELECTION_FORMAT
 from chemvas.ui.scene.scene_clipboard_transaction_logic import (
     clipboard_paste_offset,
@@ -285,19 +289,22 @@ class StructureTemplateDialog(QDialog):
         self._accept_button().setText("Insert")
         self._accept_button().setDefault(True)
 
-        browser = QVBoxLayout()
-        browser.setSpacing(8)
-        browser.addWidget(self.search)
-        browser.addWidget(self.tree, 1)
-        browser.addWidget(self.status)
         details = QVBoxLayout()
         details.setSpacing(4)
-        details.addWidget(self.preview, 1)
         details.addWidget(self.preview_name)
         details.addWidget(self.preview_detail)
-        body = QHBoxLayout()
-        body.addLayout(browser, 3)
-        body.addLayout(details, 2)
+        # One row under both panels, so that they end at the same height.
+        body = QGridLayout()
+        body.setHorizontalSpacing(DIALOG_SPACING)
+        body.setVerticalSpacing(8)
+        body.addWidget(self.search, 0, 0)
+        body.addWidget(self.tree, 1, 0)
+        body.addWidget(self.status, 2, 0, Qt.AlignmentFlag.AlignTop)
+        body.addWidget(self.preview, 0, 1, 2, 1)
+        body.addLayout(details, 2, 1)
+        body.setRowStretch(1, 1)
+        body.setColumnStretch(0, 3)
+        body.setColumnStretch(1, 2)
         layout = dialog_column(self)
         layout.addLayout(body, 1)
         layout.addWidget(self.buttons)

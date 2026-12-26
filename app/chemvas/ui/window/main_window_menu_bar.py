@@ -54,6 +54,10 @@ from chemvas.ui.window.main_window_ports import (
     zoom_in_for_window,
     zoom_out_for_window,
 )
+from chemvas.ui.window.main_window_shortcuts_dialog import (
+    SHORTCUTS_TITLE,
+    show_shortcuts_dialog,
+)
 from chemvas.ui.window.recent_menu import build_recent_menu
 
 if TYPE_CHECKING:
@@ -490,6 +494,15 @@ def _open_project_repository() -> bool:
 
 def _build_help_menu(menu_bar: QMenuBar, window: MainWindowLike) -> None:
     help_menu = _add_menu(menu_bar, "Help")
+
+    _add_action(
+        help_menu,
+        window,
+        SHORTCUTS_TITLE,
+        status_tip="List the keys for tools, atoms, bonds and the selection",
+        triggered=lambda: show_shortcuts_dialog(window),
+    )
+    help_menu.addSeparator()
 
     about_action = QAction(f"About {APP_NAME}", window)
     about_action.setMenuRole(QAction.MenuRole.AboutRole)

@@ -50,6 +50,12 @@ def main_window_chrome_stylesheet(palette: Mapping[str, str]) -> str:
                 border-bottom: 1px solid {palette["border"]};
                 padding: 0px 4px;
             }}
+            QToolBar QLabel#toolbarFieldLabel {{
+                background: transparent;
+                border: none;
+                color: {palette["text_muted"]};
+                margin: 0 3px;
+            }}
             QToolBar QLabel#toolbarSectionLabel {{
                 background: transparent;
                 border: none;
@@ -459,6 +465,24 @@ def main_window_form_stylesheet(palette: Mapping[str, str]) -> str:
             }}
             QDialog QLabel[secondary="true"] {{
                 color: {palette["text_muted"]};
+            }}
+            QDialog QLabel[sectionTitle="true"] {{
+                font-weight: 600;
+            }}
+            QDialog QLabel[keyCap="true"] {{
+                background: {palette["surface_input"]};
+                border: 1px solid {palette["border_strong"]};
+                border-radius: 5px;
+                padding: 1px 6px;
+            }}
+            QScrollArea#shortcutsScroll, QWidget#shortcutsContent {{
+                background: transparent;
+            }}
+            QMessageBox {{
+                messagebox-information-icon: url("{icons}/alert-information.svg");
+                messagebox-question-icon: url("{icons}/alert-question.svg");
+                messagebox-warning-icon: url("{icons}/alert-warning.svg");
+                messagebox-critical-icon: url("{icons}/alert-critical.svg");
             }}
             QCheckBox {{
                 spacing: 7px;

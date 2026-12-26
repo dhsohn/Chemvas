@@ -434,7 +434,12 @@ class MainWindowUIAssemblyServiceTest(unittest.TestCase):
             ]
             self.assertEqual(
                 [action.text() for action in actions],
-                ["About Chemvas", "About Qt", "Chemvas on GitHub"],
+                [
+                    "Keyboard Shortcuts",
+                    "About Chemvas",
+                    "About Qt",
+                    "Chemvas on GitHub",
+                ],
             )
 
             about_action = next(
