@@ -1,5 +1,6 @@
 import argparse
 import copy
+import functools
 import hashlib
 import json
 import math
@@ -138,14 +139,20 @@ def write_proposer(path, body):
     return path
 
 
-def measure_gap(tmp_path, gap, width_mm=60):
-    output = tmp_path / f"probe-{gap:g}"
+@pytest.fixture(scope="module")
+def measure_gap(tmp_path_factory):
+    """The font size and height of the sample at a gap, measured once per gap."""
+    directory = tmp_path_factory.mktemp("probes")
+    return functools.cache(functools.partial(_measure_gap, directory))
+
+
+def _measure_gap(directory, gap):
     report = repair(
         SAMPLE,
-        output,
+        directory / f"probe-{gap:g}",
         "pass",
         "--width-mm",
-        width_mm,
+        60,
         "--min-font-pt",
         0.1,
         "--gap",
@@ -227,9 +234,9 @@ def test_default_repair(tmp_path):
     assert_aligned(SAMPLE, revised, tmp_path / "ref", 12)
 
 
-def test_adaptive_font_too_small_chooses_smaller_gap(tmp_path):
-    font4, _ = measure_gap(tmp_path, 4)
-    font12, _ = measure_gap(tmp_path, 12)
+def test_adaptive_font_too_small_chooses_smaller_gap(tmp_path, measure_gap):
+    font4, _ = measure_gap(4)
+    font12, _ = measure_gap(12)
     assert font4 > font12
     target_font = (font4 + font12) / 2
     output = tmp_path / "smaller"
@@ -267,9 +274,9 @@ def test_adaptive_font_too_small_chooses_smaller_gap(tmp_path):
     assert_aligned(SAMPLE, output / "revised.cdxml", tmp_path / "ref", gaps[-1])
 
 
-def test_adaptive_too_tall_chooses_larger_gap(tmp_path):
-    _, height12 = measure_gap(tmp_path, 12)
-    _, height20 = measure_gap(tmp_path, 20)
+def test_adaptive_too_tall_chooses_larger_gap(tmp_path, measure_gap):
+    _, height12 = measure_gap(12)
+    _, height20 = measure_gap(20)
     assert height20 < height12
     target_height = (height12 + height20) / 2
     output = tmp_path / "larger"
@@ -309,10 +316,10 @@ def test_adaptive_too_tall_chooses_larger_gap(tmp_path):
     assert_aligned(SAMPLE, output / "revised.cdxml", tmp_path / "ref", gaps[-1])
 
 
-def test_adaptive_bisects_after_overshoot(tmp_path):
-    font4, height4 = measure_gap(tmp_path, 4)
-    font8, height8 = measure_gap(tmp_path, 8)
-    font12, height12 = measure_gap(tmp_path, 12)
+def test_adaptive_bisects_after_overshoot(tmp_path, measure_gap):
+    font4, height4 = measure_gap(4)
+    font8, height8 = measure_gap(8)
+    font12, height12 = measure_gap(12)
     assert font12 < font8 < font4 and height12 < height8 < height4
     target_font = (font12 + font8) / 2
     target_height = (height8 + height4) / 2

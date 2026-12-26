@@ -31,8 +31,8 @@ fi
 
 # The heaviest module peaks near 1.2 GB, so the cap stops a wide machine from
 # starting hundreds of them for no gain. The slowest single file is the floor
-# regardless of how many run beside it.
-jobs="${CHECK_JOBS:-$(nproc 2>/dev/null || echo 4)}"
+# regardless of how many run beside it. macOS has no nproc.
+jobs="${CHECK_JOBS:-$(nproc 2>/dev/null || getconf _NPROCESSORS_ONLN 2>/dev/null || echo 4)}"
 if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
   echo "[tests] ERROR: CHECK_JOBS must be a positive integer." >&2
   exit 2
@@ -46,6 +46,24 @@ trap 'rm -rf "$logs"' EXIT
 
 export PYTHON logs coverage_dir RUNNER_ROOT
 export QT_QPA_PLATFORM="${QT_QPA_PLATFORM:-offscreen}"
+
+# A slow file that starts last runs on alone while the other slots are idle.
+# Larger files tend to take longer, so they start first. A path that does not
+# exist stays in the list, for pytest to report.
+files=("$@")
+if [[ "$jobs" -gt 1 ]]; then
+  order="$(
+    for index in "${!files[@]}"; do
+      size=0
+      [[ ! -f "${files[index]}" ]] || size="$(wc -c <"${files[index]}")"
+      echo "$((size)) $index"
+    done | sort -k1,1nr -k2,2n
+  )"
+  files=()
+  while read -r _ index; do
+    files+=("${@:index+1:1}")
+  done <<<"$order"
+fi
 
 echo "[tests] $# files, $jobs at a time"
 
@@ -85,7 +103,7 @@ run_files() {
   ' _ || status=1
 }
 
-run_files "$jobs" "$@"
+run_files "$jobs" "${files[@]}"
 
 if [[ "$status" -ne 0 ]]; then
   # Every process runs, so a broken tree reports all of its failures at once

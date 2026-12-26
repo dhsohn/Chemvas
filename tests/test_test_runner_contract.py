@@ -82,6 +82,37 @@ def test_runner_caps_large_concurrency_and_passes_a_skip_with_its_reason(
     assert "native compiler unavailable" in result.stdout
 
 
+@pytest.mark.parametrize(
+    ("jobs", "expected"), [("2", ["c", "b", "a"]), ("1", ["a", "c", "b"])]
+)
+def test_runner_starts_larger_files_first_unless_serial(
+    tmp_path, jobs, expected
+) -> None:
+    files = []
+    for name, padding in (("a", 0), ("c", 500), ("b", 50)):
+        file = tmp_path / f"test_with space_{name}.py"
+        # The runner numbers temporary directories in the order of its queue.
+        file.write_text(
+            "from pathlib import Path\n"
+            "def test_order(request):\n"
+            "    base = Path(request.config.option.basetemp).name\n"
+            f"    Path({str(tmp_path)!r}, base + '.txt').write_text({name!r})\n"
+            + "#"
+            * padding,
+            encoding="utf-8",
+        )
+        files.append(file)
+    missing = tmp_path / "test_missing.py"
+
+    result = _run_runner(*files, missing, jobs=jobs)
+
+    assert result.returncode == 1, result.stdout + result.stderr
+    assert result.stdout.count("1 passed") == 3
+    assert f"FAILED {missing.as_posix()}" in result.stderr
+    queue = [tmp_path / f"tmp-{index}.txt" for index in range(3)]
+    assert [entry.read_text(encoding="utf-8") for entry in queue] == expected
+
+
 def test_runner_keeps_recursive_path_failure_logs_distinct(tmp_path) -> None:
     nested = tmp_path / "tests" / "a" / "test_b.py"
     flat = tmp_path / "tests" / "a_test_b.py"
