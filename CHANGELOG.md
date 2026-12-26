@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- A bond on the right of a formula such as C₆H₅, C₆F₅ or C₂H₅ meets the carbon
+  of the turned label ("H₅C₆"). It was cut short, ended above the count, or was
+  missing. Existing drawings with such labels look different when opened.
+
 ## [0.35.0] - 2026-12-26
 
 ### Added

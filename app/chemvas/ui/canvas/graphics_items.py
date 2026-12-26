@@ -674,18 +674,21 @@ class AtomLabelItem(NoSelectTextItem):
         # H + "N" when reversed), so locate it by position. Matching a parsed run
         # by text would miss it, since parse merges adjacent letters ("NH2" -> a
         # single "NH" run) and the element is only part of that run.
-        if self._anchor_at_end:
-            if not self._raw_text.endswith(element):
-                return None
-        elif not self._raw_text.startswith(element):
-            return None
         base = self._base_rect()
         margin = self._doc_margin()
         text = self._raw_text
         run_x = 0.0
         if self._typographic and self._layout is not None:
-            run = self._layout.runs[-1 if self._anchor_at_end else 0]
+            placed = self._layout.runs
+            run = placed[-1 if self._anchor_at_end else 0]
+            if self._anchor_at_end and run.role == "sub" and len(placed) > 1:
+                # The count of the element itself, as in "H5C6".
+                run = placed[-2]
             text, run_x = run.text, run.x
+        if not (
+            text.endswith(element) if self._anchor_at_end else text.startswith(element)
+        ):
+            return None
         # Shape the complete painted run: kerning (Ta, Te, Tc, Ts) changes
         # the facing character's advance cell relative to a standalone glyph.
         layout = QTextLayout(text, self.font())

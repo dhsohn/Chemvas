@@ -52,6 +52,12 @@ FACING = [
     ("OCH2CN", "NCH2CO", "O"),
     ("CH2CHO", "OHCH2C", "C"),
     ("CH2N3", "N3H2C", "C"),
+    ("C6H5", "H5C6", "C"),
+    ("C₆H₅", "H₅C₆", "C"),
+    ("C6F5", "F5C6", "C"),
+    ("C2H5", "H5C2", "C"),
+    ("C10H21", "H21C10", "C"),
+    ("O2CMe", "MeCO2", "O"),
 ]
 
 
@@ -160,3 +166,8 @@ def test_long_chain_is_read_in_one_pass():
 def test_words_and_ambiguous_groups_keep_their_spelling(text, neighbor_dx):
     assert attachment_at_end(text) is None
     assert _label(text, neighbor_dx)[0] == text
+
+
+@pytest.mark.parametrize("typed", ["N3", "Ph2", "NH4+", "[C6H5]"])
+def test_label_without_a_known_bonded_end_has_no_anchor_on_a_counted_atom(typed):
+    assert _label(typed, 17.0) == (typed, None, False)

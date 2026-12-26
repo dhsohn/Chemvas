@@ -295,13 +295,16 @@ def _is_complete(atom: str, ligands: list[str]) -> bool:
     return symbol in {"O", "S", "Se"} and held > 0
 
 
-def attachment_anchor_token(text: str, *, at_end: bool) -> str | None:
+def attachment_anchor_token(
+    text: str, *, at_end: bool, counted: bool = False
+) -> str | None:
     """The anchorable token at the start or end of a multi-part label.
 
     ``"CF3"`` -> ``"C"`` from the start, ``"Ph3P"`` -> ``"P"`` from the end.
     Returns ``None`` when that extreme is not a plain token (``"CF3"`` from the
     end stops at the subscript digit) or when the token is the whole label (a
-    bare element keeps its centred layout).
+    bare element keeps its centred layout). ``counted`` accepts the count of an
+    end known to hold the bond: ``"H5C6"`` -> ``"C"``.
     """
     source = text or ""
     if parse_isotope_label(source) is not None:
@@ -313,7 +316,7 @@ def attachment_anchor_token(text: str, *, at_end: bool) -> str | None:
             # "(CH2)3OH" meets its bond at the bracket.
             return None if at_end else "("
         token = _symbol(group)
-        if at_end and token != group:
+        if at_end and token != group and not counted:
             return None
     else:
         match = re.search(r"[A-Z][a-z]?$" if at_end else r"^[A-Z][a-z]?", source)
