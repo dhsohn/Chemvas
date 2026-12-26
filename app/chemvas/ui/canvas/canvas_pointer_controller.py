@@ -180,6 +180,12 @@ class CanvasPointerController:
                 self._notify_offsheet_gesture()
                 self._accept_event(event)
                 return
+            if active_tool.name in {"bond", "text"}:
+                # These tools use the hovered atom or bond as an edit target.
+                # The press can arrive before a move at the new position.
+                hover = self.canvas.runtime_state.hover_preview_state
+                if hover.atom_id is not None or hover.bond_id is not None:
+                    self.hover.update_hover_highlight(scene_pos)
         if active_tool and (allow_select_tool or active_tool.name != "select"):
             clear_before_press = getattr(active_tool, "name", None) == "perspective"
             if clear_before_press:

@@ -132,6 +132,61 @@ def test_bond_shortcut_changes_order_without_sprouting_acetyl(canvas):
     assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
+def test_new_bond_press_away_from_hover_keeps_the_previous_double_bond(canvas):
+    load(canvas, "O")
+    canvas.services.tool_mode_controller.set_tool("bond")
+    midpoint = QPointF(10, 0)
+    shortcut(canvas, "2", pos=midpoint)
+    assert canvas.model.bonds[1].order == 2
+    assert canvas.runtime_state.hover_preview_state.bond_id == 1
+    before = snapshot(canvas)
+
+    # The next press can arrive without a move clearing the previous hover.
+    viewport = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(50, 30))
+    end = canvas.mapFromScene(QPointF(70, 30))
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+
+    assert canvas.model.bonds[1].order == 2
+    assert len(canvas.model.atoms) == 5
+    assert canvas.model.bonds[2].order == 1
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+    canvas.services.hover.update_hover_highlight(midpoint)
+    click(canvas, midpoint)
+    assert canvas.model.bonds[1].order == 1
+
+
+@pytest.mark.parametrize(
+    ("hover", "old_hit", "press", "target"),
+    [
+        (QPointF(-20, 0), (0, None), QPointF(20, 0), 2),
+        (QPointF(10, 0), (None, 1), QPointF(50, 30), 3),
+    ],
+)
+def test_atom_label_press_uses_the_new_endpoint_or_empty_space(
+    canvas, hover, old_hit, press, target
+):
+    load(canvas, "C")
+    tools = canvas.services.tool_mode_controller
+    tools.set_tool("text")
+    tools.set_atom_symbol("O")
+    canvas.services.hover.update_hover_highlight(hover)
+    state = canvas.runtime_state.hover_preview_state
+    assert (state.atom_id, state.bond_id) == old_hit
+    before = snapshot(canvas)
+
+    click(canvas, press)
+
+    oxygen = [i for i, atom in canvas.model.atoms.items() if atom.element == "O"]
+    assert oxygen == [target]
+    atom = canvas.model.atoms[target]
+    assert QPointF(atom.x, atom.y) == press
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
 @pytest.mark.parametrize("element", ["CO2Me", "NH2", "NH2-stacked", "Cl"])
 def test_full_label_ink_stays_pickable_without_changing_export_geometry(
     canvas, element

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Drawing a bond or placing an atom label after moving the pointer quickly
+  no longer changes the atom or bond you previously hovered over.
 - Ring previews disappear when the pointer leaves the canvas. Choosing
   another ring in the toolbar no longer leaves the old preview on the page.
 - Copying or cutting text between arrow labels in Chemvas keeps its
