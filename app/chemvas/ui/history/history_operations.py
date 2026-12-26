@@ -445,6 +445,9 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
                 resolve_projection(self.__canvas, key), additive=True
             )
 
+    def clear_selection_for_delete_undo(self) -> None:
+        self.__canvas.services.selection.clear()
+
     def restore_structure_selection(
         self, atom_ids: set[int], bond_ids: set[int]
     ) -> None:

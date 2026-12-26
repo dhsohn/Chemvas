@@ -26,6 +26,7 @@ from chemvas.ui.canvas.canvas_group_state import group_ids_for_members_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.history.history_commands import (
+    ClearSelectionOnDeleteUndoCommand,
     DeleteSceneItemsCommand,
     GroupSceneItemsCommand,
     RestoreDeletedStructureSelectionCommand,
@@ -777,8 +778,11 @@ class SceneDeleteController:
                         selected_atoms, selected_bonds
                     ),
                 )
-            command = commands[0] if len(commands) == 1 else CompositeCommand(commands)
-            command = self._with_group_cleanup(command, removed_groups)
+            # Undo runs this first, before any note, bond or atom is reselected.
+            commands.append(ClearSelectionOnDeleteUndoCommand())
+            command = self._with_group_cleanup(
+                CompositeCommand(commands), removed_groups
+            )
             self.history.push(command)
             return True
         except Exception as exc:

@@ -14,6 +14,7 @@ from chemvas.core.model_commands import (
 )
 from chemvas.domain.document import Atom, Bond, MoleculeModel
 from chemvas.ui.history.history_commands import (
+    ClearSelectionOnDeleteUndoCommand,
     DeleteSceneItemsCommand,
     RestoreDeletedStructureSelectionCommand,
 )
@@ -563,8 +564,10 @@ class SceneDeletePlanTest(unittest.TestCase):
         self.assertEqual(canvas.remove_atom_calls, [])
         self.assertEqual(canvas.remove_bond_calls, [])
         self.assertEqual(len(canvas.pushed_commands), 1)
-        self.assertIsInstance(canvas.pushed_commands[0], DeleteSceneItemsCommand)
-        scene_delete = canvas.pushed_commands[0]
+        self.assertIsInstance(canvas.pushed_commands[0], CompositeCommand)
+        scene_delete, clear = canvas.pushed_commands[0].commands
+        self.assertIsInstance(scene_delete, DeleteSceneItemsCommand)
+        self.assertIsInstance(clear, ClearSelectionOnDeleteUndoCommand)
         self.assertEqual(
             [state.get("kind") for state in scene_delete.item_states],
             ["ring", "note", None],

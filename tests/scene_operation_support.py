@@ -303,6 +303,7 @@ class _FakeCanvas:
         selection_owner = SelectionController(
             self, graph_service=None, hit_testing_service=None
         )
+        self.services.selection.clear = selection_owner.clear
         self.services.selection.clear_scene_selection = (
             selection_owner.clear_scene_selection
         )

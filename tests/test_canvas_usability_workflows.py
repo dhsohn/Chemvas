@@ -125,6 +125,31 @@ def test_undo_delete_reselects_only_the_bond_not_its_orphaned_atoms(drawing):
     assert selected_ids_for(canvas) == (set(), {0})
 
 
+@pytest.mark.parametrize("cut_note", [True, False], ids=["cut-note", "delete-bond"])
+def test_undo_deletion_replaces_selection_made_afterwards(drawing, cut_note):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _drag(canvas, QPointF(-70, 0), QPointF(-30, 0))
+    note = _note(window, canvas)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    original = snapshot()
+    if cut_note:
+        _click(canvas, note.sceneBoundingRect().center())
+        _ctrl(canvas, Qt.Key.Key_X)
+        assert not canvas.runtime_state.note_items() and canvas.model.atoms
+    else:
+        _click(canvas, QPointF(-60, 0))
+        _key(canvas, Qt.Key.Key_Delete)
+        assert not canvas.model.atoms and canvas.runtime_state.note_items()
+    deleted = snapshot()
+    _ctrl(canvas, Qt.Key.Key_A)
+    assert selection_status_count_for(canvas) > 0
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert snapshot() == original
+    _key(canvas, Qt.Key.Key_Delete)
+    assert snapshot() == deleted
+
+
 def test_note_spaces_survive_document_undo_redo(drawing, tmp_path):
     window, canvas = drawing
     text = "  k1 = 0.1   k2 = 0.2  "

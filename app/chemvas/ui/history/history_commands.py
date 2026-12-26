@@ -512,6 +512,20 @@ class DeletedSceneItemOrder:
         operations.restore_scene_item_order(self)
 
 
+class ClearSelectionOnDeleteUndoCommand(HistoryCommand):
+    """Discard selections made after Delete before restoring the deleted items."""
+
+    history_transaction_snapshot_covers_state = True
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        operations.clear_selection_for_delete_undo()
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        pass
+
+
 @dataclass
 class RestoreDeletedStructureSelectionCommand(HistoryCommand):
     """Restore the user's selection before deletion expanded to orphaned atoms."""
@@ -779,6 +793,7 @@ class ChangeAtomLabelCommand(HistoryCommand):
 __all__ = [
     "AddSceneItemsCommand",
     "ChangeAtomLabelCommand",
+    "ClearSelectionOnDeleteUndoCommand",
     "DeleteSceneItemsCommand",
     "GroupSceneItemsCommand",
     "HistoryAtomAnnotationOperations",
