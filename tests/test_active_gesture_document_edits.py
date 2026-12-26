@@ -462,6 +462,61 @@ def test_save_action_during_gesture_does_not_write_when_cancel_fails(
     release(canvas, end)
 
 
+def test_open_dialog_ends_drag_before_it_can_take_the_mouse_release(drawing, qt_errors):
+    window, canvas = drawing
+    point, _item = populate(canvas, "molecule")
+    session = canvas.services.canvas_document_session_service
+    original = session.snapshot_state()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    start_drag(canvas, "molecule", point)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    assert session.snapshot_state() != original
+    file_dialog = mock.Mock()
+
+    def cancel_open(*_args):
+        # The modal file picker receives the release instead of the canvas.
+        QTest.mouseRelease(window, Qt.MouseButton.LeftButton)
+        return "", ""
+
+    file_dialog.getOpenFileName.side_effect = cancel_open
+    actions = window.services.document_action_service
+    try:
+        assert not actions.load_canvas(window, file_dialog=file_dialog)
+        file_dialog.getOpenFileName.assert_called_once()
+        QTest.mouseMove(
+            canvas.viewport(), canvas.mapFromScene(QPointF(85, 20)), delay=20
+        )
+        assert not qt_errors
+        assert session.snapshot_state() == original
+        assert not tool.has_active_gesture
+        history.verify_stack_snapshot(stacks)
+    finally:
+        QTest.keyClick(canvas, Qt.Key.Key_Escape)
+
+
+def test_open_does_not_show_dialog_if_gesture_cancellation_fails(drawing):
+    window, canvas = drawing
+    point, _item = populate(canvas, "molecule")
+    end = start_drag(canvas, "molecule", point)
+    file_dialog = mock.Mock()
+    file_dialog.getOpenFileName.return_value = ("", "")
+    message_box = mock.Mock()
+    with mock.patch.object(
+        canvas.services.tool_controller.active,
+        "deactivate",
+        side_effect=RuntimeError("gesture cancellation failed"),
+    ):
+        assert not window.services.document_action_service.load_canvas(
+            window, file_dialog=file_dialog, message_box=message_box
+        )
+    release(canvas, end)
+    file_dialog.getOpenFileName.assert_not_called()
+    message_box.warning.assert_called_once()
+    assert message_box.warning.call_args.args[1] == "Open Error"
+
+
 def test_save_as_opens_dialog_after_gesture_cancelled(drawing, qt_errors, tmp_path):
     window, canvas = drawing
     point, _item = populate(canvas, "molecule")

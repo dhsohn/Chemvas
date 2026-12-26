@@ -21,6 +21,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   a blank note in the file or marks the drawing as changed on exit.
 - When you keep typing in a note after saving, Undo returns to the saved
   text before undoing earlier edits.
+- File > Open cancels an unfinished drag. Returning to the drawing no
+  longer moves the selection with the mouse button up.
 - Redoing an image insertion or a paste from another app reselects the
   image without also selecting artwork picked after Undo.
 - When rendering imported CDXML, Chemvas now checks for space on the

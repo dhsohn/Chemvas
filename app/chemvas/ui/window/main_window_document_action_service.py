@@ -758,8 +758,19 @@ class MainWindowDocumentActionService:
         resolve_load_path=None,
         target_provider=None,
     ) -> bool:
-        file_dialog = QFileDialog if file_dialog is None else file_dialog
+        # The modal picker can take the canvas's pending mouse release,
+        # even if the user cancels Open or the file opens in another window.
         canvas = active_canvas_or_none_for_window(window)
+        if canvas is not None:
+            try:
+                canvas.services.tool_controller.prepare_for_document_edit()
+            except Exception as exc:
+                message_box = QMessageBox if message_box is None else message_box
+                message_box.warning(
+                    window, "Open Error", f"Failed to open file:\n{exc}"
+                )
+                return False
+        file_dialog = QFileDialog if file_dialog is None else file_dialog
         with _keep_note_editor_during_file_dialog(canvas):
             dialog_path, _ = file_dialog.getOpenFileName(
                 window,
