@@ -35,7 +35,7 @@ Run the complete local validation gate (lint, formatting, mypy, and the test sui
 make check
 ```
 
-Each run reports line and branch coverage separately and writes `SUMMARY.md`,
+Each gate run reports line and branch coverage separately and writes `SUMMARY.md`,
 `coverage.json`, `coverage.txt`, and an HTML report to a new `htmlcov/check.*/`
 directory. Data from earlier runs is never appended, and only the three
 newest finished reports are kept. CLI subprocesses are included;
@@ -71,17 +71,26 @@ python -m ruff format --check .  # deterministic formatting
 python -m mypy             # all production code; migrated owner packages are strict
 ```
 
-To run only the tests related to your changes:
+### Running selected tests
+
+During development, use `make test` for one file or pytest node ID.
+Pass multiple files or node IDs to `--test-only`.
 
 ```bash
-bash scripts/check.sh tests/test_<area>.py
+make test TEST=tests/test_selection_center_logic.py
+bash scripts/check.sh --test-only tests/test_selection_center_logic.py tests/test_atom_label_service.py
 ```
 
-> **Process Isolation**: Qt maintains global application state that does not fully reset between test modules. Always run tests using `scripts/check.sh` or `scripts/run_test_files.sh`, which isolates each test file in its own process:
->
-> ```bash
-> bash scripts/check.sh tests/test_<area>.py
-> ```
+Both commands skip Ruff, formatting, mypy and coverage collection. To include these
+checks and collect coverage for selected tests, run the following command.
+
+```bash
+bash scripts/check.sh tests/test_selection_center_logic.py
+```
+
+All three commands run each file in its own process and choose the Qt backend
+for the host. Qt retains global state across test modules, so use these commands
+to keep tests isolated. Run the full `make check` before submitting a PR.
 
 ## Focused native workflow checks
 
@@ -93,8 +102,8 @@ make check-native
 bash scripts/check.sh --native-smoke
 ```
 
-This runs lint, formatting and type checks, then three existing workflow files
-serially on Cocoa or the Windows Qt backend. They cover group dragging and note
+This runs lint, formatting and type checks, then collects coverage while running
+three workflow files serially on Cocoa or the Windows Qt backend. They cover group dragging and note
 editing through real Qt events, Undo/Redo, save/reopen, formatting focus, cancelled
 window close, and reconstruction from an unclean session. Recovery uses temporary
 session files and a simulated dead process, not a killed application.

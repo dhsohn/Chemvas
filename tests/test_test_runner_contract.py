@@ -247,12 +247,22 @@ def test_coverage_keeps_child_execution_and_reports_failed_runs(tmp_path, fail):
         encoding="utf-8",
     )
     output = tmp_path / "coverage"
-    result = _run_runner(test, jobs="2", coverage_dir=output)
+    # One case builds the reports in parallel, the other serially.
+    jobs = "1" if fail else "2"
+    result = _run_runner(test, jobs=jobs, coverage_dir=output)
     assert result.returncode == (1 if fail else 0), result.stdout + result.stderr
     if fail:
         assert "measured-failure" in result.stderr
     step_summary = tmp_path / "job-summary.md"
     step_summary.write_text("Earlier step\n", encoding="utf-8")
+    # The reporter imports no application code, so an outer gate's coverage
+    # startup would only slow it and its worker down.
+    environment = {
+        name: value
+        for name, value in os.environ.items()
+        if name not in ("COVERAGE_PROCESS_CONFIG", "COVERAGE_PROCESS_START")
+    }
+    environment.update(CHECK_JOBS=jobs, GITHUB_STEP_SUMMARY=str(step_summary))
     report = subprocess.run(
         [
             sys.executable,
@@ -264,7 +274,7 @@ def test_coverage_keeps_child_execution_and_reports_failed_runs(tmp_path, fail):
         timeout=CHILD_TIMEOUT,
         capture_output=True,
         text=True,
-        env={**os.environ, "GITHUB_STEP_SUMMARY": str(step_summary)},
+        env=environment,
         check=True,
     )
     assert ("FAILED (partial execution)" if fail else "tests passed") in report.stdout
@@ -292,7 +302,11 @@ def test_coverage_keeps_child_execution_and_reports_failed_runs(tmp_path, fail):
         == 0
     )
     assert data["meta"]["branch_coverage"]
-    assert (output / "html/index.html").is_file()
+    html = (output / "html/index.html").read_text(encoding="utf-8")
+    assert "Selected synthetic test" in html
+    text = (output / "coverage.txt").read_text(encoding="utf-8").replace("\\", "/")
+    assert "app/chemvas/bootstrap/application.py" in text
+    assert re.search(r"(?m)^TOTAL\s", text)
     assert step_summary.read_text().startswith("Earlier step\nCoverage:")
     assert summary in step_summary.read_text()
 

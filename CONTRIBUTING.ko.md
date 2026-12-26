@@ -35,7 +35,7 @@ PR을 제출하기 전 다음 단일 명령어로 기본 로컬 게이트(린트
 make check
 ```
 
-매 실행에서 줄·분기 커버리지를 구분해 출력하고, 새 `htmlcov/check.*/` 디렉터리에
+매 게이트 실행에서 줄·분기 커버리지를 구분해 출력하고, 새 `htmlcov/check.*/` 디렉터리에
 `SUMMARY.md`, `coverage.json`, `coverage.txt`, HTML 보고서를 저장합니다. 이전 실행의
 데이터를 합산하지 않고, 끝난 보고서는 최근 세 개만 남깁니다. CLI 하위 프로세스도 측정하지만, 의존성 격리 검사의
 `python -I -S`는 의도적으로 커버리지 초기화를 끕니다. 보고서에는 전체/선별 검사 범위,
@@ -66,17 +66,26 @@ python -m ruff format --check .  # deterministic formatting
 python -m mypy             # all production code; migrated owner packages are strict
 ```
 
-수정한 파일과 관련된 테스트만 실행하려면:
+### 테스트를 골라 실행하기
+
+개발 중 파일 하나나 pytest 테스트 하나를 확인할 때는 `make test`를 사용합니다.
+여러 파일이나 테스트를 함께 실행할 때는 `--test-only` 뒤에 경로나 pytest node ID를 나열합니다.
 
 ```bash
-bash scripts/check.sh tests/test_<area>.py
+make test TEST=tests/test_selection_center_logic.py
+bash scripts/check.sh --test-only tests/test_selection_center_logic.py tests/test_atom_label_service.py
 ```
 
-> **프로세스 격리 원칙**: Qt는 전역 상태를 유지하므로 서로 다른 테스트 모듈이 한 프로세스에서 실행되면 비정상적인 결과가 발생할 수 있습니다. 테스트는 항상 프로세스 격리를 보장하는 `scripts/check.sh` 또는 `scripts/run_test_files.sh`를 통해 실행하세요:
->
-> ```bash
-> bash scripts/check.sh tests/test_<area>.py
-> ```
+두 명령은 Ruff, 포맷 검사, mypy와 커버리지 수집을 생략합니다.
+선택한 테스트에 대해 정적 검사와 커버리지 보고서까지 필요하면 다음 명령을 사용합니다.
+
+```bash
+bash scripts/check.sh tests/test_selection_center_logic.py
+```
+
+Qt는 테스트 모듈이 바뀌어도 전역 상태를 유지합니다. 위 명령은 모두 파일마다
+별도 프로세스를 띄우고 운영체제에 맞는 Qt 백엔드를 선택합니다.
+PR 제출 전에는 전체 `make check`를 실행하세요.
 
 ## 작은 네이티브 동작 검증
 
@@ -88,8 +97,8 @@ make check-native
 bash scripts/check.sh --native-smoke
 ```
 
-린트·포맷·타입 검사를 거친 뒤 기존 workflow 세 파일을 Cocoa 또는 Windows Qt
-백엔드에서 직렬 실행합니다. 실제 Qt 이벤트를 통한 그룹 드래그·노트 편집,
+린트·포맷·타입 검사 후 기존 workflow 세 파일을 Cocoa 또는 Windows Qt
+백엔드에서 직렬로 실행하면서 커버리지를 수집합니다. 실제 Qt 이벤트를 통한 그룹 드래그·노트 편집,
 Undo/Redo, 저장·재열기, 서식 포커스, 창 닫기 취소, 비정상 종료 세션 복원을
 검사합니다. 복구 검증은 임시 세션 파일과 종료된 프로세스 모의를 사용하며 실제
 앱을 강제 종료하는 검증은 아닙니다.
