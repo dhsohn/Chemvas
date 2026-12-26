@@ -689,6 +689,27 @@ def test_unchanged_font_size_keeps_text_redo_after_save(
     assert note.toHtml() == saved and not window.isWindowModified()
 
 
+@pytest.mark.parametrize("alignment", ["left", "center", "right"])
+def test_repeating_alignment_preserves_text_redo(drawing, alignment):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "HCl, 10 mL")
+    _button(window, f"Align {alignment}")
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    QTest.keyClicks(canvas, " (aq)")
+    _window_key(window, keys.Undo)
+    assert note.toPlainText() == "HCl, 10 mL" and note.document().isRedoAvailable()
+    if alignment != "right":
+        _window_key(window, keys.SelectAll)
+    before = note.toHtml()
+    steps = note.document().availableUndoSteps()
+    _button(window, f"Align {alignment}")
+    assert note.toHtml() == before and note.hasFocus()
+    assert note.document().availableUndoSteps() == steps
+    _window_key(window, keys.Redo)
+    assert note.toPlainText() == "HCl, 10 mL (aq)"
+
+
 def test_note_format_highlights_track_window_keys_and_partial_rich_paste(drawing):
     window, _canvas = drawing
     _controller, note = _note(drawing, "conditions\nH2O")

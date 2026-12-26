@@ -77,6 +77,13 @@ if TYPE_CHECKING:
     from chemvas.ui.selection.selection_controller import SelectionController
 
 
+_NOTE_ALIGNMENTS = {
+    "left": Qt.AlignmentFlag.AlignLeft,
+    "center": Qt.AlignmentFlag.AlignHCenter,
+    "right": Qt.AlignmentFlag.AlignRight,
+}
+
+
 class CanvasNoteController:
     def __init__(
         self,
@@ -731,11 +738,7 @@ class CanvasNoteController:
             ),
             **{
                 name: bool(alignments) and all(bool(a & flag) for a in alignments)
-                for name, flag in (
-                    ("left", Qt.AlignmentFlag.AlignLeft),
-                    ("center", Qt.AlignmentFlag.AlignHCenter),
-                    ("right", Qt.AlignmentFlag.AlignRight),
-                )
+                for name, flag in _NOTE_ALIGNMENTS.items()
             },
         }
 
@@ -872,11 +875,12 @@ class CanvasNoteController:
         )
 
     def set_text_alignment(self, alignment: str) -> None:
-        qt_alignment = {
-            "left": Qt.AlignmentFlag.AlignLeft,
-            "center": Qt.AlignmentFlag.AlignHCenter,
-            "right": Qt.AlignmentFlag.AlignRight,
-        }.get(alignment, Qt.AlignmentFlag.AlignLeft)
+        if alignment not in _NOTE_ALIGNMENTS:
+            alignment = "left"
+        # A redundant merge consumes an undo step and discards text Redo.
+        if self.text_format_state()[alignment]:
+            return
+        qt_alignment = _NOTE_ALIGNMENTS[alignment]
 
         def mutate(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
