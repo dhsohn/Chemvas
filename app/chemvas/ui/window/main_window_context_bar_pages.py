@@ -181,6 +181,7 @@ class MainWindowContextBarPageBuilder:
                 window,
                 flip_selection=flip_selection_for_window,
                 rotate_selection=rotate_selection_for_window,
+                focus_canvas=focus_canvas,
                 align_selection=align_selection_for_window,
                 distribute_selection=distribute_selection_for_window,
             ),

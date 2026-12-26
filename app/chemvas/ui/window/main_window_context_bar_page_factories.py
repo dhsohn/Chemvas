@@ -176,6 +176,7 @@ def build_select_page(
     *,
     flip_selection,
     rotate_selection,
+    focus_canvas,
     align_selection,
     distribute_selection,
 ) -> QWidget:
@@ -202,6 +203,7 @@ def build_select_page(
 
     layout.addWidget(divider())
     angle_frame, angle_input = rotate_angle_input()
+    window.ui_references.rotate_angle_input = angle_input
     layout.addWidget(angle_frame)
 
     def apply_rotation() -> None:
@@ -214,6 +216,7 @@ def build_select_page(
     line_edit = angle_input.lineEdit()
     if line_edit is not None:
         line_edit.returnPressed.connect(apply_button.click)
+        line_edit.returnPressed.connect(focus_canvas)
     layout.addWidget(apply_button)
 
     layout.addWidget(divider())

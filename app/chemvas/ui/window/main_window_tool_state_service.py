@@ -73,6 +73,15 @@ class MainWindowToolStateService:
         else:
             controller.set_tool(tool)
 
+    def show_rotate_options(self, window: MainWindowLike) -> None:
+        # Select owns the angle field. Keep typed digits away from the
+        # drawing's atom and bond shortcuts until the angle is submitted.
+        self.set_tool_with_status(window, "select")
+        angle = window.ui_references.rotate_angle_input
+        if angle is not None:
+            angle.setFocus()
+            angle.selectAll()
+
     def set_mark_kind(self, window: MainWindowLike, kind: str) -> None:
         self._tool_mode_controller(window).set_mark_kind(kind)
 

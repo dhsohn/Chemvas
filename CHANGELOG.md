@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Edit > Rotate now selects the angle field so typing a number cannot
+  change the molecule. Enter rotates the selection and returns to the canvas.
 - Cancelling Open or using Save As, Export Figure or Export MOL keeps
   the active note's text selection, cursor and text undo history.
 - Shapes with no outline or visible fill no longer add blank space to
