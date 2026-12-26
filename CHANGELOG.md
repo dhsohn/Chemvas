@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In a note, confirming the current font size or pressing a size button
+  at the 6 or 96 pt limit no longer clears Redo.
 - A dialog belonging to the current drawing, such as Open Error or About,
   keeps the note selection and text undo history when it takes focus.
 - Cancelling Close Window, including cancelling Save As from the close

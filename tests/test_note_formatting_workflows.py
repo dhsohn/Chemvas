@@ -642,6 +642,53 @@ def _window_key(window, command):
     QApplication.processEvents()
 
 
+@pytest.mark.parametrize(
+    "size,button",
+    [(6, "Decrease font size"), (96, "Increase font size"), (18.5, None)],
+)
+def test_unchanged_font_size_keeps_text_redo_after_save(
+    drawing, tmp_path, size, button
+):
+    window, canvas = drawing
+    controller, note = _note(drawing, "Pd/C")
+    _select(note, 2, 0)
+    controller.set_text_size(size)
+    actions = window.services.document_action_service
+    assert actions.save_canvas_to_path(window, str(tmp_path / "catalyst.cdxml"))
+    saved = note.toHtml()
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    QTest.keyClicks(canvas, " 5 mol%")
+    _window_key(window, keys.Undo)
+    assert note.toHtml() == saved and note.document().isRedoAvailable()
+    steps = note.document().availableUndoSteps()
+    _select(note, 2, 0)
+    service = window.services.context_bar_service
+    service.reflect_text_state(window)
+    if button:
+        _button(window, button)
+    else:
+        popup = service._text_size_button
+        assert popup.size_input.value() == size
+
+        def accept_current_size():
+            QApplication.processEvents()
+            QTest.keyClick(popup.size_input, Qt.Key.Key_Return)
+            popup.menu().close()
+
+        QTimer.singleShot(0, accept_current_size)
+        QTest.mouseClick(popup, Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+
+    assert note.hasFocus() and note.textCursor().selectedText() == "Pd"
+    assert note.toHtml() == saved and not window.isWindowModified()
+    assert note.document().availableUndoSteps() == steps
+    _window_key(window, keys.Redo)
+    assert note.toPlainText() == "Pd/C 5 mol%" and window.isWindowModified()
+    _window_key(window, keys.Undo)
+    assert note.toHtml() == saved and not window.isWindowModified()
+
+
 def test_note_format_highlights_track_window_keys_and_partial_rich_paste(drawing):
     window, _canvas = drawing
     _controller, note = _note(drawing, "conditions\nH2O")

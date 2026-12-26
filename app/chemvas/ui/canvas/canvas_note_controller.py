@@ -808,16 +808,24 @@ class CanvasNoteController:
         low, high = TEXT_POINT_SIZE_RANGE
         if not low <= size <= high:
             raise ValueError(f"Font size must be between {low:g} and {high:g} pt.")
+        # Even an identical format merge replaces Qt's native text Redo.
+        # Check the whole target, since the caret can be in a mixed selection.
+        if self.text_format_state()["size"] == size:
+            return
         self._merge_text_char_format(lambda _current, fmt: fmt.setFontPointSize(size))
 
     def adjust_text_size(self, delta: int) -> None:
+        low, high = TEXT_POINT_SIZE_RANGE
+        limit = high if delta > 0 else low
+        if not delta or self.text_format_state()["size"] == limit:
+            return
+
         def apply(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
 
             def stepped_format(current: QTextCharFormat) -> QTextCharFormat:
                 size = self._text_point_size(current, item)
                 fmt = QTextCharFormat()
-                low, high = TEXT_POINT_SIZE_RANGE
                 fmt.setFontPointSize(max(low, min(high, size + delta)))
                 return fmt
 
