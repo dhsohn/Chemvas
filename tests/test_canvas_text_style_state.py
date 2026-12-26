@@ -33,7 +33,7 @@ def test_text_style_state_for_does_not_read_legacy_fake_canvas_attrs() -> None:
     assert state.text_font_weight == 400
     assert state.text_italic is False
     assert state.text_color is not color
-    assert state.text_color.name() == "#222222"
+    assert state.text_color.name() == "#000000"
     assert state.text_alignment == Qt.AlignmentFlag.AlignLeft
     assert state.text_line_spacing == 1.0
     assert state.note_box_enabled is False

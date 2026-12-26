@@ -37,6 +37,7 @@ DESIGN_ICON_NAMES: dict[str, str] = {
     "icon_text_italic": "text_italic",
     "icon_text_superscript": "text_superscript",
     "icon_text_subscript": "text_subscript",
+    "icon_text_formula": "text_formula",
     "icon_text_size_increase": "text_size_increase",
     "icon_text_size_decrease": "text_size_decrease",
     "icon_align_left": "align_left",
@@ -112,6 +113,8 @@ _SVG_BY_NAME: dict[str, str] = {
     "text_italic": '<path d="M10 5 H17 M7 19 H14 M14.5 5 L9.5 19"/>',
     "text_superscript": '<path d="M5 16.5 11 10 M5 10 11 16.5"/><path d="M14 8.4 C14 6.6 18.6 6.6 18.6 8.9 C18.6 10.8 14 11.1 14 12.6 H18.8"/>',
     "text_subscript": '<path d="M5 7.5 11 14 M5 14 11 7.5"/><path d="M14 13.4 C14 11.6 18.6 11.6 18.6 13.9 C18.6 15.8 14 16.1 14 17.6 H18.8"/>',
+    # H with a subscript 2, the start of a formula.
+    "text_formula": '<path d="M4 5 V16 M12 5 V16 M4 10.5 H12"/><path d="M15 15.4 C15 13.6 19.6 13.6 19.6 15.9 C19.6 17.8 15 18.1 15 19.6 H19.8"/>',
     "text_size_increase": '<path d="M3.5 18 7.5 7 11.5 18 M4.8 14.5 H10.2 M16.5 18 V8.5 M13.5 11.5 16.5 8.5 19.5 11.5"/>',
     "text_size_decrease": '<path d="M4.5 18 8 8.5 11.5 18 M5.6 15 H10.4 M16.5 8.5 V18 M13.5 15 16.5 18 19.5 15"/>',
     # Object alignment: an edge line and two boxes brought to it.

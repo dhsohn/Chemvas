@@ -223,7 +223,7 @@ def test_help_and_example_removed_and_field_tab_order_survives(app, monkeypatch)
         toggle = dialog.findChild(QToolButton, "arrowLabelSyntaxToggle")
         assert hint is None
         assert toggle is None
-        assert len(dialog.findChildren(QToolButton)) == 3
+        assert len(dialog.findChildren(QToolButton)) == 4
         assert dialog.findChild(QLabel, "arrowLabelAbovePreview") is None
         assert dialog.findChild(QLabel, "arrowLabelBelowPreview") is None
         assert not any(
@@ -242,7 +242,7 @@ def test_help_and_example_removed_and_field_tab_order_survives(app, monkeypatch)
         for _ in range(20):
             QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Tab)
             reachable.add(QApplication.focusWidget())
-        for control in ("Subscript", "Superscript", "Symbols"):
+        for control in ("Subscript", "Superscript", "Formula", "Symbols"):
             button = _button(dialog, "Above", control)
             assert button in reachable
             assert (
@@ -328,11 +328,12 @@ def test_format_buttons_share_height_alignment_and_describe_themselves(
     def drive(dialog):
         buttons = [
             _button(dialog, "Above", name)
-            for name in ("Subscript", "Superscript", "Symbols")
+            for name in ("Subscript", "Superscript", "Formula", "Symbols")
         ]
         assert len({b.height() for b in buttons}) == 1
         assert len({b.mapTo(dialog, b.rect().topLeft()).y() for b in buttons}) == 1
-        sub, sup, symbols = buttons
+        sub, sup, formula, symbols = buttons
+        assert formula.text() == "H₂O"
         assert (sub.text(), sup.text()) == ("x₂", "x²")
         assert sub.width() == sup.width()
         assert symbols.text() == "Symbols"

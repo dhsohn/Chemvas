@@ -85,7 +85,7 @@ def test_restyle_text_preserves_qt_default_alignment_on_undo_and_failure(
             )
         history.undo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
-    assert all(note.defaultTextColor() == QColor("#222222") for note in notes)
+    assert all(note.defaultTextColor() == QColor("#000000") for note in notes)
     assert all(
         note.document().defaultTextOption().alignment() == Qt.AlignmentFlag.AlignRight
         for note in notes

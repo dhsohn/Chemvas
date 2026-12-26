@@ -629,6 +629,45 @@ def test_text_option_highlights_follow_formatting_cursor_and_native_undo(drawing
     assert not service._text_buttons["subscript"].isChecked()
 
 
+def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "K2CO3")
+    _select(note, 5, 5)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    QTest.keyClicks(canvas.viewport(), "X")
+    subscript = QTextCharFormat.VerticalAlignment.AlignSubScript
+    roles = [
+        _char_format(note, position).verticalAlignment() == subscript
+        for position in range(len(note.toPlainText()))
+    ]
+    assert note.toPlainText() == "K2CO3X"
+    assert roles == [False, True, False, False, True, False]
+
+
+def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
+    window, canvas = drawing
+    controller, note = _note(drawing, "K2CO3, 80 °C")
+    controller.finish_note_edit()
+    canvas.scene().clearSelection()
+    note.setSelected(True)
+    before = note.toHtml()
+    history = canvas.services.history_service
+    steps = len(history.state.history)
+
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    subscript = QTextCharFormat.VerticalAlignment.AlignSubScript
+    formatted = [
+        position
+        for position in range(len(note.toPlainText()))
+        if _char_format(note, position).verticalAlignment() == subscript
+    ]
+    assert formatted == [1, 4]
+    assert len(history.state.history) == steps + 1
+
+    history.undo()
+    assert note.toHtml() == before
+
+
 def test_text_option_without_target_does_not_stay_checked(drawing):
     window, _canvas = drawing
     _tool(window, "note")

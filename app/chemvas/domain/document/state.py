@@ -330,7 +330,7 @@ def serialize_settings(  # noqa: PLR0913 -- mirrors the persisted settings field
     sheet_orientation: str,
     sheet_custom_size_mm: tuple[float, float] | None = None,
     text_font_family: str = "Arial",
-    text_color: str = "#222222",
+    text_color: str = "#000000",
     text_alignment: str = "left",
     text_line_spacing: float = 1.0,
     note_box_enabled: bool = False,

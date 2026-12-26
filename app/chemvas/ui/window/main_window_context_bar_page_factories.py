@@ -530,6 +530,7 @@ def build_text_page(
     toggle_italic,
     toggle_superscript,
     toggle_subscript,
+    format_formula,
     adjust_size,
     set_size,
     set_alignment,
@@ -601,6 +602,7 @@ def build_text_page(
         "italic": toggle_italic,
         "superscript": toggle_superscript,
         "subscript": toggle_subscript,
+        "formula": format_formula,
         **{
             name: lambda name=name: set_alignment(name)
             for name in ("left", "center", "right")
@@ -610,10 +612,13 @@ def build_text_page(
     for group in TEXT_FORMAT_ACTION_GROUPS:
         layout.addWidget(divider())
         for key, icon, tip in group:
+            # Every button but the one-way formula command shows its state.
+            checkable = key != "formula"
             button = _text_icon_button(
-                getattr(icons, icon)(), tip, handlers[key], checkable=True
+                getattr(icons, icon)(), tip, handlers[key], checkable=checkable
             )
-            buttons[key] = button
+            if checkable:
+                buttons[key] = button
             layout.addWidget(button)
     layout.addStretch(1)
     return TextContextPage(page, buttons, size_button)

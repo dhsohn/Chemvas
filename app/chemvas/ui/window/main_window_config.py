@@ -187,6 +187,7 @@ TEXT_SIZE_ACTION_SPECS = (
     ("icon_text_size_decrease", "Decrease font size", -1),
     ("icon_text_size_increase", "Increase font size", 1),
 )
+FORMULA_ACTION_TIP = "Subscript the numbers in formulas, as in H₂SO₄"
 TEXT_FORMAT_ACTION_GROUPS = (
     (
         ("bold", "icon_text_bold", "Bold the selected text"),
@@ -195,6 +196,7 @@ TEXT_FORMAT_ACTION_GROUPS = (
     (
         ("superscript", "icon_text_superscript", "Superscript the selected text"),
         ("subscript", "icon_text_subscript", "Subscript the selected text"),
+        ("formula", "icon_text_formula", FORMULA_ACTION_TIP),
     ),
     (
         ("left", "icon_align_left", "Align left"),
@@ -572,6 +574,7 @@ __all__ = [
     "DELETE_KEY",
     "DOUBLE_BOND_CONTEXT_STYLES",
     "FIT_VIEW_MARGIN",
+    "FORMULA_ACTION_TIP",
     "HANDLE_ACCENT_COLOR",
     "HANDLE_HIT_SCREEN_PX",
     "HANDLE_SCREEN_PX",

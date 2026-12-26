@@ -51,7 +51,7 @@ chemvas --version     # package version without starting Qt
   - **Endpoint Snapping**: Arrow and line endpoints snap to nearby endpoints within 12 pixels.
 
 - **Arrow labels**
-  - The shared toolbar applies to the last focused label field. Select text and choose **x₂** (subscript) or **x²** (superscript) to apply formatting directly in the input. Click the same button again to return to normal text. **Symbols** inserts Δ, °, ±, ‡ and reaction arrows at the cursor.
+  - The shared toolbar applies to the last focused label field. Select text and choose **x₂** (subscript) or **x²** (superscript) to apply formatting directly in the input. Click the same button again to return to normal text. **H₂O** subscripts the numbers of all formulas in the selection, or in the whole field without one. Names such as TS1 and charges such as Fe3+ stay. **Symbols** inserts Δ, °, ±, ‡ and reaction arrows at the cursor.
   - **Editing**: Double-click an arrow or line to edit conditions above and below.
   - **Formatting**: Existing labels appear with their subscript/superscript formatting. Use the buttons instead of typing markup.
   - **Multiline**: Supports multiline text with formatting visible directly in the input. Labels automatically inherit document font settings and move with the arrow.
@@ -69,7 +69,7 @@ chemvas --version     # package version without starting Qt
   - Click an orbital to show its scale and rotation handles. Toggle orbital shading via Phase On/Off.
 
 - **Notes (Text)**
-  - Rich-text notes with customizable font family, size (6–96 pt), weight, color, alignment, and sub/superscripts.
+  - Rich-text notes with customizable font family, size (6–96 pt), weight, color, alignment, and sub/superscripts. The **H₂** button subscripts the numbers of all formulas in the note or in the selected text.
   - **Note Appearance**: Configure background fill, border color, opacity, padding, and line spacing globally via **Edit ▸ Note Appearance…**. The fill and border buttons show a swatch beside each color code.
 
 - **Atom labels**

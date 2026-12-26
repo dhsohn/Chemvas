@@ -477,7 +477,8 @@ def test_mock_diagram_ids_unique_and_deterministic(tmp_path):
     n_colors = len(root.find("colortable").findall("color"))
     for el in root.iter():
         ref = el.get("color")
-        if ref is not None:
+        # Text may name CDXML's literal black and white; the rest is in the table.
+        if ref is not None and not (el.tag == "s" and ref in {"0", "1"}):
             assert 2 <= int(ref) <= n_colors + 1
 
 

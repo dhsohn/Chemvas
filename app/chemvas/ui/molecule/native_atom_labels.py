@@ -16,6 +16,8 @@ from PyQt6.QtGui import (
 )
 
 from chemvas.features.annotations import (
+    attachment_at_end,
+    facing_display_text,
     parse_atom_label,
     reversed_display_text,
     split_hydride_label,
@@ -82,7 +84,12 @@ class NativeAtomLabelItem(AtomLabelItem):
         if label.automatic_display and len(runs) == 1 and runs[0][3] & 0x60 == 0x60:
             text, family, size, face = runs[0]
             if label.alignment == "Right":
-                text = reversed_display_text(text) or text
+                # A label already typed towards its bond ("TBSO") stays.
+                text = (
+                    facing_display_text(text, at_end=True)
+                    if attachment_at_end(text)
+                    else reversed_display_text(text) or text
+                )
             elif label.alignment in {"Above", "Below"}:
                 hydride = split_hydride_label(text)
                 # A bare element ("P") splits with zero hydrogens and keeps

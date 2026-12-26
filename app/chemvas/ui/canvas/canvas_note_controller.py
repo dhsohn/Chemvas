@@ -20,6 +20,7 @@ from chemvas.core.history import (
     HistoryCommand,
 )
 from chemvas.domain.transactions import run_rollback_step
+from chemvas.ui.annotations.formula_script import subscript_formula_counts
 from chemvas.ui.annotations.state import note_state_dict_for
 from chemvas.ui.annotations.text import (
     apply_note_appearance,
@@ -766,6 +767,15 @@ class CanvasNoteController:
         self._toggle_vertical_alignment(
             QTextCharFormat.VerticalAlignment.AlignSubScript
         )
+
+    def subscript_formula_counts(self) -> None:
+        def apply(item: QGraphicsTextItem) -> None:
+            cursor = self._text_format_cursor(item)
+            subscript_formula_counts(cursor)
+            if item is self._editing_note():
+                item.setTextCursor(cursor)
+
+        self._apply_to_target_notes(apply)
 
     def _toggle_vertical_alignment(
         self, alignment: QTextCharFormat.VerticalAlignment

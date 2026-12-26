@@ -85,6 +85,9 @@ class MainWindowIconFactory:
     def icon_text_subscript(self) -> QIcon:
         return self.make_design_icon(DESIGN_ICON_NAMES["icon_text_subscript"])
 
+    def icon_text_formula(self) -> QIcon:
+        return self.make_design_icon(DESIGN_ICON_NAMES["icon_text_formula"])
+
     def icon_text_size_increase(self) -> QIcon:
         return self.make_design_icon(DESIGN_ICON_NAMES["icon_text_size_increase"])
 

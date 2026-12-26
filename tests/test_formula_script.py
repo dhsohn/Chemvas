@@ -1,0 +1,108 @@
+import time
+
+import pytest
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QTextCharFormat, QTextCursor, QTextDocument
+from PyQt6.QtTest import QTest
+
+from chemvas.features.annotations import formula_count_spans
+from chemvas.ui.annotations.formula_script import subscript_formula_counts
+from chemvas.ui.dialogs.arrow_label_editor import ArrowLabelEditor
+
+ROLES = QTextCharFormat.VerticalAlignment
+
+
+@pytest.mark.parametrize(
+    ("text", "counts"),
+    [
+        ("H2SO4", "24"),
+        ("K2CO3, DMF, 80 °C", "23"),
+        ("Pd2(dba)3 (5 mol%)", "23"),
+        ("[Ir(cod)Cl]2", "2"),
+        ("C10H21", "1021"),
+        ("MgSO4·7H2O", "42"),
+        ("CDCl3 or DMSO-d6", "36"),
+        ("n-Bu4NF, iPr2NEt, B2pin2", "4222"),
+        ("K2CO3-treated, BF3·OEt2", "2332"),
+        ("NH4+ PF6- SO42- H3O+", "4643"),
+        ("Fe3+ and Ca2+", ""),
+        ("[Ru(bpy)3]2+ or [Fe(CN)6]3-", "36"),
+        ("D2O, C6D6, D2 (1 atm)", "2662"),
+        ("H2+Pd/C, H2+O2", "222"),
+        ("Ir(ppy)3, [Rh(cod)Cl]2, Cu(OAc)2", "322"),
+        ("H2+ Pd/C, (i-Pr)2NEt, (n-Bu)4NBr", "224"),
+        ("1)2 equiv NaH, 2)1 equiv MeI, (ii)25 °C, (II)25 °C", ""),
+        ("1H NMR of 13C", ""),
+        ("Step2 at pH7, TS1, Int3, L1", ""),
+        ("24 h (10 mol%)", ""),
+        ("", ""),
+    ],
+)
+def test_counts_of_formulas(text, counts):
+    assert "".join(text[a:b] for a, b in formula_count_spans(text)) == counts
+
+
+def test_nested_brackets_are_read_in_bounded_time():
+    # Each closing bracket used to read everything inside it again.
+    text = "(" * 20_000 + "Me)2" * 20_000
+    started = time.perf_counter()
+    formula_count_spans(text)
+    assert time.perf_counter() - started < 5
+
+
+def _roles(document: QTextDocument) -> str:
+    probe = QTextCursor(document)
+    marks = {ROLES.AlignSubScript: "_", ROLES.AlignSuperScript: "^"}
+    result = ""
+    for position in range(document.characterCount() - 1):
+        probe.setPosition(position + 1)
+        result += marks.get(probe.charFormat().verticalAlignment(), ".")
+    return result
+
+
+def test_whole_text_is_one_undo_step_and_keeps_superscripts(qt_application):
+    document = QTextDocument("🧪 H2SO4\nSO42-")
+    charge = QTextCursor(document)
+    charge.setPosition(document.characterCount() - 3)
+    charge.setPosition(document.characterCount() - 1, QTextCursor.MoveMode.KeepAnchor)
+    superscript = QTextCharFormat()
+    superscript.setVerticalAlignment(ROLES.AlignSuperScript)
+    charge.mergeCharFormat(superscript)
+    before = _roles(document)
+
+    subscript_formula_counts(QTextCursor(document))
+    assert _roles(document) == "...._.._..._^^"
+    document.undo()
+    assert _roles(document) == before
+
+
+def test_only_the_selection_changes(qt_application):
+    document = QTextDocument("H2O H2O")
+    cursor = QTextCursor(document)
+    cursor.setPosition(5)
+    cursor.setPosition(7, QTextCursor.MoveMode.KeepAnchor)
+    subscript_formula_counts(cursor)
+    assert _roles(document) == "....._."
+
+
+def test_arrow_label_stores_the_formula_markup(qt_application):
+    editor = ArrowLabelEditor("H2SO4, Ac2O")
+    editor.subscript_formula_counts()
+    assert editor.label_value() == "H_{2}SO_{4}, Ac_{2}O"
+
+
+@pytest.mark.parametrize(
+    ("typed", "expected"),
+    [("X", "H_{2}SO_{4}X"), ("\nX", "H_{2}SO_{4}\nX")],
+)
+def test_text_typed_after_the_command_is_not_subscript(qt_application, typed, expected):
+    editor = ArrowLabelEditor("H2SO4")
+    for _repeat in range(2):
+        editor.moveCursor(QTextCursor.MoveOperation.End)
+        editor.subscript_formula_counts()
+    for char in typed:
+        if char == "\n":
+            QTest.keyClick(editor, Qt.Key.Key_Return)
+        else:
+            QTest.keyClicks(editor, char)
+    assert editor.label_value() == expected
