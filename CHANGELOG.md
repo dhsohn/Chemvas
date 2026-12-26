@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Redoing an image insertion or a paste from another app reselects the
+  image without also selecting artwork picked after Undo.
 - A lasso or marquee around one note in a group of notes selects the
   whole group. Cut, Copy and Delete keep the notes together.
 - A fully transparent image no longer adds padding to a copied figure or

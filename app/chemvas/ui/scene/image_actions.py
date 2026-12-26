@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+from chemvas.core.history import CompositeCommand
 from chemvas.domain.document import (
     MAX_IMAGE_BYTES,
     MAX_IMAGE_PIXELS,
@@ -39,6 +40,7 @@ from chemvas.ui.dialogs.dialog_layout import (
 )
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
+    RestorePastedSelectionCommand,
     UpdateSceneItemCommand,
 )
 from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
@@ -109,7 +111,8 @@ def insert_image_bytes(canvas, data: bytes) -> ImageItem | None:
         canvas.services.selection.clear_scene_selection()
         canvas.services.selection.set_items_selected([item], True, block_signals=False)
         canvas.services.selection.update_selection_outline()
-        history.push(command)
+        selection = RestorePastedSelectionCommand(set(), set(), list(command.item_ids))
+        history.push(CompositeCommand([command, selection]))
     if edit.refused:
         return None
     canvas.services.tool_mode_controller.set_tool("select")

@@ -192,6 +192,23 @@ def test_zero_opacity_image_alone_can_still_be_copied(canvas):
     assert payload["scene_items"][0]["opacity"] == 0
 
 
+def test_redo_external_image_paste_replaces_temporary_selection(canvas, app):
+    add_bond_between_points_for(canvas, QPointF(-90, 0), QPointF(-50, 0))
+    original = snapshot_canvas_document_state(canvas)
+    app.clipboard().setImage(QImage.fromData(image_bytes()))
+    assert canvas.services.scene_clipboard_controller.paste_selection_from_clipboard()
+    (image,) = canvas.runtime_state.image_items()
+    assert image.isSelected()
+    history = canvas.services.history_service
+    history.undo()
+    assert canvas.services.selection.select_all()
+    assert canvas.scene().selectedItems()
+    history.redo()
+    assert canvas.scene().selectedItems() == [image]
+    assert canvas.services.scene_delete_controller.delete_selected_items()
+    assert snapshot_canvas_document_state(canvas) == original
+
+
 def test_native_selection_copy_paste_keeps_images_and_groups(canvas):
     first = canvas.services.scene_item_controller.create_scene_item_from_state(
         image_state_from_bytes(image_bytes())
