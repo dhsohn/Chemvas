@@ -80,7 +80,7 @@ class CanvasViewMarkHelperTest(unittest.TestCase):
 
         minus = view.services.scene_decoration_build_service.build_mark_item("minus")
         self.assertIsInstance(minus, AtomLabelItem)
-        self.assertEqual(minus.toPlainText(), "-")
+        self.assertEqual(minus.toPlainText(), "\u2212")
         self.assertEqual(minus._hit_radius, selection_radius)
 
         circled_plus = view.services.scene_decoration_build_service.build_mark_item(

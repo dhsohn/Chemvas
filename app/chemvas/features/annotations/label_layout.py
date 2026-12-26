@@ -635,6 +635,15 @@ def _attachment_at_end(text: str) -> bool | None:
     return attachment_group_at_end(text)
 
 
+# The text a document stores for a plain charge mark.
+CHARGE_MARK_TEXT = {"plus": "+", "minus": "-"}
+
+
+def charge_mark_glyph(text: str) -> str:
+    """The sign to paint: a minus as wide as the plus instead of a hyphen."""
+    return "\u2212" if text == CHARGE_MARK_TEXT["minus"] else text
+
+
 def mark_dimensions(
     kind: str, line_width: float, font_height: float
 ) -> tuple[float, float, float]:
@@ -646,6 +655,7 @@ def mark_dimensions(
 
 
 __all__ = [
+    "CHARGE_MARK_TEXT",
     "STACK_GAP_RATIO",
     "SUB_DROP_RATIO",
     "SUB_SCALE",
@@ -657,6 +667,7 @@ __all__ = [
     "atom_label_presentation",
     "attachment_anchor_token",
     "attachment_group_at_end",
+    "charge_mark_glyph",
     "hydride_display_text",
     "hydride_hydrogen_text",
     "mark_dimensions",

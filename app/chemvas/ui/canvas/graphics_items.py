@@ -105,8 +105,66 @@ class NoSelectPathItem(_NoSelectPaintMixin, QGraphicsPathItem):
     pass
 
 
+def drawn_element_count(path: QPainterPath) -> int:
+    """Elements that stay when another path is added.
+
+    Qt drops a zero-length line, and then the move that has nothing after it.
+    """
+    count = path.elementCount()
+    return count - 1 if count and path.elementAt(count - 1).isMoveTo() else count
+
+
+def _path_slice(path: QPainterPath, start: int, end: int) -> QPainterPath:
+    part = QPainterPath()
+    index = start
+    while index < end:
+        element = path.elementAt(index)
+        if element.isMoveTo():
+            part.moveTo(element.x, element.y)
+        elif element.isCurveTo():
+            second, last = path.elementAt(index + 1), path.elementAt(index + 2)
+            part.cubicTo(element.x, element.y, second.x, second.y, last.x, last.y)
+            index += 2
+        else:
+            part.lineTo(element.x, element.y)
+        index += 1
+    return part
+
+
 class ArrowPathItem(NoSelectPathItem):
-    """Pick the stroke, not the implicit fill of an open arrow/line path."""
+    """Pick the stroke, not the implicit fill of an open arrow/line path.
+
+    A dashed arrow has dashes along its shaft only. Its path holds the shafts
+    first; ``head_start`` is the element its heads begin at.
+    """
+
+    head_start: int | None = None
+    head_width: float | None = None
+
+    @override
+    def paint(self, painter, option, widget=None) -> None:
+        if painter is None or self.pen().style() == Qt.PenStyle.SolidLine:
+            super().paint(painter, option, widget)
+            return
+        shafts, heads, head_pen = self.dashed_parts()
+        painter.setPen(self.pen())
+        painter.setBrush(Qt.BrushStyle.NoBrush)
+        painter.drawPath(shafts)
+        painter.setPen(head_pen)
+        painter.setBrush(self.brush())
+        painter.drawPath(heads)
+
+    def dashed_parts(self) -> tuple[QPainterPath, QPainterPath, QPen]:
+        """The shafts, and the heads with the solid pen that draws them."""
+        path = self.path()
+        end = path.elementCount()
+        split = end if self.head_start is None else self.head_start
+        pen = self.pen()
+        pen.setStyle(Qt.PenStyle.SolidLine)
+        pen.setCapStyle(Qt.PenCapStyle.RoundCap)
+        if self.head_width is not None:
+            pen.setWidthF(self.head_width)
+        return _path_slice(path, 0, split), _path_slice(path, split, end), pen
 
     @override
     def shape(self) -> QPainterPath:

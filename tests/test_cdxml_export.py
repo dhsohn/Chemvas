@@ -1686,7 +1686,7 @@ def _attached_mark_state(kind="plus", *, owner=0):
 
 
 @pytest.mark.parametrize(
-    "kind,glyph,charge", [("plus", "+", "1"), ("minus", "-", "-1")]
+    "kind,glyph,charge", [("plus", "+", "1"), ("minus", "\u2212", "-1")]
 )
 def test_attached_mark_preserves_glyph_offset_and_original_charge(kind, glyph, charge):
     from PyQt6.QtCore import QPointF

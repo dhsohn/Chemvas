@@ -137,12 +137,14 @@ class AnnotationGraphicsTest(unittest.TestCase):
         unknown_items = self.service.build_orbital_items(QPointF(0.0, 0.0), "unknown")
 
         self.assertEqual(len(sp_items), 2)
-        self.assertGreater(sp_items[0].rect().width(), sp_items[1].rect().width())
+        self.assertGreater(
+            sp_items[0].boundingRect().width(), sp_items[1].boundingRect().width()
+        )
         self.assertEqual(len(sp2_items), 3)
         self.assertTrue(
             all(item.brush().style() != Qt.BrushStyle.NoBrush for item in sp2_items)
         )
-        centers = [item.rect().center() for item in sp2_items]
+        centers = [item.boundingRect().center() for item in sp2_items]
         self.assertEqual(
             len({(round(center.x(), 4), round(center.y(), 4)) for center in centers}), 3
         )

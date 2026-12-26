@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPainterPathStroker, QPen
+
+from chemvas.ui.canvas.graphics_items import drawn_element_count
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -80,7 +82,15 @@ def native_arrow_styles(state: dict[str, Any]) -> dict[int, NativeArrowStyle]:
     return result
 
 
-def native_arrow_paint(record: Arrow, style: NativeArrowStyle):
+class NativeArrowPaint(NamedTuple):
+    path: QPainterPath
+    pen: QPen
+    brush: QBrush
+    head_start: int | None = None
+    head_width: float | None = None
+
+
+def native_arrow_paint(record: Arrow, style: NativeArrowStyle) -> NativeArrowPaint:
     """Rebuild vector geometry from live endpoints using the source's metrics."""
     path = QPainterPath()
     heads = QPainterPath()
@@ -157,7 +167,9 @@ def native_arrow_paint(record: Arrow, style: NativeArrowStyle):
             stroker.setWidth(style.bold_width - style.width)
             stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
             stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-            return stroker.createStroke(path).united(heads), pen, brush
+            return NativeArrowPaint(
+                stroker.createStroke(path).united(heads), pen, brush
+            )
     if dashed:
         # ChemDraw 25's SVG uses equal HashSpacing dashes/gaps, starting at the
         # head endpoint. Qt's default DashLine is 4/2 pen widths and round
@@ -166,5 +178,8 @@ def native_arrow_paint(record: Arrow, style: NativeArrowStyle):
         pen.setCapStyle(Qt.PenCapStyle.FlatCap)
         pen.setDashPattern([dash, dash])
         path = path.toReversed()
+    head_start = drawn_element_count(path)
     path.addPath(heads)
-    return path, pen, brush
+    # Only a filled head keeps its LineWidth size beside a bold shaft.
+    head_width = style.width if style.solid else None
+    return NativeArrowPaint(path, pen, brush, head_start, head_width)

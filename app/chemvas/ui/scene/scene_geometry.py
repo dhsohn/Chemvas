@@ -21,6 +21,7 @@ from chemvas.domain.document.perspective import (
     project_point_3d,
     ring_center_3d,
 )
+from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.graph import build_ring_edge_index, ring_atom_ids_for_bond
 from chemvas.features.rendering import line_normal
 from chemvas.ui.canvas.canvas_geometry_logic import (
@@ -332,7 +333,7 @@ class SceneGeometry:
             metrics = QFontMetricsF(self.context.renderer.atom_font())
             font_height = metrics.height()
             if kind in {"plus", "minus"}:
-                rect = metrics.boundingRect("+" if kind == "plus" else "-")
+                rect = metrics.boundingRect(charge_mark_glyph(CHARGE_MARK_TEXT[kind]))
                 symbol_width, symbol_height = rect.width(), rect.height()
         return mark_clearance(
             kind,

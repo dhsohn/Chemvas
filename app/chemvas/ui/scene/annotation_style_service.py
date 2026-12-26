@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from PyQt6.QtCore import QPointF
-from PyQt6.QtWidgets import QGraphicsEllipseItem
+from PyQt6.QtWidgets import QGraphicsPathItem
 
 from chemvas.ui.annotations.state import arrow_state_dict_for
 from chemvas.ui.canvas.canvas_tool_settings_state import set_tool_setting_for
@@ -31,10 +31,10 @@ def apply_annotation_style_for(canvas, values: dict[str, float | bool]) -> None:
             existing_lobes = [
                 child
                 for child in item.childItems()
-                if isinstance(child, QGraphicsEllipseItem)
+                if isinstance(child, QGraphicsPathItem)
             ]
             rebuilt_lobes = [
-                child for child in rebuilt if isinstance(child, QGraphicsEllipseItem)
+                child for child in rebuilt if isinstance(child, QGraphicsPathItem)
             ]
             for child, template in zip(existing_lobes, rebuilt_lobes, strict=True):
                 child.setBrush(template.brush())

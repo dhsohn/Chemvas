@@ -22,11 +22,13 @@ from PyQt6.QtWidgets import (
 from chemvas.domain.document import is_hex_color
 from chemvas.features.annotations import (
     BRACKET_SYMBOLS,
+    CHARGE_MARK_TEXT,
     DEFAULT_BRACKET_KIND,
     bracket_path_commands,
     bracket_rect_from_points,
     bracket_stroke_width,
     bracket_symbol_layout,
+    charge_mark_glyph,
     mark_dimensions,
     normalized_bracket_kind,
     orbital_geometry,
@@ -59,7 +61,9 @@ class _DotMarkItem(MarkItem, AtomDotItem):
 
 
 class _TextMarkItem(MarkItem, AtomLabelItem):
-    pass
+    @override
+    def setPlainText(self, text) -> None:
+        super().setPlainText(charge_mark_glyph("" if text is None else str(text)))
 
 
 class _ChargeCircleMarkItem(MarkItem, NoSelectPathItem):
@@ -126,6 +130,18 @@ class _BracketGlyphItem(NoSelectPathItem):
         )
 
 
+def _painter_path(commands: list[tuple[str, tuple[float, ...]]]) -> QPainterPath:
+    path = QPainterPath()
+    for command, coordinates in commands:
+        if command == "M":
+            path.moveTo(*coordinates)
+        elif command == "L":
+            path.lineTo(*coordinates)
+        else:
+            path.cubicTo(*coordinates)
+    return path
+
+
 class AnnotationGraphics:
     def __init__(self, context: SceneRenderContext) -> None:
         self.context = context
@@ -168,7 +184,7 @@ class AnnotationGraphics:
             text_item.setDefaultTextColor(
                 QColor(self.context.renderer.style.atom_color)
             )
-            text_item.setPlainText("+" if kind == "plus" else "-")
+            text_item.setPlainText(CHARGE_MARK_TEXT[kind])
             text_item.bind_mark(self.context.state.mark_state, kind)
             return text_item
         if kind in {"circled_plus", "circled_minus"}:
@@ -263,16 +279,11 @@ class AnnotationGraphics:
 
     def _stroked_bracket_lines(self, rect: QRectF, bracket_kind: str) -> QPainterPath:
         rect = QRectF(rect).normalized()
-        bracket_lines = QPainterPath()
-        for command, coordinates in bracket_path_commands(
-            rect.getRect(), bracket_kind, self.context.renderer.style.bond_length_px
-        ):
-            if command == "M":
-                bracket_lines.moveTo(*coordinates)
-            elif command == "L":
-                bracket_lines.lineTo(*coordinates)
-            else:
-                bracket_lines.cubicTo(*coordinates)
+        bracket_lines = _painter_path(
+            bracket_path_commands(
+                rect.getRect(), bracket_kind, self.context.renderer.style.bond_length_px
+            )
+        )
 
         stroker = QPainterPathStroker()
         stroker.setWidth(self.ts_bracket_stroke_width())
@@ -407,7 +418,7 @@ class AnnotationGraphics:
         return item
 
     def build_orbital_items(self, center: QPointF, kind: str):
-        ellipses, node_line = orbital_geometry(
+        outlines, node_line = orbital_geometry(
             (center.x(), center.y()), kind, self.context.renderer.style.bond_length_px
         )
         pen = self.context.renderer.bond_pen()
@@ -418,8 +429,10 @@ class AnnotationGraphics:
         phase_enabled = self.context.state.tool_settings_state.orbital_phase_enabled
 
         items: list[QGraphicsItem] = []
-        for x, y, width, height, positive in ellipses:
-            item = QGraphicsEllipseItem(x, y, width, height)
+        for commands, positive in outlines:
+            path = _painter_path(commands)
+            path.closeSubpath()
+            item = QGraphicsPathItem(path)
             item.setPen(pen)
             if phase_enabled:
                 item.setBrush(pos_color if positive else neg_color)

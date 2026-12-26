@@ -9,7 +9,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPen
-from PyQt6.QtWidgets import QApplication, QGraphicsEllipseItem
+from PyQt6.QtWidgets import QApplication, QGraphicsPathItem
 
 from chemvas.ui.annotations.graphics import (
     AnnotationGraphics,
@@ -127,7 +127,7 @@ class AnnotationGraphicsTest(unittest.TestCase):
         self.assertEqual(len(phase_items), 3)
         self.assertEqual(len(no_phase_items), 3)
         self.assertTrue(
-            all(isinstance(item, QGraphicsEllipseItem) for item in phase_items[:2])
+            all(isinstance(item, QGraphicsPathItem) for item in phase_items[:2])
         )
         self.assertEqual(phase_items[0].brush().color().name(), "#ff3300")
         self.assertEqual(phase_items[1].brush().color().name(), "#0033ff")
