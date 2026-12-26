@@ -5,6 +5,7 @@ from typing import TYPE_CHECKING
 from chemvas.ui.window.main_window_config import ORBITAL_PHASE_SPECS
 from chemvas.ui.window.main_window_ports import (
     active_tool_name_for_window,
+    prepare_document_edit_for_window,
     tool_mode_controller_for_window,
 )
 from chemvas.ui.window.main_window_toolbar_logic import (
@@ -76,7 +77,13 @@ class MainWindowToolStateService:
     def show_rotate_options(self, window: MainWindowLike) -> None:
         # Select owns the angle field. Keep typed digits away from the
         # drawing's atom and bond shortcuts until the angle is submitted.
-        self.set_tool_with_status(window, "select")
+        if active_tool_name_for_window(window) == "select":
+            # Restarting Select would rebuild its outline and forget the pivot
+            # of the preceding rotation, even though the selection is unchanged.
+            prepare_document_edit_for_window(window)
+            self.sync_tool_actions_from_canvas(window)
+        else:
+            self.set_tool_with_status(window, "select")
         angle = window.ui_references.rotate_angle_input
         if angle is not None:
             angle.setFocus()

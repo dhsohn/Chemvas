@@ -72,7 +72,7 @@ from chemvas.ui.selection.selection_queries import (
     selected_atom_ids_for_transform_for,
     selected_items_for_transform_for,
 )
-from chemvas.ui.selection.selection_state import KeyboardRotation
+from chemvas.ui.selection.selection_state import RotationPivot
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -578,9 +578,7 @@ class SceneTransformController:
             flip_bounds_getter=self._flip_bounds_for_item,
         )
 
-    def rotate_selected_items(
-        self, angle_degrees: float, *, keyboard: bool = False
-    ) -> None:
+    def rotate_selected_items(self, angle_degrees: float) -> None:
         if not angle_degrees:
             return
         atom_ids, items, transform_items = self._rotation_selection()
@@ -589,22 +587,17 @@ class SceneTransformController:
         # mark on the same side of the atom. Rotate them explicitly like flip.
         if not atom_ids and not transform_items:
             return
-        center = self._rotation_center(atom_ids, items)
-        if center is None:
-            return
-        rotation = None
-        if keyboard:
-            # Turning an asymmetric selection shifts its bounding-box center.
-            # Use the first key's pivot while the same selection stays active.
-            previous = self.canvas.runtime_state.selection_state.keyboard_rotation
-            item_ids = frozenset(require_scene_record_id(item) for item in items)
-            if (
-                previous is not None
-                and previous.atom_ids == atom_ids
-                and previous.item_ids == item_ids
-            ):
-                center = previous.center
-            rotation = KeyboardRotation(frozenset(atom_ids), item_ids, center)
+        # The bounding box of an asymmetric group shifts as it turns. Keep
+        # one pivot across successive angle entries and keyboard rotations.
+        selection = self.canvas.runtime_state.selection_state
+        pivot = selection.rotation_pivot
+        item_ids = frozenset(require_scene_record_id(item) for item in items)
+        if pivot is None or pivot.atom_ids != atom_ids or pivot.item_ids != item_ids:
+            center = self._rotation_center(atom_ids, items)
+            if center is None:
+                return
+            pivot = RotationPivot(frozenset(atom_ids), item_ids, center)
+        center = pivot.center
         with self._guarded_transform("rotation"):
             before_positions: dict[int, tuple[float, float]] = {}
             before_coords = self._atom_coords_3d(atom_ids)
@@ -657,8 +650,7 @@ class SceneTransformController:
                     [atom_command] if atom_command else [], item_commands
                 )
             )
-            if rotation is not None:
-                self.canvas.runtime_state.selection_state.keyboard_rotation = rotation
+            selection.rotation_pivot = pivot
 
     def begin_rotation_drag(self, press_pos: QPointF) -> RotationDragSession | None:
         """Capture what a rotation-handle drag turns, or ``None`` if nothing."""

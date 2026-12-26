@@ -247,7 +247,7 @@ def _edit_text_for_window(window: MainWindowLike, operation: str) -> bool:
     return True
 
 
-def _prepare_document_edit_for_window(window: MainWindowLike) -> None:
+def prepare_document_edit_for_window(window: MainWindowLike) -> None:
     if active_canvas_or_none_for_window(window) is not None:
         active_canvas_for_window(
             window
@@ -255,20 +255,20 @@ def _prepare_document_edit_for_window(window: MainWindowLike) -> None:
 
 
 def note_appearance_for_window(window: MainWindowLike) -> None:
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     active_canvas_for_window(window).services.note_controller.finish_note_edit()
     window.services.text_style_service.edit_note_appearance(window)
 
 
 def undo_for_window(window: MainWindowLike) -> None:
     if not _edit_text_for_window(window, "Undo"):
-        _prepare_document_edit_for_window(window)
+        prepare_document_edit_for_window(window)
         history_service_for_window(window).undo()
 
 
 def redo_for_window(window: MainWindowLike) -> None:
     if not _edit_text_for_window(window, "Redo"):
-        _prepare_document_edit_for_window(window)
+        prepare_document_edit_for_window(window)
         history_service_for_window(window).redo()
 
 
@@ -285,7 +285,7 @@ def copy_selection_for_window(window: MainWindowLike) -> bool:
 def cut_selection_for_window(window: MainWindowLike) -> None:
     if _edit_text_for_window(window, "Cut"):
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     if active_canvas_or_none_for_window(window) is None:
         return
     if scene_clipboard_controller_for_window(window).copy_selection_to_clipboard(
@@ -297,7 +297,7 @@ def cut_selection_for_window(window: MainWindowLike) -> None:
 def delete_selection_for_window(window: MainWindowLike) -> None:
     if _edit_text_for_window(window, "Delete"):
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     if active_canvas_or_none_for_window(window) is not None:
         scene_delete_controller_for_window(window).delete_selected_items()
 
@@ -307,7 +307,7 @@ def paste_selection_for_window(window: MainWindowLike) -> None:
         return
     if active_canvas_or_none_for_window(window) is None:
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     scene_clipboard_controller_for_window(window).paste_selection_from_clipboard()
 
 
@@ -327,7 +327,7 @@ def group_selection_for_window(window: MainWindowLike) -> None:
 
     canvas = active_canvas_or_none_for_window(window)
     if canvas is not None:
-        _prepare_document_edit_for_window(window)
+        prepare_document_edit_for_window(window)
         group_selection_for(canvas)
 
 
@@ -336,21 +336,21 @@ def ungroup_selection_for_window(window: MainWindowLike) -> None:
 
     canvas = active_canvas_or_none_for_window(window)
     if canvas is not None:
-        _prepare_document_edit_for_window(window)
+        prepare_document_edit_for_window(window)
         ungroup_selection_for(canvas)
 
 
 def rotate_selection_for_window(window: MainWindowLike, angle_degrees: float) -> None:
     if active_canvas_or_none_for_window(window) is None:
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     scene_transform_controller_for_window(window).rotate_selected_items(angle_degrees)
 
 
 def flip_selection_for_window(window: MainWindowLike, *, horizontal: bool) -> None:
     if active_canvas_or_none_for_window(window) is None:
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     scene_transform_controller_for_window(window).flip_selected_items(
         horizontal=horizontal
     )
@@ -359,14 +359,14 @@ def flip_selection_for_window(window: MainWindowLike, *, horizontal: bool) -> No
 def align_selection_for_window(window: MainWindowLike, mode: str) -> None:
     if active_canvas_or_none_for_window(window) is None:
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     scene_transform_controller_for_window(window).align_selected_items(mode)
 
 
 def distribute_selection_for_window(window: MainWindowLike, axis: str) -> None:
     if active_canvas_or_none_for_window(window) is None:
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     scene_transform_controller_for_window(window).distribute_selected_items(axis)
 
 
@@ -441,7 +441,7 @@ def active_canvas_index_for_window(window: MainWindowLike) -> int:
 def set_bond_length_for_window(window: MainWindowLike, value: float) -> None:
     if active_canvas_or_none_for_window(window) is None:
         return
-    _prepare_document_edit_for_window(window)
+    prepare_document_edit_for_window(window)
     geometry_controller_for_window(window).set_bond_length(float(value))
 
 
@@ -525,6 +525,7 @@ __all__ = [
     "note_appearance_for_window",
     "note_controller_for_window",
     "paste_selection_for_window",
+    "prepare_document_edit_for_window",
     "redo_for_window",
     "reset_zoom_for_window",
     "rotate_selection_for_window",

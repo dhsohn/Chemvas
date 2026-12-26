@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, QRectF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QSpinBox, QToolButton
 
 from chemvas.ui.canvas.pick_radius_access import atom_pick_radius_for
 from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
@@ -174,7 +174,34 @@ def _asymmetric_group(window, canvas):
     return ids, arrow, note
 
 
-def test_opposite_rotation_keys_keep_a_group_in_place_and_undo_separately(drawing):
+def _turn_group(window, canvas, degrees, method):
+    if method == "keys":
+        key = Qt.Key.Key_Up if degrees < 0 else Qt.Key.Key_Down
+        _key(canvas, key, Qt.KeyboardModifier.AltModifier)
+        return
+    angle = window.findChild(QSpinBox, "rotateAngleInput")
+    if method == "menu":
+        edit = next(a.menu() for a in window.menuBar().actions() if a.text() == "Edit")
+        next(
+            a for a in edit.actions() if a.text().split("\t")[0] == "Rotate..."
+        ).trigger()
+        QApplication.processEvents()
+        assert angle.hasFocus()
+        QTest.keyClicks(angle, str(degrees))
+        _key(angle, Qt.Key.Key_Return)
+        return
+    button = window.findChild(QToolButton, "rotateApplyButton")
+    assert angle.isVisible() and button.isEnabled()
+    angle.setValue(degrees)
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+
+
+@pytest.mark.parametrize("first", ["keys", "button", "menu"])
+@pytest.mark.parametrize("second", ["keys", "button", "menu"])
+def test_opposite_rotations_keep_a_group_in_place_and_undo_separately(
+    drawing, first, second
+):
     window, canvas = drawing
     ids, arrow, note = _asymmetric_group(window, canvas)
     snapshot = canvas.services.canvas_document_session_service.snapshot_state
@@ -183,10 +210,10 @@ def test_opposite_rotation_keys_keep_a_group_in_place_and_undo_separately(drawin
     arrow_center = arrow.sceneBoundingRect().center()
     note_center = note.sceneBoundingRect().center()
 
-    _key(canvas, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    _turn_group(window, canvas, -15, first)
     _assert_rotated(canvas, ids, positions, -15, center=QPointF(60, 30))
     turned = snapshot()
-    _key(canvas, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    _turn_group(window, canvas, 15, second)
     for actual, expected in zip(_positions(canvas, *ids), positions, strict=True):
         assert actual == pytest.approx(expected)
     assert (arrow.sceneBoundingRect().center() - arrow_center).manhattanLength() < 1e-8

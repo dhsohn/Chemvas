@@ -75,9 +75,7 @@ class CanvasChemDrawShortcutServiceTest(unittest.TestCase):
             flip_selected_items=lambda *, horizontal: calls.append(
                 ("flip", horizontal)
             ),
-            rotate_selected_items=lambda angle, *, keyboard: calls.append(
-                ("rotate", angle, keyboard)
-            ),
+            rotate_selected_items=lambda angle: calls.append(("rotate", angle)),
             translate_selected_items=lambda dx, dy: (
                 calls.append(("translate", dx, dy)),
                 True,
@@ -178,10 +176,10 @@ class CanvasChemDrawShortcutServiceTest(unittest.TestCase):
 
         self.assertIn(("flip", True), calls)
         self.assertIn(("flip", False), calls)
-        self.assertIn(("rotate", -15.0, True), calls)
-        self.assertIn(("rotate", 15.0, True), calls)
-        self.assertIn(("rotate", -1.0, True), calls)
-        self.assertIn(("rotate", 1.0, True), calls)
+        self.assertIn(("rotate", -15.0), calls)
+        self.assertIn(("rotate", 15.0), calls)
+        self.assertIn(("rotate", -1.0), calls)
+        self.assertIn(("rotate", 1.0), calls)
         self.assertIn(("translate", 10.0, 0.0), calls)
         self.assertIn(("tool", "select"), calls)
         self.assertIn(("bond_style", "single", 1), calls)

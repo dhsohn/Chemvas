@@ -19,8 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Quick drags of arrow endpoints and shape handles now finish where you
   release the mouse. Returning to the starting point leaves the drawing
   and Undo history unchanged.
-- Repeated Alt+Arrow rotations keep the same center. Turning an asymmetric
-  selection back to its original angle also returns it to its original position.
+- Successive Alt+Arrow and Edit ▸ Rotate commands keep the same center.
+  Turning an asymmetric selection back to its original angle also returns
+  it to its original position.
 - Choosing the current font or paragraph alignment again in a note keeps Redo.
 - Aligning a selected line in a note leaves the next paragraph alone when
   the selection stops at the start of that paragraph.

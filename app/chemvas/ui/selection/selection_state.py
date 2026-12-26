@@ -17,7 +17,7 @@ if TYPE_CHECKING:
 
 
 @dataclass(frozen=True, slots=True)
-class KeyboardRotation:
+class RotationPivot:
     atom_ids: frozenset[int]
     item_ids: frozenset[int]
     center: QPointF
@@ -29,7 +29,7 @@ class SelectionState:
     color: QColor = field(default_factory=lambda: QColor("#0d9488"))
     suspend_outline: bool = False
     outlines: list[Any] = field(default_factory=list)
-    keyboard_rotation: KeyboardRotation | None = None
+    rotation_pivot: RotationPivot | None = None
 
     def add_selected_note(self, note: Any) -> None:
         if note not in self.selected_notes:
@@ -52,8 +52,8 @@ def set_selection_outlines_for(canvas: Any, outlines: list[Any]) -> None:
     state = canvas.runtime_state.selection_state
     state.outlines = outlines
     # Rebuilding the selection after picking, editing, or undoing ends the
-    # previous key sequence, even if the same objects are selected again.
-    state.keyboard_rotation = None
+    # previous rotation sequence, even if the same objects are selected again.
+    state.rotation_pivot = None
 
 
 def append_selection_outline_for(canvas: Any, outline: Any) -> None:
