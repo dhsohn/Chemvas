@@ -880,6 +880,15 @@ class CanvasNoteController:
 
         def mutate(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
+            # A line selected with Shift+Down ends at the next paragraph's
+            # start. Qt includes that paragraph in mergeBlockFormat. Shorten
+            # only the formatting cursor, leaving the visible selection intact.
+            if item is self._editing_note() and cursor.hasSelection():
+                end = cursor.selectionEnd()
+                document = cursor.document()
+                if document is not None and document.findBlock(end).position() == end:
+                    cursor.setPosition(cursor.selectionStart())
+                    cursor.setPosition(end - 1, QTextCursor.MoveMode.KeepAnchor)
             block_format = QTextBlockFormat()
             block_format.setAlignment(qt_alignment)
             cursor.mergeBlockFormat(block_format)

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Aligning a selected line in a note leaves the next paragraph alone when
+  the selection stops at the start of that paragraph.
 - Canvas Size keeps custom dimensions when you switch to another size and
   back. Confirming the dialog no longer rounds unchanged dimensions in
   imported CDXML files or marks an unchanged drawing as modified.

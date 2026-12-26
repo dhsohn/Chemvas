@@ -318,7 +318,7 @@ def test_real_font_menu_without_target_updates_only_future_note_default(drawing)
     assert note.font().family() == "Courier New"
 
 
-@pytest.mark.parametrize("selection", [(0, 0), (0, 10), (10, 0)])
+@pytest.mark.parametrize("selection", [(0, 0), (0, 6), (6, 0), (0, 10), (10, 0)])
 def test_alignment_changes_current_or_selected_paragraphs_only(drawing, selection):
     window, _canvas = drawing
     _controller, note = _note(drawing, "title\nbody\nfooter")
@@ -335,7 +335,7 @@ def test_alignment_changes_current_or_selected_paragraphs_only(drawing, selectio
         Qt.AlignmentFlag.AlignLeft,
         Qt.AlignmentFlag.AlignLeft,
     ]
-    if selection[0] != selection[1]:
+    if max(selection) > len("title\n"):
         expected[1] = Qt.AlignmentFlag.AlignHCenter
     assert alignments == expected
     assert (note.textCursor().anchor(), note.textCursor().position()) == selection
