@@ -21,13 +21,13 @@ _SUPPORTED = _OBJECT_TAGS | {"fonttable", "font", "colortable", "color", "s"}
 COORDINATE_TOLERANCE_PT = 0.02
 
 
-def numbers(value: str, count: int) -> tuple[float, ...]:
+def numbers(value: str, count: int, *, context: str = "consumer") -> tuple[float, ...]:
     try:
         result = tuple(map(float, value.split()))
     except ValueError as exc:
-        raise ValueError("CDXML consumer geometry must be numeric") from exc
+        raise ValueError(f"CDXML {context} geometry must be numeric") from exc
     if len(result) != count or not all(math.isfinite(n) for n in result):
-        raise ValueError("CDXML consumer geometry must be finite")
+        raise ValueError(f"CDXML {context} geometry must be finite")
     return result
 
 

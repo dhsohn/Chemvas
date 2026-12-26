@@ -318,33 +318,10 @@ class AtomLabelService:
                 show_label = False
                 explicit_label = False
         atom.explicit_label = explicit_label
-        if not show_label:
-            text = ""
-
-        if not text:
-            self.drawing.draw_atom(atom_id, visible=False)
-            if self.move_controller is not None:
-                self.move_controller.redraw_connected_bonds(atom_id)
-            self.restore_atom_item_interaction(
-                atom_id,
-                previous_atom_item,
-                was_selected=was_selected,
-                refresh_hover=refresh_hover,
-            )
-            if record:
-                self.record_label_change(
-                    atom_id,
-                    before_element,
-                    before_explicit_label,
-                    [],
-                    {},
-                )
-            return [], {}
-
-        self.drawing.draw_atom(atom_id, visible=True)
+        self.drawing.draw_atom(atom_id, visible=show_label)
         merge_ids, merge_info = (
             self.merge_overlapping_atoms(atom_id, candidates)
-            if candidates is not None
+            if show_label and candidates is not None
             else ([], {})
         )
         if merge_ids:

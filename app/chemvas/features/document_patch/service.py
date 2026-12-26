@@ -34,6 +34,7 @@ from chemvas.domain.document.inspection import (
     inspect_components,
 )
 from chemvas.domain.document.perspective import translate_projected_point_3d
+from chemvas.domain.document.source_digest import validate_source_digest
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
 from chemvas.features.cdxml_native_writer import native_label_conflicts
@@ -232,15 +233,7 @@ def _validated_patch_operations(
         raise ValueError(f"patch format must be {DOCUMENT_PATCH_FORMAT!r}")
     if type(patch.get("version")) is not int or patch.get("version") != 1:
         raise ValueError("patch version must be 1")
-    patch_hash = patch.get("source_sha256")
-    if (
-        not isinstance(patch_hash, str)
-        or len(patch_hash) != 64
-        or any(char not in "0123456789abcdef" for char in patch_hash)
-    ):
-        raise ValueError("source_sha256 must be 64 lowercase hexadecimal characters")
-    if patch_hash != source_sha256:
-        raise ValueError("source_sha256 does not match the exact input document bytes")
+    validate_source_digest(patch.get("source_sha256"), source_sha256)
     raw_operations = patch.get("operations")
     if not isinstance(raw_operations, list) or not raw_operations:
         raise ValueError("operations must be a non-empty JSON array")

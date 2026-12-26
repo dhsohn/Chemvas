@@ -10,12 +10,18 @@ from PyQt6.QtWidgets import QGraphicsPathItem
 from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.features.selection import (
     ARROW_PICK_SCREEN_PX,
+    AtomHitCandidate,
+    BondHitCandidate,
+    StructureHit,
     bond_grid_candidates,
     build_bond_grid,
     distance_point_to_segment,
     mark_precedes_atom,
     nearest_atom_id,
     nearest_bond_id,
+)
+from chemvas.features.selection import (
+    choose_preferred_structure_hit as choose_hit_from_candidates,
 )
 from chemvas.ui.canvas.graphics_items import AtomDotItem
 from chemvas.ui.canvas.pick_radius_access import (
@@ -31,6 +37,21 @@ from chemvas.ui.canvas.spatial_index_state import (
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+def choose_preferred_structure_hit(
+    canvas: CanvasView,
+    atom_hit: tuple[int, float] | None,
+    bond_hit: tuple[int, float] | None,
+) -> StructureHit | None:
+    """Compare nearby hits after the tool has applied its own search limits."""
+    return choose_hit_from_candidates(
+        AtomHitCandidate(*atom_hit) if atom_hit is not None else None,
+        BondHitCandidate(*bond_hit) if bond_hit is not None else None,
+        atom_pick_radius=atom_pick_radius_for(canvas),
+        bond_pick_radius=canvas.renderer.style.bond_length_px
+        * STRUCTURE_BOND_PICK_RADIUS_RATIO,
+    )
 
 
 def scene_items_at_pos_for_canvas(canvas, pos):

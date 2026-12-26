@@ -77,68 +77,36 @@ def _verify_scene_membership(
         raise RuntimeError(f"scene restore failed to {action} an item")
 
 
+def _change_scene_membership(scene, item, *, attached: bool) -> None:
+    if attached:
+        methods = (("addItem", "add"), ("attach", "attach"))
+    else:
+        methods = (("removeItem", "remove"), ("detach", "detach"))
+
+    # Only a missing method permits a fallback. A failed call may have mutated
+    # the scene already, so never try a second operation after invoking one.
+    for name, action in methods:
+        operation = _snapshot_attribute(scene, name)
+        if not callable(operation):
+            continue
+        try:
+            result = operation(item)
+        except RuntimeError as error:
+            raise RuntimeError(f"scene restore could not {action} an item") from error
+        if result is False:
+            raise RuntimeError(f"scene restore {action} operation reported failure")
+        _verify_scene_membership(scene, item, attached=attached)
+        return
+    kind = "add" if attached else "removal"
+    raise RuntimeError(f"scene does not provide a direct item-{kind} operation")
+
+
 def _direct_scene_remove(scene, item) -> None:
-    remove_item = _snapshot_attribute(scene, "removeItem")
-    if callable(remove_item):
-        try:
-            result = remove_item(item)
-        except RuntimeError as error:
-            raise RuntimeError("scene restore could not remove an item") from error
-        if result is False:
-            raise RuntimeError("scene restore remove operation reported failure")
-        _verify_scene_membership(
-            scene,
-            item,
-            attached=False,
-        )
-        return
-    detach = _snapshot_attribute(scene, "detach")
-    if callable(detach):
-        try:
-            result = detach(item)
-        except RuntimeError as error:
-            raise RuntimeError("scene restore could not detach an item") from error
-        if result is False:
-            raise RuntimeError("scene restore detach operation reported failure")
-        _verify_scene_membership(
-            scene,
-            item,
-            attached=False,
-        )
-        return
-    raise RuntimeError("scene does not provide a direct item-removal operation")
+    _change_scene_membership(scene, item, attached=False)
 
 
 def _direct_scene_add(scene, item) -> None:
-    add_item = _snapshot_attribute(scene, "addItem")
-    if callable(add_item):
-        try:
-            result = add_item(item)
-        except RuntimeError as error:
-            raise RuntimeError("scene restore could not add an item") from error
-        if result is False:
-            raise RuntimeError("scene restore add operation reported failure")
-        _verify_scene_membership(
-            scene,
-            item,
-            attached=True,
-        )
-        return
-    attach = _snapshot_attribute(scene, "attach")
-    if callable(attach):
-        try:
-            result = attach(item)
-        except RuntimeError as error:
-            raise RuntimeError("scene restore could not attach an item") from error
-        if result is False:
-            raise RuntimeError("scene restore attach operation reported failure")
-        _verify_scene_membership(
-            scene,
-            item,
-            attached=True,
-        )
-        return
-    raise RuntimeError("scene does not provide a direct item-add operation")
+    _change_scene_membership(scene, item, attached=True)
 
 
 def _item_is_attached_to_scene(

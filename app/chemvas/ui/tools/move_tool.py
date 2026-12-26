@@ -51,42 +51,23 @@ class MoveTool(SelectionDragMixin, Tool):
     def has_active_gesture(self) -> bool:
         return self._drag_transaction is not None
 
-    def _cancel_direct_item_drag(
-        self,
-        original_error: BaseException | None = None,
-        *,
-        token=None,
-    ) -> None:
-        if token is None:
-            if self._drag_transaction is None:
-                self._drag_item = None
-                self._reset_selection_drag_state()
-                return
-            token = self._require_drag_token()
-        try:
-            self._cancel_drag_transaction(token, original_error)
-        finally:
-            if self._drag_transaction is None:
-                self._drag_item = None
-                self._reset_selection_drag_state()
-
-    def _cancel_active_interaction(self) -> None:
-        if self._drag_transaction is not None or self._drag_selection:
-            if self._drag_selection:
-                self._cancel_selection_drag()
-                if self._drag_transaction is None:
-                    self._drag_item = None
-                return
-            self._cancel_direct_item_drag()
-            return
+    def _reset_direct_item_drag(self) -> None:
         self._drag_item = None
         self._reset_selection_drag_state()
+
+    def _cancel_active_interaction(self) -> None:
+        if self._drag_selection:
+            self._cancel_selection_drag()
+            if self._drag_transaction is None:
+                self._drag_item = None
+            return
+        self._cancel_drag(self._reset_direct_item_drag)
 
     def _commit_direct_item_drag(self) -> None:
         item = self._drag_item
         self._require_drag_token()
         if self._moved and not self._drag_has_net_movement():
-            self._cancel_direct_item_drag()
+            self._cancel_drag(self._reset_direct_item_drag)
             return
 
         def commit(owner) -> None:
@@ -101,15 +82,7 @@ class MoveTool(SelectionDragMixin, Tool):
             if command is not None:
                 self._push_drag_history(owner, command)
 
-        try:
-            self._commit_drag_transaction(commit)
-        except Exception:
-            if self._drag_transaction is None:
-                self._drag_item = None
-                self._reset_selection_drag_state()
-            raise
-        self._drag_item = None
-        self._reset_selection_drag_state()
+        self._commit_drag_and_reset(commit, self._reset_direct_item_drag)
 
     @override
     def on_mouse_press(self, event) -> bool:
@@ -193,7 +166,8 @@ class MoveTool(SelectionDragMixin, Tool):
                 self._moved = True
                 self._total_delta += delta
             except Exception as original_error:
-                self._cancel_direct_item_drag(
+                self._cancel_drag(
+                    self._reset_direct_item_drag,
                     original_error,
                     token=token,
                 )

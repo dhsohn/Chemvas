@@ -12,14 +12,10 @@ from chemvas.features.insertion import (
     plan_template_preview_update,
 )
 from chemvas.features.selection import (
-    AtomHitCandidate,
-    BondHitCandidate,
     StructureHit,
-    choose_preferred_structure_hit,
 )
-from chemvas.ui.canvas.pick_radius_access import (
-    STRUCTURE_BOND_PICK_RADIUS_RATIO,
-    atom_pick_radius_for,
+from chemvas.ui.canvas.canvas_hit_testing_service import (
+    choose_preferred_structure_hit,
 )
 from chemvas.ui.canvas.sheet_setup_access import scene_pos_in_sheet_for
 from chemvas.ui.insert.insert_commit_service import InsertCommitService
@@ -158,20 +154,7 @@ class InsertController:
             return None
         atom_hit = nearest_atom_hit(pos)
         bond_hit = self._template_nearby_bond_hit(pos)
-        return choose_preferred_structure_hit(
-            AtomHitCandidate(
-                atom_id=atom_hit[0],
-                distance=atom_hit[1],
-            )
-            if atom_hit is not None
-            else None,
-            BondHitCandidate(bond_id=bond_hit[0], distance=bond_hit[1])
-            if bond_hit is not None
-            else None,
-            atom_pick_radius=atom_pick_radius_for(self.canvas),
-            bond_pick_radius=self.canvas.renderer.style.bond_length_px
-            * STRUCTURE_BOND_PICK_RADIUS_RATIO,
-        )
+        return choose_preferred_structure_hit(self.canvas, atom_hit, bond_hit)
 
     def _template_nearby_bond_hit(self, pos: QPointF) -> tuple[int, float] | None:
         find_bond_near = getattr(self.hit_testing_service, "find_bond_near", None)

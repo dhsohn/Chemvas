@@ -83,6 +83,7 @@ from chemvas.ui.export.export_scope import (
     EXPORT_EXCLUDED_KINDS,
     export_item_closure,
     item_export_bounds,
+    visible_atom_ids,
 )
 
 if TYPE_CHECKING:
@@ -2117,6 +2118,15 @@ def _emit_documentary_contact_line(
 # ── Main preflight ───────────────────────────────────────────────────
 
 
+def _check_background(background: str) -> None:
+    if background not in ("white", "transparent"):
+        raise CdxmlUnsupportedObjectError(
+            "background",
+            background,
+            "only 'white' and 'transparent' backgrounds are supported",
+        )
+
+
 def preflight_cdxml(
     context: SceneRenderContext,
     items: Sequence[QGraphicsItem],
@@ -2132,12 +2142,7 @@ def preflight_cdxml(
     Raises CdxmlUnsupportedObjectError for the first unsupported construct.
     Must be called before any file I/O.
     """
-    if background not in ("white", "transparent"):
-        raise CdxmlUnsupportedObjectError(
-            "background",
-            background,
-            "only 'white' and 'transparent' backgrounds are supported",
-        )
+    _check_background(background)
 
     _check_perspective_inactive(context)
 
@@ -2145,19 +2150,15 @@ def preflight_cdxml(
     export_items = export_item_closure(list(items))
     export_set = set(export_items)
 
-    atom_ids_in_export: set[int] = set()
+    atom_ids_in_export = visible_atom_ids(export_items)
     exported_record_ids: set[int] = set()
-    for item in export_items:
-        role = item.data(0)
-        if role == "atom":
-            if not item.isVisible():
+    if groups:
+        for item in export_items:
+            if item.data(0) == "atom" and not item.isVisible():
                 continue
-            aid = item.data(1)
-            if isinstance(aid, int):
-                atom_ids_in_export.add(aid)
-        rec_id = item.data(3)
-        if isinstance(rec_id, int):
-            exported_record_ids.add(rec_id)
+            rec_id = item.data(3)
+            if isinstance(rec_id, int):
+                exported_record_ids.add(rec_id)
 
     bond_color = context.renderer.bond_pen().color().name()
 
@@ -2554,12 +2555,7 @@ def serialize_cdxml(
 
     The caller must have run preflight_cdxml first.
     """
-    if background not in ("white", "transparent"):
-        raise CdxmlUnsupportedObjectError(
-            "background",
-            background,
-            "only 'white' and 'transparent' backgrounds are supported",
-        )
+    _check_background(background)
 
     from PyQt6.QtCore import Qt as QtCore_Qt
 
@@ -2580,15 +2576,7 @@ def serialize_cdxml(
     ):
         scene_rank[id(scene_item)] = rank
 
-    atom_ids_in_export: set[int] = set()
-    for item in export_items:
-        if item.data(0) == "atom":
-            if not item.isVisible():
-                continue
-            aid = item.data(1)
-            if isinstance(aid, int):
-                atom_ids_in_export.add(aid)
-
+    atom_ids_in_export = visible_atom_ids(export_items)
     label_plans = dict(_export_label_plans(context, atom_ids_in_export, label_bindings))
     export_layout = _cdxml_caption_export_layout(
         model,

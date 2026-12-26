@@ -1,22 +1,21 @@
 from __future__ import annotations
 
 import argparse
-import hashlib
 import math
 import sys
-from collections.abc import Mapping
 from copy import deepcopy
 from pathlib import Path
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.bootstrap.document_cli_shared import (
     MAX_DOCUMENT_BYTES,
     MAX_GRAPHICS_RECORDS,
     encode_cli_document,
-    graphics_record_count,
     json_text,
     offscreen_canvas,
     read_json_request,
+    sha256_hex,
+    validate_cdxml_output,
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
@@ -25,31 +24,23 @@ from chemvas.domain.document import (
     MoleculeModel,
     build_normalized_document_payload,
     deserialize_model_state,
-    is_document_number,
     serialize_model_state,
 )
 from chemvas.domain.document.inspection import inspect_components
 from chemvas.features.document_files import read_exact_document
 from chemvas.features.insertion import (
+    MAX_TEMPLATE_POSITION,
     TemplateInsertPlan,
     TemplateInsertRequest,
     TemplateInsertResolution,
+    parse_template_request,
     plan_template_commit,
 )
-from chemvas.features.rendering import PLAIN_DOUBLE_STYLES
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 MAX_REQUEST_BYTES = 64 * 1024
-MAX_RING_SIZE = 12
-MAX_POSITION = 1_000_000.0
-_REQUEST_KEYS = {
-    "format",
-    "version",
-    "source_sha256",
-    "ring_size",
-    "style",
-    "position",
-    "anchor",
-}
 
 
 def run(argv: list[str]) -> int:
@@ -88,8 +79,8 @@ def run(argv: list[str]) -> int:
                     "version": 1,
                     "source": str(source),
                     "source_sha256": source_hash,
-                    "request_sha256": hashlib.sha256(request_bytes).hexdigest(),
-                    "candidate_sha256": hashlib.sha256(candidate_bytes).hexdigest(),
+                    "request_sha256": sha256_hex(request_bytes),
+                    "candidate_sha256": sha256_hex(candidate_bytes),
                     "chemvas_document_version": version,
                     "output": str(output) if output is not None else None,
                     "dry_run": bool(args.dry_run),
@@ -138,146 +129,18 @@ def _validate_paths(source: Path, request: Path, output: Path | None) -> None:
         raise ValueError("request must be an existing .json file")
     if output is None:
         return
-    if output.suffix.lower() != ".cdxml":
-        raise ValueError("output must use the .cdxml filename extension")
-    if output.exists() or output.is_symlink():
-        raise ValueError(f"output path already exists: {output}")
-    if not output.parent.is_dir():
-        raise ValueError(f"output parent directory does not exist: {output.parent}")
+    validate_cdxml_output(output)
 
 
 def validate_template_request(
     state: dict[str, Any], raw: object, *, source_sha256: str
 ) -> TemplateInsertRequest:
-    if not isinstance(raw, Mapping) or set(raw) != _REQUEST_KEYS:
-        raise ValueError("template request has missing or unknown keys")
-    if (
-        raw["format"] != "chemvas-template-insertion"
-        or type(raw["version"]) is not int
-        or raw["version"] != 1
-    ):
-        raise ValueError(
-            "template request must use chemvas-template-insertion version 1"
-        )
-    pin = raw["source_sha256"]
-    if (
-        not isinstance(pin, str)
-        or len(pin) != 64
-        or any(c not in "0123456789abcdef" for c in pin)
-        or pin != source_sha256
-    ):
-        raise ValueError("source_sha256 does not match the exact input document bytes")
-    size, style = raw["ring_size"], raw["style"]
-    if type(size) is not int or not 3 <= size <= MAX_RING_SIZE:
-        raise ValueError(f"ring_size must be an integer from 3 to {MAX_RING_SIZE}")
-    if not isinstance(style, str) or style not in {
-        "regular",
-        "benzene",
-        "chair",
-        "chair_flip",
-        "boat",
-    }:
-        raise ValueError("style must be regular, benzene, chair, chair_flip, or boat")
-    if style != "regular" and size != 6:
-        raise ValueError("benzene, chair, chair_flip, and boat require ring_size 6")
-    position = raw["position"]
-    if (
-        not isinstance(position, list)
-        or len(position) != 2
-        or any(
-            not is_document_number(value) or abs(float(value)) > MAX_POSITION
-            for value in position
-        )
-    ):
-        raise ValueError(
-            f"position must be two finite numbers within +/-{MAX_POSITION:g}"
-        )
-    if state.get("calculation_plan") is not None or state.get("perspective"):
-        raise ValueError(
-            "template insertion does not edit Calculation Plan or perspective documents"
-        )
-    if graphics_record_count(state) + 2 * size + 1 > MAX_GRAPHICS_RECORDS:
-        raise ValueError(
-            f"template insertion exceeds the {MAX_GRAPHICS_RECORDS}-graphics-record limit"
-        )
-    model = deserialize_model_state(state["model"])
-    if (
-        any(
-            abs(value) > MAX_POSITION
-            for atom in model.atoms.values()
-            for value in (atom.x, atom.y)
-        )
-        or state["settings"]["bond_length_px"] > MAX_POSITION
-    ):
-        raise ValueError(
-            "source geometry exceeds the supported template coordinate bounds"
-        )
-    inspect_components(state)
-    atom_id, bond_id = _anchor(raw["anchor"], model)
-    if atom_id is not None and style in {"chair", "chair_flip", "boat"}:
-        raise ValueError(
-            "chair and boat templates support free or bond anchors, not atom anchors"
-        )
-    anchor_ids = {atom_id} if atom_id is not None else set()
-    if bond_id is not None:
-        bond = model.bonds[bond_id]
-        assert bond is not None
-        anchor_ids = {bond.a, bond.b}
-    # Report stereo on the anchor itself as well as on adjacent bonds before
-    # the narrower CLI style allowlist can hide it behind a generic message.
-    for bond in model.bonds:
-        if (
-            bond is not None
-            and anchor_ids.intersection((bond.a, bond.b))
-            and bond.style in {"wedge", "hash"}
-        ):
-            raise ValueError(
-                "template anchors must not touch wedge/hash stereochemistry"
-            )
-    if bond_id is not None:
-        bond = model.bonds[bond_id]
-        assert bond is not None
-        allowed_orders = {1, 2} if style in {"regular", "benzene"} else {1}
-        if bond.order not in allowed_orders or bond.style not in {
-            "single",
-            *PLAIN_DOUBLE_STYLES,
-        }:
-            raise ValueError(
-                "template bond anchor must be plain single, or plain double "
-                "for regular rings and benzene"
-            )
-    for group in state.get("groups", []):
-        if anchor_ids.intersection(group.get("atoms", [])):
-            raise ValueError("template anchors must not split an existing native group")
-    return TemplateInsertRequest(
-        ring_size=size,
-        ring_style=style,
-        cursor_pos=(float(position[0]), float(position[1])),
-        atom_id=atom_id,
-        bond_id=bond_id,
+    return parse_template_request(
+        state,
+        raw,
+        source_sha256=source_sha256,
+        max_graphics_records=MAX_GRAPHICS_RECORDS,
     )
-
-
-def _anchor(raw: object, model: MoleculeModel) -> tuple[int | None, int | None]:
-    if not isinstance(raw, Mapping):
-        raise ValueError("anchor must be an explicit free, atom, or bond object")
-    kind = raw.get("kind")
-    keys = {"free": {"kind"}, "atom": {"kind", "atom_id"}, "bond": {"kind", "a", "b"}}
-    if not isinstance(kind, str) or kind not in keys or set(raw) != keys[kind]:
-        raise ValueError("anchor has missing or unknown keys")
-    ids = [raw[key] for key in sorted(keys[kind] - {"kind"})]
-    if any(type(atom_id) is not int or atom_id not in model.atoms for atom_id in ids):
-        raise ValueError("anchor atom IDs must reference existing atoms")
-    if kind == "atom":
-        return cast("int", raw["atom_id"]), None
-    if kind == "bond":
-        if raw["a"] == raw["b"]:
-            raise ValueError("anchor bond endpoints must be distinct")
-        for bond_id, bond in enumerate(model.bonds):
-            if bond is not None and {bond.a, bond.b} == {raw["a"], raw["b"]}:
-                return None, bond_id
-        raise ValueError("anchor bond does not exist")
-    return None, None
 
 
 def insert_template(
@@ -329,7 +192,7 @@ def insert_template(
         for atom_id in added_atoms:
             atom = model.atoms[atom_id]
             if not all(
-                math.isfinite(value) and abs(value) <= MAX_POSITION
+                math.isfinite(value) and abs(value) <= MAX_TEMPLATE_POSITION
                 for value in (atom.x, atom.y)
             ):
                 raise ValueError(

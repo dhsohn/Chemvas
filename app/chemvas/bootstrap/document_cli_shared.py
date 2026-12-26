@@ -4,14 +4,15 @@ import hashlib
 import json
 import os
 import sys
-from collections.abc import Iterator, Mapping
 from contextlib import contextmanager
 from typing import TYPE_CHECKING, Any
 
 from chemvas.domain.document import MAX_DOCUMENT_BYTES
+from chemvas.domain.document.graphics_records import graphics_record_count
 from chemvas.domain.json_io import strict_json_loads
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
     from pathlib import Path
 
     from PyQt6.QtWidgets import QApplication
@@ -52,6 +53,19 @@ def validate_source_document(source: Path) -> None:
         raise ValueError(f"input document does not exist: {source}")
 
 
+def validate_output_available(output: Path) -> None:
+    if output.exists() or output.is_symlink():
+        raise ValueError(f"output path already exists: {output}")
+    if not output.parent.is_dir():
+        raise ValueError(f"output parent directory does not exist: {output.parent}")
+
+
+def validate_cdxml_output(output: Path) -> None:
+    if output.suffix.lower() != ".cdxml":
+        raise ValueError("output must use the .cdxml filename extension")
+    validate_output_available(output)
+
+
 def sha256_hex(content: bytes) -> str:
     return hashlib.sha256(content).hexdigest()
 
@@ -80,31 +94,6 @@ def encode_cli_document(
 
 def qt_platform(platform: str | None = None) -> str:
     return "windows" if (platform or sys.platform) == "win32" else "offscreen"
-
-
-def graphics_record_count(state: Mapping[str, object]) -> int:
-    model = state.get("model")
-    if not isinstance(model, Mapping):
-        raise ValueError("Invalid Chemvas file.")
-    atoms = model.get("atoms")
-    bonds = model.get("bonds")
-    if not isinstance(atoms, Mapping) or not isinstance(bonds, list):
-        raise ValueError("Invalid Chemvas file.")
-    total = len(atoms) + len(bonds)
-    for key in (
-        "ring_fills",
-        "notes",
-        "marks",
-        "arrows",
-        "ts_brackets",
-        "shapes",
-        "orbitals",
-        "images",
-    ):
-        records = state.get(key, [])
-        if isinstance(records, list):
-            total += len(records)
-    return total
 
 
 @contextmanager

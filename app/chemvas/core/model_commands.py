@@ -567,20 +567,6 @@ class AddBondCommand(HistoryCommand):
     bond_state: dict
     previous_bond_count: int
 
-    def _restore_added_state_best_effort(
-        self,
-        operations: HistoryBondOperations,
-        original_error: BaseException,
-    ) -> None:
-        run_rollback_step(
-            original_error,
-            "restoring the bond state",
-            lambda: operations.restore_bond_from_state_for_history(
-                self.bond_id,
-                self.bond_state,
-            ),
-        )
-
     def _restore_absent_state_best_effort(
         self,
         operations: HistoryBondOperations,
@@ -603,9 +589,12 @@ class AddBondCommand(HistoryCommand):
 
     @override
     def undo(self, operations: HistoryBondOperations) -> None:
-        with _history_command_transaction(
+        with history_command_transaction(
             operations,
-            compensate=partial(self._restore_added_state_best_effort, operations),
+            inverse=lambda: operations.restore_bond_from_state_for_history(
+                self.bond_id, self.bond_state
+            ),
+            inverse_phase="restoring the bond state",
         ):
             operations.remove_bond_for_history(self.bond_id)
             operations.trim_bonds_for_history(self.previous_bond_count)
@@ -661,38 +650,12 @@ class DeleteBondCommand(HistoryCommand):
     bond_id: int
     bond_state: dict
 
-    def _restore_present_state_best_effort(
-        self,
-        operations: HistoryBondOperations,
-        original_error: BaseException,
-    ) -> None:
-        run_rollback_step(
-            original_error,
-            "restoring the bond state",
-            lambda: operations.restore_bond_from_state_for_history(
-                self.bond_id,
-                self.bond_state,
-            ),
-        )
-
-    def _restore_absent_state_best_effort(
-        self,
-        operations: HistoryBondOperations,
-        original_error: BaseException,
-    ) -> None:
-        run_rollback_step(
-            original_error,
-            "removing the bond",
-            lambda: operations.remove_bond_for_history(
-                self.bond_id,
-            ),
-        )
-
     @override
     def undo(self, operations: HistoryBondOperations) -> None:
-        with _history_command_transaction(
+        with history_command_transaction(
             operations,
-            compensate=partial(self._restore_absent_state_best_effort, operations),
+            inverse=lambda: operations.remove_bond_for_history(self.bond_id),
+            inverse_phase="removing the bond",
         ):
             operations.restore_bond_from_state_for_history(
                 self.bond_id,
@@ -701,9 +664,12 @@ class DeleteBondCommand(HistoryCommand):
 
     @override
     def redo(self, operations: HistoryBondOperations) -> None:
-        with _history_command_transaction(
+        with history_command_transaction(
             operations,
-            compensate=partial(self._restore_present_state_best_effort, operations),
+            inverse=lambda: operations.restore_bond_from_state_for_history(
+                self.bond_id, self.bond_state
+            ),
+            inverse_phase="restoring the bond state",
         ):
             operations.remove_bond_for_history(self.bond_id)
 

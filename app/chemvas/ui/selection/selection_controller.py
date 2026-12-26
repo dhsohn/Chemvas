@@ -11,12 +11,9 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsRectItem, QGraphicsTextItem
 
 from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.features.selection import (
-    AtomHitCandidate,
-    BondHitCandidate,
     SelectionHitRequest,
     SelectionRect,
     StructureHit,
-    choose_preferred_structure_hit,
     nearest_ring_atom_id,
     selection_hit_matches,
     structure_hit_is_selected,
@@ -24,12 +21,11 @@ from chemvas.features.selection import (
 from chemvas.ui.annotations.projections import group_projections
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.canvas_group_state import group_ids_for_members_for
+from chemvas.ui.canvas.canvas_hit_testing_service import (
+    choose_preferred_structure_hit,
+)
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.graphics_items import NoSelectRectItem
-from chemvas.ui.canvas.pick_radius_access import (
-    STRUCTURE_BOND_PICK_RADIUS_RATIO,
-    atom_pick_radius_for,
-)
 from chemvas.ui.scene.scene_group_operations import (
     _group_has_scene_members,
     _is_groupable_standalone_item,
@@ -311,20 +307,7 @@ class SelectionController:
             return item_hit
         atom_hit = self.nearest_atom_hit(pos)
         bond_hit = self.nearest_bond_hit(pos)
-        preferred_hit = choose_preferred_structure_hit(
-            AtomHitCandidate(
-                atom_id=atom_hit[0],
-                distance=atom_hit[1],
-            )
-            if atom_hit is not None
-            else None,
-            BondHitCandidate(bond_id=bond_hit[0], distance=bond_hit[1])
-            if bond_hit is not None
-            else None,
-            atom_pick_radius=atom_pick_radius_for(self.canvas),
-            bond_pick_radius=self.canvas.renderer.style.bond_length_px
-            * STRUCTURE_BOND_PICK_RADIUS_RATIO,
-        )
+        preferred_hit = choose_preferred_structure_hit(self.canvas, atom_hit, bond_hit)
         if preferred_hit is not None:
             preferred_item = self.structure_item_for_hit(preferred_hit)
             if preferred_item is not None:
