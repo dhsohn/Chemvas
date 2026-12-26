@@ -3,12 +3,13 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
 from PyQt6.QtGui import QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QToolButton
 
 from chemvas.ui.annotations.records import require_shape_record_for
+from chemvas.ui.annotations.state import scene_item_state_for
 from chemvas.ui.scene.scene_decoration_access import add_shape_for
 from chemvas.ui.window.main_window_ports import history_service_for_window
 from tests.gui_workflow_support import _click, _tool
@@ -41,6 +42,56 @@ def test_first_shape_selection_exposes_resize_and_supports_undo(drawing, kind):
     assert require_shape_record_for(canvas, shape) == before
     history.redo()
     assert require_shape_record_for(canvas, shape) == after
+
+
+@pytest.mark.parametrize("handle_kind", ["shape_se", "arrow_end"])
+@pytest.mark.parametrize("gesture", ["quick", "partial", "return"])
+def test_handle_drag_uses_release_when_the_last_move_is_missing(
+    drawing, handle_kind, gesture
+):
+    window, canvas = drawing
+    _tool(window, "select")
+    if handle_kind == "shape_se":
+        item = add_shape_for(canvas, QRectF(-60, -40, 100, 80), shape_kind="rect")
+    else:
+        item = canvas.services.scene_decoration_service.add_arrow(
+            QPointF(-60, 0), QPointF(40, 0), "arrow"
+        )
+    _click(canvas, item.sceneBoundingRect().center())
+    handles = canvas.runtime_state.handle_state.active_handles
+    handle = next(h for h in handles if h.data(1) == handle_kind)
+    # A grip need not be pressed exactly at its centre. Returning the pointer
+    # to the press point must still restore the exact original geometry.
+    start = canvas.mapFromScene(handle.sceneBoundingRect().center()) + QPoint(1, 0)
+    end = start if gesture == "return" else start + QPoint(72, 48)
+    history = history_service_for_window(window)
+    depth = len(history.state.history)
+    before = scene_item_state_for(canvas, item)
+    viewport = canvas.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    if gesture != "quick":
+        QTest.mouseMove(viewport, start + QPoint(18, 12), 15)
+        assert scene_item_state_for(canvas, item) != before
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    after = scene_item_state_for(canvas, item)
+    assert not canvas.services.tool_controller.active.has_active_gesture
+    if gesture == "return":
+        assert after == before
+        assert len(history.state.history) == depth
+        return
+    target = canvas.mapToScene(end)
+    if handle_kind == "shape_se":
+        assert (after["left"], after["top"]) == (before["left"], before["top"])
+        assert (after["right"], after["bottom"]) == pytest.approx(
+            (target.x(), target.y())
+        )
+    else:
+        assert after == {**before, "end": (target.x(), target.y())}
+    assert len(history.state.history) == depth + 1
+    history.undo()
+    assert scene_item_state_for(canvas, item) == before
+    history.redo()
+    assert scene_item_state_for(canvas, item) == after
 
 
 # The pointer takes the same path onto the text bar for every button, so one

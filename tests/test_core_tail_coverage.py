@@ -358,6 +358,9 @@ class ToolsTailCoverageTest(unittest.TestCase):
         tool._active_handle = handle
         tool._handle_target = target
         tool._handle_before_state = {"state": 1}
+        # This synthetic drag already previewed the release position.
+        tool._handle_press_pos = QPointF(1.0, 1.0)
+        tool._handle_last_pos = QPointF(2.0, 2.0)
         self.assertTrue(tool.on_mouse_release(_Event(QPointF(2.0, 2.0))))
         self.assertEqual(canvas.pushed_commands, [])
 
