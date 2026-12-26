@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The first click on the zoom percentage after entering a value resets
+  to 100%. Dragging off the button cancels the click, and choosing Fit
+  right after clicking the percentage keeps the page fitted.
 - Saving CDXML previews keeps selected molecules and annotations selected,
   including when the save fails.
 - Align and Distribute include a note's visible border and background

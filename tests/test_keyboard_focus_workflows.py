@@ -229,6 +229,49 @@ def test_zoom_percent_mouse_single_double_contract_is_unchanged(app):
     button.close()
 
 
+def test_zoom_percent_click_after_dialog_took_release_still_resets(app):
+    calls = []
+    button = _ZoomPercentButton(
+        lambda: calls.append("single"), lambda: calls.append("double")
+    )
+    button.show()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
+    # Set Zoom opens on the second press and can take the release.
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    button._emit_single()
+    assert calls == ["double", "single"]
+    button.close()
+
+
+def test_zoom_percent_dragging_off_the_button_cancels_the_click(app):
+    calls = []
+    button = _ZoomPercentButton(
+        lambda: calls.append("single"), lambda: calls.append("double")
+    )
+    button.show()
+    outside = button.rect().topRight() * 2
+    QTest.mousePress(button, Qt.MouseButton.LeftButton)
+    QTest.mouseMove(button, outside)
+    QTest.mouseRelease(button, Qt.MouseButton.LeftButton, pos=outside)
+    button._emit_single()
+    assert not calls
+    button.close()
+
+
+def test_fit_overrides_pending_zoom_percent_reset(fresh_window):
+    window, canvas = fresh_window
+    set_zoom_percent_for_window(window, 175)
+    status = window.services.status_service
+    QTest.mouseClick(status.zoom_label, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(status.zoom_fit_button, Qt.MouseButton.LeftButton)
+    fitted = current_zoom_percent_for_window(window)
+    assert canvas.runtime_state.input_view_state.sheet_fit_limit is not None
+    status.zoom_label._emit_single()
+    assert current_zoom_percent_for_window(window) == fitted
+    assert canvas.runtime_state.input_view_state.sheet_fit_limit is not None
+
+
 def test_zoom_percent_cpp_click_invokes_single_once(app):
     calls = []
     button = _ZoomPercentButton(
