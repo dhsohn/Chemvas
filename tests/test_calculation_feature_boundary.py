@@ -8,6 +8,8 @@ import subprocess
 import sys
 from pathlib import Path
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[1]
 
 _LIFECYCLE = r"""
@@ -92,7 +94,7 @@ def test_drawing_lifecycle_preserves_plan_without_calculation_operations(tmp_pat
             },
             capture_output=True,
             text=True,
-            timeout=60,
+            timeout=CHILD_TIMEOUT,
         )
         assert result.returncode == 0, result.stdout + result.stderr
         outputs.append(json.loads(result.stdout.strip().splitlines()[-1]))

@@ -10,6 +10,7 @@ import pytest
 
 from chemvas.features.export import recover_native_cdxml_palette
 from tests.document_file_helpers import read_payload
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).parents[1]
 FIXTURE = read_payload(
@@ -58,7 +59,7 @@ def test_cli_refuses_review_counterexample_before_creating_output(tmp_path):
         | {"PYTHONPATH": os.environ.get("CHEMVAS_REVIEW_APP", str(ROOT / "app"))},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert (
         result.returncode == 2
@@ -153,7 +154,7 @@ def test_comment_decoy_cli_changes_actual_palette_and_preserves_comment(tmp_path
         | {"PYTHONPATH": os.environ.get("CHEMVAS_REVIEW_APP", str(ROOT / "app"))},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     actual = ET.fromstring(output.read_bytes()).findall("colortable/color")[2]
@@ -192,7 +193,7 @@ def test_cli_never_replaces_existing_output_aliases(tmp_path, kind):
         | {"PYTHONPATH": os.environ.get("CHEMVAS_REVIEW_APP", str(ROOT / "app"))},
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2 and "already exists" in result.stderr
     assert source.read_bytes() == PRODUCER and native.read_bytes() == NATIVE

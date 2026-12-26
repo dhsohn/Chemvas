@@ -22,6 +22,24 @@ from chemvas.ui.window.main_window_ports import (
 )
 
 
+def activate(window):
+    """Give the window the keyboard focus, as a person's click on it would."""
+    for _attempt in range(20):
+        window.raise_()
+        window.activateWindow()
+        if QTest.qWaitForWindowActive(window, 500):
+            return
+    pytest.fail("the window did not get the keyboard focus within 10 s")
+
+
+def _reactivate(widget):
+    # Another application on the desktop can take the focus at any time, and a
+    # click sent by Qt Test does not bring it back as a real click does.
+    QApplication.processEvents()
+    if QApplication.activeWindow() is None:
+        activate(widget.window())
+
+
 @pytest.fixture(scope="module")
 def app():
     application = QApplication.instance() or QApplication([])
@@ -35,9 +53,7 @@ def drawing(app):
     window.resize(1120, 700)
     window.show()
     assert QTest.qWaitForWindowExposed(window, 5000)
-    window.raise_()
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window, 5000)
+    activate(window)
     canvas = active_canvas_for_window(window)
     set_zoom_percent_for_window(window, 180)
     canvas.centerOn(0, 0)
@@ -60,11 +76,13 @@ def _tool(window, name):
         b for b in window.findChildren(QToolButton) if b.defaultAction() is action
     )
     assert button.isVisible() and button.isEnabled()
+    _reactivate(window)
     QTest.mouseClick(button, Qt.MouseButton.LeftButton)
     QApplication.processEvents()
 
 
 def _click(canvas, scene_pos):
+    _reactivate(canvas)
     QTest.mouseClick(
         canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(scene_pos)
     )
@@ -72,11 +90,14 @@ def _click(canvas, scene_pos):
 
 
 def _key(canvas, key, modifiers=Qt.KeyboardModifier.NoModifier):
+    _reactivate(canvas)
     QTest.keyClick(canvas, key, modifiers)
     QApplication.processEvents()
 
 
 def _redo(canvas):
+    _reactivate(canvas)
+    # Exercise the platform's own shortcut: Wayland uses Ctrl+Shift+Z.
     QTest.keySequence(canvas, QKeySequence(QKeySequence.StandardKey.Redo))
     QApplication.processEvents()
 
@@ -186,9 +207,7 @@ def fresh_window(app, qt_errors):
     window.resize(1120, 700)
     window.show()
     assert QTest.qWaitForWindowExposed(window, 5000)
-    window.raise_()
-    window.activateWindow()
-    assert QTest.qWaitForWindowActive(window, 5000)
+    activate(window)
     app.processEvents()
     canvas = active_canvas_for_window(window)
     yield window, canvas

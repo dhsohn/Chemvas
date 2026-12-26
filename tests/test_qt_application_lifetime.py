@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.document_cli_shared import offscreen_document_scene
 from chemvas.features.document_composition import compose_document_state
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 _applications = []
 
@@ -74,7 +74,7 @@ for command in ("first", "second", "third"):
         env=source_subprocess_env(),
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
     assert completed.returncode == 0, completed.stdout + completed.stderr

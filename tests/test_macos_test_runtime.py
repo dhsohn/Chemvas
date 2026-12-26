@@ -6,6 +6,8 @@ import sys
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 
 @pytest.mark.skipif(sys.platform != "darwin", reason="AppKit is macOS-only")
 def test_window_restore_is_disabled_only_in_this_test_process():
@@ -53,6 +55,6 @@ def test_window_restore_is_disabled_only_in_this_test_process():
         ],
         capture_output=True,
         text=True,
-        timeout=15,
+        timeout=CHILD_TIMEOUT,
     )
     assert child.returncode == 0, child.stdout + child.stderr

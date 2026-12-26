@@ -11,6 +11,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = "examples/publication_preflight.py"
 SAMPLE = ROOT / "examples" / "first-scheme.cdxml"
@@ -40,7 +42,7 @@ def _run_preflight(*args: object) -> subprocess.CompletedProcess[str]:
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
     )
 
 
@@ -373,7 +375,7 @@ def test_publication_preflight_reviews_drawing_warnings_with_guidance(
         capture_output=True,
         text=True,
         check=False,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
     )
     assert composed.returncode == 0, composed.stderr
     output_dir = tmp_path / "drawing-out"

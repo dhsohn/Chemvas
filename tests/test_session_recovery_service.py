@@ -45,7 +45,7 @@ from tests.calculation_plan_support import _document_state, _plan
 from tests.document_file_helpers import read_payload
 from tests.runtime_services import canvas_runtime_services
 from tests.runtime_state import canvas_runtime_state
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 @pytest.fixture(scope="module")
@@ -960,7 +960,7 @@ def test_last_window_close_marks_quitting_before_deferred_snapshot() -> None:
         env=environment,
         capture_output=True,
         text=True,
-        timeout=5,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
 

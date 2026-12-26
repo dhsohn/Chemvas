@@ -14,6 +14,7 @@ from chemvas.bootstrap.document_cli_shared import json_text, offscreen_canvas
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
 from chemvas.features.document_composition import compose_document_state
 from tests.document_file_helpers import read_document, read_payload, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -122,7 +123,7 @@ def _run(source: Path, layout: Path, output: Path) -> subprocess.CompletedProces
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": os.path.abspath("app")},
     )
 
@@ -593,7 +594,7 @@ def test_mixed_connectors_keep_independent_captions_through_save_and_svg(tmp_pat
         ],
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": os.path.abspath("app")},
     )
     assert rendered.returncode == 0, rendered.stderr

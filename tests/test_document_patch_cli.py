@@ -26,6 +26,7 @@ from tests.document_file_helpers import (
     write_document,
     write_payload_text,
 )
+from tests.subprocess_support import CHILD_TIMEOUT
 
 # Keep Qt global caches and widget lifetimes within one application per process.
 pytestmark = pytest.mark.usefixtures("qt_application")
@@ -406,6 +407,7 @@ def test_headless_module_imports_neither_qt_nor_rdkit() -> None:
                 "for name in sys.modules)"
             ),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         text=True,

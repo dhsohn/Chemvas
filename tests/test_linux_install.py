@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux user installer")
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -43,6 +45,7 @@ def run(installation, *args):
     package, _, _, env = installation
     return subprocess.run(
         ["bash", str(package / "install.sh"), *args],
+        timeout=CHILD_TIMEOUT,
         env=env,
         capture_output=True,
         text=True,
@@ -65,7 +68,9 @@ def test_install_launch_uninstall_preserves_documents_settings_and_default(
     assert result.returncode == 0, result.stderr
     launcher = home / ".local/bin/chemvas"
     assert (
-        subprocess.check_output([str(launcher)], env=env, text=True).strip()
+        subprocess.check_output(
+            [str(launcher)], timeout=CHILD_TIMEOUT, env=env, text=True
+        ).strip()
         == "fixture executable"
     )
     desktop = (data / "applications/chemvas.desktop").read_text()
@@ -74,6 +79,7 @@ def test_install_launch_uninstall_preserves_documents_settings_and_default(
     shutil.rmtree(installation[0])
     result = subprocess.run(
         ["bash", str(data / "chemvas/uninstall.sh"), "--uninstall"],
+        timeout=CHILD_TIMEOUT,
         env=env,
         capture_output=True,
         text=True,
@@ -231,6 +237,7 @@ def test_build_notice_gate_rejects_each_missing_distribution(tmp_path, missing):
             str(ROOT / "packaging/linux/build.sh"),
             str(tmp_path / "pyqt6-output/result"),
         ],
+        timeout=CHILD_TIMEOUT,
         env=dict(os.environ, PYTHON_BIN=str(python), NOTICE_FIXTURE=str(fixture)),
         text=True,
         capture_output=True,

@@ -35,6 +35,7 @@ from chemvas.domain.document import (
 )
 from chemvas.features.document_composition import compose_document_state
 from tests.document_file_helpers import write_document
+from tests.subprocess_support import CHILD_TIMEOUT
 
 pytestmark = pytest.mark.usefixtures("qt_application")
 
@@ -867,6 +868,7 @@ def test_module_import_is_qt_and_rdkit_free_until_rendering() -> None:
                 "for name in sys.modules)"
             ),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         env=env,
@@ -909,7 +911,7 @@ main()
         capture_output=True,
         env=env,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stderr
     report = json.loads(result.stdout)
@@ -952,6 +954,7 @@ def test_python_module_entrypoint_renders_without_desktop_startup(
             "--dpi",
             "300",
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         env=env,

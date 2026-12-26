@@ -10,6 +10,8 @@ from pathlib import Path
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 CHEMVAS_ROOT = Path(__file__).resolve().parents[1] / "app" / "chemvas"
 APP_ROOT = CHEMVAS_ROOT.parent
 TARGET_LAYERS = frozenset(("domain", "features", "adapters", "shell", "bootstrap"))
@@ -272,6 +274,7 @@ def test_smiles_depiction_and_composition_import_neither_qt_nor_rdkit() -> None:
                 "for name in sys.modules)"
             ),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         env=env,
@@ -298,6 +301,7 @@ def test_hover_feature_import_does_not_load_qt() -> None:
                 "for name in sys.modules)"
             ),
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         env=env,
@@ -328,7 +332,7 @@ def test_headless_document_api_does_not_require_image_or_gui_dependencies() -> N
         check=False,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
 
     assert result.returncode == 0, result.stderr
@@ -361,6 +365,7 @@ def test_qt_free_editor_logic_imports_do_not_load_qt() -> None:
             "chemvas.ui.canvas.canvas_geometry_logic",
             "chemvas.ui.molecule.structure_benzene_logic",
         ],
+        timeout=CHILD_TIMEOUT,
         check=False,
         capture_output=True,
         env=env,

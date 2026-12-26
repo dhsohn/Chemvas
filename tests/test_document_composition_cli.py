@@ -13,6 +13,7 @@ from chemvas.bootstrap import document_composition
 from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.domain.document.inspection import inspect_components
 from tests.document_file_helpers import read_document, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 def _composition() -> dict[str, object]:
@@ -38,7 +39,7 @@ def _run(*args: str) -> subprocess.CompletedProcess[str]:
         check=False,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
 
 

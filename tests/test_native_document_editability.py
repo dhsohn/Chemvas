@@ -11,7 +11,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QToolButton
+from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.document_cli_shared import offscreen_canvas
 from chemvas.bootstrap.main_window import build_main_window
@@ -22,6 +22,7 @@ from chemvas.ui.window.main_window_ports import (
     set_zoom_percent_for_window,
 )
 from tests.document_file_helpers import read_document
+from tests.gui_workflow_support import _click, _key, _redo, _tool, activate
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -102,10 +103,8 @@ def opened_native(path):
     window = build_main_window()
     window.resize(1120, 760)
     window.show()
-    window.activateWindow()
     assert QTest.qWaitForWindowExposed(window, 5000)
-    if QApplication.platformName() != "offscreen":
-        assert QTest.qWaitForWindowActive(window, 5000)
+    activate(window)
     actions = window.services.document_action_service
     assert actions.load_canvas_from_path(window, str(path))
     canvas = active_canvas_for_window(window)
@@ -123,37 +122,6 @@ def opened_native(path):
         QTest.qWait(20)
 
 
-def click_tool(window, name):
-    action = window.ui_references.tool_action_for_key(name)
-    button = next(
-        button
-        for button in window.findChildren(QToolButton)
-        if button.defaultAction() is action
-    )
-    assert button.isVisible() and button.isEnabled()
-    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
-    QApplication.processEvents()
-
-
-def click_scene(canvas, point):
-    QTest.mouseClick(
-        canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(point)
-    )
-    QApplication.processEvents()
-
-
-def key(canvas, value, modifiers=Qt.KeyboardModifier.NoModifier):
-    QTest.keyClick(canvas, value, modifiers)
-    QApplication.processEvents()
-
-
-def redo(canvas):
-    # The native Wayland theme uses Ctrl+Shift+Z; offscreen may use Ctrl+Y.
-    # Exercise the platform's actual shortcut, not a direct history mutation.
-    QTest.keySequence(canvas, QKeySequence(QKeySequence.StandardKey.Redo))
-    QApplication.processEvents()
-
-
 def exercise_saved_editable_document(directory, *, capture=False):
     original_path = directory / "original.cdxml"
     edited_path = directory / "edited.cdxml"
@@ -164,7 +132,7 @@ def exercise_saved_editable_document(directory, *, capture=False):
         loaded = snapshot(canvas)
         assert editing_content(loaded) == editing_content(original.state)
         assert check_canvas_layout(canvas, sheet_only=True)["ok"]
-        click_tool(window, "select")
+        _tool(window, "select")
         origin = canvas.mapFromScene(QPointF(-60.0, 0.0))
         QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=origin)
         QApplication.processEvents()
@@ -187,14 +155,14 @@ def exercise_saved_editable_document(directory, *, capture=False):
         assert dragged["notes"][0]["y"] == pytest.approx(65.0)
         assert dragged["arrows"] == loaded["arrows"]
         assert dragged["groups"] == loaded["groups"]
-        key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
         assert editing_content(snapshot(canvas)) == editing_content(loaded)
-        redo(canvas)
+        _redo(canvas)
         assert editing_content(snapshot(canvas)) == editing_content(dragged)
 
-        click_tool(window, "note")
+        _tool(window, "note")
         note = canvas.runtime_state.note_items()[0]
-        click_scene(canvas, note.sceneBoundingRect().center())
+        _click(canvas, note.sceneBoundingRect().center())
         assert note.hasFocus()
         QTest.keySequence(
             canvas, QKeySequence(QKeySequence.StandardKey.MoveToEndOfDocument)
@@ -204,16 +172,16 @@ def exercise_saved_editable_document(directory, *, capture=False):
         assert note.textCursor().atEnd()
         QTest.keyClicks(canvas, " revised")
         assert note.toPlainText() == "Editable caption revised"
-        key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
         assert note.toPlainText() == "Editable caption"
-        redo(canvas)
+        _redo(canvas)
         assert note.toPlainText() == "Editable caption revised"
-        click_tool(window, "select")
-        click_scene(canvas, QPointF(180.0, 120.0))
+        _tool(window, "select")
+        _click(canvas, QPointF(180.0, 120.0))
         committed = snapshot(canvas)
-        key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
         assert editing_content(snapshot(canvas)) == editing_content(dragged)
-        redo(canvas)
+        _redo(canvas)
         assert editing_content(snapshot(canvas)) == editing_content(committed)
         assert check_canvas_layout(canvas, sheet_only=True)["ok"]
         assert actions.save_canvas_to_path(window, str(edited_path))

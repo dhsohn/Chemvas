@@ -14,6 +14,7 @@ from PIL import Image
 from chemvas.bootstrap.document_composition import _read_image_source
 from chemvas.features.document_composition import compose_document_state
 from tests.document_file_helpers import read_document, write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 if TYPE_CHECKING:
     from pathlib import Path
@@ -48,7 +49,7 @@ def _run(request: Path, output: Path) -> subprocess.CompletedProcess[str]:
         check=False,
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
 
 

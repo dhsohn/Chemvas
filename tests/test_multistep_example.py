@@ -11,6 +11,7 @@ import pytest
 from PIL import Image
 
 from chemvas.features.cdxml_document import embed_document, parse_cdxml_document
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES = ROOT / "examples"
@@ -23,7 +24,7 @@ def invoke(*args):
         env={**os.environ, "PYTHONPATH": str(ROOT / "app")},
         capture_output=True,
         text=True,
-        timeout=240,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
 

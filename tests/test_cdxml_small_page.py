@@ -17,6 +17,7 @@ from chemvas.domain.document.sheet import MIN_SHEET_MM, validate_custom_sheet_si
 from chemvas.features.cdxml_document import embed_document, parse_cdxml_document
 from chemvas.features.cdxml_native_writer import update_native_document
 from tests.document_file_helpers import write_document
+from tests.subprocess_support import CHILD_TIMEOUT
 from tests.test_cdxml_export import _simple_state
 
 pytestmark = pytest.mark.usefixtures("qt_application")
@@ -34,7 +35,12 @@ def _cli(*args: object) -> subprocess.CompletedProcess[str]:
     env = os.environ | {"PYTHONPATH": path, "QT_QPA_PLATFORM": "offscreen"}
     command = [sys.executable, "-m", "chemvas", *map(str, args)]
     return subprocess.run(
-        command, check=False, capture_output=True, env=env, text=True, timeout=60
+        command,
+        check=False,
+        capture_output=True,
+        env=env,
+        text=True,
+        timeout=CHILD_TIMEOUT,
     )
 
 

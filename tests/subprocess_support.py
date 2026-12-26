@@ -10,6 +10,11 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
 
+# Seconds before a child process counts as hung. This is no speed limit: a gate
+# on a busy machine can run a child many times slower than usual.
+CHILD_TIMEOUT = 300
+
+
 def source_subprocess_env(
     overrides: Mapping[str, str] | None = None,
 ) -> dict[str, str]:

@@ -12,6 +12,7 @@ from scripts import verify_dist
 
 from chemvas import __version__
 from chemvas.bootstrap import application
+from tests.subprocess_support import CHILD_TIMEOUT
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 
@@ -48,7 +49,7 @@ def _run_without_qt(
         check=False,
         env=env,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
 
 
@@ -87,7 +88,7 @@ def test_root_metadata_exits_zero_without_importing_qt(
         check=False,
         env=env,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
 
     assert result.returncode == 0, result.stderr
@@ -334,7 +335,7 @@ def test_unknown_command_never_loads_qt_in_a_fresh_process(tmp_path: Path) -> No
         check=False,
         env=env,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2, result.stderr
     assert result.stdout == ""
@@ -413,6 +414,6 @@ def test_qt_options_are_consumed_before_desktop_document_selection(
         check=False,
         env=env,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 7, result.stderr

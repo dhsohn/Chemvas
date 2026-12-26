@@ -24,10 +24,10 @@ def qapp():
 
 
 def _wait_until(predicate) -> None:
-    deadline = time.monotonic() + 2.0
+    deadline = time.monotonic() + 60
     while not predicate() and time.monotonic() < deadline:
         QTest.qWait(10)
-    assert predicate()
+    assert predicate(), "the status bar did not change within 60 s"
 
 
 def _service(

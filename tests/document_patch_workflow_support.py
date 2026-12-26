@@ -7,7 +7,7 @@ import json
 import subprocess
 import sys
 
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 def run_patch(tmp_path, source, operations):
@@ -47,7 +47,7 @@ def run_patch(tmp_path, source, operations):
         capture_output=True,
         text=True,
         check=False,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert source.read_bytes() == original
     return result, output

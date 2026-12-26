@@ -6,7 +6,7 @@ import sys
 import pytest
 
 from chemvas.shell.window_registry import failures_reported_in, take_failed_window
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 
 def test_desktop_action_failure_is_reported_and_event_loop_continues():
@@ -53,7 +53,7 @@ print("desktop survived slot failure")
         env=source_subprocess_env({"QT_QPA_PLATFORM": "offscreen"}),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "desktop survived slot failure" in result.stdout
@@ -129,7 +129,7 @@ print("unsaved window survived close failure")
         env=source_subprocess_env({"QT_QPA_PLATFORM": "offscreen"}),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "unsaved window survived close failure" in result.stdout
@@ -203,7 +203,7 @@ print("close failure reported in the closing window")
         env=source_subprocess_env({"QT_QPA_PLATFORM": "offscreen"}),
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
     assert "close failure reported in the closing window" in result.stdout

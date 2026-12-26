@@ -31,6 +31,7 @@ from chemvas.features.smiles_depiction import (
     verify_depiction,
 )
 from tests.document_file_helpers import read_document
+from tests.subprocess_support import CHILD_TIMEOUT
 
 APP_ROOT = Path(__file__).resolve().parents[1] / "app"
 PENICILLIN_G = "CC1(C)S[C@@H]2[C@H](NC(=O)Cc3ccccc3)C(=O)N2[C@H]1C(=O)O"
@@ -86,7 +87,7 @@ def _compose_cli(
         check=False,
         capture_output=True,
         text=True,
-        timeout=120,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": str(APP_ROOT)},
     )
     assert result.returncode == 0, result.stderr
@@ -905,7 +906,7 @@ def test_cli_rejections_write_nothing_and_keep_stderr_clean(
         check=False,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": str(APP_ROOT)},
     )
 
@@ -995,7 +996,7 @@ def test_rdkit_loads_only_for_compositions_with_molecules(tmp_path) -> None:
         check=False,
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         env={**os.environ, "PYTHONPATH": str(APP_ROOT), "QT_QPA_PLATFORM": "offscreen"},
     )
 

@@ -12,6 +12,7 @@ from pathlib import Path
 import pytest
 
 from tests.document_file_helpers import read_payload
+from tests.subprocess_support import CHILD_TIMEOUT
 
 ROOT = Path(__file__).resolve().parents[1]
 _PROBE_TESTS = [
@@ -122,7 +123,7 @@ def _run_probe_gate(tmp_path, platform, failing=None, *, arguments=()):
         },
         capture_output=True,
         text=True,
-        timeout=30,
+        timeout=CHILD_TIMEOUT,
     )
     observed = [read_payload(path.read_text()) for path in output.glob("*.json")]
     assert len({entry["basetemp"] for entry in observed}) == len(observed)
@@ -329,7 +330,7 @@ def _bootstrap_tree(tmp_path: Path, versions: dict[str, str]):
             },
             capture_output=True,
             text=True,
-            timeout=30,
+            timeout=CHILD_TIMEOUT,
         )
         calls = [json.loads(line) for line in log.read_text().splitlines()]
         log.write_text("")
@@ -413,6 +414,7 @@ def test_gate_names_what_it_tried_when_no_interpreter_is_supported(tmp_path):
                 continue
             probe = subprocess.run(
                 [candidate, "-c", "import sys; print(sys.version_info >= (3, 12))"],
+                timeout=CHILD_TIMEOUT,
                 capture_output=True,
                 text=True,
                 check=False,

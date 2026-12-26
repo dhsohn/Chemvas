@@ -5,7 +5,7 @@ import sys
 
 import pytest
 
-from tests.subprocess_support import source_subprocess_env
+from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
 
 SCRIPT = r"""
 import json
@@ -130,7 +130,11 @@ def request_quit():
         # request returns, not from a timer that can fire inside those loops.
         QTimer.singleShot(0, check_cancel)
 QTimer.singleShot(0, request_quit)
-QTimer.singleShot(4000, lambda: os._exit(91))
+def give_up():
+    print(f"quit did not finish within 60 s: {mode}", flush=True)
+    os._exit(91)
+
+QTimer.singleShot(60_000, give_up)
 assert app.exec() == 0
 assert mode not in cancelled_modes, "Quit should have been cancelled"
 manifest = json.loads((store.session_dir / "session.json").read_text())
@@ -177,7 +181,7 @@ def test_application_quit_keeps_the_whole_session(tmp_path, mode, answer_delay_m
         env=environment,
         capture_output=True,
         text=True,
-        timeout=8,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr
 
@@ -297,7 +301,11 @@ def request_quit():
         # All nested confirmations must finish before cancellation assertions.
         QTimer.singleShot(0, check_cancel)
 QTimer.singleShot(0, request_quit)
-QTimer.singleShot(4000, lambda: os._exit(91))
+def give_up():
+    print(f"quit did not finish within 60 s: {mode}", flush=True)
+    os._exit(91)
+
+QTimer.singleShot(60_000, give_up)
 assert app.exec() == 0
 assert not cancelled, "Quit should have remained cancelled"
 manifest = json.loads(manifest_path.read_text())
@@ -346,6 +354,6 @@ def test_quit_respects_close_decisions_for_a_stale_plan(
         env=environment,
         capture_output=True,
         text=True,
-        timeout=8,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 0, result.stdout + result.stderr

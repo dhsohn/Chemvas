@@ -25,6 +25,7 @@ from chemvas.ui.session.session_recovery_service import (
 from chemvas.ui.session.session_snapshot_store import SessionSnapshotStore
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from tests.document_file_helpers import read_document
+from tests.gui_workflow_support import activate
 
 
 class SessionRecoveryIntegrationTest(unittest.TestCase):
@@ -42,10 +43,7 @@ class SessionRecoveryIntegrationTest(unittest.TestCase):
 
     def _activate(self, window):
         self.assertTrue(QTest.qWaitForWindowExposed(window, 5000))
-        window.raise_()
-        window.activateWindow()
-        if QApplication.platformName() != "offscreen":
-            self.assertTrue(QTest.qWaitForWindowActive(window, 5000))
+        activate(window)
         canvas = active_canvas_for_window(window)
         canvas.setFocus()
         self.app.processEvents()

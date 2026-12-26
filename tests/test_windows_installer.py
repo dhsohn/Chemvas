@@ -9,6 +9,8 @@ from textwrap import dedent
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 SCRIPT = Path(__file__).resolve().parents[1] / "packaging" / "windows" / "chemvas.iss"
 ISCC = shutil.which("ISCC") if sys.platform == "win32" else None
 
@@ -240,7 +242,7 @@ def test_native_compiler_accepts_bundle_and_rejects_invalid_inputs(
         ],
         capture_output=True,
         text=True,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         check=False,
     )
     if fault is None:

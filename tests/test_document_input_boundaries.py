@@ -12,6 +12,7 @@ import pytest
 from chemvas.domain.document import build_document_payload, extract_document_state
 from chemvas.features.document_composition import compose_document_state
 from tests.document_file_helpers import write_payload_text
+from tests.subprocess_support import CHILD_TIMEOUT
 
 
 def _state():
@@ -156,7 +157,7 @@ def test_cli_rejects_null_annotations_without_traceback_or_mutation(tmp_path, co
         env=env,
         capture_output=True,
         text=True,
-        timeout=10,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2, result.stderr
     assert "atom_annotations" in result.stderr
@@ -264,7 +265,7 @@ def test_all_cli_readers_reject_string_references_without_output(
         ),
         capture_output=True,
         text=True,
-        timeout=20,
+        timeout=CHILD_TIMEOUT,
     )
     assert result.returncode == 2, (result.stdout, result.stderr)
     assert f"{section}[0]" in result.stderr

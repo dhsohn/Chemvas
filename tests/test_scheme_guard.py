@@ -16,6 +16,8 @@ from typing import NamedTuple
 
 import pytest
 
+from tests.subprocess_support import CHILD_TIMEOUT
+
 ROOT = Path(__file__).resolve().parents[1]
 EXAMPLES_DIR = ROOT / "examples"
 SOURCE = EXAMPLES_DIR / "first-scheme.cdxml"
@@ -79,7 +81,7 @@ def _run_layout(source: Path, output_dir: Path, gap: float) -> tuple[Path, dict]
         text=True,
         encoding="utf-8",
         env=env,
-        timeout=60,
+        timeout=CHILD_TIMEOUT,
         check=True,
     )
     return output_path, json.loads(proc.stdout)
