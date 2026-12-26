@@ -12,7 +12,7 @@ _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
 
 
 def reset_formula_typing(
-    cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | None
+    cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | str | None
 ) -> bool:
     """Return to the baseline when continuing text after a formula count.
 
@@ -24,7 +24,9 @@ def reset_formula_typing(
     typing = cursor.charFormat()
     if typing.verticalAlignment() != _SUBSCRIPT:
         return False
-    if isinstance(source, QInputMethodEvent):
+    if isinstance(source, str):
+        text = source
+    elif isinstance(source, QInputMethodEvent):
         # Preedit may be cancelled or replaced. Wait for a committed character.
         text = source.commitString()
     elif isinstance(source, QKeyEvent) and source.key() in (

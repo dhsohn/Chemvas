@@ -126,6 +126,12 @@ class ArrowLabelEditor(QTextEdit):
         subscript_formula_counts(cursor)
         self.setTextCursor(cursor)
 
+    def insert_symbol(self, symbol: str) -> None:
+        cursor = self.textCursor()
+        reset_formula_typing(cursor, symbol)
+        cursor.insertText(symbol)
+        self.setTextCursor(cursor)
+
     def toggle_script(self, role: str) -> None:
         cursor = self.textCursor()
         target = _ALIGNMENTS[role]

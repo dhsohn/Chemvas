@@ -129,6 +129,27 @@ def test_symbols_replace_selection_in_own_field(app, monkeypatch, side, index, s
     _run(monkeypatch, drive)
 
 
+@pytest.mark.parametrize("side", ["Above", "Below"])
+def test_symbol_after_formula_returns_to_the_baseline(app, monkeypatch, side):
+    def drive(dialog):
+        field = _field(dialog, side)
+        field.setFocus()
+        QTest.keyClick(field, Qt.Key.Key_End)
+        symbols = _button(dialog, side, "Symbols")
+        symbols.setFocus()
+        arrow = next(a for a in symbols.menu().actions() if a.text().startswith("→"))
+        arrow.trigger()
+        assert field.hasFocus()
+        assert field.label_value() == "MnO_{2}→"
+        field.undo()
+        assert field.label_value() == "MnO_{2}"
+        field.redo()
+        QTest.keyClicks(field, "MnO")
+
+    result = _run(monkeypatch, drive, **{side.lower(): "MnO_{2}"})
+    assert result[side.lower()] == "MnO_{2}→MnO"
+
+
 def test_script_preserves_unicode_and_multiline_selection(app, monkeypatch):
     def drive(dialog):
         field = _field(dialog, "Above")

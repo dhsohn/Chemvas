@@ -66,7 +66,7 @@ def _label_format_controls(
 
     def insert_symbol(symbol: str) -> None:
         field = active_field()
-        field.insertPlainText(symbol)
+        field.insert_symbol(symbol)
         field.setFocus(Qt.FocusReason.OtherFocusReason)
 
     for glyph, role, key in (
