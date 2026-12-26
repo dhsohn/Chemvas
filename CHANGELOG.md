@@ -9,8 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
-- Cancelling Save As or dismissing a write error keeps the active note's
-  cursor and text undo history.
+- Save As, Export Figure, Export MOL and their error dialogs keep the
+  active note's cursor and text undo history.
 - Redoing an image insertion or a paste from another app reselects the
   image without also selecting artwork picked after Undo.
 - When rendering imported CDXML, Chemvas now checks for space on the

@@ -24,6 +24,8 @@ from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QTo
 from chemvas.ui.annotations.materialize import create_note_item_from_state
 from chemvas.ui.annotations.state import note_state_dict
 from chemvas.ui.canvas.canvas_text_style_state import set_text_style_for
+from chemvas.ui.window import main_window_document_action_service
+from chemvas.ui.window.main_window_document_dialogs import FigureExportOptions
 from chemvas.ui.window.main_window_ports import (
     copy_selection_for_window,
     history_service_for_window,
@@ -786,12 +788,14 @@ def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
     history.verify_stack_snapshot(stacks)
 
 
-@pytest.mark.parametrize("prompt", ["cancel", "error", "overwrite"])
+@pytest.mark.parametrize("prompt", ["cancel", "error", "overwrite", "figure", "mol"])
 def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt):
     window, canvas = drawing
     note = _saved_note(drawing, tmp_path)
     before = note.toPlainText()
     QTest.keyClicks(canvas, " Pd/C")
+    _key(canvas, Qt.Key.Key_Left)
+    position = note.textCursor().position()
     history = history_service_for_window(window)
     stacks = history.capture_stack_snapshot()
     dialogs = []
@@ -808,6 +812,28 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     if prompt == "cancel":
         monkeypatch.setattr(QFileDialog, "getSaveFileName", dismiss)
         assert not actions.save_canvas_as(window)
+    elif prompt == "figure":
+        options = FigureExportOptions(
+            fmt="png", sizing="col1", scope="canvas", dpi=300, background="transparent"
+        )
+        monkeypatch.setattr(
+            main_window_document_action_service,
+            "prompt_export_options",
+            lambda w: options,
+        )
+        path = tmp_path / "figure.png"
+
+        def choose_png(*args, **kwargs):
+            dismiss(*args, **kwargs)
+            return str(path), "PNG (*.png)"
+
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", choose_png)
+        actions.export_figure(window)
+        assert not QImage(str(path)).isNull()
+    elif prompt == "mol":
+        monkeypatch.setattr(QMessageBox, "warning", dismiss)
+        actions.export_mol(window, selected_only=True)
+        assert dialogs == ["Export Error"]
     elif prompt == "overwrite":
         path = tmp_path / "existing.cdxml"
         path.write_bytes(b"unchanged")
@@ -840,6 +866,7 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     QApplication.processEvents()
     assert len(dialogs) == 1
     assert note.hasFocus() and not note.format_popup_open
+    assert note.textCursor().position() == position
     history.verify_stack_snapshot(stacks)
     _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert note.hasFocus() and note.toPlainText() == before
