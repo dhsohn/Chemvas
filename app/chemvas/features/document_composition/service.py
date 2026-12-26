@@ -3,6 +3,7 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import dataclass, replace
 from decimal import Decimal
+from functools import partial
 from html import escape
 from typing import Any, cast
 
@@ -378,8 +379,11 @@ def _append_molecules(
     for index, item in enumerate(parsed):
         if item.smiles not in chosen:
             chosen[item.smiles] = _chosen_depiction(
-                depiction_candidates(
-                    item, bond_length=bond_length, name=f"molecule {index}"
+                partial(
+                    depiction_candidates,
+                    item,
+                    bond_length=bond_length,
+                    name=f"molecule {index}",
                 ),
                 settings_value=settings_value,
                 scorer=scorer,
@@ -419,7 +423,7 @@ def _append_molecules(
 
 
 def _chosen_depiction(
-    candidates: list[MoleculeDepiction],
+    candidates_for: Callable[..., list[MoleculeDepiction]],
     *,
     settings_value: object,
     scorer: DepictionScorer | None,
@@ -430,9 +434,11 @@ def _chosen_depiction(
     Ties go to the candidate that stays cleanest with its coordinates
     contracted to ``CLEARANCE_PROBE_SCALE`` around its centre, where labels
     keep their size, so near misses count against it. Remaining ties keep the
-    fixed candidate order.
+    fixed candidate order. Drawings turned by 90 degrees are tried only when
+    every other candidate has a warning, and only fewer warnings select one.
     """
-    if scorer is None or len(candidates) == 1:
+    candidates = candidates_for()
+    if scorer is None:
         return candidates[0]
 
     def score(candidate: MoleculeDepiction, scale: float) -> int:
@@ -455,18 +461,28 @@ def _chosen_depiction(
             )
         )
 
-    best: tuple[tuple[int, int], MoleculeDepiction] | None = None
-    for candidate in candidates:
-        warnings = score(candidate, 1.0)
-        if best is not None and warnings > best[0][0]:
-            continue
-        ranked = (warnings, score(candidate, CLEARANCE_PROBE_SCALE))
-        if best is None or ranked < best[0]:
-            best = (ranked, candidate)
-        if ranked == (0, 0):
-            break
-    assert best is not None
-    return best[1]
+    def best_of(
+        options: list[MoleculeDepiction],
+    ) -> tuple[tuple[int, int], MoleculeDepiction]:
+        best: tuple[tuple[int, int], MoleculeDepiction] | None = None
+        for candidate in options:
+            warnings = score(candidate, 1.0)
+            if best is not None and warnings > best[0][0]:
+                continue
+            ranked = (warnings, score(candidate, CLEARANCE_PROBE_SCALE))
+            if best is None or ranked < best[0]:
+                best = (ranked, candidate)
+            if ranked == (0, 0):
+                break
+        assert best is not None
+        return best
+
+    (warnings, _), depiction = best_of(candidates)
+    if warnings and (turned := candidates_for(quarter_turns=True)):
+        (turned_warnings, _), turned_depiction = best_of(turned)
+        if turned_warnings < warnings:
+            return turned_depiction
+    return depiction
 
 
 def _depiction_bounds(

@@ -47,6 +47,8 @@ _ORIENTATIONS = (
     ("mirror-y", 1.0, -1.0),
     ("rotate-180", -1.0, -1.0),
 )
+# The same drawings turned upright.
+_QUARTER_TURNS = (("rotate-90", 1.0, 1.0), ("rotate-270", -1.0, -1.0))
 
 # A substituent within about 3 degrees of a double bond's axis shows no side.
 _AXIS_SINE = 0.05
@@ -167,14 +169,19 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
 
 
 def depiction_candidates(
-    parsed: ParsedSmiles, *, bond_length: float, name: str
+    parsed: ParsedSmiles,
+    *,
+    bond_length: float,
+    name: str,
+    quarter_turns: bool = False,
 ) -> list[MoleculeDepiction]:
     """Return the distinct verified candidate drawings in preference order.
 
     CoordGen comes first, then RDKit's own layout without and with its ring
     templates, each straightened and then mirrored or rotated. Disconnected
     fragments, such as the ions of a salt, are set in a row in input order.
-    Candidates whose drawing does not verify are dropped.
+    Candidates whose drawing does not verify are dropped. ``quarter_turns``
+    returns the layouts turned by 90 degrees either way instead.
     """
     from rdkit import Chem, rdBase
     from rdkit.Chem import rdDepictor
@@ -206,12 +213,15 @@ def depiction_candidates(
                 if laid_out.GetNumBonds():
                     rdDepictor.StraightenDepiction(laid_out)
                 scale = bond_length / _reference_length(laid_out, backend)
-                for suffix, sx, sy in _ORIENTATIONS:
+                for suffix, sx, sy in (
+                    _QUARTER_TURNS if quarter_turns else _ORIENTATIONS
+                ):
                     depiction = _depiction(
                         laid_out,
                         name=f"{backend}-{suffix}" if suffix else backend,
                         sx=sx * scale,
                         sy=sy * scale,
+                        quarter_turn=quarter_turns,
                         bond_length=bond_length,
                         entry=name,
                     )
@@ -228,7 +238,7 @@ def depiction_candidates(
                     candidates.append(depiction)
         finally:
             rdDepictor.SetPreferCoordGen(preferred)
-    if not candidates:
+    if not candidates and not quarter_turns:
         raise ValueError(
             f"{name} smiles {parsed.smiles!r} has no depiction that preserves "
             "its structure and stereochemistry"
@@ -453,6 +463,7 @@ def _depiction(
     name: str,
     sx: float,
     sy: float,
+    quarter_turn: bool,
     bond_length: float,
     entry: str,
 ) -> MoleculeDepiction:
@@ -469,6 +480,8 @@ def _depiction(
     conformer = molecule.GetConformer()
     for index in range(molecule.GetNumAtoms()):
         x, y = _xy(conformer, index)
+        if quarter_turn:
+            x, y = -y, x
         conformer.SetAtomPosition(index, Point3D(x * sx, y * sy, 0.0))
     Chem.Kekulize(molecule, clearAromaticFlags=True)
     Chem.WedgeMolBonds(molecule, conformer)

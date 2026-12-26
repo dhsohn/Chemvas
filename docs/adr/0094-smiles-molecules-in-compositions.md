@@ -84,7 +84,11 @@ that path runs.
    with the candidate's coordinates contracted to 0.8 around its centre while
    labels keep their size, which turns near misses into overlaps. Remaining
    ties keep the candidate order. A candidate with no warnings in both checks
-   ends the search. For sitagliptin, CoordGen places the ortho fluorine one
+   ends the search. If every candidate has a warning at full size, the same
+   layouts turned by 90 degrees either way are compared as well, and one of
+   them is used only if it has fewer warnings. In methylenediphosphonic acid
+   the two inner `OH` labels meet in every upright drawing and are clear of
+   each other in a turned one. For sitagliptin, CoordGen places the ortho fluorine one
    bond length from the amine nitrogen; both checks give it no warning at full
    size, and the contracted check prefers RDKit's layout, where the nearest
    fluorine is three bond lengths away.

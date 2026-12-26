@@ -398,6 +398,11 @@ def _ink_below_baseline(line: LabelLayout) -> float:
     )
 
 
+# Sideways part of a unit bond vector below which a bond reads as upright
+# (about 3 degrees).
+_UPRIGHT_BOND_LEAN = 0.05
+
+
 def _open_direction(vectors: list[tuple[float, float]]) -> tuple[float, float]:
     """Direction toward the open side of an atom, for hydride label placement.
 
@@ -447,10 +452,11 @@ def atom_label_presentation(
     # Put the hydrogens on the open side of the atom, quantised to the
     # dominant axis. A vertical open side (both bonds of a vertex rising,
     # or a flat C-NH-C chain) stacks the H on its own line under/over the
-    # element, ChemDraw-style, instead of forcing a horizontal layout.
+    # element, ChemDraw-style, instead of forcing a horizontal layout. At the
+    # end of a single bond both sides are free, so the label stays on one line.
     vectors = connected_atom_unit_vectors(model, atom_id)
     open_x, open_y = _open_direction(vectors)
-    if abs(open_y) > abs(open_x):
+    if len(vectors) > 1 and abs(open_y) > abs(open_x):
         hydrogens_below = open_y > 0.0
         v_direction = 1.0 if hydrogens_below else -1.0
         # Mirror of the horizontal guard below: keep full-box clearance when
@@ -458,7 +464,10 @@ def atom_label_presentation(
         if any(dy * v_direction > 0.95 for _, dy in vectors):
             return text, None, False, None
         return text, element, False, hydrogens_below
-    face_left = open_x < 0.0
+    # An upright bond leaves both sides open; the element then comes first even
+    # if the stored coordinates lean a little to one side.
+    upright = len(vectors) == 1 and abs(open_x) < _UPRIGHT_BOND_LEAN
+    face_left = open_x < 0.0 and not upright
     # Only when a bond runs almost straight along that horizontal direction
     # (within ~18 degrees) would the hydrogens sit on top of it; keep the
     # label centred with full-box clearance there. Ordinary diagonal

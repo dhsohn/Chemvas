@@ -1,3 +1,4 @@
+import math
 import os
 import unittest
 from types import SimpleNamespace
@@ -681,21 +682,28 @@ class AtomLabelServiceTest(unittest.TestCase):
         self.assertFalse(canvas.model.atoms[2].explicit_label)
         self.assertNotIn(2, canvas.atom_items)
 
-    def test_nh2_with_a_vertical_bond_stacks_hydrogens_below(self) -> None:
-        # A single bond arriving from straight above leaves the open side below;
-        # the H2 stacks under the N instead of picking a horizontal side.
-        canvas = _FakeCanvas()
-        canvas.model = MoleculeModel(
-            atoms={1: Atom("C", 0.0, -20.0), 2: Atom("N", 0.0, 0.0)},
-            bonds=[Bond(1, 2, 1, style="single")],
-        )
-        service = _atom_label_service(canvas)
-        service.add_or_update_atom_label(2, "NH2", record=False)
-        item = canvas.atom_items[2]
-        self.assertEqual(item.toPlainText(), "NH2")
-        anchor = item.anchor_scene_rect()
-        self.assertIsNotNone(anchor)
-        self.assertLess(anchor.center().y(), item.sceneBoundingRect().center().y())
+    def test_terminal_hydride_stays_on_one_line_at_every_bond_angle(self) -> None:
+        # IUPAC 2008 GR-2.1.7: no multi-line label on an atom with one bond.
+        # GR-2.1.6: the element comes first unless the bond is on its right.
+        for text, turned in (("OH", "HO"), ("NH2", "H2N"), ("CH3", "H3C")):
+            for degrees in range(0, 360, 15):
+                neighbor_x = 20.0 * math.cos(math.radians(degrees))
+                neighbor_y = 20.0 * math.sin(math.radians(degrees))
+                with self.subTest(text=text, degrees=degrees):
+                    item = self._multi_part_label_item(text, neighbor_x, neighbor_y)
+                    bond_on_the_right = degrees < 90 or degrees > 270
+                    self.assertEqual(
+                        item.toPlainText(), turned if bond_on_the_right else text
+                    )
+                    self.assertIsNone(item._stack)
+                    self.assertIsNotNone(item.anchor_scene_rect())
+
+    def test_upright_bond_with_a_slight_lean_keeps_the_element_first(self) -> None:
+        for neighbor_y in (-20.0, 20.0):
+            for lean in (-0.5, -1e-9, 0.0, 1e-9, 0.5):
+                with self.subTest(neighbor_y=neighbor_y, lean=lean):
+                    item = self._multi_part_label_item("OH", lean, neighbor_y)
+                    self.assertEqual(item.toPlainText(), "OH")
 
     def _multi_part_label_item(self, text: str, neighbor_x: float, neighbor_y: float):
         canvas = _FakeCanvas()
@@ -1020,6 +1028,11 @@ class AtomLabelServiceTest(unittest.TestCase):
         neighbor_id = atom_mutation.add_atom("C", 0.0, -20.0)
         bond_id = bond_mutation.add_bond(label_id, neighbor_id)
         canvas.bond_renderer.add_bond_graphics(bond_id)
+        # Hydrogens go on their own line only between two bonds.
+        second_id = atom_mutation.add_atom("C", 10.0, -17.0)
+        second_bond_id = bond_mutation.add_bond(label_id, second_id)
+        canvas.bond_renderer.add_bond_graphics(second_bond_id)
+        label_service.relayout_atom_label(label_id)
         item = canvas.runtime_state.atom_graphics_state.atom_items[label_id]
         before_anchor = item.anchor_scene_rect()
         before_stack_rect = item._stack_element_rect
