@@ -2,12 +2,44 @@
 
 from __future__ import annotations
 
-from PyQt6.QtGui import QTextCharFormat, QTextCursor
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeyEvent, QTextCharFormat, QTextCursor
 
 from chemvas.features.annotations import formula_count_spans
 
 _SUBSCRIPT = QTextCharFormat.VerticalAlignment.AlignSubScript
 _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
+
+
+def reset_formula_typing(cursor: QTextCursor, event: QKeyEvent) -> bool:
+    """Return to the baseline when separating conditions after a formula.
+
+    Moving the caret back to MnO₂ restores Qt's subscript typing format.
+    Leave it in place for more digits, selections and non-formula scripts.
+    """
+    if event.text() not in (" ", ",", ";") and event.key() not in (
+        Qt.Key.Key_Return,
+        Qt.Key.Key_Enter,
+    ):
+        return False
+    if cursor.hasSelection() or cursor.charFormat().verticalAlignment() != _SUBSCRIPT:
+        return False
+    if not _after_formula_count(cursor):
+        return False
+    typing = cursor.charFormat()
+    typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+    cursor.setCharFormat(typing)
+    return True
+
+
+def _after_formula_count(cursor: QTextCursor) -> bool:
+    # Translate Qt's UTF-16 position to the Python offsets of this paragraph.
+    prefix = QTextCursor(cursor)
+    prefix.movePosition(
+        QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor
+    )
+    caret = len(prefix.selectedText())
+    return any(end == caret for _, end in formula_count_spans(cursor.block().text()))
 
 
 def subscript_formula_counts(cursor: QTextCursor) -> None:
@@ -48,11 +80,7 @@ def subscript_formula_counts(cursor: QTextCursor) -> None:
     finally:
         work.endEditBlock()
     if not cursor.hasSelection():
-        caret = cursor.position()
-        if typing.verticalAlignment() == _SUBSCRIPT and any(
-            _utf16_length(text[:end]) == caret
-            for _start, end in formula_count_spans(text)
-        ):
+        if typing.verticalAlignment() == _SUBSCRIPT and _after_formula_count(cursor):
             typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
         cursor.setCharFormat(typing)
 
@@ -61,4 +89,4 @@ def _utf16_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-__all__ = ["subscript_formula_counts"]
+__all__ = ["reset_formula_typing", "subscript_formula_counts"]

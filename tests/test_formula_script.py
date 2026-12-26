@@ -106,3 +106,26 @@ def test_text_typed_after_the_command_is_not_subscript(qt_application, typed, ex
         else:
             QTest.keyClicks(editor, char)
     assert editor.label_value() == expected
+
+
+@pytest.mark.parametrize("separator", [", ", " ", "; ", "\n"])
+def test_extending_a_reopened_label_after_a_formula(qt_application, separator):
+    editor = ArrowLabelEditor("🧪 MnO_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    if separator == "\n":
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+    else:
+        QTest.keyClicks(editor, separator)
+    QTest.keyClicks(editor, "2 equiv")
+    assert editor.label_value() == f"🧪 MnO_{{2}}{separator}2 equiv"
+
+
+def test_editing_counts_and_other_scripts_keeps_their_format(qt_application):
+    editor = ArrowLabelEditor("C_{1}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    QTest.keyClicks(editor, "2")
+    assert editor.label_value() == "C_{12}"
+    editor = ArrowLabelEditor("k_{obs}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    QTest.keyClicks(editor, ",1")
+    assert editor.label_value() == "k_{obs,1}"

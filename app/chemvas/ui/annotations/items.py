@@ -34,6 +34,7 @@ from chemvas.domain.document.notes import Note, note_to_state
 from chemvas.domain.document.orbitals import orbital_from_state, orbital_to_state
 from chemvas.domain.document.ring_fills import RingFill, ring_fill_to_state
 from chemvas.features.annotations import sanitize_note_html
+from chemvas.ui.annotations.formula_script import reset_formula_typing
 from chemvas.ui.annotations.text import refresh_note_box_geometry
 from chemvas.ui.canvas.graphics_items import (
     RING_FILL_Z_VALUE,
@@ -302,6 +303,8 @@ class NoteItem(ExportTextItem):
     @override
     def keyPressEvent(self, event) -> None:
         cursor = self.textCursor()
+        if reset_formula_typing(cursor, event):
+            self.setTextCursor(cursor)
         if (
             event.matches(QKeySequence.StandardKey.Paste)
             and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable

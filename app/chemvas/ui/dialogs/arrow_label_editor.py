@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any, override
 
 from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtGui import QFocusEvent, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QFocusEvent, QKeyEvent, QTextCharFormat, QTextCursor
 from PyQt6.QtWidgets import QTextEdit
 
 from chemvas.features.annotations import (
@@ -13,7 +13,10 @@ from chemvas.features.annotations import (
     parse_arrow_label,
     serialize_arrow_label,
 )
-from chemvas.ui.annotations.formula_script import subscript_formula_counts
+from chemvas.ui.annotations.formula_script import (
+    reset_formula_typing,
+    subscript_formula_counts,
+)
 
 _ALIGNMENTS = {
     "normal": QTextCharFormat.VerticalAlignment.AlignNormal,
@@ -48,6 +51,13 @@ class ArrowLabelEditor(QTextEdit):
     def focusInEvent(self, event: QFocusEvent | None) -> None:
         super().focusInEvent(event)
         self.focused.emit()
+
+    @override
+    def keyPressEvent(self, event: QKeyEvent | None) -> None:
+        cursor = self.textCursor()
+        if event is not None and reset_formula_typing(cursor, event):
+            self.setTextCursor(cursor)
+        super().keyPressEvent(event)
 
     def label_runs(self) -> tuple[LabelRun, ...]:
         runs: list[LabelRun] = []
