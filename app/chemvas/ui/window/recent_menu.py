@@ -37,7 +37,8 @@ def build_recent_menu(
             menu.addAction(empty)
             return
         for label, path in entries:
-            action = QAction(label, menu)
+            # Qt treats a lone ampersand as a keyboard mnemonic.
+            action = QAction(label.replace("&", "&&"), menu)
             action.setToolTip(path)
             action.setStatusTip(path)
             action.triggered.connect(

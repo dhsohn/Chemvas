@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Open Recent displays ampersands in file and folder names so `R&D.cdxml`
+  and `RD.cdxml` are distinguishable.
 - In notes and arrow labels, returning to the end of a formula such as MnO₂
   and typing a space, comma, semicolon or line break keeps the next condition
   on the baseline. It used to inherit the subscript of the last digit.
