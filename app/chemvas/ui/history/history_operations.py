@@ -47,7 +47,11 @@ from chemvas.ui.scene.scene_item_access import (
 )
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
 from chemvas.ui.selection.selection_info_access import emit_selection_info_for
-from chemvas.ui.selection.selection_queries import selected_scene_notes_for
+from chemvas.ui.selection.selection_queries import (
+    selected_ids_from_items_for,
+    selected_scene_items_for,
+    selected_scene_notes_for,
+)
 from chemvas.ui.transactions.document import DocumentSavepoint
 from chemvas.ui.transactions.scene_runtime import capture_scene_runtime
 from chemvas.ui.transactions.scene_runtime_restore import (
@@ -446,6 +450,26 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
     ) -> None:
         # Annotation replay has already selected the restored scene items.
         self.__canvas.services.selection.restore_ids(atom_ids, bond_ids, additive=True)
+
+    def capture_pasted_selection(
+        self, atom_ids: set[int], item_ids: list[int]
+    ) -> tuple[set[int], list[int]]:
+        selected = set(selected_scene_items_for(self.__canvas, excluded_kinds=set()))
+        return (
+            atom_ids & selected_ids_from_items_for(self.__canvas, selected)[0],
+            [
+                key
+                for key in item_ids
+                if find_projection(self.__canvas, key) in selected
+            ],
+        )
+
+    def restore_pasted_selection(self, atom_ids: set[int], item_ids: list[int]) -> None:
+        if atom_ids or item_ids:
+            items = [resolve_projection(self.__canvas, key) for key in item_ids]
+            self.__canvas.services.scene_clipboard_controller.select_pasted_content(
+                atom_ids, items
+            )
 
     def restore_stacking(self, bands: list[list[tuple[str, int, int]]]) -> None:
         structure = dict(self._structure_stacking_items())

@@ -337,6 +337,40 @@ def test_first_drag_after_pasting_with_bond_tool_moves_only_the_copy(
     assert snapshot() == moved
 
 
+@pytest.mark.parametrize("mixed", [False, True])
+def test_paste_redo_reselects_only_the_copy(drawing, clipboard, mixed):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _drag(canvas, QPointF(-120, 0), QPointF(-80, 0))
+    if mixed:
+        _note(window, canvas)
+        _arrow(window, canvas)
+    original_ids = set(canvas.model.atoms)
+    _ctrl(canvas, Qt.Key.Key_A)
+    _ctrl(canvas, Qt.Key.Key_C)
+    _ctrl(canvas, Qt.Key.Key_V)
+    copies = set(canvas.model.atoms) - original_ids
+    assert len(copies) == 2
+    assert selected_ids_for(canvas)[0] == copies
+    for select_original in (False, True):
+        _ctrl(canvas, Qt.Key.Key_Z)
+        assert set(canvas.model.atoms) == original_ids
+        if select_original:
+            _ctrl(canvas, Qt.Key.Key_A)
+        _redo(canvas)
+        assert selected_ids_for(canvas)[0] == copies
+        if mixed:
+            first, second = canvas.runtime_state.arrow_items()
+            assert second.isSelected() and not first.isSelected()
+            assert canvas.runtime_state.selection_state.selected_notes == [
+                canvas.runtime_state.note_items()[1]
+            ]
+    _key(canvas, Qt.Key.Key_Delete)
+    assert set(canvas.model.atoms) == original_ids
+    assert len(canvas.runtime_state.arrow_items()) == int(mixed)
+    assert len(canvas.runtime_state.note_items()) == int(mixed)
+
+
 def test_empty_paste_keeps_the_drawing_tool(drawing, clipboard):
     window, canvas = drawing
     _tool(window, "bond")

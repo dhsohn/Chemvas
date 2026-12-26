@@ -298,6 +298,7 @@ class SceneClipboardController:
                 added_scene_items=added_scene_items,
                 added_groups=added_groups,
                 source_command=source_command,
+                pasted_atom_ids=result.new_atom_ids,
             )
             canvas.runtime_state.scene_clipboard_state.record_paste_source(
                 plan.paste_source_json, plan.paste_count

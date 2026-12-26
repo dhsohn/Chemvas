@@ -666,6 +666,7 @@ class _FakeCanvas:
         added_scene_items: list | None = None,
         added_groups=None,
         source_command=None,
+        pasted_atom_ids=None,
     ) -> None:
         self.record_additions_calls.append(
             (

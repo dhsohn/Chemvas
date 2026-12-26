@@ -531,6 +531,27 @@ class RestoreDeletedStructureSelectionCommand(HistoryCommand):
 
 
 @dataclass
+class RestorePastedSelectionCommand(HistoryCommand):
+    """Keep the selected part of a paste across undo without retaining views."""
+
+    history_transaction_snapshot_covers_state = True
+    atom_ids: set[int]
+    item_ids: list[int]
+    _selection: tuple[set[int], list[int]] | None = field(default=None, init=False)
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        self._selection = operations.capture_pasted_selection(
+            self.atom_ids, self.item_ids
+        )
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        if self._selection is not None:
+            operations.restore_pasted_selection(*self._selection)
+
+
+@dataclass
 class RestoreAddedBondStackingCommand(HistoryCommand):
     """Replay the forward draw order after all new projections exist."""
 
@@ -766,6 +787,7 @@ __all__ = [
     "HistorySelectionGeometryOperations",
     "RestoreAddedBondStackingCommand",
     "RestoreDeletedStructureSelectionCommand",
+    "RestorePastedSelectionCommand",
     "SetAnnotationSettingsCommand",
     "SetAtomAnnotationCommand",
     "SetNoteTextCommand",
