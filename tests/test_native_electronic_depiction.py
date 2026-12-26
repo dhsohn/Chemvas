@@ -270,3 +270,22 @@ def test_native_mark_clears_the_oxygen_glyph(attrs):
         label = _atom_label_scene_path(scene.state.atom_graphics_state.atom_items[1])
         bounds = _sheet_item_bounds(scene.state.scene_items("mark_items")[0])
         assert bounds.left() > label.boundingRect().right()
+
+
+@pytest.mark.parametrize("order", [1, 2, 3])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_an_imported_charge_clears_a_multiple_bond(order, reverse):
+    from chemvas.bootstrap.document_cli_shared import offscreen_document_scene
+    from chemvas.ui.export.layout_qa_service import check_scene_layout
+
+    x = 50 if reverse else 110
+    raw = (
+        '<CDXML><page id="1" BoundingBox="0 0 200 200"><fragment id="2">'
+        '<n id="3" p="80 80" Element="7" Charge="1" NumHydrogens="0"/>'
+        f'<n id="4" p="{x} 80" Element="6"/>'
+        f'<b id="5" B="3" E="4" Order="{order}"/></fragment></page></CDXML>'
+    ).encode()
+    state = native_annotation_render_state(parse_cdxml_document(raw).state)
+    with offscreen_document_scene(state, command="test-native") as scene:
+        assert len(scene.state.scene_items("mark_items")) == 1
+        assert check_scene_layout(scene)["counts"]["charge-bond-overlap"] == 0

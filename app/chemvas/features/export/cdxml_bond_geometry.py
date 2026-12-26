@@ -135,7 +135,12 @@ def iter_painted_bond(
             _, _, x2, y2 = offset_segment((*start, *end), *normal, -offset)
         elif count == 2:
             x1, y1, x2, y2 = inset_segment(
-                (*start, *end), normal, offset, layout.begin_vectors, layout.end_vectors
+                (*start, *end),
+                normal,
+                offset,
+                layout.begin_vectors,
+                layout.end_vectors,
+                meeting=position == "Center",
             )
         else:
             x1, y1, x2, y2 = offset_segment((*start, *end), *normal, offset)

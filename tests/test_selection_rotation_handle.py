@@ -479,6 +479,45 @@ def test_the_frame_encloses_everything_the_knob_turns(drawing):
         assert frame.contains(item.sceneBoundingRect()), item.data(0)
 
 
+def test_the_frame_keeps_the_same_distance_from_labels_on_every_side(drawing):
+    window, canvas = drawing
+    atoms = canvas.services.canvas_atom_mutation_service
+    ids = [
+        atoms.add_atom("C", x, y)
+        for x, y in ((-40.0, 0.0), (0.0, -40.0), (40.0, 0.0), (0.0, 40.0))
+    ]
+    for a, b in ((0, 1), (1, 2), (2, 3)):
+        bond_id = add_bond_for(canvas, ids[a], ids[b])
+        canvas.bond_renderer.add_bond_graphics(bond_id)
+    _select_all(window, canvas)
+    bare = _frame_rect(canvas)
+    for atom_id in ids:
+        add_or_update_atom_label(canvas, atom_id, "O")
+    _select_all(window, canvas)
+
+    # The atoms' circles already hold a one-letter label; the empty margins of
+    # its text box may not push the frame out.
+    labelled = _frame_rect(canvas)
+    for side in ("left", "top", "right", "bottom"):
+        assert getattr(labelled, side)() == pytest.approx(
+            getattr(bare, side)(), abs=0.5
+        )
+
+
+def test_the_frame_encloses_a_letter_larger_than_its_atom_circle(drawing):
+    window, canvas = drawing
+    a, _b = _bonded_pair(canvas)
+    add_or_update_atom_label(canvas, a, "O")
+    label = canvas.runtime_state.atom_graphics_state.atom_items[a]
+    font = label.font()
+    font.setPointSizeF(font.pointSizeF() * 4)
+    label.setFont(font)
+    _select_all(window, canvas)
+    ink = label.export_scene_bounding_rect()
+    assert ink.width() > 2 * atom_pick_radius_for(canvas)
+    assert _frame_rect(canvas).contains(ink)
+
+
 def test_shapes_and_notes_alone_still_get_no_frame(drawing):
     window, canvas = drawing
     add_shape_for(canvas, QRectF(-40.0, -40.0, 60.0, 40.0), shape_kind="rect")

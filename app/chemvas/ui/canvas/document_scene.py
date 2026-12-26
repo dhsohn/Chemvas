@@ -22,7 +22,11 @@ from chemvas.ui.canvas.native_document_layout import (
     restore_native_paint_order,
 )
 from chemvas.ui.canvas.sheet_setup_logic import normalize_sheet_setup
-from chemvas.ui.scene.scene_geometry import mark_clearance_shift
+from chemvas.ui.scene.scene_geometry import (
+    mark_clearance_shift,
+    mark_is_clear_at,
+    superscript_shift,
+)
 from chemvas.ui.scene.scene_selectability import make_item_selectable
 
 if TYPE_CHECKING:
@@ -208,11 +212,15 @@ def populate_document_scene(
                 ink = label.export_scene_bounding_rect()
                 symbol = item.export_scene_bounding_rect()
                 if not ink.isEmpty() and not symbol.isEmpty():
-                    item.moveBy(
-                        *mark_clearance_shift(
-                            ink.adjusted(-1, -1, 1, 1), symbol, mark["dx"], mark["dy"]
-                        )
-                    )
+                    box = ink.adjusted(-1, -1, 1, 1)
+                    dx, dy = mark["dx"], mark["dy"]
+                    shift = mark_clearance_shift(box, symbol, dx, dy)
+                    if dx and dy < 0 and len(label.toPlainText()) == 1:
+                        beside = superscript_shift(box, ink, symbol, dx)
+                        # A multiple bond can reach up beside the letter.
+                        if mark_is_clear_at(item, label, beside):
+                            shift = beside
+                    item.moveBy(*shift)
     from chemvas.ui.annotations.native_arrows import native_arrow_styles
 
     styles = native_arrow_styles(state)

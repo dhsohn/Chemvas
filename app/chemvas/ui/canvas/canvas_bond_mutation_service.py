@@ -193,13 +193,17 @@ class CanvasBondMutationService:
             # Closing/opening a cycle changes the side of double bonds even far
             # from the edited endpoints. Refresh live ring-dependent graphics;
             # creation/restoration still owns any not-yet-built bond items.
+            # A double bond that changes sides also changes how the bonds at its
+            # atoms join.
             if refresh_ring_bonds:
-                bond_ids.update(
-                    bond_id
-                    for bond_id, bond in enumerate(self.context.model.bonds)
-                    if bond is not None
-                    and (bond.order == 2 or bond.style in {"bold_in", "bold_out"})
-                )
+                for bond_id, bond in enumerate(self.context.model.bonds):
+                    if bond is None:
+                        continue
+                    if bond.order == 2:
+                        bond_ids.update(graph.atom_bond_ids.get(bond.a, ()))
+                        bond_ids.update(graph.atom_bond_ids.get(bond.b, ()))
+                    elif bond.style in {"bold_in", "bold_out"}:
+                        bond_ids.add(bond_id)
             self._atom_label_relayout(atom_ids, bond_ids)
             for bond_id in sorted(bond_ids):
                 if self.context.state.bond_graphics_state.bond_items.get(bond_id, []):

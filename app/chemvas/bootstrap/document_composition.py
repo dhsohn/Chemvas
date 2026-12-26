@@ -122,8 +122,8 @@ def _mark_candidates(state: dict[str, Any]) -> list[int]:
     return [
         index
         for index, mark in enumerate(marks)
-        if len(element := atoms[mark["atom_id"]]["element"]) > 1
-        or (element == "O" and mark["kind"] == "minus" and counts[mark["atom_id"]] == 1)
+        if len(atoms[mark["atom_id"]]["element"]) > 1
+        or (mark["kind"] == "minus" and counts[mark["atom_id"]] == 1)
     ]
 
 
@@ -141,16 +141,15 @@ def _space_marks(state: dict[str, Any], context: SceneRenderContext) -> None:
     if not candidates:
         return
 
-    from PyQt6.QtGui import QPainterPathStroker
-
-    from chemvas.ui.canvas.graphics_items import note_paint_scene_path
-    from chemvas.ui.scene.scene_geometry import mark_clearance_shift
+    from chemvas.ui.scene.scene_geometry import (
+        mark_clearance_shift,
+        mark_is_clear_at,
+        superscript_shift,
+    )
 
     atoms = state["model"]["atoms"]
     marks = state["marks"]
     counts = Counter(mark["atom_id"] for mark in marks)
-    padding = QPainterPathStroker()
-    padding.setWidth(1.0)
     labels = context.state.atom_graphics_state.atom_items
     items = context.state.scene_items("mark_items")
     for index in candidates:
@@ -167,7 +166,7 @@ def _space_marks(state: dict[str, Any], context: SceneRenderContext) -> None:
             continue
 
         dx, dy = mark["dx"], mark["dy"]
-        oxygen = atom["element"] == "O"
+        single_letter = len(atom["element"]) == 1
         above_mass = (
             dy < 0
             and counts[atom_id] == 1
@@ -176,7 +175,11 @@ def _space_marks(state: dict[str, Any], context: SceneRenderContext) -> None:
         )
         gap = 2.5 if above_mass else 1.0
         box = ink.adjusted(-gap, -gap, gap, gap)
-        if not oxygen and not (above_mass and dx == 0) and not box.intersects(symbol):
+        if (
+            not single_letter
+            and not (above_mass and dx == 0)
+            and not box.intersects(symbol)
+        ):
             continue
 
         shifts = []
@@ -189,11 +192,8 @@ def _space_marks(state: dict[str, Any], context: SceneRenderContext) -> None:
                     (ink.left() - 1.5 - symbol.right(), vertical),
                 ]
             )
-        elif oxygen and dx == 0 and dy > 0:
-            # A centered minus underneath O reads as an underline.
-            shifts.append(
-                (box.right() - symbol.left(), ink.top() - symbol.center().y())
-            )
+        elif single_letter and dx != 0 and dy < 0:
+            shifts.append(superscript_shift(box, ink, symbol, dx))
         radial = mark_clearance_shift(box, symbol, dx, dy)
         shifts.append(radial)
         if above_mass:
@@ -202,16 +202,16 @@ def _space_marks(state: dict[str, Any], context: SceneRenderContext) -> None:
             shifts.append(
                 (atom["x"] - symbol.center().x(), box.bottom() - symbol.top())
             )
+        elif single_letter:
+            # Another sign or bond may hold that place: try the other corners.
+            for side in (-dx or -1.0, dx or 1.0):
+                flank, top = superscript_shift(box, ink, symbol, side)
+                shifts.extend([(flank, top), (flank, top + ink.height())])
         for sx, sy in shifts:
-            if oxygen or above_mass:
-                # The empty corners of a plus sign can straddle diagonal bonds.
-                glyph = note_paint_scene_path(item).translated(sx, sy)
-                target = glyph.united(padding.createStroke(glyph))
-                if any(
-                    other is not label and other is not item
-                    for other in context.scene.items(target)
-                ):
-                    continue
+            if (single_letter or above_mass) and not mark_is_clear_at(
+                item, label, (sx, sy)
+            ):
+                continue
             break
         else:
             if not above_mass or not ink.intersects(symbol):

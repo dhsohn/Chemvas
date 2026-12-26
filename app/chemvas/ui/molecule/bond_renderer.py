@@ -294,10 +294,25 @@ class BondRenderer:
     def redraw_connected_bonds(
         self, atom_id: int, skip_bond_id: int | None = None
     ) -> None:
-        for bond_id in self.graph.atom_bond_ids.get(atom_id, ()):
+        """Redraw the bonds of an atom and refit what joins their far ends.
+
+        The atom's label decides whether a double bond is centered, and so
+        whether the bonds at its other atom close the corner between them.
+        """
+        bond_ids = self.graph.atom_bond_ids.get(atom_id, ())
+        for bond_id in bond_ids:
             if skip_bond_id is not None and bond_id == skip_bond_id:
                 continue
             self.redraw_bond(bond_id)
+        items = self.context.state.bond_graphics_state.bond_items
+        for bond_id in bond_ids:
+            bond = self.context.model.bond_for_id(bond_id)
+            if bond is None or bond.order != 2:
+                continue
+            far_id = bond.b if bond.a == atom_id else bond.a
+            for other_id in self.graph.atom_bond_ids.get(far_id, ()):
+                if other_id != skip_bond_id and items.get(other_id):
+                    self.update_bond_geometry(other_id, allow_topology_rebuild=True)
 
     def redraw_bond(self, bond_id: int) -> bool:
         return refresh_bond_graphics(

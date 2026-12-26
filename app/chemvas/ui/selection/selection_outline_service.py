@@ -7,6 +7,7 @@ from PyQt6.QtGui import QColor, QPainterPath
 from PyQt6.QtWidgets import QGraphicsLineItem
 
 from chemvas.features.selection import selection_frame_applies
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.pick_radius_access import atom_pick_radius_for
 from chemvas.ui.scene.mark_item_access import mark_selection_radius_for
 from chemvas.ui.scene.mark_ownership import (
@@ -366,10 +367,10 @@ class SelectionOutlineService:
             if atom_rect is None:
                 continue
             label = atom_labels.get(atom_id)
-            if label is not None:
-                # A label such as "HO" is wider than its pick circle; the
-                # frame encloses the whole label rather than cutting it.
-                atom_rect = atom_rect.united(label.sceneBoundingRect())
+            if isinstance(label, AtomLabelItem):
+                # The frame encloses all the ink of a label, not the empty
+                # margins of its text box, which would widen some sides only.
+                atom_rect = atom_rect.united(label.export_scene_bounding_rect())
             rect = atom_rect if rect is None else rect.united(atom_rect)
         for item in items:
             if item.data(0) == "note":

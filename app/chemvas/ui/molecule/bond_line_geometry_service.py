@@ -11,6 +11,7 @@ from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.features.rendering import (
     DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_DEFAULT,
+    base_plain_double_style_for_dotted_variant,
     dotted_bond_dot_centers,
     dotted_radius,
     dotted_spacing,
@@ -19,7 +20,9 @@ from chemvas.features.rendering import (
     endpoint_cotangent,
     hash_segments_from_segment,
     inset_segment,
+    is_dotted_double_bond_style,
     is_positionable_double_bond_style,
+    meeting_cotangent,
     native_double_position,
     normalized_plain_double_style,
     trimmed_line_segment,
@@ -348,18 +351,42 @@ class BondLineGeometryService:
         )
 
     def _double_endpoint_cotangent(
-        self, atom_id, other_id, dx, dy, nx, ny
+        self, atom_id, other_id, dx, dy, nx, ny, *, meeting: bool = False
     ) -> float | None:
-        """Intersect the inset with an adjacent bond's angular bisector.
+        """Intersect a stroke with an adjacent bond, or with its bisector.
 
-        Only neighbors on the inset side shorten that line. No neighbor means
+        Only neighbors on the stroke's side move its end. No neighbor means
         a square full-length end. Chemical coordinates are never adjusted.
         """
         return endpoint_cotangent(
-            (dx, dy), (nx, ny), self._neighbor_vectors(atom_id, other_id)
+            (dx, dy),
+            (nx, ny),
+            self._neighbor_vectors(atom_id, other_id),
+            meeting=meeting,
         )
 
-    def _neighbor_vectors(self, atom_id, other_id):
+    def _leaves_vertex_open(self, bond) -> bool:
+        """Whether a double bond has no stroke on its axis, so none at its atoms."""
+        if bond.order != 2:
+            return False
+        if bond.style == "double_either":
+            return True
+        position = (
+            base_plain_double_style_for_dotted_variant(bond.style, bond.order)
+            if is_dotted_double_bond_style(bond.style, bond.order)
+            else double_position_for_style(bond.style, bond.order)
+        )
+        if position == DOUBLE_STYLE_DEFAULT:
+            if self.context.geometry.ring_center_for_bond(bond) is not None:
+                return False
+            position = self._acyclic_double_position(position, bond.a, bond.b)
+        return position == DOUBLE_STYLE_CENTER
+
+    def _neighbor_vectors(self, atom_id, other_id, *, on_vertex: bool = False):
+        """Vectors to the other neighbors of an atom that draws no label.
+
+        ``on_vertex`` keeps those whose bond has a stroke through the atom.
+        """
         if (
             atom_id is None
             or self.context.geometry.label_rect_for_atom(atom_id) is not None
@@ -381,7 +408,7 @@ class BondLineGeometryService:
             if peer_id == other_id:
                 continue
             peer = self.context.model.atoms.get(peer_id)
-            if peer is None:
+            if peer is None or (on_vertex and self._leaves_vertex_open(bond)):
                 continue
             px, py = (
                 positions.get(peer_id, (peer.x, peer.y))
@@ -405,12 +432,13 @@ class BondLineGeometryService:
         Multi-bond junctions with neighbors on both sides of the stroke have no
         exposed reflex outer corner and end flat so acute pairs cannot shoot a
         spike past the vertex. When all neighbors lie on one side, the outer
-        edge meets the furthest perimeter neighbor (smallest cotangent).
+        edge meets the furthest perimeter neighbor (smallest cotangent). A
+        centered double bond leaves the vertex to its neighbors, so it is not one.
         """
         length = math.hypot(vx, vy)
         if length <= 1e-9:
             return 0.0
-        vectors = self._neighbor_vectors(atom_id, other_id)
+        vectors = self._neighbor_vectors(atom_id, other_id, on_vertex=True)
         if not vectors:
             return 0.0
         pos_min: float | None = None
@@ -464,8 +492,11 @@ class BondLineGeometryService:
         )
         begin = self._neighbor_vectors(a_id, b_id)
         end = self._neighbor_vectors(b_id, a_id)
+        # Neither stroke of a centered pair starts at the atom, so both run on
+        # to the bonds beside them instead of leaving a gap around the atom.
+        meeting = normalized_plain_double_style(style, 2) == DOUBLE_STYLE_CENTER
         segments = [
-            inset_segment(base_segment, normal, offset, begin, end)
+            inset_segment(base_segment, normal, offset, begin, end, meeting=meeting)
             for offset in distances
         ]
         return segments[0], segments[1], normal
@@ -539,7 +570,51 @@ class BondLineGeometryService:
         return wedge_triangle_from_segment(
             trimmed_line_segment(x1, y1, x2, y2, t0=t0, t1=t1),
             max_width=self.context.renderer.bold_bond_pen().widthF(),
+            shifts=self._wedge_end_shifts(a_id, b_id, x1 - x2, y1 - y2),
         )
+
+    def _wedge_end_shifts(self, a_id, b_id, dx, dy) -> tuple[float, float]:
+        """Cut each wide corner of a wedge along the bond it meets.
+
+        ``(dx, dy)`` runs from the wide end back to the tip. A corner ends on
+        the nearest bond on its side; with none there, on the line of the bond
+        across from it, carried on past the atom.
+        """
+        length = math.hypot(dx, dy)
+        if length <= 1e-9:
+            return 0.0, 0.0
+        # The left corner of the wedge is on the right of the way back.
+        nx, ny = dy / length, -dx / length
+        # The cosine of the nearest neighbor on each side.
+        left: float | None = None
+        right: float | None = None
+        for vx, vy in self._neighbor_vectors(b_id, a_id, on_vertex=True):
+            distance = math.hypot(vx, vy)
+            if distance <= 1e-9:
+                continue
+            side = (vx * nx + vy * ny) / distance
+            if abs(side) <= 1e-9:
+                continue
+            cosine = (vx * dx + vy * dy) / (distance * length)
+            if side > 0.0:
+                left = cosine if left is None else max(left, cosine)
+            else:
+                right = cosine if right is None else max(right, cosine)
+        # A corner with no bond on its side follows the other one's line.
+        if left is None:
+            if right is None:
+                return 0.0, 0.0
+            left = -right
+        elif right is None:
+            right = -left
+
+        def shift(cosine: float) -> float:
+            # Bounded both ways: neither a bond nearly in line with the wedge
+            # nor one folded back on it may tear a corner off its end.
+            reach = meeting_cotangent(-min(1.0, abs(cosine)))
+            return math.copysign(reach, cosine)
+
+        return shift(left), shift(right)
 
     def hash_topology_count(
         self,

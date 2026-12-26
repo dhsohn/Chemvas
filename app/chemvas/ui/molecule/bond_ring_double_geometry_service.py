@@ -124,7 +124,7 @@ class BondRingDoubleGeometryService:
         base_outer = (outer_a[0], outer_a[1], outer_b[0], outer_b[1])
         spacing = self.context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR
         variant = normalized_plain_double_style(style, 2)
-        fractions = (
+        fractions: tuple[float, ...] = (
             (-0.5, 0.5)
             if variant == "double_center"
             else (0.0, -1.0)
@@ -137,6 +137,22 @@ class BondRingDoubleGeometryService:
         )
         screen_length = math.hypot(screen_dx, screen_dy) or 1.0
         spans = []
+        if variant == "double_center":
+            # Projection skews the offset, so these ends are found on the page.
+            for fraction in fractions:
+                begin, end = (
+                    project(
+                        tuple(
+                            point[i] + inward_unit3[i] * spacing * fraction
+                            for i in range(3)
+                        )
+                    )
+                    for point in (base_a3, base_b3)
+                )
+                spans.append(
+                    self._meeting_span(begin, end, outer_a, outer_b, a_id, b_id)
+                )
+            fractions = ()
         for fraction in fractions:
             points = []
             for point, other, atom_id, other_id, direction in (
@@ -180,6 +196,42 @@ class BondRingDoubleGeometryService:
             spans[1],
             (sign * offset_x / offset_length, sign * offset_y / offset_length),
         )
+
+    def _meeting_span(self, begin, end, atom_a, atom_b, a_id, b_id):
+        """Carry a projected stroke on, or back, to the bonds beside it.
+
+        ``atom_a`` and ``atom_b`` are the ends of the bond's own axis. A stroke
+        with no bond on its side ends where its projection does.
+        """
+        dx, dy = end[0] - begin[0], end[1] - begin[1]
+        length = math.hypot(dx, dy)
+        if length <= 1e-9:
+            return (*begin, *end)
+        points = []
+        for point, atom, atom_id, other_id, sign in (
+            (begin, atom_a, a_id, b_id, 1),
+            (end, atom_b, b_id, a_id, -1),
+        ):
+            ux, uy = sign * dx / length, sign * dy / length
+            ox, oy = point[0] - atom[0], point[1] - atom[1]
+            along = ox * ux + oy * uy
+            nx, ny = ox - along * ux, oy - along * uy
+            beside = math.hypot(nx, ny)
+            move = 0.0
+            if beside > 1e-9:
+                cot = self.renderer.line_geometry._double_endpoint_cotangent(
+                    atom_id,
+                    other_id,
+                    ux,
+                    uy,
+                    nx / beside,
+                    ny / beside,
+                    meeting=True,
+                )
+                if cot is not None:
+                    move = min(0.45 * length, beside * cot - along)
+            points.append((point[0] + ux * move, point[1] + uy * move))
+        return (*points[0], *points[1])
 
     def ring_double_segments(
         self,

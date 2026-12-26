@@ -500,4 +500,42 @@ def mark_clearance_shift(
     return dx * shift, dy * shift
 
 
-__all__ = ["SceneGeometry", "mark_clearance_shift"]
+def superscript_shift(
+    box: QRectF, ink: QRectF, symbol: QRectF, dx: float
+) -> tuple[float, float]:
+    """Set a sign beside the top of a one-letter label, on the side it is on."""
+    side = box.left() - symbol.right() if dx < 0 else box.right() - symbol.left()
+    return side, ink.top() - symbol.center().y()
+
+
+def mark_is_clear_at(item, label, shift: tuple[float, float]) -> bool:
+    """Whether a shifted sign touches nothing drawn but its own label.
+
+    Its painted shape decides, as the empty corners of a plus sign can straddle
+    diagonal bonds.
+    """
+    from PyQt6.QtGui import QPainterPathStroker
+    from PyQt6.QtWidgets import QGraphicsTextItem
+
+    from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+
+    # Signs are text; radical dots are plain shapes.
+    glyph = (
+        note_paint_scene_path(item)
+        if isinstance(item, QGraphicsTextItem)
+        else item.mapToScene(item.shape())
+    ).translated(*shift)
+    padding = QPainterPathStroker()
+    padding.setWidth(1.0)
+    return all(
+        other is label or other is item
+        for other in item.scene().items(glyph.united(padding.createStroke(glyph)))
+    )
+
+
+__all__ = [
+    "SceneGeometry",
+    "mark_clearance_shift",
+    "mark_is_clear_at",
+    "superscript_shift",
+]
