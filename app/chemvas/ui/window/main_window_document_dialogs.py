@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
@@ -10,6 +11,7 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGraphicsView,
     QHBoxLayout,
     QPushButton,
     QSizePolicy,
@@ -33,6 +35,7 @@ from chemvas.features.export import (
     is_dpi_relevant,
     supports_minimum_font_check,
 )
+from chemvas.ui.annotations.items import NoteItem
 from chemvas.ui.canvas.sheet_setup_logic import (
     SHEET_DIMENSION_DECIMALS,
     SHEET_DIMENSION_STEP_MM,
@@ -53,9 +56,30 @@ from chemvas.ui.dialogs.figure_export_preview import FigureExportPreview
 from chemvas.ui.window.main_window_ports import active_canvas_or_none_for_window
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from chemvas.ui.window.main_window_like import MainWindowLike
+
+
+def focused_note_for_canvas(canvas: QGraphicsView | None) -> NoteItem | None:
+    scene = canvas.scene() if isinstance(canvas, QGraphicsView) else None
+    note = scene.focusItem() if scene is not None else None
+    return note if isinstance(note, NoteItem) else None
+
+
+@contextmanager
+def keep_note_editor_during_dialog(canvas: QGraphicsView | None) -> Iterator[None]:
+    """Modal dialogs temporarily borrow focus from the note editor."""
+    note = focused_note_for_canvas(canvas)
+    if note is None:
+        yield
+        return
+    previous = note.format_popup_open
+    note.format_popup_open = True
+    try:
+        yield
+    finally:
+        note.format_popup_open = previous
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -416,6 +440,8 @@ def prompt_sheet_setup(
 __all__ = [
     "FigureExportOptions",
     "SheetSetupSelection",
+    "focused_note_for_canvas",
+    "keep_note_editor_during_dialog",
     "prompt_export_options",
     "prompt_sheet_setup",
     "prompt_zoom_percent",

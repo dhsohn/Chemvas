@@ -30,7 +30,10 @@ from chemvas.ui.selection.selection_queries import (
 )
 from chemvas.ui.session.session_recovery_service import recover_unsaved_work_for_window
 from chemvas.ui.window.main_window_config import ROTATION_HANDLE_TYPE, TOOL_HINTS
-from chemvas.ui.window.main_window_document_dialogs import prompt_zoom_percent
+from chemvas.ui.window.main_window_document_dialogs import (
+    keep_note_editor_during_dialog,
+    prompt_zoom_percent,
+)
 from chemvas.ui.window.main_window_ports import (
     active_canvas_or_none_for_window,
     active_tool_name_for_window,
@@ -473,7 +476,8 @@ class MainWindowStatusService:
 
     def _prompt_zoom(self, window: MainWindowLike) -> None:
         current = current_zoom_percent_for_window(window)
-        selected = prompt_zoom_percent(window, current)
+        with keep_note_editor_during_dialog(active_canvas_or_none_for_window(window)):
+            selected = prompt_zoom_percent(window, current)
         if selected is not None:
             self.update_zoom_label(set_zoom_percent_for_window(window, selected))
 
