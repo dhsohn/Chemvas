@@ -289,3 +289,40 @@ def test_an_imported_charge_clears_a_multiple_bond(order, reverse):
     with offscreen_document_scene(state, command="test-native") as scene:
         assert len(scene.state.scene_items("mark_items")) == 1
         assert check_scene_layout(scene)["counts"]["charge-bond-overlap"] == 0
+
+
+def test_imported_charge_clears_bonds_on_both_sides_of_nitrogen():
+    from chemvas.bootstrap.document_cli_shared import offscreen_document_scene
+    from chemvas.ui.export.layout_qa_service import check_scene_layout
+
+    raw = (
+        b'<CDXML><page id="1" BoundingBox="0 0 200 200"><fragment id="2">'
+        b'<n id="3" p="80 80" Element="7" Charge="1" NumHydrogens="0"/>'
+        b'<n id="4" p="110 80" Element="6"/>'
+        b'<n id="5" p="50 65" Element="6"/>'
+        b'<b id="6" B="3" E="4" Order="3"/>'
+        b'<b id="7" B="3" E="5" Order="1"/></fragment></page></CDXML>'
+    )
+    state = native_annotation_render_state(parse_cdxml_document(raw).state)
+    original = deepcopy(state)
+    with offscreen_document_scene(state, command="test-native") as scene:
+        (charge,) = scene.state.scene_items("mark_items")
+        assert charge.isVisible() and charge.toPlainText() == "+"
+        counts = check_scene_layout(scene)["counts"]
+        assert counts["charge-bond-overlap"] == counts["charge-atom-overlap"] == 0
+    assert state == original
+
+
+def test_imported_charge_with_authored_offset_stays_in_place():
+    from chemvas.bootstrap.document_cli_shared import offscreen_document_scene
+
+    state = parse_cdxml_document(_oxygen('Charge="1" NumHydrogens="0"')).state
+    state["marks"] = [{"atom_id": 1, "kind": "plus", "dx": 16.0, "dy": -5.0}]
+    with offscreen_document_scene(
+        native_annotation_render_state(state), command="test-native"
+    ) as scene:
+        (charge,) = scene.state.scene_items("mark_items")
+        atom = scene.model.atoms[1]
+        center = charge.sceneBoundingRect().center()
+        assert center.x() == pytest.approx(atom.x + 16)
+        assert center.y() == pytest.approx(atom.y - 5)
