@@ -129,6 +129,13 @@ def hint_label(text: str) -> QLabel:
     return label
 
 
+def field_label(text: str) -> QLabel:
+    """Name the field to its right."""
+    label = QLabel(text)
+    label.setObjectName("toolbarFieldLabel")
+    return label
+
+
 def divider() -> QFrame:
     line = QFrame()
     line.setFrameShape(QFrame.Shape.VLine)
@@ -181,6 +188,15 @@ class TextSizeButton(QToolButton):
         self.setFocusPolicy(Qt.FocusPolicy.NoFocus)
         self.setFixedHeight(CONTEXT_BAR_FIELD_HEIGHT)
         self.setMinimumWidth(72)
+        # It takes a typed number, so it looks like the other fields.
+        self.setStyleSheet(
+            f"QToolButton#textSizeButton {{ background: {_P['surface_input']};"
+            f" border: 1px solid {_P['border_strong']}; border-radius: 8px;"
+            " padding: 0px 18px 0px 7px; }"
+            f"QToolButton#textSizeButton:hover {{ border-color: {_P['accent']}; }}"
+            f"QToolButton#textSizeButton:disabled {{ background: {_P['disabled_bg']};"
+            f" border-color: {_P['disabled_border']}; color: {_P['disabled_text']}; }}"
+        )
         self.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
         menu = QMenu(self)
         panel = QWidget(menu)

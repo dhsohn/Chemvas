@@ -84,6 +84,27 @@ def form_rows() -> QFormLayout:
     return rows
 
 
+def level_fields(rows: QFormLayout) -> None:
+    """Give the fields of a finished form the height of the tallest one.
+
+    How much a number field and a list differ depends on the platform.
+    """
+    items = (
+        rows.itemAt(row, QFormLayout.ItemRole.FieldRole)
+        for row in range(rows.rowCount())
+    )
+    fields = [
+        field
+        for item in items
+        if item is not None and (field := item.widget()) is not None
+    ]
+    for field in fields:
+        field.ensurePolished()
+    height = max(field.sizeHint().height() for field in fields)
+    for field in fields:
+        field.setMinimumHeight(height)
+
+
 def align_checkbox(check: QCheckBox) -> None:
     """Line the box up with the labels above and below it.
 
@@ -130,5 +151,6 @@ __all__ = [
     "dialog_column",
     "focus_for_typing",
     "form_rows",
+    "level_fields",
     "secondary_label",
 ]

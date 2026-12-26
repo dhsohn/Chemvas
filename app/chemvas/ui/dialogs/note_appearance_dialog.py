@@ -23,6 +23,7 @@ from chemvas.ui.dialogs.dialog_layout import (
     color_icon,
     dialog_column,
     form_rows,
+    level_fields,
     secondary_label,
 )
 
@@ -66,6 +67,7 @@ class NoteAppearanceDialog(QDialog):
         self._add_number(
             rows, "text_line_spacing", "Line spacing multiplier", (0.8, _MAXIMUM), 0.1
         )
+        level_fields(rows)
         for check_name, row_names in _DEPENDENT_ROWS.items():
             check = self.checks[check_name]
             for name in row_names:

@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- **Help ▸ Keyboard Shortcuts** lists the keys for tools, atoms, bonds and the
+  selection. The list can stay open while you draw.
 - The Atom options offer C, H, N, O, F, P, S, Cl, Br and I as buttons beside
   the field, and the Ring options have a flat cyclohexane next to the chairs.
 - An empty page shows a short hint on how to begin. It goes away with the first
@@ -32,6 +34,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Messages use flat icons in the colors of the app. Number fields in dialogs
+  are as tall as the lists beside them, and both panels of the structure
+  template dialog end at the same height.
+- The Bond options name the length field, and the size in the Text options looks
+  like the other fields.
 - Menu arrows sit beside the label or icon they belong to, and bordered option
   groups no longer have an extra line between them.
 - The Arrow options show which preset is in use, a custom color appears beside
