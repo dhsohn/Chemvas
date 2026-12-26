@@ -9,6 +9,7 @@ from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QColorDialog, QGraphicsTextItem, QToolButton
 
+from chemvas.features.document_composition import compose_document_state
 from chemvas.ui.annotations.state import mark_state_dict_for
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.scene.scene_decoration_access import add_mark_for, add_mark_for_atom_for
@@ -50,6 +51,78 @@ def _click(canvas, point):
 
 def _colors(canvas):
     return canvas.services.canvas_color_mutation_service
+
+
+@pytest.fixture
+def colored_molecule(drawing, tmp_path):
+    window, canvas = drawing
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "C", "x": -40, "y": 0},
+                {"id": 1, "element": "N", "x": 0, "y": 0, "color": "#D84A3A"},
+            ],
+            "bonds": [{"a": 0, "b": 1, "order": 1, "color": "#000"}],
+        }
+    )
+    canvas.services.canvas_document_session_service.apply_state(state)
+    mark = add_mark_for_atom_for(canvas, 1, QPointF(15, -15), kind="plus")
+    canvas.services.scene_decoration_build_service.apply_mark_color(mark, "#2E8B57")
+    assert window.services.document_action_service.save_canvas_to_path(
+        window, str(tmp_path / "colors.cdxml")
+    )
+    return window, canvas
+
+
+def test_undo_recolor_selected_molecule_restores_saved_colors(colored_molecule):
+    window, canvas = colored_molecule
+    canvas.services.selection.select_all()
+    session = canvas.services.canvas_document_session_service
+    before = session.snapshot_state()
+    _color_mode(window)
+    _swatch(window, "Blue")
+    after = session.snapshot_state()
+    blue = color_tool_for_window(window).current_color
+    assert after["model"]["atoms"][1]["color"] == blue
+    assert after["model"]["bonds"][0]["color"] == blue
+    assert after["marks"][0]["color"] == blue
+    history = canvas.services.history_service
+    history.undo()
+    assert session.snapshot_state() == before
+    assert not window.services.canvas_document_service.is_dirty(canvas)
+    history.redo()
+    assert session.snapshot_state() == after
+
+
+def test_painting_same_rgb_keeps_saved_colors_and_redo(colored_molecule):
+    window, canvas = colored_molecule
+    session = canvas.services.canvas_document_session_service
+    before = session.snapshot_state()
+    mark = canvas.runtime_state.mark_items()[0]
+    center = canvas.services.scene_decoration_build_service.mark_center(mark)
+    _color_mode(window)
+    _swatch(window, "Blue")
+    _click(canvas, center)
+    after = session.snapshot_state()
+    assert after != before
+    history = canvas.services.history_service
+    history.undo()
+    stacks = history.capture_stack_snapshot()
+
+    for name, point in (
+        ("Red", QPointF()),
+        ("Black", QPointF(-20, 0)),
+        ("Green", center),
+    ):
+        _swatch(window, name)
+        _click(canvas, point)
+    assert session.snapshot_state() == before
+    assert not window.services.canvas_document_service.is_dirty(canvas)
+    history.verify_stack_snapshot(stacks)
+    history.redo()
+    assert session.snapshot_state() == after
 
 
 @pytest.mark.parametrize("direct", [True, False])
