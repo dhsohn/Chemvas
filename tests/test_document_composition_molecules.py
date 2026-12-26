@@ -730,6 +730,60 @@ def test_layout_scorer_keeps_the_sitagliptin_amine_off_the_fluorine(
     assert nearest >= 1.5 * 20.0
 
 
+METHYLENEDIPHOSPHONIC_ACID = "OP(O)(=O)CP(O)(O)=O"
+
+
+def test_quarter_turn_separates_labels_that_face_each_other(qt_application) -> None:
+    # Upright, the inner OH groups point at each other in every mirror image.
+    parsed = parse_smiles(METHYLENEDIPHOSPHONIC_ACID, name="molecule 0")
+    result = compose_document(
+        _composition({"smiles": METHYLENEDIPHOSPHONIC_ACID}),
+        show_isolated_carbons=True,
+        depiction_scorer=document_composition._layout_warning_count,
+    )
+
+    assert document_composition._layout_warning_count(result.state) == 0
+    assert result.molecules[0].depiction in {
+        candidate.name
+        for candidate in depiction_candidates(
+            parsed, bond_length=20.0, name="molecule 0", quarter_turns=True
+        )
+    }
+
+
+def test_quarter_turns_are_used_only_for_fewer_warnings() -> None:
+    parsed = parse_smiles("C[C@H](O)Cl", name="molecule 0")
+    plain = depiction_candidates(parsed, bond_length=20.0, name="molecule 0")
+    turned = depiction_candidates(
+        parsed, bond_length=20.0, name="molecule 0", quarter_turns=True
+    )
+    for candidate in turned:
+        verify_depiction(parsed, candidate.atoms, candidate.bonds)
+    assert not {item.atoms for item in plain} & {item.atoms for item in turned}
+
+    def chosen(warnings: list[int]) -> tuple[str, int]:
+        calls = iter(warnings)
+        seen = []
+
+        def scorer(state) -> int:
+            seen.append(state)
+            return next(calls, 1)
+
+        result = compose_document(
+            _composition({"smiles": "C[C@H](O)Cl"}), depiction_scorer=scorer
+        )
+        return result.molecules[0].depiction, len(seen)
+
+    # Clean at once: nothing else is scored.
+    assert chosen([0, 0]) == (plain[0].name, 2)
+    # Clean apart from near misses: the turned drawings are not tried.
+    assert chosen([0] + [1] * 50) == (plain[0].name, 1 + len(plain))
+    # Every drawing has as many warnings: the first one stays.
+    assert chosen([]) == (plain[0].name, 2 * (len(plain) + len(turned)))
+    # Only a turned drawing is clean.
+    assert chosen([1] * (2 * len(plain)) + [0, 0])[0] == turned[0].name
+
+
 # Correctness gate -------------------------------------------------------------
 
 

@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - A bond on the right of a formula such as C₆H₅, C₆F₅ or C₂H₅ meets the carbon
   of the turned label ("H₅C₆"). It was cut short, ended above the count, or was
   missing. Existing drawings with such labels look different when opened.
+- `OH`, `NH2` and `CH3` at the end of an upright bond stay on one line. The
+  hydrogens were put above or below the element, where they could run into a
+  neighboring atom. An `NH` between two bonds still puts its H above or below.
+  Existing drawings with such labels look different when opened.
+- `compose-document` turns a molecule drawn from SMILES by 90 degrees when
+  labels overlap in every other candidate drawing and the turn helps.
 
 ## [0.35.0] - 2026-12-26
 
