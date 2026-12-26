@@ -751,6 +751,41 @@ def test_empty_new_note_leaves_no_undo_or_dirty_marker(drawing):
     assert not window.isWindowModified()
 
 
+def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
+    drawing, tmp_path
+):
+    window, canvas = drawing
+    path = tmp_path / "drawing.cdxml"
+    _tool(window, "bond")
+    _click(canvas, QPointF(-70, -40))
+    set_text_style_for(canvas, "note_box_enabled", True)
+    actions = window.services.document_action_service
+    assert actions.save_canvas_to_path(window, str(path))
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    _tool(window, "note")
+    _click(canvas, QPointF(20, 35))
+    note = canvas.runtime_state.note_items()[0]
+    assert not window.services.canvas_document_service.is_dirty(canvas)
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert read_payload(path.read_bytes())["state"]["notes"] == []
+    assert b"<embeddedobject" not in path.read_bytes()
+    assert note.hasFocus()
+    QTest.keyClicks(canvas, "reagent")
+    assert window.isWindowModified()
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert not window.isWindowModified()
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    _redo(canvas)
+    assert note.toPlainText() == "reagent"
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    _key(canvas, Qt.Key.Key_Escape)
+    assert not canvas.runtime_state.note_items()
+    assert not window.services.canvas_document_service.is_dirty(canvas)
+    assert not window.isWindowModified()
+    history.verify_stack_snapshot(stacks)
+
+
 def test_tool_switch_deletes_empty_existing_note_and_undo_restores_it(
     drawing, tmp_path
 ):

@@ -136,6 +136,7 @@ def note_chrome_dirty_for(
     Cache only the part untouched by typing. General UI refreshes, tab binding,
     history publication and saving invalidate this bounded editing session.
     """
+    from chemvas.ui.annotations.items import NoteItem
     from chemvas.ui.canvas.canvas_document_state import snapshot_note_document_state
     from chemvas.ui.scene.scene_item_access import attached_canvas_scene_items
 
@@ -144,6 +145,9 @@ def note_chrome_dirty_for(
         return False
     if metadata.clean_digest == _RECOVERED_DIRTY_DIGEST:
         return True
+    if isinstance(item, NoteItem) and item.empty_draft:
+        # Returning to an empty new note removes its slot from the snapshot.
+        return document_is_dirty_for(canvas, snapshot(canvas))
     session = metadata.note_chrome_session
     if session is None or session.item is not item:
         state = snapshot(canvas)

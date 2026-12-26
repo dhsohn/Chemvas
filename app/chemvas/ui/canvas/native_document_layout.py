@@ -45,7 +45,7 @@ def native_object_projections(
                 context.state.bond_graphics_state.bond_items.get(bid, ())
             )
     for kind, name in GROUP_COLLECTION_STATES.items():
-        for index, item in enumerate(context.state.scene_items(name)):
+        for index, item in enumerate(context.state.scene_items(name, saved=True)):
             if item is not None:
                 projections[kind, index] = [item]
     return {key: export_item_closure(items) for key, items in projections.items()}

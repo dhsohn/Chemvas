@@ -6,6 +6,8 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtWidgets import QAbstractGraphicsShapeItem
 
+from chemvas.ui.annotations.items import NoteItem
+
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
@@ -26,6 +28,11 @@ def collect_export_items(scene: QGraphicsScene) -> list[QGraphicsItem]:
             continue
         role = item.data(0)
         if role is None or role in EXPORT_EXCLUDED_KINDS:
+            continue
+        # A note's border/background is a child and can paint even when the
+        # initial text cursor has no content to save.
+        note = item.parentItem() if role == "note_box" else item
+        if isinstance(note, NoteItem) and note.empty_draft:
             continue
         items.append(item)
     return items

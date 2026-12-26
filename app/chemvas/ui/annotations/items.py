@@ -152,6 +152,16 @@ class NoteItem(ExportTextItem):
     def note_state(self) -> dict[str, object]:
         return note_to_state(self.notes.records[self.record_id])
 
+    def begin_draft(self) -> None:
+        self.notes.records[self.record_id] = replace(
+            self.notes.records[self.record_id], draft=True
+        )
+
+    @property
+    def empty_draft(self) -> bool:
+        record = self.notes.records.get(self.record_id)
+        return record is not None and record.empty_draft
+
     def set_native_caption(self, placement: tuple[float, float, str, float]) -> None:
         from chemvas.ui.canvas.native_document_layout import place_native_caption
 
@@ -364,6 +374,9 @@ class NoteItem(ExportTextItem):
 
     def set_committed_text(self, text: str) -> None:
         self._last_text = str(text)
+        record = self.notes.records.get(self.record_id)
+        if record is not None and record.draft and self._last_text:
+            self.notes.records[self.record_id] = replace(record, draft=False)
 
     def committed_html(self) -> str:
         return self._last_html

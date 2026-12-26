@@ -55,7 +55,10 @@ def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str
     state = {
         "model": model_state,
         "ring_fills": snapshot_ring_fills(canvas),
-        "notes": canvas.runtime_state.note_state.snapshot(note_to_document_state),
+        "notes": [
+            note_to_document_state(canvas.runtime_state.note_state.records[key])
+            for key in canvas.runtime_state.saved_order("note_items")
+        ],
         "marks": _snapshot_marks(canvas),
         "arrows": canvas.runtime_state.arrow_state.snapshot(arrow_to_state),
         "ts_brackets": canvas.runtime_state.ts_bracket_state.snapshot(
@@ -170,7 +173,7 @@ def document_item_lists_for(canvas) -> dict[str, list]:
     # those views would silently shift references onto another annotation.
     return {
         "images": canvas.runtime_state.scene_items("image_items"),
-        "notes": canvas.runtime_state.scene_items("note_items"),
+        "notes": canvas.runtime_state.scene_items("note_items", saved=True),
         "marks": canvas.runtime_state.scene_items("mark_items"),
         "arrows": canvas.runtime_state.scene_items("arrow_items"),
         "ts_brackets": canvas.runtime_state.scene_items("ts_bracket_items"),
@@ -186,9 +189,7 @@ def _snapshot_groups(canvas) -> list[dict]:
         {
             record_id: (kind_key, index)
             for kind_key, name in GROUP_COLLECTION_STATES.items()
-            for index, record_id in enumerate(
-                canvas.runtime_state.document_collection(name).order
-            )
+            for index, record_id in enumerate(canvas.runtime_state.saved_order(name))
         },
     )
 

@@ -90,6 +90,8 @@ class CanvasNoteController:
 
     def create_text_note(self, pos: QPointF, text: str) -> QGraphicsTextItem:
         item = new_note_item_for(self.canvas)
+        if not text:
+            item.begin_draft()
         item.setPlainText(text)
         set_committed_note_text_for(item, text)
         item.setData(0, "note")

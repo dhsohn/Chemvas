@@ -653,6 +653,28 @@ def test_geometry_history_recreates_destroyed_active_projection(canvas, kind):
     assert scene_item_state_for(canvas, restored) == after
 
 
+def test_empty_draft_preserves_existing_blank_note_and_group_references(canvas):
+    session = canvas.services.canvas_document_session_service
+    controller = canvas.services.scene_item_controller
+    blank = controller.create_scene_item_from_state(
+        {"kind": "note", "text": "", "x": 0, "y": 10}
+    )
+    draft = canvas.services.note_controller.create_text_note(QPointF(30, 20), "")
+    label = canvas.services.note_controller.create_text_note(QPointF(90, 20), "label")
+    register_group_for(
+        canvas, set(), [require_scene_record_id(i) for i in (blank, label)]
+    )
+    state = session.snapshot_state()
+    assert [note["text"] for note in state["notes"]] == ["", "label"]
+    assert state["groups"][0]["items"] == [["notes", 0], ["notes", 1]]
+    assert canvas.runtime_state.note_items() == [blank, draft, label]
+    draft.setPlainText("second")
+    assert session.snapshot_state()["groups"][0]["items"] == [
+        ["notes", 0],
+        ["notes", 2],
+    ]
+
+
 def test_grouped_paste_redo_restores_selection_after_projection_collection(canvas):
     from chemvas.ui.annotations.projections import group_projections
 
