@@ -307,6 +307,7 @@ class _FakeCanvas:
             selection_owner.clear_scene_selection
         )
         self.services.selection.set_items_selected = selection_owner.set_items_selected
+        self.services.selection.restore_ids = selection_owner.restore_ids
 
     def devicePixelRatioF(self) -> float:
         return 1.0

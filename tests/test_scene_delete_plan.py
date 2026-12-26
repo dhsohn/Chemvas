@@ -13,7 +13,10 @@ from chemvas.core.model_commands import (
     DeleteBondCommand,
 )
 from chemvas.domain.document import Atom, Bond, MoleculeModel
-from chemvas.ui.history.history_commands import DeleteSceneItemsCommand
+from chemvas.ui.history.history_commands import (
+    DeleteSceneItemsCommand,
+    RestoreDeletedStructureSelectionCommand,
+)
 from chemvas.ui.scene.scene_delete_plan import (
     build_delete_selection_plan,
     classify_delete_selection,
@@ -360,11 +363,14 @@ class SceneDeletePlanTest(unittest.TestCase):
         self.assertEqual(len(canvas.pushed_commands), 1)
         command = canvas.pushed_commands[0]
         self.assertIsInstance(command, CompositeCommand)
-        self.assertIsInstance(command.commands[0], DeleteBondCommand)
+        self.assertEqual(
+            command.commands[0], RestoreDeletedStructureSelectionCommand(set(), {0})
+        )
+        self.assertIsInstance(command.commands[1], DeleteBondCommand)
         self.assertEqual(
             [
                 set(child.atom_states)
-                for child in command.commands[1:]
+                for child in command.commands[2:]
                 if isinstance(child, DeleteAtomsCommand)
             ],
             [{1}],

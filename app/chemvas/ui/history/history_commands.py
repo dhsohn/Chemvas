@@ -493,9 +493,28 @@ class DeletedSceneItemOrder:
     collections: dict[str, list[tuple[int, int]]]
     siblings: list[list[tuple[str, int, int]]]
     mark_bindings: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
+    selected_note_ids: list[int] = field(default_factory=list)
 
     def restore(self, operations) -> None:
         operations.restore_scene_item_order(self)
+
+
+@dataclass
+class RestoreDeletedStructureSelectionCommand(HistoryCommand):
+    """Restore the user's selection before deletion expanded to orphaned atoms."""
+
+    history_transaction_snapshot_covers_state = True
+    atom_ids: set[int]
+    bond_ids: set[int]
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        operations.restore_structure_selection(self.atom_ids, self.bond_ids)
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        # The following deletion removes the selected graphics.
+        pass
 
 
 @dataclass
@@ -733,6 +752,7 @@ __all__ = [
     "HistorySceneItemOperations",
     "HistorySelectionGeometryOperations",
     "RestoreAddedBondStackingCommand",
+    "RestoreDeletedStructureSelectionCommand",
     "SetAnnotationSettingsCommand",
     "SetAtomAnnotationCommand",
     "SetNoteTextCommand",

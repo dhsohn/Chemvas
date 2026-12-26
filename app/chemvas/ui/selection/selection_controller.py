@@ -122,14 +122,17 @@ class SelectionController:
         for item in items:
             item.setSelected(selected)
 
-    def restore_ids(self, atom_ids: set[int], bond_ids: set[int]) -> None:
+    def restore_ids(
+        self, atom_ids: set[int], bond_ids: set[int], *, additive: bool = False
+    ) -> None:
         if selection_scene_for(self.canvas, strict=True) is None:
             return
         atom_items = self.canvas.runtime_state.atom_graphics_state.atom_items
         atom_dots = self.canvas.runtime_state.atom_graphics_state.atom_dots
         bond_items = self.canvas.runtime_state.bond_graphics_state.bond_items
         with batch_selection_updates(self.canvas):
-            self.clear_scene_selection()
+            if not additive:
+                self.clear_scene_selection()
             for atom_id in atom_ids:
                 item = atom_items.get(atom_id) or atom_dots.get(atom_id)
                 if item is not None:

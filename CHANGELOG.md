@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Undo after Delete reselects the atoms, bonds and notes that were selected
+  alongside arrows and other objects. A second Delete acts on the same set.
 - Scheme layout keeps the original font names and labeled arrow previews
   when a substitute system font changes their size. The first-scheme repair
   example now passes its integrity check on Linux without Arial.

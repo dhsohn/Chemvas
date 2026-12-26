@@ -47,6 +47,7 @@ from chemvas.ui.scene.scene_item_access import (
 )
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
 from chemvas.ui.selection.selection_info_access import emit_selection_info_for
+from chemvas.ui.selection.selection_queries import selected_scene_notes_for
 from chemvas.ui.transactions.document import DocumentSavepoint
 from chemvas.ui.transactions.scene_runtime import capture_scene_runtime
 from chemvas.ui.transactions.scene_runtime_restore import (
@@ -344,7 +345,15 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         }
         items = [find_projection(self.__canvas, key) for key in item_ids]
         siblings = self._capture_stacking(items)
-        return DeletedSceneItemOrder(collections, siblings, mark_bindings)
+        # Notes can be selected without a Qt selection flag.
+        selected_note_ids = [
+            key
+            for note in selected_scene_notes_for(self.__canvas)
+            if (key := require_scene_record_id(note)) in ids
+        ]
+        return DeletedSceneItemOrder(
+            collections, siblings, mark_bindings, selected_note_ids
+        )
 
     def capture_added_bond_stacking(
         self, bond_ids: list[int]
@@ -427,6 +436,16 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
                 ],
             )
         self.restore_stacking(order.siblings)
+        for key in order.selected_note_ids:
+            self.__canvas.services.selection.select_note(
+                resolve_projection(self.__canvas, key), additive=True
+            )
+
+    def restore_structure_selection(
+        self, atom_ids: set[int], bond_ids: set[int]
+    ) -> None:
+        # Annotation replay has already selected the restored scene items.
+        self.__canvas.services.selection.restore_ids(atom_ids, bond_ids, additive=True)
 
     def restore_stacking(self, bands: list[list[tuple[str, int, int]]]) -> None:
         structure = dict(self._structure_stacking_items())

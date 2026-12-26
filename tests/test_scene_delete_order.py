@@ -49,6 +49,7 @@ def test_delete_undo_restores_note_order_and_clean_document(canvas, selected, gr
     for index in selected:
         selection.select_note(notes[index], additive=True)
 
+    selected_notes = list(canvas.runtime_state.selection_state.selected_notes)
     session = canvas.services.canvas_document_session_service
     before = session.snapshot_state()
     mark_document_clean_for(canvas, before)
@@ -60,12 +61,16 @@ def test_delete_undo_restores_note_order_and_clean_document(canvas, selected, gr
             canvas.services.history_service.redo()
         canvas.services.history_service.undo()
         assert canvas.runtime_state.note_items() == notes
+        assert canvas.runtime_state.selection_state.selected_notes == selected_notes
         assert [item for item in canvas.scene().items() if item in notes] == stacking
         assert session.snapshot_state() == before
         assert not document_is_dirty_for(canvas, session.snapshot_state())
 
 
-def test_interleaved_marks_and_bond_restore_after_failed_undo(canvas, monkeypatch):
+@pytest.mark.parametrize("failure", ["mark", "selection"])
+def test_interleaved_marks_and_bond_restore_after_failed_undo(
+    canvas, monkeypatch, failure
+):
     from chemvas.ui.history import history_operations as history_commands
 
     atoms = canvas.services.canvas_atom_mutation_service
@@ -91,17 +96,23 @@ def test_interleaved_marks_and_bond_restore_after_failed_undo(canvas, monkeypatc
     deleted_marks = list(canvas.runtime_state.mark_items())
     history = canvas.services.history_service
     commands = list(history.state.history)
-    restore_item = history_commands.restore_scene_item
+    owner, method = (
+        (history_commands, "restore_scene_item")
+        if failure == "mark"
+        else (canvas.services.selection, "restore_ids")
+    )
+    restore = getattr(owner, method)
 
-    def fail_after_mark_restore(view, item):
-        restore_item(view, item)
-        raise RuntimeError("mark restoration failed")
+    def fail_after_restore(*args, **kwargs):
+        restore(*args, **kwargs)
+        raise RuntimeError(f"{failure} restoration failed")
 
     with monkeypatch.context() as patch:
-        patch.setattr(history_commands, "restore_scene_item", fail_after_mark_restore)
-        with pytest.raises(RuntimeError, match="mark restoration failed"):
+        patch.setattr(owner, method, fail_after_restore)
+        with pytest.raises(RuntimeError, match=f"{failure} restoration failed"):
             history.undo()
     assert session.snapshot_state() == deleted
+    assert not canvas.scene().selectedItems()
     assert canvas.runtime_state.mark_items() == deleted_marks
     assert history.state.history == commands
     for cycle in range(3):

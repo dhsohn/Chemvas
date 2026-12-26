@@ -14,7 +14,10 @@ from chemvas.ui.canvas.canvas_lifecycle import schedule_canvas_deletion_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.scene.scene_clipboard_controller import SceneClipboardController
 from chemvas.ui.scene.scene_clipboard_logic import build_selection_clipboard_payload
-from chemvas.ui.selection.selection_queries import selection_status_count_for
+from chemvas.ui.selection.selection_queries import (
+    selected_ids_for,
+    selection_status_count_for,
+)
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     history_service_for_window,
@@ -71,6 +74,52 @@ def _save(window, canvas, path):
         window, str(path)
     )
     assert not window.services.canvas_document_service.is_dirty(canvas)
+
+
+def test_undo_delete_restores_the_whole_mixed_selection(drawing, tmp_path):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _drag(canvas, QPointF(-120, 0), QPointF(-80, 0))
+    _note(window, canvas, "K2CO3")
+    _arrow(window, canvas)
+    _save(window, canvas, tmp_path / "mixed.cdxml")
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    original = snapshot()
+    _ctrl(canvas, Qt.Key.Key_A)
+    selected = selected_ids_for(canvas)
+    assert selected == ({0, 1}, {0})
+    _key(canvas, Qt.Key.Key_Delete)
+    deleted = snapshot()
+    assert not canvas.model.atoms and not deleted["notes"] and not deleted["arrows"]
+
+    for _ in range(2):
+        _ctrl(canvas, Qt.Key.Key_Z)
+        assert snapshot() == original
+        assert not window.isWindowModified()
+        assert selected_ids_for(canvas) == selected
+        assert (
+            canvas.runtime_state.selection_state.selected_notes
+            == canvas.runtime_state.note_items()
+        )
+        assert canvas.runtime_state.arrow_items()[0].isSelected()
+        _redo(canvas)
+        assert snapshot() == deleted
+    _ctrl(canvas, Qt.Key.Key_Z)
+    _key(canvas, Qt.Key.Key_Delete)
+    assert snapshot() == deleted
+
+
+def test_undo_delete_reselects_only_the_bond_not_its_orphaned_atoms(drawing):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _drag(canvas, QPointF(-70, 0), QPointF(-30, 0))
+    _tool(window, "select")
+    _click(canvas, QPointF(-60, 0))
+    assert selected_ids_for(canvas) == (set(), {0})
+    _key(canvas, Qt.Key.Key_Delete)
+    assert not canvas.model.atoms
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert selected_ids_for(canvas) == (set(), {0})
 
 
 def test_note_spaces_survive_document_undo_redo(drawing, tmp_path):
