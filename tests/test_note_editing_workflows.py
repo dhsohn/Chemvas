@@ -6,7 +6,7 @@ from tests.document_file_helpers import read_payload
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import (
     QColor,
     QDragEnterEvent,
@@ -19,7 +19,7 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QMessageBox, QToolButton
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QToolButton
 
 from chemvas.ui.annotations.materialize import create_note_item_from_state
 from chemvas.ui.annotations.state import note_state_dict
@@ -30,7 +30,7 @@ from chemvas.ui.window.main_window_ports import (
     paste_selection_for_window,
     set_zoom_percent_for_window,
 )
-from tests.gui_workflow_support import _click, _key, _redo, _saved_note, _tool
+from tests.gui_workflow_support import _click, _key, _redo, _saved_note, _tool, activate
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 
@@ -784,6 +784,66 @@ def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
     assert not window.services.canvas_document_service.is_dirty(canvas)
     assert not window.isWindowModified()
     history.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize("prompt", ["cancel", "error", "overwrite"])
+def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt):
+    window, canvas = drawing
+    note = _saved_note(drawing, tmp_path)
+    before = note.toPlainText()
+    QTest.keyClicks(canvas, " Pd/C")
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    dialogs = []
+
+    def dismiss(parent, title, *args, **kwargs):
+        dialogs.append(title)
+        # Exercise modal focus changes without opening a native file picker.
+        dialog = QDialog(parent)
+        QTimer.singleShot(60, dialog.reject)
+        dialog.exec()
+        return "", ""
+
+    actions = window.services.document_action_service
+    if prompt == "cancel":
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", dismiss)
+        assert not actions.save_canvas_as(window)
+    elif prompt == "overwrite":
+        path = tmp_path / "existing.cdxml"
+        path.write_bytes(b"unchanged")
+
+        def cancel_overwrite(box):
+            dialogs.append(box.windowTitle())
+            QTimer.singleShot(60, box.reject)
+            return QDialog.exec(box)
+
+        monkeypatch.setattr(QMessageBox, "exec", cancel_overwrite)
+        monkeypatch.setattr(
+            QFileDialog,
+            "getSaveFileName",
+            lambda *a, **kw: (str(path.with_suffix("")), "ChemDraw XML (*.cdxml)"),
+        )
+        assert not actions.save_canvas_as(window)
+        assert path.read_bytes() == b"unchanged"
+    else:
+
+        def fail_save(*args, **kwargs):
+            raise OSError("write failed")
+
+        monkeypatch.setattr(QMessageBox, "warning", dismiss)
+        monkeypatch.setattr(
+            canvas.services.canvas_document_session_service, "save_to_file", fail_save
+        )
+        assert not actions.save_canvas(window)
+
+    activate(window)
+    QApplication.processEvents()
+    assert len(dialogs) == 1
+    assert note.hasFocus() and not note.format_popup_open
+    history.verify_stack_snapshot(stacks)
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus() and note.toPlainText() == before
+    assert not window.isWindowModified()
 
 
 @pytest.mark.parametrize("blank", [False, True])

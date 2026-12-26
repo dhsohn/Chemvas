@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import os
 import re
+from contextlib import contextmanager
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -40,6 +41,7 @@ from chemvas.features.insertion import (
 )
 from chemvas.features.session import request_snapshot
 from chemvas.shell.window_registry import open_windows
+from chemvas.ui.annotations.items import NoteItem
 from chemvas.ui.canvas.canvas_document_metadata_state import (
     document_is_dirty_for,
     mark_document_dirty_for,
@@ -122,6 +124,22 @@ def _suggested_file_name(display_name: str, suffix: str) -> str:
     # Leave room for the suffix within the 255-byte file name limit.
     stem = stem.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").rstrip(" .")
     return f"{stem or 'Untitled'}{suffix}"
+
+
+@contextmanager
+def _keep_note_editor_during_save(canvas: CanvasView):
+    """A save dialog borrows focus like the formatting popup."""
+    scene = canvas.scene() if isinstance(canvas, CanvasView) else None
+    note = scene.focusItem() if scene is not None else None
+    if not isinstance(note, NoteItem):
+        yield
+        return
+    previous = note.format_popup_open
+    note.format_popup_open = True
+    try:
+        yield
+    finally:
+        note.format_popup_open = previous
 
 
 def _save_failure_text(error: Exception, path: str) -> str:
@@ -258,12 +276,17 @@ class MainWindowDocumentActionService:
                 "Chemvas documents must use the .cdxml filename extension.",
             )
             return False
+        target = active_canvas_for_window(window) if canvas is None else canvas
+        with _keep_note_editor_during_save(target):
+            return self._save_document(window, target, path, message_box)
+
+    def _save_document(
+        self, window: MainWindowLike, target: CanvasView, chosen: str, message_box
+    ) -> bool:
         # Store an absolute path so session and recent entries survive a later
         # working-directory change. ``..`` follows directory symlinks, while a
         # final symlink component keeps the name the user saved.
-        chosen = path
-        path = absolute_document_path(path)
-        target = active_canvas_for_window(window) if canvas is None else canvas
+        path = absolute_document_path(chosen)
         protected = (
             target.runtime_state.document_metadata_state.protected_import_source_path
         )
@@ -436,6 +459,20 @@ class MainWindowDocumentActionService:
             else resolve_save_as_path
         )
         target = active_canvas_for_window(window) if canvas is None else canvas
+        # Appending .cdxml can open a second overwrite prompt.
+        with _keep_note_editor_during_save(target):
+            return self._prompt_save_as(
+                window, target, file_dialog, resolve_save_as_path, message_box
+            )
+
+    def _prompt_save_as(
+        self,
+        window: MainWindowLike,
+        target: CanvasView,
+        file_dialog,
+        resolve_save_as_path,
+        message_box,
+    ) -> bool:
         protected = (
             target.runtime_state.document_metadata_state.protected_import_source_path
         )
@@ -447,7 +484,7 @@ class MainWindowDocumentActionService:
         dialog_path, selected_filter = file_dialog.getSaveFileName(
             window,
             "Save Drawing As",
-            self.default_save_dialog_path(window, canvas=canvas),
+            self.default_save_dialog_path(window, canvas=target),
             "ChemDraw XML (*.cdxml);;All Files (*)",
             **_new_file_dialog_options(bool(protected)),
         )
