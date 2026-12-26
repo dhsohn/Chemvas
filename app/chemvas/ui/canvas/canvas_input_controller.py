@@ -109,6 +109,17 @@ class CanvasInputController:
             focus_item.textInteractionFlags()
             & Qt.TextInteractionFlag.TextEditorInteraction
         ):
+            if focus_item.data(0) == "note" and (
+                focus_item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+            ):
+                if event.matches(QKeySequence.StandardKey.Bold):
+                    self.canvas.services.note_controller.toggle_text_bold()
+                    event.accept()
+                    return
+                if event.matches(QKeySequence.StandardKey.Italic):
+                    self.canvas.services.note_controller.toggle_text_italic()
+                    event.accept()
+                    return
             QGraphicsView.keyPressEvent(self.canvas, event)
             return
         self.hover.refresh()

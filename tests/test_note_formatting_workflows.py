@@ -636,38 +636,87 @@ def test_text_option_highlights_follow_formatting_cursor_and_native_undo(drawing
     assert not service._text_buttons["subscript"].isChecked()
 
 
+def _window_key(window, command):
+    # Let Qt deliver keyboard input to the focused widget.
+    QTest.keySequence(window.windowHandle(), QKeySequence(command))
+    QApplication.processEvents()
+
+
 def test_note_format_highlights_track_window_keys_and_partial_rich_paste(drawing):
     window, _canvas = drawing
     _controller, note = _note(drawing, "conditions\nH2O")
     subscript = window.services.context_bar_service._text_buttons["subscript"]
 
-    def key(command):
-        # Let Qt deliver keyboard input to the focused widget.
-        QTest.keySequence(window.windowHandle(), QKeySequence(command))
-        QApplication.processEvents()
-
     keys = QKeySequence.StandardKey
-    key(keys.MoveToEndOfDocument)
-    key(keys.MoveToPreviousChar)
-    key(keys.SelectPreviousChar)
+    _window_key(window, keys.MoveToEndOfDocument)
+    _window_key(window, keys.MoveToPreviousChar)
+    _window_key(window, keys.SelectPreviousChar)
     assert note.textCursor().selectedText() == "2"
     _button(window, "Subscript the selected text")
     assert subscript.isChecked()
-    key(keys.MoveToEndOfLine)
+    _window_key(window, keys.MoveToEndOfLine)
     assert not subscript.isChecked()
-    key(keys.SelectStartOfLine)
+    _window_key(window, keys.SelectStartOfLine)
     assert note.textCursor().selectedText() == "H2O"
-    key(keys.Copy)
-    key(keys.MoveToEndOfLine)
-    key(keys.InsertParagraphSeparator)
-    key(keys.Paste)
+    _window_key(window, keys.Copy)
+    _window_key(window, keys.MoveToEndOfLine)
+    _window_key(window, keys.InsertParagraphSeparator)
+    _window_key(window, keys.Paste)
     assert note.toPlainText() == "conditions\nH2O\nH2O"
     assert not subscript.isChecked()
-    key(keys.MoveToPreviousChar)
+    _window_key(window, keys.MoveToPreviousChar)
     assert subscript.isChecked()
-    key(keys.Undo)
+    _window_key(window, keys.Undo)
     assert note.hasFocus() and note.toPlainText() == "conditions\nH2O\n"
     assert not subscript.isChecked()
+
+
+@pytest.mark.parametrize(
+    "command,style",
+    [
+        (QKeySequence.StandardKey.Bold, "bold"),
+        (QKeySequence.StandardKey.Italic, "italic"),
+    ],
+)
+def test_note_style_shortcut_formats_selection_and_future_typing(
+    drawing, command, style
+):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "H2O + EtOH")
+    history = canvas.services.history_service
+    stack = history.capture_stack_snapshot()
+    _select(note, 2, 1)
+    _button(window, "Subscript the selected text")
+    _select(note, 3, 0)
+    before = note.toHtml()
+
+    def styled(index):
+        fmt = _char_format(note, index)
+        return (
+            fmt.fontItalic()
+            if style == "italic"
+            else fmt.fontWeight() > QFont.Weight.Normal
+        )
+
+    _window_key(window, command)
+    assert note.hasFocus() and note.textCursor().selectedText() == "H2O"
+    assert all(styled(i) for i in range(3)) and not styled(4)
+    assert (
+        _char_format(note, 1).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    )
+    assert window.services.context_bar_service._text_buttons[style].isChecked()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _select(note, 10, 10)
+    _window_key(window, command)
+    assert note.toHtml() == before
+    QTest.keyClicks(canvas, "X")
+    _window_key(window, command)
+    QTest.keyClicks(canvas, "Y")
+    assert note.toPlainText() == "H2O + EtOHXY"
+    assert styled(10) and not styled(11)
+    history.verify_stack_snapshot(stack)
 
 
 def test_text_typed_after_the_formula_button_is_not_subscript(drawing):

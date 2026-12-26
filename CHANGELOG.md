@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- While editing a note, use Ctrl+B for bold and Ctrl+I for italic
+  (Command+B and Command+I on Mac). With no text selected, the shortcut
+  changes the style of what you type next.
+
 ### Fixed
 
 - The note formatting buttons now follow the cursor when you move with
