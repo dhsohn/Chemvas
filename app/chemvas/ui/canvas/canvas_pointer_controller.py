@@ -475,6 +475,8 @@ class CanvasPointerController:
 
     def viewport_event(self, event, *, single_shot, base_viewport_event) -> bool:
         if event.type() in {QEvent.Type.Leave, QEvent.Type.Hide}:
+            if self.insert_state.template_active:
+                self._clear_insert_preview("template")
             self.hover.clear_hover_highlight()
         elif event.type() == QEvent.Type.Enter:
             single_shot(0, self.hover.refresh)
