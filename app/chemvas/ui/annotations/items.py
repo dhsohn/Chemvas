@@ -162,6 +162,18 @@ class NoteItem(ExportTextItem):
         record = self.notes.records.get(self.record_id)
         return record is not None and record.empty_draft
 
+    @property
+    def committed_blank(self) -> bool:
+        # Restored blank records have a formatted baseline. A new editor can
+        # have the same styling, but remains a draft until its first commit.
+        record = self.notes.records.get(self.record_id)
+        return (
+            not self._last_text.strip()
+            and bool(self._last_html)
+            and record is not None
+            and not record.draft
+        )
+
     def set_native_caption(self, placement: tuple[float, float, str, float]) -> None:
         from chemvas.ui.canvas.native_document_layout import place_native_caption
 

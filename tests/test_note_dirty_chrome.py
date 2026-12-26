@@ -219,3 +219,46 @@ def test_save_cleared_note_before_focus_out_preserves_other_notes_and_undo(
     session.restore_state(reopened)
     assert [n.toPlainText() for n in canvas.runtime_state.note_items()] == remaining
     assert session.snapshot_state()["groups"] == reopened["groups"]
+
+
+@pytest.mark.parametrize("typed", ["", "EtOH"])
+def test_edit_loaded_blank_note_preserves_its_place_and_group(drawing, tmp_path, typed):
+    window, canvas = drawing
+    session = canvas.services.canvas_document_session_service
+    state = session.snapshot_state()
+    state["notes"] = [
+        {"text": "", "x": -80, "y": 0},
+        {"text": "MeOH", "x": 30, "y": 0},
+    ]
+    state["groups"] = [{"atoms": [], "items": [["notes", 0], ["notes", 1]]}]
+    session.restore_state(state)
+    path = tmp_path / "blank.cdxml"
+    assert window.services.document_action_service.save_canvas_to_path(
+        window, str(path)
+    )
+    session.restore_state(parse_cdxml_document(path.read_bytes()).state)
+    original = session.snapshot_state()
+    note = canvas.runtime_state.note_items()[0]
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    _tool(window, "note")
+    _click(canvas, note.sceneBoundingRect().center())
+    assert note.hasFocus()
+    if typed:
+        QTest.keyClicks(canvas, typed)
+    _key(canvas, Qt.Key.Key_Escape)
+    if typed:
+        assert window.isWindowModified()
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    else:
+        history.verify_stack_snapshot(stacks)
+    assert session.snapshot_state() == original
+    assert not window.isWindowModified()
+    if typed:
+        _redo(canvas)
+        assert [n.toPlainText() for n in canvas.runtime_state.note_items()] == [
+            typed,
+            "MeOH",
+        ]
+        assert session.snapshot_state()["groups"] == original["groups"]
+        assert window.isWindowModified()

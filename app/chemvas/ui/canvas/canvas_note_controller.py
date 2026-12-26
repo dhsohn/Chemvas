@@ -21,6 +21,7 @@ from chemvas.core.history import (
 )
 from chemvas.domain.transactions import run_rollback_step
 from chemvas.ui.annotations.formula_script import subscript_formula_counts
+from chemvas.ui.annotations.items import NoteItem
 from chemvas.ui.annotations.state import note_state_dict_for
 from chemvas.ui.annotations.text import (
     apply_note_appearance,
@@ -481,11 +482,14 @@ class CanvasNoteController:
         text = item.toPlainText().strip()
         committed_text = committed_note_text_for(item)
         committed_html = committed_note_html_for(item)
+        committed_blank = isinstance(item, NoteItem) and item.committed_blank
         html_changed = bool(committed_html) and item.toHtml() != committed_html
-        if not text or (text == committed_text.strip() and not html_changed):
+        if (not text and not committed_blank) or (
+            text == committed_text.strip() and not html_changed
+        ):
             return None
-        after_state = note_state_dict_for(self.canvas, item)
-        if not committed_text:
+        if not committed_text and not committed_blank:
+            after_state = note_state_dict_for(self.canvas, item)
             return AddSceneItemsCommand.from_items(
                 item_states=[after_state], items=[item]
             )
@@ -541,7 +545,7 @@ class CanvasNoteController:
         committed_text = committed_note_text_for(item)
         committed_html = committed_note_html_for(item)
         current_html = item.toHtml()
-        if text:
+        if text or (isinstance(item, NoteItem) and item.committed_blank):
             command = self._pending_note_edit_command(item)
             if command is not None:
 
