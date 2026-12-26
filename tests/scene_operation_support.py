@@ -218,6 +218,7 @@ class _FakeCanvas:
         ] = []
         self.services = canvas_runtime_services(
             history_service=self.history_service,
+            tool_controller=SimpleNamespace(active=SimpleNamespace(name="select")),
             scene_item_controller=_FakeSceneItemController(self),
             graph_service=SimpleNamespace(
                 connected_components=self.connected_components,

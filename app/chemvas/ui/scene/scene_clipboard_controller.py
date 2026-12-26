@@ -177,12 +177,19 @@ class SceneClipboardController:
             else self.clipboard_selection_payload
         )
         try:
-            return self._paste_payload(provider)
+            pasted = self._paste_payload(provider)
         except ValueError as error:
             if payload_provider is not None:
                 raise
             QMessageBox.warning(self.canvas, "Paste", str(error))
             return False
+        if pasted and payload_provider is None:
+            # The selection is ready to drag. Template insertion and native
+            # preflight supply their own payload and manage their own tools.
+            active = self.canvas.services.tool_controller.active
+            if active is None or active.name != "select":
+                self.canvas.services.tool_mode_controller.set_tool("select")
+        return pasted
 
     def _paste_payload(
         self, payload_provider: Callable[[], tuple[dict | None, str | None]]

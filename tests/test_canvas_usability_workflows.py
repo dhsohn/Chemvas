@@ -254,6 +254,45 @@ def test_selecting_new_target_does_not_drag_unrelated_note(drawing, clipboard):
     assert not canvas.runtime_state.selection_state.selected_notes
 
 
+def test_first_drag_after_pasting_with_bond_tool_moves_only_the_copy(
+    drawing, clipboard
+):
+    window, canvas = drawing
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    _tool(window, "bond")
+    _drag(canvas, QPointF(-70, -15), QPointF(-30, -15))
+    original = snapshot()
+    _ctrl(canvas, Qt.Key.Key_A)
+    _ctrl(canvas, Qt.Key.Key_C)
+    _tool(window, "bond")
+    _ctrl(canvas, Qt.Key.Key_V)
+    pasted = snapshot()
+    positions = [QPointF(a.x, a.y) for a in canvas.model.atoms.values()]
+    assert len(positions) == 4
+    delta = QPointF(80, 50)
+    _drag(canvas, positions[-1], positions[-1] + delta)
+    assert [QPointF(a.x, a.y) for a in canvas.model.atoms.values()] == [
+        *positions[:2],
+        *(point + delta for point in positions[2:]),
+    ]
+    moved = snapshot()
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert snapshot() == pasted
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert snapshot() == original
+    _redo(canvas)
+    _redo(canvas)
+    assert snapshot() == moved
+
+
+def test_empty_paste_keeps_the_drawing_tool(drawing, clipboard):
+    window, canvas = drawing
+    _tool(window, "bond")
+    _ctrl(canvas, Qt.Key.Key_V)
+    assert canvas.services.tool_controller.active.name == "bond"
+    assert not history_service_for_window(window).can_undo()
+
+
 def test_group_copy_paste_preserves_independent_group_and_undo(drawing, clipboard):
     window, canvas = drawing
     _copy_pair(window, canvas, grouped=True)

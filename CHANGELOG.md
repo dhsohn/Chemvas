@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pasting a Chemvas selection activates Select so the first drag moves the
+  copy. With Bond active, dragging a pasted atom used to add a bond.
 - A selected orbital no longer has a black rectangular border in exported
   figures. Both Whole canvas and Selection only keep the orbital's outline.
 
