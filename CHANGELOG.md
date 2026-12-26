@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A dialog belonging to the current drawing, such as Open Error or About,
+  keeps the note selection and text undo history when it takes focus.
 - Cancelling Close Window, including cancelling Save As from the close
   prompt, keeps the selected text and undo history in the note being edited.
 - Changing the zoom percentage or cancelling the zoom dialog keeps the

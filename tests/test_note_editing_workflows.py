@@ -789,7 +789,7 @@ def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
 
 
 @pytest.mark.parametrize(
-    "prompt", ["cancel", "error", "overwrite", "figure", "mol", "open"]
+    "prompt", ["cancel", "error", "overwrite", "figure", "mol", "open", "open_error"]
 )
 def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt):
     window, canvas = drawing
@@ -818,6 +818,12 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     elif prompt == "open":
         monkeypatch.setattr(QFileDialog, "getOpenFileName", dismiss)
         assert not actions.load_canvas(window)
+    elif prompt == "open_error":
+        path = tmp_path / "interrupted.cdxml"
+        path.write_text("<CDXML><page>", encoding="utf-8")
+        monkeypatch.setattr(QMessageBox, "warning", dismiss)
+        assert not actions.load_canvas_from_path(window, str(path))
+        assert dialogs == ["Open Error"]
     elif prompt == "figure":
         options = FigureExportOptions(
             fmt="png", sizing="col1", scope="canvas", dpi=300, background="transparent"
@@ -878,6 +884,23 @@ def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt
     _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
     assert note.hasFocus() and note.toPlainText() == before
     assert not window.isWindowModified()
+
+
+def test_dialog_owned_by_another_window_still_ends_note_editing(drawing):
+    window, canvas = drawing
+    _tool(window, "note")
+    _click(canvas, QPointF(-80, 35))
+    QTest.keyClicks(canvas, "EtOH")
+    note = canvas.runtime_state.note_items()[0]
+    assert note.hasFocus()
+    other = QDialog()
+    dialog = QDialog(other)
+    QTimer.singleShot(60, dialog.reject)
+    dialog.exec()
+    activate(window)
+    assert not note.hasFocus()
+    assert note.textInteractionFlags() == Qt.TextInteractionFlag.NoTextInteraction
+    assert history_service_for_window(window).can_undo()
 
 
 @pytest.mark.parametrize("choose_save", [False, True])

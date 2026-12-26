@@ -404,15 +404,23 @@ class NoteItem(ExportTextItem):
     def set_committed_html(self, html: str) -> None:
         self._last_html = str(html)
 
+    def _canvas_owns_modal_dialog(self) -> bool:
+        dialog = QApplication.activeModalWidget()
+        parent = dialog.parentWidget() if dialog is not None else None
+        scene = self.scene()
+        if parent is None or scene is None:
+            return False
+        return any(view.window() is parent.window() for view in scene.views())
+
     @override
     def focusOutEvent(self, event) -> None:
         super().focusOutEvent(event)
         if event.reason() == Qt.FocusReason.PopupFocusReason or (
-            self.format_popup_open
-            and event.reason() == Qt.FocusReason.ActiveWindowFocusReason
+            event.reason() == Qt.FocusReason.ActiveWindowFocusReason
+            and (self.format_popup_open or self._canvas_owns_modal_dialog())
         ):
-            # A font/menu popup temporarily borrows focus from the editor.
-            # Keep its cursor and native text Undo until a real editor exit.
+            # A dialog for this drawing borrows focus. Switching to another
+            # drawing still commits the edit. Native pickers may have no Qt widget.
             return
         if self._on_focus_out is not None:
             self._on_focus_out(self)
