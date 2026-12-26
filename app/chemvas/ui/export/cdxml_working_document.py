@@ -38,6 +38,7 @@ def serialize_working_document(
     rect: QRectF,
     *,
     clipboard: tuple[ET.Element, set[QGraphicsItem]] | None = None,
+    arrow_indices: dict[str, int] | None = None,
 ) -> bytes:
     plan = ExportPlan(
         source_x=rect.x(),
@@ -73,9 +74,18 @@ def serialize_working_document(
             pass
 
     parts = _working_parts(context, items, clipboard)
+    arrow_items = (
+        {
+            id(item): i
+            for i, item in enumerate(context.state.scene_items("arrow_items"))
+            if item is not None
+        }
+        if arrow_indices is not None
+        else {}
+    )
     next_id = 2
     z = 1
-    for (kind, _), part in parts.items():
+    for (kind, identity), part in parts.items():
         if kind == "clipboard":
             assert clipboard is not None
             fragment = clipboard[0]
@@ -94,6 +104,12 @@ def serialize_working_document(
                 if image is None:
                     continue
                 image.set("id", str(next_id))
+                if (
+                    arrow_indices is not None
+                    and kind == "item"
+                    and identity in arrow_items
+                ):
+                    arrow_indices[str(next_id)] = arrow_items[identity]
                 next_id += 1
                 image.set("Z", str(z))
                 z += 1

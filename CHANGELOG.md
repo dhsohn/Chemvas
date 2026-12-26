@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Scheme layout keeps the original font names and labeled arrow previews
+  when a substitute system font changes their size. The first-scheme repair
+  example now passes its integrity check on Linux without Arial.
 - Open Recent displays ampersands in file and folder names so `R&D.cdxml`
   and `RD.cdxml` are distinguishable.
 - In notes and arrow labels, conditions typed or pasted as plain text after
