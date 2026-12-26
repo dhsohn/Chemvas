@@ -29,7 +29,7 @@ from chemvas.ui.window.main_window_ports import (
     set_bond_length_for_window,
     set_zoom_percent_for_window,
 )
-from tests.gui_workflow_support import _key, _redo
+from tests.gui_workflow_support import _click, _key, _redo
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 
@@ -161,6 +161,66 @@ def test_a_single_arrow_gets_a_frame(drawing):
 
     assert len(_outlines(canvas, "frame")) == 1
     _knob(canvas)
+
+
+def _asymmetric_group(window, canvas):
+    ids = _bonded_pair(canvas)
+    arrow = canvas.services.scene_decoration_service.add_arrow(
+        QPointF(20, 60), QPointF(140, 60), "arrow"
+    )
+    note = canvas.services.note_controller.create_text_note(QPointF(0, 20), "A")
+    _select_all(window, canvas)
+    _ctrl(canvas, Qt.Key.Key_G)
+    return ids, arrow, note
+
+
+def test_opposite_rotation_keys_keep_a_group_in_place_and_undo_separately(drawing):
+    window, canvas = drawing
+    ids, arrow, note = _asymmetric_group(window, canvas)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    positions = _positions(canvas, *ids)
+    arrow_center = arrow.sceneBoundingRect().center()
+    note_center = note.sceneBoundingRect().center()
+
+    _key(canvas, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    _assert_rotated(canvas, ids, positions, -15, center=QPointF(60, 30))
+    turned = snapshot()
+    _key(canvas, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    for actual, expected in zip(_positions(canvas, *ids), positions, strict=True):
+        assert actual == pytest.approx(expected)
+    assert (arrow.sceneBoundingRect().center() - arrow_center).manhattanLength() < 1e-8
+    assert (note.sceneBoundingRect().center() - note_center).manhattanLength() < 1e-8
+    assert note.rotation() == 0
+    after = snapshot()
+    assert after["groups"] == before["groups"]
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert snapshot() == turned
+    _redo(canvas)
+    assert snapshot() == after
+
+
+@pytest.mark.parametrize("interrupt", ["reselect", "nudge", "undo_redo"])
+def test_rotation_keys_use_current_bounds_after_a_new_selection_or_edit(
+    drawing, interrupt
+):
+    window, canvas = drawing
+    ids, arrow, note = _asymmetric_group(window, canvas)
+    _key(canvas, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    if interrupt == "reselect":
+        _click(canvas, QPointF(-100, 100))
+        _click(canvas, note.sceneBoundingRect().center())
+    elif interrupt == "nudge":
+        _key(canvas, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    else:
+        _ctrl(canvas, Qt.Key.Key_Z)
+        _redo(canvas)
+    controller = canvas.services.scene_transform_controller
+    center = controller._rotation_center(set(ids), [arrow, note])
+    assert (center - QPointF(60, 30)).manhattanLength() > 5
+    positions = _positions(canvas, *ids)
+    _key(canvas, Qt.Key.Key_Down, Qt.KeyboardModifier.AltModifier)
+    _assert_rotated(canvas, ids, positions, 15, center=center)
 
 
 def test_dragging_the_knob_rotates_the_selection_as_one_history_step(drawing):

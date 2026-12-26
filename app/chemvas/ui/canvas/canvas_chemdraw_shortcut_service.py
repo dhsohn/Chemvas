@@ -117,7 +117,7 @@ class CanvasChemdrawShortcutService:
         if modifiers == Qt.KeyboardModifier.AltModifier:
             angle = rotate_arrow_angles.get(event.key())
             if angle is not None:
-                self.scene_transform.rotate_selected_items(angle)
+                self.scene_transform.rotate_selected_items(angle, keyboard=True)
                 return True
         if modifiers == Qt.KeyboardModifier.ShiftModifier:
             offset = nudge_arrow_offsets.get(event.key())
