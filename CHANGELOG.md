@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.35.1] - 2026-12-27
+
 ### Fixed
 
 - A bond on the right of a formula such as C₆H₅, C₆F₅ or C₂H₅ meets the carbon
@@ -3885,7 +3887,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.35.0...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.35.1...HEAD
+[0.35.1]: https://github.com/dhsohn/Chemvas/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/dhsohn/Chemvas/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/dhsohn/Chemvas/compare/v0.33.1...v0.34.0
 [0.33.1]: https://github.com/dhsohn/Chemvas/compare/v0.33.0...v0.33.1
