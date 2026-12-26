@@ -1,7 +1,7 @@
 """Formatting controls preserve the field, cursor, undo and label limits."""
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QMimeData, Qt
 from PyQt6.QtGui import QTextCharFormat, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
@@ -17,6 +17,7 @@ from PyQt6.QtWidgets import (
 from chemvas.domain.document import MAX_ARROW_LABEL_CHARS
 from chemvas.features.annotations import LabelRun, parse_arrow_label
 from chemvas.ui.dialogs.arrow_label_dialog import prompt_arrow_labels
+from chemvas.ui.dialogs.arrow_label_editor import ArrowLabelEditor
 
 
 @pytest.fixture(scope="module")
@@ -148,6 +149,50 @@ def test_symbol_after_formula_returns_to_the_baseline(app, monkeypatch, side):
 
     result = _run(monkeypatch, drive, **{side.lower(): "MnO_{2}"})
     assert result[side.lower()] == "MnO_{2}→MnO"
+
+
+@pytest.mark.parametrize("cut", [False, True])
+def test_copy_between_label_fields_preserves_scripts_as_one_edit(app, monkeypatch, cut):
+    def drive(dialog):
+        source, target = _field(dialog, "Above"), _field(dialog, "Below")
+        source.selectAll()
+        if cut:
+            source.cut()
+        else:
+            source.copy()
+        assert app.clipboard().text() == "MnO2\nΔG‡"
+        target.setFocus()
+        target.selectAll()
+        target.paste()
+        assert target.label_value() == "MnO_{2}\nΔG^{‡}"
+        target.undo()
+        assert target.label_value() == "EtOH"
+        target.redo()
+        assert target.label_value() == "MnO_{2}\nΔG^{‡}"
+
+    try:
+        result = _run(monkeypatch, drive, above="MnO_{2}\nΔG^{‡}", below="EtOH")
+        assert result["above"] == ("" if cut else "MnO_{2}\nΔG^{‡}")
+        assert result["below"] == "MnO_{2}\nΔG^{‡}"
+    finally:
+        app.clipboard().clear()
+
+
+def test_partial_label_copy_keeps_only_the_selected_formatting(app):
+    source = ArrowLabelEditor("🧪 H_{2}O, heat")
+    cursor = source.textCursor()
+    cursor.setPosition(6)
+    cursor.setPosition(3, QTextCursor.MoveMode.KeepAnchor)
+    source.setTextCursor(cursor)
+    target = ArrowLabelEditor("")
+    target.insertFromMimeData(source.createMimeDataFromSelection())
+    assert target.label_value() == "H_{2}O"
+    external = QMimeData()
+    external.setText("CO2")
+    external.setHtml("CO<sup>2</sup>")
+    target.selectAll()
+    target.insertFromMimeData(external)
+    assert target.label_value() == "CO2"
 
 
 def test_script_preserves_unicode_and_multiline_selection(app, monkeypatch):

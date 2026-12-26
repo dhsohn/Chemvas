@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Copying or cutting text between arrow labels in Chemvas keeps its
+  subscripts and superscripts, including across line breaks.
 - In arrow labels, inserting a symbol after a formula such as MnO₂ keeps
   the symbol and the text that follows on the baseline.
 - Quick drags of arrow endpoints and shape handles now finish where you

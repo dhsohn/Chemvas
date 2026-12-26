@@ -11,6 +11,7 @@ from PyQt6.QtGui import (
     QKeyEvent,
     QTextCharFormat,
     QTextCursor,
+    QTextDocumentFragment,
 )
 from PyQt6.QtWidgets import QTextEdit
 
@@ -24,6 +25,7 @@ from chemvas.ui.annotations.formula_script import (
     subscript_formula_counts,
 )
 
+_LOCAL_FRAGMENT = "chemvasArrowLabelFragment"
 _ALIGNMENTS = {
     "normal": QTextCharFormat.VerticalAlignment.AlignNormal,
     "sub": QTextCharFormat.VerticalAlignment.AlignSubScript,
@@ -73,8 +75,23 @@ class ArrowLabelEditor(QTextEdit):
         super().inputMethodEvent(event)
 
     @override
+    def createMimeDataFromSelection(self) -> QMimeData | None:
+        mime = super().createMimeDataFromSelection()
+        if mime is not None:
+            # A Qt object property stays local to Chemvas. Keep the normal
+            # clipboard formats for other apps without accepting external HTML.
+            mime.setProperty(_LOCAL_FRAGMENT, self.textCursor().selection())
+        return mime
+
+    @override
     def insertFromMimeData(self, source: QMimeData | None) -> None:
         cursor = self.textCursor()
+        if source is not None:
+            fragment = source.property(_LOCAL_FRAGMENT)
+            if isinstance(fragment, QTextDocumentFragment) and not fragment.isEmpty():
+                cursor.insertFragment(fragment)
+                self.setTextCursor(cursor)
+                return
         if reset_formula_typing(cursor, source):
             self.setTextCursor(cursor)
         super().insertFromMimeData(source)
