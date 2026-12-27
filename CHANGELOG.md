@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Export Figure shows an unmarked carbon as C when the selection
+  omits all of its bonds, just as Copy does.
 - The window title shows the active drawing's name immediately and keeps
   literal `[*]` in filenames separate from the unsaved indicator.
 - Save As and Export keep `.mol` and `.cdxml` inside imported and recovered

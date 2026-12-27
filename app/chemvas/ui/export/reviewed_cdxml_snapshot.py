@@ -24,6 +24,11 @@ from chemvas.ui.export.export_scope import (
     export_item_closure,
 )
 from chemvas.ui.export.figure_export_service import FigureExportService
+from chemvas.ui.export.fragment_labels import (
+    detached_carbon_colors,
+    fragment_labels,
+    temporary_fragment_labels,
+)
 from chemvas.ui.selection.selection_queries import (
     selected_bond_atom_ids_for,
     selected_ids_from_items_for,
@@ -117,10 +122,17 @@ def canvas_figure_scene(
     """Share the native depiction between preview, sizing and figure output."""
     selection = selection_items_for_copy_for(canvas) if scope == "selection" else None
     live = canvas.render_context
-    if (
-        fmt.lower() == "cdxml"
-        or not canvas.runtime_state.document_metadata_state.cdxml_source
-    ):
+    if fmt.lower() == "cdxml":
+        yield live, selection
+        return
+    if not canvas.runtime_state.document_metadata_state.cdxml_source:
+        if selection:
+            colors = detached_carbon_colors(live, selection)
+            if colors:
+                labels = fragment_labels(live, selection, colors)
+                with temporary_fragment_labels(live.scene, labels):
+                    yield live, [*selection, *labels]
+                return
         yield live, selection
         return
     state = snapshot_canvas_document_state(canvas)

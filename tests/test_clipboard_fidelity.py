@@ -380,6 +380,61 @@ def test_carbon_copied_without_its_bonds_is_visible_in_each_format(
         target.deleteLater()
 
 
+@pytest.mark.parametrize("indices", [(0,), (0, 3), (0, 3, 4)])
+def test_figure_selection_includes_carbons_detached_from_the_ring(
+    canvas, tmp_path, indices
+):
+    from chemvas.ui.export.figure_export_service import FigureExportService
+    from chemvas.ui.export.reviewed_cdxml_snapshot import canvas_figure_scene
+
+    ids, _ = _ring(canvas)
+    for index in indices:
+        canvas.runtime_state.atom_graphics_state.atom_dots[ids[index]].setSelected(True)
+    session = canvas.services.canvas_document_session_service
+    before = session.snapshot_state()
+    original_items = set(canvas.scene().items())
+    selection = set(canvas.scene().selectedItems())
+    sheet = session.plan_figure_export()
+    with canvas_figure_scene(canvas, fmt="png", scope="selection") as (context, items):
+        preview, plan = FigureExportService(context).preview_figure_export(
+            selection=items, scope="selection"
+        )
+    assert any(_image_bytes(preview)[3::4])
+    assert plan.source_x < 40 < plan.source_x + plan.source_w
+    assert session.plan_figure_export(scope="selection") == plan
+    out = tmp_path / "atom.png"
+    assert session.export_figure(str(out), fmt="png", scope="selection") == plan
+    image = QImage(str(out))
+    assert not image.isNull()
+    assert any(_image_bytes(image)[3::4])
+    assert session.plan_figure_export() == sheet
+    assert set(canvas.scene().items()) == original_items
+    assert set(canvas.scene().selectedItems()) == selection
+    assert session.snapshot_state() == before
+
+
+def test_figure_selection_cleans_up_carbon_labels_on_failure(canvas, tmp_path):
+    ids, _ = _ring(canvas)
+    dot = canvas.runtime_state.atom_graphics_state.atom_dots[ids[0]]
+    dot.setSelected(True)
+    before = set(canvas.scene().items())
+    path = tmp_path / "output.svg"
+    path.write_bytes(b"old")
+    with (
+        patch(
+            "chemvas.ui.export.figure_export_service.render_export_plan",
+            side_effect=ValueError("render failed"),
+        ),
+        pytest.raises(ValueError, match="render failed"),
+    ):
+        canvas.services.canvas_document_session_service.export_figure(
+            str(path), scope="selection"
+        )
+    assert set(canvas.scene().items()) == before
+    assert dot.isSelected()
+    assert path.read_bytes() == b"old"
+
+
 def test_copy_leaves_intentionally_hidden_and_marked_carbons_alone(canvas):
     ids, _ = _ring(canvas)
     hidden = canvas.services.canvas_atom_mutation_service.add_atom("C", 100, 0)
