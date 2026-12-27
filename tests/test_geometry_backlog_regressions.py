@@ -8,7 +8,10 @@ import pytest
 from chemvas.domain.document import Atom, Bond
 from chemvas.features.rendering import arc_midpoint, arc_points
 from chemvas.ui.molecule.structure_geometry_access import default_bond_angle_for_vectors
-from chemvas.ui.molecule.structure_geometry_logic import compute_sprout_bond_endpoint
+from chemvas.ui.molecule.structure_geometry_logic import (
+    compute_dimethyl_endpoints,
+    compute_sprout_bond_endpoint,
+)
 from chemvas.ui.molecule.template_geometry import (
     cyclohexane_chair_flipped_points,
     cyclohexane_chair_points,
@@ -87,3 +90,14 @@ def test_chair_sprouts_do_not_cross_nonincident_ring_bonds(template, atom_id, cy
         )
         > 10.0
     )
+    if not cyclic:
+        pair = compute_dimethyl_endpoints(atom_id, end, atoms=atoms, bonds=bonds)
+        assert pair is not None
+        for arm in pair:
+            assert arm is not None
+            assert math.dist(origin, arm) == pytest.approx(20)
+            assert not any(
+                _intersects(origin, arm, points[bond.a], points[bond.b])
+                for bond in bonds
+                if atom_id not in (bond.a, bond.b)
+            )

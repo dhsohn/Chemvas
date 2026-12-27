@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pressing 9 on a ring atom now places two separately editable methyl
+  branches outside the ring instead of drawing one over the other or inside.
 - Applying bold, italic, superscript or subscript to a mixed selection
   now styles all selected text, even across several notes. Applying the
   same style again turns it off.

@@ -14,7 +14,7 @@ from chemvas.ui.molecule.template_geometry import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Callable, Mapping, Sequence
 
     from chemvas.domain.document import Atom, Bond
 
@@ -72,22 +72,52 @@ def compute_sprout_bond_endpoint(
     )
 
 
-def _uncrossed_sprout_endpoint(
+def compute_dimethyl_endpoints(
     atom_id: int,
-    origin: Point,
-    endpoint: Point | None,
+    preferred: Point,
     *,
     atoms: Mapping[int, Atom],
     bonds: Sequence[Bond | None],
-) -> Point | None:
-    """Keep the preferred direction unless it crosses another drawn bond.
+) -> tuple[Point, Point | None] | None:
+    """Split the open direction before the first methyl biases the second.
 
-    A concave ring vertex's opposite-neighbor bisector points into the ring.
-    Try the same bounded 60-degree directions used by cyclic sprouting; this
-    is a local drawing correction, not a molecular layout or stereo policy.
+    Leave the second endpoint dynamic at other degrees. At degree two,
+    refuse an obstructed pair before adding either atom.
     """
-    if endpoint is None:
+    data = _atom_neighbor_points(atom_id, atoms=atoms, bonds=bonds)
+    if data is None:
         return None
+    origin, neighbors = data
+    if len(neighbors) != 2:
+        return preferred, None
+    crosses = _sprout_crossing_test(atom_id, origin, atoms, bonds)
+    ox, oy = origin
+    dx, dy = preferred[0] - ox, preferred[1] - oy
+    length = math.hypot(dx, dy)
+    angle = math.atan2(dy, dx)
+
+    def clear_endpoint(offset: int) -> Point | None:
+        direction = angle + math.radians(offset)
+        end = (ox + length * math.cos(direction), oy + length * math.sin(direction))
+        if any(
+            math.hypot(end[0] - atom.x, end[1] - atom.y) < 0.5 * length
+            for atom in atoms.values()
+        ):
+            return None
+        return None if crosses(end) else end
+
+    # Prefer the same 60-degree spread as the ring branch display. If an
+    # obstacle blocks one arm, try shifting the pair together to either side.
+    for left, right in ((-30, 30), (-60, 0), (0, 60), (-60, 60)):
+        a, b = clear_endpoint(left), clear_endpoint(right)
+        if a is not None and b is not None:
+            return a, b
+    return None
+
+
+def _sprout_crossing_test(
+    atom_id: int, origin: Point, atoms: Mapping[int, Atom], bonds: Sequence[Bond | None]
+) -> Callable[[Point], bool]:
     segments = [
         ((atoms[bond.a].x, atoms[bond.a].y), (atoms[bond.b].x, atoms[bond.b].y))
         for bond in bonds
@@ -111,6 +141,26 @@ def _uncrossed_sprout_endpoint(
                 return True
         return False
 
+    return crosses
+
+
+def _uncrossed_sprout_endpoint(
+    atom_id: int,
+    origin: Point,
+    endpoint: Point | None,
+    *,
+    atoms: Mapping[int, Atom],
+    bonds: Sequence[Bond | None],
+) -> Point | None:
+    """Keep the preferred direction unless it crosses another drawn bond.
+
+    A concave ring vertex's opposite-neighbor bisector points into the ring.
+    Try the same bounded 60-degree directions used by cyclic sprouting; this
+    is a local drawing correction, not a molecular layout or stereo policy.
+    """
+    if endpoint is None:
+        return None
+    crosses = _sprout_crossing_test(atom_id, origin, atoms, bonds)
     if not crosses(endpoint):
         return endpoint
     dx, dy = endpoint[0] - origin[0], endpoint[1] - origin[1]
@@ -298,6 +348,7 @@ def _bond_endpoints(
 
 
 __all__ = [
+    "compute_dimethyl_endpoints",
     "compute_free_benzene_ring_points",
     "compute_regular_ring_points_for_atom",
     "compute_regular_ring_points_for_bond",

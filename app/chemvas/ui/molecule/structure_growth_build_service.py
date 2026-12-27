@@ -15,6 +15,7 @@ if TYPE_CHECKING:
     from PyQt6.QtCore import QPointF
 
     from chemvas.domain.points import PointLike
+    from chemvas.ui.molecule.structure_geometry_logic import Point
 
 RingPoints = tuple[list["QPointF"], list[tuple[int, float, float]]]
 
@@ -42,6 +43,9 @@ class StructureGrowthBuildActions:
     add_bond_graphics: Callable[[int], None] | None = None
     # Group connection preflight for shortcuts that may join molecules.
     growth_allowed: Callable[..., bool] | None = None
+    dimethyl_endpoints: (
+        Callable[[int, PointLike], tuple[Point, Point | None] | None] | None
+    ) = None
 
 
 class StructureGrowthBuildService:
@@ -164,6 +168,14 @@ class StructureGrowthBuildService:
             self._sprout_dimethyl_with_bond_builder(atom_id, start, first_end)
             return
 
+        second_point = None
+        if self.actions.dimethyl_endpoints is not None:
+            pair = self.actions.dimethyl_endpoints(atom_id, first_end)
+            if pair is None:
+                return
+            first_point, second_point = pair
+            first_end = self.point_factory(*first_point)
+
         def _build() -> bool:
             if self.actions.add_atom is None:
                 raise RuntimeError("dimethyl build lost the add_atom port")
@@ -174,7 +186,11 @@ class StructureGrowthBuildService:
             first_id = self.actions.add_atom("C", first_end.x(), first_end.y())
             first_bond_id = self.actions.add_bond(atom_id, first_id, 1, style="single")
             self.actions.add_bond_graphics(first_bond_id)
-            second_end = self.actions.sprout_bond_endpoint(atom_id, cyclic=False)
+            second_end = (
+                self.point_factory(*second_point)
+                if second_point is not None
+                else self.actions.sprout_bond_endpoint(atom_id, cyclic=False)
+            )
             if second_end is None:
                 return True
             second_id = self.actions.add_atom("C", second_end.x(), second_end.y())
