@@ -261,15 +261,21 @@ def note_appearance_for_window(window: MainWindowLike) -> None:
 
 
 def undo_for_window(window: MainWindowLike) -> None:
+    from chemvas.ui.canvas.input_view_access import follow_history_for
+
     if not _edit_text_for_window(window, "Undo"):
         prepare_document_edit_for_window(window)
-        history_service_for_window(window).undo()
+        canvas = active_canvas_for_window(window)
+        follow_history_for(canvas, canvas.services.history_service.undo)
 
 
 def redo_for_window(window: MainWindowLike) -> None:
+    from chemvas.ui.canvas.input_view_access import follow_history_for
+
     if not _edit_text_for_window(window, "Redo"):
         prepare_document_edit_for_window(window)
-        history_service_for_window(window).redo()
+        canvas = active_canvas_for_window(window)
+        follow_history_for(canvas, canvas.services.history_service.redo)
 
 
 def copy_selection_for_window(window: MainWindowLike) -> bool:

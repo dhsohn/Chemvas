@@ -10,6 +10,7 @@ from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.input_view_access import (
     fit_canvas_to_view_for,
     focused_scene_item_for,
+    follow_history_for,
     holds_whole_sheet_for,
     reset_view_transform_for,
     reset_zoom_for,
@@ -140,12 +141,12 @@ class CanvasInputController:
         self.hover.refresh()
         if event.matches(QKeySequence.StandardKey.Undo):
             self._prepare_for_document_edit()
-            self.history.undo()
+            follow_history_for(self.canvas, self.history.undo)
             event.accept()
             return
         if event.matches(QKeySequence.StandardKey.Redo):
             self._prepare_for_document_edit()
-            self.history.redo()
+            follow_history_for(self.canvas, self.history.redo)
             event.accept()
             return
         if self.handle_view_key(event):

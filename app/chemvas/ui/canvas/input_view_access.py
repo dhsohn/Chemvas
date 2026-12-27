@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QTransform
@@ -19,6 +20,9 @@ from chemvas.ui.window.main_window_config import (
     ZOOM_MIN,
     ZOOM_STEP,
 )
+
+if TYPE_CHECKING:
+    from collections.abc import Callable
 
 _MISSING_CAPTURE_ATTRIBUTE = object()
 
@@ -223,14 +227,25 @@ def scroll_view_by_for(canvas, dx: int, dy: int) -> bool:
     return True
 
 
-def reveal_selection_for(canvas) -> None:
-    """Pan just the axes needed to see a pasted or nudged selection."""
+def follow_history_for(canvas, replay: Callable[[], None]) -> None:
+    """Follow a restored selection without panning to an unrelated one."""
+    view = canvas
+    if not isinstance(view, QGraphicsView) or not view.isVisible():
+        replay()
+        return
+    before = canvas.services.selection.outline_service.current_selection_frame_rect()
+    replay()
+    reveal_selection_for(canvas, previous_frame=before)
+
+
+def reveal_selection_for(canvas, *, previous_frame: QRectF | None = None) -> None:
+    """Pan just the axes needed to see a pasted, nudged or restored selection."""
     view = canvas
     if not isinstance(view, QGraphicsView) or not view.isVisible():
         return
     viewport = view.viewport()
     frame = canvas.services.selection.outline_service.current_selection_frame_rect()
-    if viewport is None or frame is None:
+    if viewport is None or frame is None or frame == previous_frame:
         return
     box = view.mapFromScene(frame).boundingRect()
 
@@ -498,6 +513,7 @@ __all__ = [
     "chemdraw_shortcut_text_for",
     "fit_canvas_to_view_for",
     "focused_scene_item_for",
+    "follow_history_for",
     "holds_whole_sheet_for",
     "keep_sheet_fitted_for",
     "reset_view_transform_for",
