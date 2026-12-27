@@ -7,6 +7,7 @@ from PyQt6.QtTest import QTest
 
 from chemvas.ui.scene.scene_decoration_access import add_mark_for_atom_for
 from chemvas.ui.window.main_window_context_bar_widgets import BondLengthSpinBox
+from tests.gui_workflow_support import _click, _tool
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 
@@ -51,6 +52,44 @@ def test_empty_length_change_rolls_back_when_history_is_disabled(drawing, monkey
     assert session.snapshot_state() == before
     history.verify_stack_snapshot(stacks)
     assert not documents.is_dirty(canvas)
+
+
+@pytest.mark.parametrize("kind,length", [("circled_plus", 20), ("circled_minus", 60)])
+def test_circled_mark_figure_fits_stroke_without_click_padding(
+    drawing, tmp_path, kind, length
+):
+    window, canvas = drawing
+    canvas.services.geometry_controller.set_bond_length(length)
+    _tool(window, "mark")
+    button = window.services.context_bar_service._mark_buttons[kind]
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    _click(canvas, QPointF(-20, 0))
+    _tool(window, "select")
+    _click(canvas, QPointF(-20, 0))
+    (mark,) = canvas.scene().selectedItems()
+    hit_bounds = mark.sceneBoundingRect()
+    diameter = mark.path().boundingRect().width() + mark.pen().widthF()
+    margin = max(2.0, 2 * canvas.renderer.style.bond_line_width)
+    session = canvas.services.canvas_document_session_service
+    sheet = session.plan_figure_export()
+    assert sheet.source_w == pytest.approx(diameter + 2 * margin)
+    assert sheet.source_h == pytest.approx(sheet.source_w)
+
+    canvas.services.scene_decoration_service.add_arrow(
+        QPointF(50, 0), QPointF(100, 0), "reaction"
+    )
+    assert session.plan_figure_export(scope="selection") == sheet
+    path = tmp_path / "circled.png"
+    session.export_figure(str(path), fmt="png", scope="selection", target_width_mm=40)
+    image = QImage(str(path))
+    assert not image.isNull()
+    left = next(
+        x
+        for x in range(image.width())
+        if image.pixelColor(x, image.height() // 2).alpha()
+    )
+    assert left == pytest.approx(margin * image.width() / sheet.source_w, abs=1)
+    assert mark.isSelected() and mark.sceneBoundingRect() == hit_bounds
 
 
 @pytest.mark.parametrize("kind", ["plus", "radical", "circled_minus"])

@@ -96,6 +96,12 @@ class _ChargeCircleMarkItem(MarkItem, NoSelectPathItem):
         stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
         return stroker.createStroke(self.path())
 
+    def export_scene_bounding_rect(self) -> QRectF:
+        if not self.isVisible() or self.effectiveOpacity() == 0:
+            return QRectF()
+        # QGraphicsPathItem uses the painted pen width, without our click padding.
+        return self.mapToScene(super().shape()).boundingRect()
+
 
 class _BracketGlyphPath(QPainterPath):
     """Carry the construction font through native bracket-path rebuilds."""

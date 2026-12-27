@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Export Figure no longer adds extra whitespace around circled charges.
+  Both Selection only and Whole canvas use the visible edge of the circle
+  when fitting a figure to a fixed width.
 - Opening a new canvas during a drag now cancels the unfinished edit.
   Releasing the mouse leaves the original drawing and its Redo history intact.
 - Align and Distribute include the labels above and below reaction arrows.
