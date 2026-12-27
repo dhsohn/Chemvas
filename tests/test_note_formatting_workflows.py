@@ -672,6 +672,61 @@ def _window_key(window, command):
 
 
 @pytest.mark.parametrize(
+    "style,tooltip",
+    [
+        ("bold", "Bold the selected text"),
+        ("italic", "Italicize the selected text"),
+        ("superscript", "Superscript the selected text"),
+        ("subscript", "Subscript the selected text"),
+    ],
+)
+def test_mixed_selection_ending_in_styled_text_applies_the_unchecked_style(
+    drawing, style, tooltip
+):
+    window, _canvas = drawing
+    _controller, note = _note(drawing, "C12")
+    _select(note, 2, 3)
+    _button(window, tooltip)
+    styled = _char_format(note, 2)
+    plain = _char_format(note, 0)
+    assert styled != plain
+    _select(note, 1, 3)
+    service = window.services.context_bar_service
+    service.reflect_text_state(window)
+    assert not service._text_buttons[style].isChecked()
+    before = note.toHtml()
+
+    _button(window, tooltip)
+
+    assert _char_format(note, 1) == _char_format(note, 2) == styled
+    assert _char_format(note, 0) == plain
+    assert note.textCursor().selectedText() == "12"
+    assert service._text_buttons[style].isChecked()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+
+
+def test_bold_applies_one_style_across_mixed_selected_notes(drawing):
+    window, canvas = drawing
+    controller, first = _note(drawing, "Route A")
+    _window_key(window, QKeySequence.StandardKey.Bold)
+    controller.finish_note_edit()
+    second = controller.create_text_note(QPointF(0, 50), "Route B")
+    canvas.services.selection.select_note(first, additive=False)
+    second.setSelected(True)
+    before = (first.toHtml(), second.toHtml())
+
+    _button(window, "Bold the selected text")
+
+    assert all(
+        _char_format(note, 0).fontWeight() == QFont.Weight.Bold
+        for note in (first, second)
+    )
+    canvas.services.history_service.undo()
+    assert (first.toHtml(), second.toHtml()) == before
+
+
+@pytest.mark.parametrize(
     "size,button",
     [(6, "Decrease font size"), (96, "Increase font size"), (18.5, None)],
 )

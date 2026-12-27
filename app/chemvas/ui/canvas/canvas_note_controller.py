@@ -748,13 +748,11 @@ class CanvasNoteController:
             },
         }
 
-    def _merge_text_char_format(
-        self, mutate: Callable[[QTextCharFormat, QTextCharFormat], None]
-    ) -> None:
+    def _merge_text_char_format(self, fmt: QTextCharFormat) -> None:
+        # Resolve each toggle once from the toolbar's whole-selection state.
+        # The cursor's end character can have a different style from the rest.
         def apply(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
-            fmt = QTextCharFormat()
-            mutate(cursor.charFormat(), fmt)
             cursor.mergeCharFormat(fmt)
             if item is self._editing_note():
                 item.setTextCursor(cursor)
@@ -762,25 +760,27 @@ class CanvasNoteController:
         self._apply_to_target_notes(apply)
 
     def toggle_text_bold(self) -> None:
-        def mutate(current: QTextCharFormat, fmt: QTextCharFormat) -> None:
-            is_bold = current.fontWeight() > QFont.Weight.Normal
-            fmt.setFontWeight(QFont.Weight.Normal if is_bold else QFont.Weight.Bold)
-
-        self._merge_text_char_format(mutate)
+        fmt = QTextCharFormat()
+        fmt.setFontWeight(
+            QFont.Weight.Normal
+            if self.text_format_state()["bold"]
+            else QFont.Weight.Bold
+        )
+        self._merge_text_char_format(fmt)
 
     def toggle_text_italic(self) -> None:
-        self._merge_text_char_format(
-            lambda current, fmt: fmt.setFontItalic(not current.fontItalic())
-        )
+        fmt = QTextCharFormat()
+        fmt.setFontItalic(not self.text_format_state()["italic"])
+        self._merge_text_char_format(fmt)
 
     def toggle_text_superscript(self) -> None:
         self._toggle_vertical_alignment(
-            QTextCharFormat.VerticalAlignment.AlignSuperScript
+            "superscript", QTextCharFormat.VerticalAlignment.AlignSuperScript
         )
 
     def toggle_text_subscript(self) -> None:
         self._toggle_vertical_alignment(
-            QTextCharFormat.VerticalAlignment.AlignSubScript
+            "subscript", QTextCharFormat.VerticalAlignment.AlignSubScript
         )
 
     def subscript_formula_counts(self) -> None:
@@ -793,15 +793,15 @@ class CanvasNoteController:
         self._apply_to_target_notes(apply)
 
     def _toggle_vertical_alignment(
-        self, alignment: QTextCharFormat.VerticalAlignment
+        self, style: str, alignment: QTextCharFormat.VerticalAlignment
     ) -> None:
-        def mutate(current: QTextCharFormat, fmt: QTextCharFormat) -> None:
-            if current.verticalAlignment() == alignment:
-                fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
-            else:
-                fmt.setVerticalAlignment(alignment)
-
-        self._merge_text_char_format(mutate)
+        fmt = QTextCharFormat()
+        fmt.setVerticalAlignment(
+            QTextCharFormat.VerticalAlignment.AlignNormal
+            if self.text_format_state()[style]
+            else alignment
+        )
+        self._merge_text_char_format(fmt)
 
     @staticmethod
     def _text_point_size(current: QTextCharFormat, item: QGraphicsTextItem) -> float:
@@ -821,7 +821,9 @@ class CanvasNoteController:
         # Check the whole target, since the caret can be in a mixed selection.
         if self.text_format_state()["size"] == size:
             return
-        self._merge_text_char_format(lambda _current, fmt: fmt.setFontPointSize(size))
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize(size)
+        self._merge_text_char_format(fmt)
 
     def adjust_text_size(self, delta: int) -> None:
         low, high = TEXT_POINT_SIZE_RANGE
@@ -879,9 +881,9 @@ class CanvasNoteController:
         formats, _, _ = self._target_formats()
         if formats and all(fmt.fontFamilies() == [family] for fmt in formats):
             return
-        self._merge_text_char_format(
-            lambda _current, fmt: fmt.setFontFamilies([family])
-        )
+        fmt = QTextCharFormat()
+        fmt.setFontFamilies([family])
+        self._merge_text_char_format(fmt)
 
     def set_text_alignment(self, alignment: str) -> None:
         if alignment not in _NOTE_ALIGNMENTS:

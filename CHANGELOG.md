@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Applying bold, italic, superscript or subscript to a mixed selection
+  now styles all selected text, even across several notes. Applying the
+  same style again turns it off.
 - Clicking where a ring cannot fit now leaves the Ring tool ready to
   preview and place the same ring elsewhere.
 - Arrow labels keep indentation and repeated spaces on the canvas and in
