@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Save, Save As, New Canvas and Close now use the bond length you
+  just typed, even before you press Enter. Esc still cancels the edit.
 - Undo and Redo bring a restored or moved selection back into view,
   even after panning away from the original edit.
 - Nudging a selection with Shift+Arrow scrolls it into view without

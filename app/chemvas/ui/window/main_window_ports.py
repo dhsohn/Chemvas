@@ -247,6 +247,23 @@ def _edit_text_for_window(window: MainWindowLike, operation: str) -> bool:
     return True
 
 
+def finish_bond_length_edit_for_window(
+    window: MainWindowLike, canvas: CanvasView | None = None
+) -> None:
+    """Commit through the normal focus-out path before reading document state."""
+    from PyQt6.QtWidgets import QWidget
+
+    from chemvas.ui.window.main_window_context_bar_widgets import BondLengthSpinBox
+
+    if not isinstance(window, QWidget) or not isinstance(
+        window.focusWidget(), BondLengthSpinBox
+    ):
+        return
+    active = active_canvas_or_none_for_window(window)
+    if active is not None and (canvas is None or active is canvas):
+        active.setFocus()
+
+
 def prepare_document_edit_for_window(window: MainWindowLike) -> None:
     if active_canvas_or_none_for_window(window) is not None:
         active_canvas_for_window(
@@ -521,6 +538,7 @@ __all__ = [
     "distribute_selection_for_window",
     "document_session_service_for_window",
     "edit_command_availability_for_window",
+    "finish_bond_length_edit_for_window",
     "fit_canvas_to_view_for_window",
     "flip_selection_for_window",
     "geometry_controller_for_window",

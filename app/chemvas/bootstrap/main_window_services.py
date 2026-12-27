@@ -36,6 +36,7 @@ from chemvas.ui.window.main_window_panel_toolbar import (
 )
 from chemvas.ui.window.main_window_ports import (
     active_canvas_or_none_for_window,
+    finish_bond_length_edit_for_window,
     prepare_document_edit_for_window,
 )
 from chemvas.ui.window.main_window_service_types import MainWindowServices
@@ -65,6 +66,7 @@ def _frameless_canvas_view() -> CanvasView:
 
 
 def _new_canvas(window: Any) -> Any:
+    finish_bond_length_edit_for_window(window)
     # The original window can still receive the mouse release after Ctrl+N.
     # Cancel its unfinished drag before opening the new document.
     prepare_document_edit_for_window(window)

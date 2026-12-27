@@ -85,6 +85,7 @@ from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     active_canvas_or_none_for_window,
     document_session_service_for_window,
+    finish_bond_length_edit_for_window,
     status_bar_for,
 )
 from chemvas.ui.window.recent_documents_store import load_recent, record_recent
@@ -302,6 +303,7 @@ class MainWindowDocumentActionService:
                 path, "cdxml", metadata, saving=True
             )
             write_path = chosen if isinstance(chosen, PinnedOutputPath) else path
+            finish_bond_length_edit_for_window(window, target)
             target.services.tool_controller.prepare_for_document_edit()
             # Refuse before the overwrite prompt: this save cannot succeed.
             require_preserved_calculation_plan_for(target)
@@ -467,6 +469,7 @@ class MainWindowDocumentActionService:
             target.runtime_state.document_metadata_state.protected_import_source_path
         )
         try:
+            finish_bond_length_edit_for_window(window, target)
             target.services.tool_controller.prepare_for_document_edit()
         except Exception as exc:
             message_box.warning(window, "Save Error", f"Failed to save file:\n{exc}")
@@ -1004,6 +1007,7 @@ class MainWindowDocumentActionService:
         return True
 
     def confirm_close_window(self, window: MainWindowLike) -> bool:
+        finish_bond_length_edit_for_window(window)
         for canvas in list(window.tab_references.all_canvases()):
             index = window.tab_references.active_canvas_tab_index(canvas)
             if index >= 0:
