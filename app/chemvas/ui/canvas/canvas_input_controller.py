@@ -296,7 +296,10 @@ class CanvasInputController:
             self.chemdraw_shortcut_service, "handle_shortcut", None
         )
         if callable(handle_shortcut):
-            return bool(handle_shortcut(event))
+            handled = bool(handle_shortcut(event))
+            if handled and object_edit:
+                self.hover.refresh_after_selection_edit()
+            return handled
         return False
 
     def _is_offsheet_structure_edit(self, event) -> bool:

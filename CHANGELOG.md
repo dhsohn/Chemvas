@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- With Select active, the highlight under a stationary pointer now follows
+  the current atom or bond after keyboard moves, flips, rotations, Undo
+  and Redo. Moving a structure away no longer leaves a circle behind.
 - Copy and Cut show a C in the pasted fragment and clipboard image when
   an unmarked carbon loses all of its bonds in the selection.
 - Opening a MOL file shows the C symbol on isolated carbon atoms so they

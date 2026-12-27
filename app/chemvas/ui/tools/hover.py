@@ -286,6 +286,15 @@ class HoverController:
         state.style = preview_key
         self.add_hover_preview_items([item])
 
+    def refresh_after_selection_edit(self) -> None:
+        """Recheck Select's target when the drawing moves under a still pointer."""
+        if self._suspended or self._active_tool_name() != "select":
+            return
+        # The same atom or bond can still be under the pointer at a new
+        # position. A normal refresh would reuse its old indicator.
+        self.clear_hover_highlight()
+        self.refresh()
+
     def refresh(self, *, render_insert_preview: bool = False) -> None:
         if self._suspended:
             return

@@ -236,6 +236,7 @@ def follow_history_for(canvas, replay: Callable[[], None]) -> None:
     before = canvas.services.selection.outline_service.current_selection_frame_rect()
     replay()
     reveal_selection_for(canvas, previous_frame=before)
+    canvas.services.hover.refresh_after_selection_edit()
 
 
 def reveal_selection_for(canvas, *, previous_frame: QRectF | None = None) -> None:

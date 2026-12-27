@@ -3,6 +3,7 @@
 from types import SimpleNamespace
 from unittest import mock
 
+import pytest
 from PyQt6 import sip
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QCursor, QEnterEvent, QKeySequence, QMouseEvent, QTransform
@@ -15,6 +16,7 @@ from chemvas.ui.canvas.canvas_pointer_controller import CanvasPointerController
 from chemvas.ui.molecule.structure_mutation_access import add_bond_between_points_for
 from chemvas.ui.scene.scene_decoration_access import add_shape_from_points_for
 from chemvas.ui.selection.selection_handles import create_handle_item
+from chemvas.ui.selection.selection_queries import selected_ids_for
 from chemvas.ui.tools.tool_cursor import handle_cursor_shape
 from chemvas.ui.window.main_window_config import (
     HANDLE_SCREEN_PX,
@@ -23,9 +25,9 @@ from chemvas.ui.window.main_window_config import (
     TOOL_HINTS,
 )
 from tests.canvas_factory import build_canvas_view
+from tests.gui_workflow_support import _click, _key, _redo, populate
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
-from tests.gui_workflow_support import populate
 
 ARROW = Qt.CursorShape.ArrowCursor
 CROSS = Qt.CursorShape.CrossCursor
@@ -223,6 +225,45 @@ def test_cursor_refreshes_after_selection_change_undo_and_reentry(drawing, monke
     QApplication.processEvents()
     assert not canvas.scene().selectedItems()
     assert _cursor(canvas) == ARROW
+
+
+@pytest.mark.parametrize("style", ["wedge", "hash"])
+def test_hover_follows_a_selected_bond_under_a_resting_pointer(
+    drawing, monkeypatch, style
+):
+    _window, canvas = drawing
+    add_bond_between_points_for(canvas, QPointF(0, 0), QPointF(20, 0), style)
+    add_bond_between_points_for(canvas, QPointF(20, 0), QPointF(40, 0))
+    canvas.services.tool_mode_controller.set_tool("select")
+    _click(canvas, QPointF(10, 0))
+    _rest_pointer(monkeypatch, canvas, QPointF(0, 0))
+    canvas.services.hover.refresh()
+
+    def check_atom(atom_id):
+        assert selected_ids_for(canvas) == (set(), {0})
+        assert canvas.model.bonds[0].style == style
+        hover = canvas.runtime_state.hover_preview_state
+        assert hover.atom_id == atom_id
+        (indicator,) = hover.items
+        atom = canvas.model.atoms[atom_id]
+        assert indicator.sceneBoundingRect().center() == QPointF(atom.x, atom.y)
+
+    check_atom(0)
+    # The same atom is still within reach but its centre has moved.
+    _key(canvas, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+    check_atom(0)
+    _key(
+        canvas,
+        Qt.Key.Key_H,
+        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+    )
+    check_atom(1)
+    QTest.keySequence(canvas, QKeySequence(QKeySequence.StandardKey.Undo))
+    check_atom(0)
+    _redo(canvas)
+    check_atom(1)
+    _key(canvas, Qt.Key.Key_Right, Qt.KeyboardModifier.ShiftModifier)
+    assert not canvas.runtime_state.hover_preview_state.items
 
 
 def test_held_buttons_keep_the_cursor_and_release_updates_it(app):
