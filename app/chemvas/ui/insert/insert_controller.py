@@ -213,14 +213,22 @@ class InsertController:
         resolution: TemplateInsertResolution | None = None
         if plan.generator != "benzene":
             resolution = self.template_geometry.resolve_insert(request, plan)
-        if not self.insert_commit_service.apply_template_commit(
+            # A free shape must have geometry. An attachment can instead be
+            # blocked at just this edge, e.g. by rings on both sides.
+            if (
+                plan.atom_id is None
+                and plan.bond_id is None
+                and (resolution is None or resolution.points is None)
+            ):
+                self.cancel_template_insert()
+                return
+        # A rejected placement leaves the selected ring ready for the next click.
+        self.insert_commit_service.apply_template_commit(
             pos,
             request=request,
             plan=plan,
             resolution=resolution,
-        ):
-            self.cancel_template_insert()
-            return
+        )
         self.clear_template_preview()
 
     def clear_template_preview(self) -> None:

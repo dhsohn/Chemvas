@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking where a ring cannot fit now leaves the Ring tool ready to
+  preview and place the same ring elsewhere.
 - Arrow labels keep indentation and repeated spaces on the canvas and in
   exported figures, including when you edit multiline reaction conditions.
 - A slight movement during a bond click now previews the bond that will

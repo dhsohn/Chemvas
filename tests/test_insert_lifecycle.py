@@ -134,6 +134,49 @@ def test_ring_placement_repeats_with_undo_redo(
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
 
 
+@pytest.mark.parametrize(
+    ("size", "style"),
+    [(6, "benzene"), (5, "regular"), (6, "chair"), (6, "chair_flip")],
+)
+def test_rejected_fusion_keeps_the_ring_ready_for_another_click(canvas, size, style):
+    controller = canvas.services.insert_controller
+    history = canvas.services.history_service
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    state = canvas.runtime_state.insert_state
+    canvas.services.tool_mode_controller.set_tool("benzene")
+    controller.commit_template_insert(QPointF(0, 0))
+    bond = canvas.model.bonds[1]
+    a, b = canvas.model.atoms[bond.a], canvas.model.atoms[bond.b]
+    midpoint = QPointF((a.x + b.x) / 2, (a.y + b.y) / 2)
+    controller.commit_template_insert(midpoint)
+    assert len(canvas.model.atoms) == 10
+    before = snapshot()
+    stack = history.capture_stack_snapshot()
+
+    # Both sides of the shared edge are now occupied. A quick click can
+    # still arrive while the preview shows a different, available position.
+    controller.begin_ring_template_insert(size, style)
+    free = QPointF(120, 0)
+    controller.render_template_preview(free)
+    assert len(state.template_preview_dots) == size
+    controller.commit_template_insert(midpoint)
+    assert snapshot() == before
+    history.verify_stack_snapshot(stack)
+    assert not state.template_preview_items
+    assert state.template_active
+    assert (state.template_ring_size, state.template_ring_style) == (size, style)
+
+    controller.render_template_preview(free)
+    assert len(state.template_preview_dots) == size
+    controller.commit_template_insert(free)
+    assert len(canvas.model.atoms) == 10 + size
+    after = snapshot()
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after
+
+
 @pytest.mark.parametrize("event_type", [QEvent.Type.Leave, QEvent.Type.Hide])
 def test_leaving_canvas_clears_fusion_preview_but_keeps_ring_tool(canvas, event_type):
     controller = canvas.services.insert_controller
