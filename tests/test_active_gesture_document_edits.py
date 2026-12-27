@@ -370,6 +370,35 @@ def test_other_keyboard_document_edits_do_not_keep_stale_gesture(
     assert canvas.services.canvas_document_session_service.snapshot_state() == expected
 
 
+@pytest.mark.parametrize(
+    "kind", ["line", "shape", "move", "perspective", "delete", "bond"]
+)
+def test_middle_click_during_left_drag_keeps_edit_pending(drawing, qt_errors, kind):
+    _window, canvas = drawing
+    point, item = populate(canvas, kind)
+    history = canvas.services.history_service
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    initial = snapshot()
+    stacks = history.capture_stack_snapshot()
+    end = start_drag(canvas, kind, point, item)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.MiddleButton, pos=end)
+    try:
+        assert tool.has_active_gesture
+        history.verify_stack_snapshot(stacks)
+    finally:
+        release(canvas, canvas.mapFromScene(QPointF(-15, 75)))
+    assert not qt_errors
+    assert not tool.has_active_gesture
+    finished = snapshot()
+    assert finished != initial
+    history.undo()
+    assert snapshot() == initial
+    history.redo()
+    assert snapshot() == finished
+
+
 @pytest.mark.parametrize("kind", ["line_bold", "arc_180_left"])
 def test_shift_updates_a_stationary_drawing_preview(drawing, qt_errors, kind):
     _window, canvas = drawing

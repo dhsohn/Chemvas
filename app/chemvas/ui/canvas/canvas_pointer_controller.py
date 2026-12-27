@@ -459,6 +459,16 @@ class CanvasPointerController:
 
     def mouse_release_event(self, event, *, base_mouse_release_event) -> None:
         active_tool = getattr(self.tool_controller, "active", None)
+        if (
+            event.button() != Qt.MouseButton.LeftButton
+            and event.buttons() & Qt.MouseButton.LeftButton
+            and active_tool
+            and active_tool.has_active_gesture
+        ):
+            # A secondary click must neither finish the left drag nor cancel
+            # it as an off-sheet release. Qt still owns the secondary click.
+            base_mouse_release_event(event)
+            return
         if active_tool and self._tool_draws_on_sheet(active_tool):
             scene_pos = self.hit_testing_service.scene_pos_from_event(event)
             if self._outside_sheet(scene_pos):
