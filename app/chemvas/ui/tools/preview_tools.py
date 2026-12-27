@@ -84,7 +84,7 @@ class PreviewDragTool(Tool):
     def on_mouse_press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
             return False
-        self._start_pos = self.context.scene_pos_from_event(event)
+        self._start_pos = self._drag_scene_pos(event, press=True)
         self._preview_pos = None
         self._press_view_pos = QPointF(event.position())
         self._drag_threshold_exceeded = False
@@ -97,7 +97,7 @@ class PreviewDragTool(Tool):
         if self._start_pos is None:
             return False
         self._update_drag_distance(event)
-        self._preview_pos = self.context.scene_pos_from_event(event)
+        self._preview_pos = self._drag_scene_pos(event)
         return self._redraw_preview()
 
     def _redraw_preview(self) -> bool:
@@ -112,7 +112,7 @@ class PreviewDragTool(Tool):
         if self._start_pos is None:
             return False
         self._update_drag_distance(event)
-        end_pos = self.context.scene_pos_from_event(event)
+        end_pos = self._drag_scene_pos(event)
         self._clear_preview()
         try:
             self._commit_drag(end_pos)

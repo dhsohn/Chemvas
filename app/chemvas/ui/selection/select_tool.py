@@ -28,8 +28,6 @@ class SelectTool(SelectionDragMixin, Tool):
         super().__init__("select", canvas, context=context)
         self._drag_transaction = None
         self._press_pixel: QPoint | None = None
-        self._pointer_pixel: QPoint | None = None
-        self._pointer_scene_pos: QPointF | None = None
         self._active_handle: QGraphicsItem | None = None
         self._handle_target = None
         self._handle_before_state: dict | None = None
@@ -326,15 +324,6 @@ class SelectTool(SelectionDragMixin, Tool):
         else:
             canvas.services.handle_overlay_service.show_endpoint_handles(item)
 
-    def _drag_scene_pos(self, event) -> QPointF:
-        # A view change can put a different scene point under a stationary
-        # pointer. Only a new viewport pixel should change the drag preview.
-        pixel = event.position().toPoint()
-        if self._pointer_pixel != pixel or self._pointer_scene_pos is None:
-            self._pointer_scene_pos = self.context.scene_pos_from_event(event)
-            self._pointer_pixel = pixel
-        return self._pointer_scene_pos
-
     @override
     def on_mouse_press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -343,8 +332,7 @@ class SelectTool(SelectionDragMixin, Tool):
         # overwrite the only savepoint for the prior interaction.
         self._cancel_active_interaction()
         self._press_pixel = event.position().toPoint()
-        self._pointer_scene_pos = None
-        press_pos = self._drag_scene_pos(event)
+        press_pos = self._drag_scene_pos(event, press=True)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             item = self.context.item_at_event(event)
             if self.context.toggle_item_selection(item):

@@ -251,6 +251,9 @@ class _Event:
     def button(self):
         return self._button
 
+    def position(self):
+        return self.pos
+
     def modifiers(self):
         return self._modifiers
 

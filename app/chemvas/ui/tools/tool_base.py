@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, QPointF, Qt
 
 if TYPE_CHECKING:
     from chemvas.ui.tools.tool_context import ToolContext
@@ -22,6 +22,17 @@ class Tool:
             else (context.canvas if context is not None else None)
         )
         self._context = context
+        self._pointer_pixel: QPoint | None = None
+        self._pointer_scene_pos: QPointF | None = None
+
+    def _drag_scene_pos(self, event, *, press: bool = False) -> QPointF:
+        # A view change can put a different scene point under a stationary
+        # pointer. Only a new viewport pixel should change this drag's target.
+        pixel = event.position().toPoint()
+        if press or self._pointer_pixel != pixel or self._pointer_scene_pos is None:
+            self._pointer_scene_pos = self.context.scene_pos_from_event(event)
+            self._pointer_pixel = pixel
+        return self._pointer_scene_pos
 
     @property
     def context(self) -> ToolContext:

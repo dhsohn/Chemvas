@@ -238,7 +238,7 @@ class BondTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         self._clear_existing_selection()
-        press_pos = self.context.scene_pos_from_event(event)
+        press_pos = self._drag_scene_pos(event, press=True)
         item, atom_id = self._pointer_target(press_pos)
         if item is None:
             item = self.context.preferred_structure_item_at_scene_pos(press_pos)
@@ -270,14 +270,15 @@ class BondTool(Tool):
     def on_mouse_move(self, event) -> bool:
         if self._start_pos is None:
             return False
+        pos = self._drag_scene_pos(event)
         if self._chain_mode(event):
-            chain = self._zigzag_chain(self.context.scene_pos_from_event(event))
+            chain = self._zigzag_chain(pos)
             if chain is not None:
                 self._set_chain_preview(chain)
                 self._previewed_chain = True
                 self.canvas.viewport().update()
                 return True
-        snapped = self._drag_endpoint(self.context.scene_pos_from_event(event))
+        snapped = self._drag_endpoint(pos)
         # Atom targets keep their exact geometry; they are not angle snaps.
         target_atom = self.context.find_atom_near(
             snapped.x(),
@@ -302,7 +303,7 @@ class BondTool(Tool):
             # Only the left release that began the gesture ends it; another
             # button released mid-drag must not commit the unfinished bond.
             return False
-        release_pos = self.context.scene_pos_from_event(event)
+        release_pos = self._drag_scene_pos(event)
         short_gesture = is_short_bond_gesture(
             (self._press_scene_pos.x(), self._press_scene_pos.y())
             if self._press_scene_pos is not None

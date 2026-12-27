@@ -14,6 +14,7 @@ from chemvas.ui.window.main_window_ports import (
     cut_selection_for_window,
     group_selection_for_window,
     paste_selection_for_window,
+    set_zoom_percent_for_window,
 )
 from tests.document_file_helpers import read_document
 from tests.gui_workflow_support import app as app
@@ -397,6 +398,36 @@ def test_middle_click_during_left_drag_keeps_edit_pending(drawing, qt_errors, ki
     assert snapshot() == initial
     history.redo()
     assert snapshot() == finished
+
+
+@pytest.mark.parametrize("kind", ["arrow", "line", "shape", "ts_bracket", "bond"])
+def test_zoom_before_stationary_release_preserves_the_drawn_geometry(
+    drawing, qt_errors, kind
+):
+    window, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool(kind)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    results = []
+    view = canvas.viewport()
+    for zoom in (False, True):
+        set_zoom_percent_for_window(window, 285)
+        canvas.centerOn(0, 0)
+        start = canvas.mapFromScene(QPointF(40, -18))
+        end = canvas.mapFromScene(QPointF(48, 20))
+        QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(view, end)
+        if zoom:
+            preview_point = canvas.mapToScene(end)
+            QTest.keyClick(canvas, Qt.Key.Key_F5)
+            assert canvas.mapToScene(end) != preview_point
+        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+        assert not qt_errors
+        results.append(snapshot())
+        assert results[-1] != before
+        canvas.services.history_service.undo()
+        assert snapshot() == before
+    assert results[1] == results[0]
 
 
 @pytest.mark.parametrize("kind", ["line_bold", "arc_180_left"])
