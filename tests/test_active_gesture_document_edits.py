@@ -370,6 +370,43 @@ def test_other_keyboard_document_edits_do_not_keep_stale_gesture(
     assert canvas.services.canvas_document_session_service.snapshot_state() == expected
 
 
+@pytest.mark.parametrize("kind", ["line_bold", "arc_180_left"])
+def test_shift_updates_a_stationary_drawing_preview(drawing, qt_errors, kind):
+    _window, canvas = drawing
+    tools = canvas.services.tool_mode_controller
+    if kind == "line_bold":
+        tools.set_line_kind(kind)
+    else:
+        tools.set_arrow_type(kind)
+    tool = canvas.services.tool_controller.active
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    start = canvas.mapFromScene(QPointF(-60, 0))
+    end = canvas.mapFromScene(QPointF(60, 10))
+    left = Qt.MouseButton.LeftButton
+    QTest.mousePress(canvas.viewport(), left, pos=start)
+    QTest.mouseMove(canvas.viewport(), end)
+    record = canvas.services.arrow_build_service.record
+    raw = record(tool._preview_item)
+    QTest.keyPress(canvas, Qt.Key.Key_Shift)
+    locked = record(tool._preview_item)
+    QTest.keyRelease(canvas, Qt.Key.Key_Shift)
+    unlocked = record(tool._preview_item)
+    history.verify_stack_snapshot(stacks)
+    QTest.mouseRelease(canvas.viewport(), left, pos=end)
+    assert not qt_errors
+    assert raw.kind == kind and raw.end[1] != raw.start[1]
+    if kind == "line_bold":
+        assert locked.end[1] == pytest.approx(locked.start[1])
+    else:
+        assert locked.kind == "arc_180_right"
+    assert unlocked == raw
+    (item,) = canvas.runtime_state.arrow_items()
+    assert record(item) == unlocked
+    history.undo()
+    assert not canvas.runtime_state.arrow_items()
+
+
 def test_shift_modifier_does_not_cancel_active_rotation(drawing, qt_errors):
     _window, canvas = drawing
     point, item = populate(canvas, "molecule")

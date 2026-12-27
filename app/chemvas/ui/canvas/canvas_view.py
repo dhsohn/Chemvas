@@ -118,6 +118,17 @@ class CanvasView(QGraphicsView):
         except Exception:
             self._report_input_event_failure(event, "key-press")
 
+    @override
+    def keyReleaseEvent(self, event) -> None:
+        try:
+            controller = input_controller_for_view(self)
+            if controller is None or not controller.handle_shift_preview(
+                event, pressed=False
+            ):
+                super().keyReleaseEvent(event)
+        except Exception:
+            self._report_input_event_failure(event, "key-release")
+
     def _report_input_event_failure(self, event, phase: str) -> None:
         # PyQt6 treats an exception escaping a Python virtual-method override
         # as fatal (qFatal/SIGABRT). Editing services own their transactions;

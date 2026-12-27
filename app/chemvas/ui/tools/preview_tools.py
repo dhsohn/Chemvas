@@ -29,7 +29,7 @@ class PreviewDragTool(Tool):
     def __init__(self, name: str, canvas, *, context=None) -> None:
         super().__init__(name, canvas, context=context)
         self._start_pos: QPointF | None = None
-        self._press_pos: QPointF | None = None
+        self._preview_pos: QPointF | None = None
         self._press_view_pos: QPointF | None = None
         self._drag_threshold_exceeded = False
         self._preview_item = None
@@ -47,7 +47,7 @@ class PreviewDragTool(Tool):
     def deactivate(self) -> None:
         self._clear_preview()
         self._start_pos = None
-        self._press_pos = None
+        self._preview_pos = None
         self._press_view_pos = None
         self._drag_threshold_exceeded = False
 
@@ -64,7 +64,7 @@ class PreviewDragTool(Tool):
         then the one point the release may not take, and the click would
         commit a stub instead of reading as a click.
         """
-        if self._start_pos is None or self._press_pos is None:
+        if self._start_pos is None or self._press_view_pos is None:
             return None
         return self._start_pos if not self._drag_threshold_exceeded else None
 
@@ -85,7 +85,7 @@ class PreviewDragTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         self._start_pos = self.context.scene_pos_from_event(event)
-        self._press_pos = QPointF(self._start_pos)
+        self._preview_pos = None
         self._press_view_pos = QPointF(event.position())
         self._drag_threshold_exceeded = False
         if self.snap_start_point:
@@ -97,9 +97,14 @@ class PreviewDragTool(Tool):
         if self._start_pos is None:
             return False
         self._update_drag_distance(event)
-        current_pos = self.context.scene_pos_from_event(event)
+        self._preview_pos = self.context.scene_pos_from_event(event)
+        return self._redraw_preview()
+
+    def _redraw_preview(self) -> bool:
+        if self._preview_pos is None:
+            return False
         self._clear_preview()
-        self._preview_item = self._build_preview(current_pos)
+        self._preview_item = self._build_preview(self._preview_pos)
         return True
 
     @override
@@ -113,7 +118,7 @@ class PreviewDragTool(Tool):
             self._commit_drag(end_pos)
         finally:
             self._start_pos = None
-            self._press_pos = None
+            self._preview_pos = None
             self._press_view_pos = None
             self._drag_threshold_exceeded = False
         return True
@@ -140,6 +145,13 @@ class ArrowTool(PreviewDragTool):
     def _read_arc_mirror(self, event) -> None:
         # Shift while dragging bulges an arc to the other side of the drag.
         self._mirror_arc = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
+
+    @override
+    def on_shift_changed(self, pressed: bool) -> bool:
+        if self._arrow_type() not in VALID_ARC_KINDS or self._mirror_arc == pressed:
+            return False
+        self._mirror_arc = pressed
+        return self._redraw_preview()
 
     @override
     def on_mouse_move(self, event) -> bool:

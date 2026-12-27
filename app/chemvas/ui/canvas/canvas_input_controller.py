@@ -99,6 +99,19 @@ class CanvasInputController:
     def atom_labels(self):
         return self.canvas.services.atom_label_service
 
+    def handle_shift_preview(self, event: QKeyEvent, *, pressed: bool) -> bool:
+        if event.key() != Qt.Key.Key_Shift or event.isAutoRepeat():
+            return False
+        tool = self.canvas.services.tool_controller.active
+        if (
+            tool is None
+            or not tool.has_active_gesture
+            or not tool.on_shift_changed(pressed)
+        ):
+            return False
+        event.accept()
+        return True
+
     def key_press_event(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:
             self._cancel_interaction()
@@ -121,6 +134,8 @@ class CanvasInputController:
                     event.accept()
                     return
             QGraphicsView.keyPressEvent(self.canvas, event)
+            return
+        if self.handle_shift_preview(event, pressed=True):
             return
         self.hover.refresh()
         if event.matches(QKeySequence.StandardKey.Undo):

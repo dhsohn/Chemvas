@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Line angles and arc arrow previews now update when you press or release
+  Shift during a drag, even while the pointer stays still.
 - Undoing a color change to atoms or bonds now clears the modified indicator
   when the drawing matches the saved file. Reapplying the same color to
   atoms, bonds or individually colored charge marks keeps Redo.

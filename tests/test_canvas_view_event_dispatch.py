@@ -182,10 +182,31 @@ def test_key_press_goes_to_the_input_controller_or_to_qt(view) -> None:
         base.assert_called_once_with(event)
 
 
+@pytest.mark.parametrize("handled", [False, True])
+def test_key_release_passes_unhandled_keys_to_qt(view, handled) -> None:
+    controller = SimpleNamespace(handle_shift_preview=mock.Mock(return_value=handled))
+    event = object()
+    with mock.patch.object(QGraphicsView, "keyReleaseEvent", new=mock.Mock()) as base:
+        with _attached(keyboard=controller):
+            view.keyReleaseEvent(event)
+        controller.handle_shift_preview.assert_called_once_with(event, pressed=False)
+        if handled:
+            base.assert_not_called()
+        else:
+            base.assert_called_once_with(event)
+
+        base.reset_mock()
+        with _attached():
+            view.keyReleaseEvent(event)
+        base.assert_called_once_with(event)
+
+
 @pytest.mark.parametrize("notification_fails", [False, True])
-def test_failed_key_handler_is_reported_and_consumed(view, notification_fails) -> None:
+@pytest.mark.parametrize("method", ["keyPressEvent", "keyReleaseEvent"])
+def test_failed_key_handler_is_reported_and_consumed(view, notification_fails, method):
     controller = SimpleNamespace(
-        key_press_event=mock.Mock(side_effect=ValueError("invalid edit"))
+        key_press_event=mock.Mock(side_effect=ValueError("invalid edit")),
+        handle_shift_preview=mock.Mock(side_effect=ValueError("invalid preview")),
     )
     event = SimpleNamespace(accept=mock.Mock())
     with (
@@ -198,7 +219,7 @@ def test_failed_key_handler_is_reported_and_consumed(view, notification_fails) -
             else None,
         ) as notify,
     ):
-        view.keyPressEvent(event)
+        getattr(view, method)(event)
 
     notify.assert_called_once_with(
         view, "The current interaction could not be completed. Try again."

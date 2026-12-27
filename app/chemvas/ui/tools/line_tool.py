@@ -34,6 +34,13 @@ class LineTool(PreviewDragTool):
     def _read_angle_lock(self, event) -> None:
         self._angle_locked = bool(event.modifiers() & Qt.KeyboardModifier.ShiftModifier)
 
+    @override
+    def on_shift_changed(self, pressed: bool) -> bool:
+        if self._angle_locked == pressed:
+            return False
+        self._angle_locked = pressed
+        return self._redraw_preview()
+
     def _end_point(self, current_pos: QPointF) -> QPointF:
         click_end = self._click_end_or_none(current_pos)
         if click_end is not None:

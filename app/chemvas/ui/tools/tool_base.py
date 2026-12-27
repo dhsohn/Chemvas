@@ -54,6 +54,10 @@ class Tool:
     def on_mouse_move(self, event) -> bool:
         return False
 
+    def on_shift_changed(self, pressed: bool) -> bool:
+        """Redraw a live drag if Shift affects its geometry."""
+        return False
+
     def on_mouse_release(self, event) -> bool:
         return False
 
