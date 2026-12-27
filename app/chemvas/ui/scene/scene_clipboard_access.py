@@ -132,19 +132,32 @@ def build_selection_clipboard_payload_for_canvas(
                 f"Cannot copy this bond. {reason}. Correct its style first."
             )
     preserve_native_clipboard_selection(canvas, payload, image_records)
-    if "native_structure" in payload:
+    if payload["atoms"]:
         selected = {atom["id"] for atom in payload["atoms"]}
-        discard_partial_attributes(
-            payload,
-            {
-                endpoint
-                for bond in bonds
-                if bond is not None and (bond.a in selected) != (bond.b in selected)
-                for endpoint in (bond.a, bond.b)
-                if endpoint in selected
-            },
-            ((bond.a, bond.b) for bond in bonds if bond is not None),
-        )
+        partial = {
+            endpoint
+            for bond in bonds
+            if bond is not None and (bond.a in selected) != (bond.b in selected)
+            for endpoint in (bond.a, bond.b)
+            if endpoint in selected
+        }
+        if "native_structure" in payload:
+            discard_partial_attributes(
+                payload,
+                partial,
+                ((bond.a, bond.b) for bond in bonds if bond is not None),
+            )
+        elif partial:
+            # Only reveal carbons that lost their last visible connection in
+            # this copy. Preserve authored hidden atoms and attached marks.
+            for edge in payload["bonds"]:
+                partial.discard(edge["a"])
+                partial.discard(edge["b"])
+            for mark in payload["marks"]:
+                partial.discard(mark.get("atom_id"))
+            for atom in payload["atoms"]:
+                if atom["id"] in partial and atom["element"] == "C":
+                    atom["explicit_label"] = True
     if "native_structure" in payload and any(
         item.get("kind") == "image" for item in payload["scene_items"]
     ):

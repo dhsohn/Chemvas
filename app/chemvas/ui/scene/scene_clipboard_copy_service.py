@@ -2,6 +2,9 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from PyQt6.QtGui import QColor
+
+from chemvas.ui.canvas.graphics_items import AtomDotItem, AtomLabelItem
 from chemvas.ui.export.export_scope import exported_scene, item_export_bounds
 from chemvas.ui.scene.scene_clipboard_copy_io import build_clipboard_mime_data
 from chemvas.ui.scene.scene_clipboard_transaction_logic import (
@@ -14,6 +17,30 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
 
+def _copied_carbon_labels(canvas, items, payload: dict | None) -> list[AtomLabelItem]:
+    """Draw newly explicit carbons in the clipboard image without editing the model."""
+    if not payload:
+        return []
+    colors = {
+        atom["id"]: atom["color"]
+        for atom in payload.get("atoms", ())
+        if atom.get("explicit_label") and atom.get("element") == "C"
+    }
+    labels = []
+    for item in items:
+        if not isinstance(item, AtomDotItem) or item.data(1) not in colors:
+            continue
+        label = AtomLabelItem()
+        label.setFont(canvas.renderer.atom_font())
+        label.setDefaultTextColor(QColor(colors[item.data(1)]))
+        label.setPlainText("C")
+        label.setZValue(item.zValue())
+        point = item.scenePos()
+        canvas.render_context.atom_labels.position_label(label, point.x(), point.y())
+        labels.append(label)
+    return labels
+
+
 def copy_selection_to_clipboard_for_canvas(
     canvas,
     *,
@@ -24,6 +51,8 @@ def copy_selection_to_clipboard_for_canvas(
     if not items:
         return False
     payload = payload_provider()
+    labels = _copied_carbon_labels(canvas, items, payload)
+    items = [*items, *labels]
     bond_line_width = canvas.renderer.style.bond_line_width
     # Ignore unpainted frames and shapes when sizing a raster. Keep the
     # full native selection, even when none of its items paint.
@@ -41,14 +70,24 @@ def copy_selection_to_clipboard_for_canvas(
     )
     if plan is None:
         return False
-    with exported_scene(canvas.scene(), items):
-        mime_data = build_clipboard_mime_data(
-            canvas,
-            items=items,
-            plan=plan,
-            payload_mime_type=str(canvas.CLIPBOARD_SELECTION_MIME),
-            bond_line_width=bond_line_width,
-        )
+    scene = canvas.scene()
+    if scene is None:
+        return False
+    try:
+        for label in labels:
+            scene.addItem(label)
+        with exported_scene(scene, items):
+            mime_data = build_clipboard_mime_data(
+                canvas,
+                items=items,
+                plan=plan,
+                payload_mime_type=str(canvas.CLIPBOARD_SELECTION_MIME),
+                bond_line_width=bond_line_width,
+            )
+    finally:
+        for label in labels:
+            if label.scene() is scene:
+                scene.removeItem(label)
     paste_source_json, paste_count = clipboard_copy_cache_values(plan.payload_json)
     canvas.runtime_state.scene_clipboard_state.record_paste_source(
         paste_source_json, paste_count

@@ -307,6 +307,9 @@ def test_qt_rubber_band_note_copy_omits_selection_frame(canvas, app):
 
 
 def test_copy_failure_restores_visibility_and_outline_and_keeps_clipboard(canvas):
+    ids, _ = _ring(canvas)
+    carbon = canvas.runtime_state.atom_graphics_state.atom_dots[ids[0]]
+    carbon.setSelected(True)
     note = canvas.services.scene_item_controller.create_scene_item_from_state(
         {"text": "Scheme 1", "x": 10, "y": 10, "kind": "note"}
     )
@@ -316,6 +319,7 @@ def test_copy_failure_restores_visibility_and_outline_and_keeps_clipboard(canvas
     note.setSelected(True)
     clipboard = Mock()
     state = snapshot_canvas_document_state(canvas)
+    items = set(canvas.scene().items())
     with patch(
         "chemvas.ui.scene.scene_clipboard_copy_service.build_clipboard_mime_data",
         side_effect=ValueError("renderer failed"),
@@ -328,10 +332,63 @@ def test_copy_failure_restores_visibility_and_outline_and_keeps_clipboard(canvas
                     canvas
                 ).selection_payload_for_clipboard,
             )
-    assert note.isSelected() and other.isVisible()
+    assert set(canvas.scene().items()) == items
+    assert carbon.isSelected() and note.isSelected() and other.isVisible()
     assert not note._outline_mode
     assert snapshot_canvas_document_state(canvas) == state
     clipboard.setMimeData.assert_not_called()
+
+
+@pytest.mark.parametrize(
+    "indices, visible", [([0], {0}), ([0, 2, 3], {0}), ([1, 3], {1, 3})]
+)
+def test_carbon_copied_without_its_bonds_is_visible_in_each_format(
+    canvas, indices, visible
+):
+    ids, _ = _ring(canvas)
+    for index in indices:
+        canvas.runtime_state.atom_graphics_state.atom_dots[ids[index]].setSelected(True)
+    before = snapshot_canvas_document_state(canvas)
+    original_items = set(canvas.scene().items())
+    mime = _copy(canvas)
+    encoded = bytes(mime.data(canvas.CLIPBOARD_SELECTION_MIME)).decode()
+    payload = json.loads(encoded)
+    assert {a["id"] for a in payload["atoms"] if a["explicit_label"]} == visible
+    assert mime.hasFormat("image/svg+xml") and mime.hasFormat("application/pdf")
+    assert any(_image_bytes(mime.imageData())[3::4])
+    assert set(canvas.scene().items()) == original_items
+    assert snapshot_canvas_document_state(canvas) == before
+    assert selected_ids_for(canvas) == (set(indices), set())
+
+    target = build_canvas_view()
+    try:
+        assert (
+            target.services.scene_clipboard_controller.paste_selection_from_clipboard(
+                payload_provider=lambda: (payload, encoded)
+            )
+        )
+        labels = target.runtime_state.atom_graphics_state.atom_items
+        assert [label.toPlainText() for label in labels.values()] == ["C"] * len(
+            visible
+        )
+        target.services.history_service.undo()
+        assert not target.model.atoms
+        target.services.history_service.redo()
+        assert len(target.runtime_state.atom_graphics_state.atom_items) == len(visible)
+    finally:
+        target.close()
+        target.deleteLater()
+
+
+def test_copy_leaves_intentionally_hidden_and_marked_carbons_alone(canvas):
+    ids, _ = _ring(canvas)
+    hidden = canvas.services.canvas_atom_mutation_service.add_atom("C", 100, 0)
+    add_mark_for_atom_for(canvas, ids[0], QPointF(50, -10), kind="plus")
+    for atom_id in (ids[0], hidden):
+        canvas.runtime_state.atom_graphics_state.atom_dots[atom_id].setSelected(True)
+    payload = SceneClipboardController(canvas).selection_payload_for_clipboard()
+    assert len(payload["marks"]) == 1
+    assert not any(a["explicit_label"] for a in payload["atoms"])
 
 
 def test_partial_ring_does_not_copy_whole_fill_or_unselected_atom(canvas):

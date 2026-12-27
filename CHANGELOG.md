@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Copy and Cut show a C in the pasted fragment and clipboard image when
+  an unmarked carbon loses all of its bonds in the selection.
 - Opening a MOL file shows the C symbol on isolated carbon atoms so they
   remain visible on the canvas and in exported figures.
 - Unbonded atoms and ions keep their spacing when you export a MOL file
