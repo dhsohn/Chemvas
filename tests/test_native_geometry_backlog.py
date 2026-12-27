@@ -51,6 +51,38 @@ def test_dimethyl_shortcut_places_two_distinct_outward_branches(canvas, size):
     assert snapshot()["model"] == after
 
 
+@pytest.mark.parametrize("size", [3, 4, 5])
+@pytest.mark.parametrize(
+    "cyclic,style", [(False, "single"), (True, "single"), (False, "wedge")]
+)
+def test_repeated_sprout_leaves_existing_branch_in_place(canvas, size, cyclic, style):
+    ids, _ = _plain_ring(canvas, size=size)
+    build = canvas.services.structure_build_service
+    build.sprout_bond_from_atom(ids[0], style="single", order=1)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()["model"]
+    existing = {key: (atom.x, atom.y) for key, atom in canvas.model.atoms.items()}
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    build.sprout_bond_from_atom(ids[0], style=style, order=1, cyclic=cyclic)
+    assert len(canvas.model.atoms) == size + 2
+    assert canvas.model.bonds[-2].style == "single"
+    assert canvas.model.bonds[-1].style == style
+    assert len(history.state.history) == count + 1
+    for key, point in existing.items():
+        atom = canvas.model.atoms[key]
+        assert (atom.x, atom.y) == point
+    (new_id,) = set(canvas.model.atoms) - existing.keys()
+    end = canvas.model.atoms[new_id]
+    assert end.x > existing[ids[0]][0]
+    assert min(math.dist((end.x, end.y), p) for p in existing.values()) > 10
+    after = snapshot()["model"]
+    history.undo()
+    assert snapshot()["model"] == before
+    history.redo()
+    assert snapshot()["model"] == after
+
+
 @pytest.mark.parametrize("blocked", [False, True])
 def test_dimethyl_avoids_existing_atoms_or_leaves_no_partial_edit(canvas, blocked):
     ids, _ = _plain_ring(canvas, size=4)

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Drawing a second branch at a small ring vertex now chooses an open
+  direction, keeping the first bond and its style intact.
 - Pressing 9 on a ring atom now places two separately editable methyl
   branches outside the ring instead of drawing one over the other or inside.
 - Applying bold, italic, superscript or subscript to a mixed selection

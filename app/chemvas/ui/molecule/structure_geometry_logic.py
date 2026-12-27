@@ -20,6 +20,25 @@ if TYPE_CHECKING:
 
 Point = tuple[float, float]
 MergeEntry = tuple[int, float, float]
+BOND_ENDPOINT_TOLERANCE_RATIO = 0.1
+
+
+def unoccupied_bond_angle(angle: float, vectors: Sequence[Point]) -> float:
+    """Keep a new branch from retracing a bond at a crowded atom."""
+    if len(vectors) < 3:
+        return angle
+
+    def clearance(degrees: float) -> float:
+        radians = math.radians(degrees)
+        direction = (math.cos(radians), math.sin(radians))
+        return min(math.dist(direction, vector) for vector in vectors)
+
+    # Compare unit directions at the endpoint snap tolerance. Only avoid
+    # directly bonded neighbours, so intentionally closing a ring still works.
+    if clearance(angle) > BOND_ENDPOINT_TOLERANCE_RATIO:
+        return angle
+    candidates = (angle + delta for delta in (60, -60, 120, -120, 180))
+    return max(candidates, key=clearance)
 
 
 def compute_sprout_bond_endpoint(
@@ -61,7 +80,7 @@ def compute_sprout_bond_endpoint(
             angle = math.degrees(math.atan2(-sy, -sx))
         else:
             angle = math.degrees(math.atan2(vectors[0][1], vectors[0][0])) + 120.0
-    snap_angle = round(angle / 60.0) * 60.0
+    snap_angle = unoccupied_bond_angle(round(angle / 60.0) * 60.0, vectors)
     rad = math.radians(snap_angle)
     return _uncrossed_sprout_endpoint(
         atom_id,
@@ -348,10 +367,12 @@ def _bond_endpoints(
 
 
 __all__ = [
+    "BOND_ENDPOINT_TOLERANCE_RATIO",
     "compute_dimethyl_endpoints",
     "compute_free_benzene_ring_points",
     "compute_regular_ring_points_for_atom",
     "compute_regular_ring_points_for_bond",
     "compute_sprout_bond_endpoint",
     "compute_template_points_for_bond",
+    "unoccupied_bond_angle",
 ]
