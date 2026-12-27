@@ -53,6 +53,19 @@ class StructurePayloadLogicTest(unittest.TestCase):
         self.assertEqual(submodel.bonds[0].style, "double")
         self.assertEqual(submodel.bonds[0].color, "#222222")
 
+    def test_mixed_selection_keeps_the_intervening_stereobond(self) -> None:
+        model = self._example_model()
+        outside = model.add_atom("Cl", 40.0, 0.0)
+        model.add_bond(2, outside)
+
+        submodel, annotations = build_mol_export_payload(
+            model, {2}, {0}, {2: ["plus"]}, bounds_getter=self._bounds_for
+        )
+
+        self.assertEqual(sorted(submodel.atoms), [0, 1, 2])
+        self.assertEqual(submodel.bonds, model.bonds[:2])
+        self.assertEqual(annotations, {2: {"formal_charge": 1}})
+
     def test_build_structure_payload_remaps_annotation_ids(self) -> None:
         model = self._example_model()
         mark_kinds_by_atom = {

@@ -91,6 +91,37 @@ def _ring(canvas):
     return ids, fill
 
 
+@pytest.mark.parametrize(
+    "edges, atom_count, orders",
+    [((0,), 2, [1]), ((0, 2), 4, [1, 2, 1]), ((0, 2, 4), 6, [1, 2, 1, 2, 1, 2])],
+)
+def test_selected_ring_bonds_export_the_same_structure_as_copy(
+    canvas, tmp_path, edges, atom_count, orders
+):
+    from chemvas.core.molfile import read_molfile
+
+    ids, _ = _ring(canvas)
+    extra = canvas.services.canvas_atom_mutation_service.add_atom("Cl", 85, 0)
+    branch = add_bond_for(canvas, ids[0], extra)
+    canvas.bond_renderer.add_bond_graphics(branch)
+    for edge in edges:
+        canvas.runtime_state.bond_graphics_state.bond_items.get(edge, [])[
+            0
+        ].setSelected(True)
+    payload = SceneClipboardController(canvas).selection_payload_for_clipboard()
+    path = tmp_path / "selection.mol"
+    canvas.services.canvas_document_session_service.export_mol(
+        str(path), selected_only=True
+    )
+    model = read_molfile(path)
+    assert len(model.atoms) == atom_count
+    assert [bond.order for bond in model.bonds] == orders
+    assert [(bond.a, bond.b, bond.order) for bond in model.bonds] == [
+        (bond["a"], bond["b"], bond["order"]) for bond in payload["bonds"]
+    ]
+    assert selected_ids_for(canvas) == (set(), set(edges))
+
+
 def test_atom_only_selection_copies_induced_bonds_and_complete_ring(canvas, tmp_path):
     ids, fill = _ring(canvas)
     # A neighbouring branch and its annotation must not expand this to a component.

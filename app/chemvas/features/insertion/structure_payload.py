@@ -37,8 +37,7 @@ def build_submodel(
     *,
     bounds_getter: BoundsGetter,
 ) -> tuple[MoleculeModel, Bounds, dict[int, int]]:
-    selected_bond_ids = tuple(bond_ids)
-    selected_atoms = expand_atom_ids_for_structure(model, atom_ids, selected_bond_ids)
+    selected_atoms = expand_atom_ids_for_structure(model, atom_ids, bond_ids)
     submodel = MoleculeModel()
     id_map: dict[int, int] = {}
 
@@ -51,13 +50,10 @@ def build_submodel(
         submodel.atoms[new_id].explicit_label = atom.explicit_label
         id_map[old_id] = new_id
 
-    if selected_bond_ids:
-        for bond_id in selected_bond_ids:
-            _append_selected_bond(submodel, model, id_map, bond_id)
-    else:
-        for bond in model.bonds:
-            if bond is None:
-                continue
+    # Match Copy and the selection outline, including bonds between the
+    # endpoints of separately selected edges.
+    for bond in model.bonds:
+        if bond is not None:
             _append_bond_copy(submodel, id_map, bond)
 
     return submodel, bounds_getter(selected_atoms), id_map
@@ -135,20 +131,6 @@ def build_mol_export_payload(
             bounds_getter=bounds_getter,
         )
     return export_model, atom_annotations
-
-
-def _append_selected_bond(
-    submodel: MoleculeModel,
-    model: MoleculeModel,
-    id_map: Mapping[int, int],
-    bond_id: int,
-) -> None:
-    if not (0 <= bond_id < len(model.bonds)):
-        return
-    bond = model.bonds[bond_id]
-    if bond is None:
-        return
-    _append_bond_copy(submodel, id_map, bond)
 
 
 def _append_bond_copy(
