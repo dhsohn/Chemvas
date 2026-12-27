@@ -426,6 +426,52 @@ def test_new_mark_avoids_nearby_ink(canvas, kind, obstacle):
     assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
+@pytest.mark.parametrize("zoom", [0.5, 4])
+@pytest.mark.parametrize("target", ["neighbour", "symbol"])
+def test_circled_mark_ownership_and_clearance_between_atoms(canvas, zoom, target):
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "N", "x": -10, "y": 0},
+                {"id": 1, "element": "N", "x": 10, "y": 0},
+                {"id": 2, "element": "C", "x": 20, "y": -17.32},
+                {"id": 3, "element": "C", "x": 20, "y": 17.32},
+            ],
+            "bonds": [{"a": 1, "b": i, "order": 1} for i in (0, 2, 3)],
+        }
+    )
+    canvas.services.canvas_document_session_service.apply_state(state)
+    set_zoom_for(canvas, zoom)
+    canvas.centerOn(0, 0)
+    QApplication.processEvents()
+    canvas.services.tool_mode_controller.set_mark_kind("circled_plus")
+    click(canvas, QPointF(-10, 0))
+    (first,) = canvas.runtime_state.mark_items()
+    assert first.data(1)["atom_id"] == 0
+    before = snapshot(canvas)
+    if target == "neighbour":
+        canvas.services.tool_mode_controller.set_mark_kind("circled_minus")
+        position = QPointF(10, 0)
+        expected = {0: {"formal_charge": 1}, 1: {"formal_charge": -1}}
+    else:
+        position = first.scenePos()
+        expected = {0: {"formal_charge": 2}}
+    cursor = canvas.mapToScene(canvas.mapFromScene(position))
+    canvas.services.hover.update_hover_highlight(cursor)
+    preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+    click(canvas, cursor)
+    _, second = canvas.runtime_state.mark_items()
+    assert second.scenePos() == preview
+    assert canvas.model.atom_annotations == expected
+    assert not first.export_scene_bounding_rect().intersects(
+        second.export_scene_bounding_rect()
+    )
+    assert snapshot(canvas)["marks"][0] == before["marks"][0]
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
 @pytest.mark.parametrize("text", ["++++++", "------", "+-", "-+"])
 def test_charge_shortcuts_are_visible_and_each_step_is_exactly_undoable(canvas, text):
     load(canvas)

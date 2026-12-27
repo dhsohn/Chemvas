@@ -24,6 +24,7 @@ from chemvas.ui.canvas.canvas_hit_testing_service import scene_items_in_rect_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
+from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     ChangeAtomLabelCommand,
@@ -176,6 +177,12 @@ class CanvasMarkSceneService:
                 if other.data(0) == "bond":
                     return True
                 if (
+                    other.data(0) == "mark"
+                    and other.data(1).get("atom_id") not in (None, atom_id)
+                    and ink.intersects(item_export_bounds(other))
+                ):
+                    return True
+                if (
                     other.data(0) == "atom"
                     and other.data(1) != atom_id
                     and isinstance(other, AtomLabelItem)
@@ -195,7 +202,7 @@ class CanvasMarkSceneService:
             *shortcut_mark_offset(
                 (atom.x, atom.y),
                 bounds(local_ink.boundingRect()),
-                [bounds(other.export_scene_bounding_rect()) for other in existing],
+                [bounds(item_export_bounds(other)) for other in existing],
                 bond_length=self.canvas.renderer.style.bond_length_px,
                 click_offset=tuple_offset,
                 preferred=(preferred.x(), preferred.y()),
@@ -206,7 +213,7 @@ class CanvasMarkSceneService:
     def find_atom_for_mark(
         self, pos: QPointF, *, kind: str | None = None
     ) -> int | None:
-        """Bind on a label or its own mark-placement corridor, not blank space."""
+        """A visible bound sign identifies its atom even nearer another label."""
         base_radius = self.canvas.renderer.style.bond_length_px * 0.35
         tolerance = max(
             self.canvas.renderer.style.bond_length_px * 0.05,
@@ -222,6 +229,13 @@ class CanvasMarkSceneService:
                 base_radius * 2,
             ),
         ):
+            if item.data(0) == "mark" and item_export_bounds(item).contains(pos):
+                owner = item.data(1).get("atom_id")
+                if (
+                    owner is not None
+                    and self.canvas.model.atom_for_id(owner) is not None
+                ):
+                    return owner
             if item.data(0) != "atom":
                 continue
             atom_id = item.data(1)
