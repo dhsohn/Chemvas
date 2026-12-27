@@ -71,8 +71,6 @@ def copy_selection_to_clipboard_for_canvas(
     if plan is None:
         return False
     scene = canvas.scene()
-    if scene is None:
-        return False
     try:
         for label in labels:
             scene.addItem(label)
@@ -86,8 +84,8 @@ def copy_selection_to_clipboard_for_canvas(
             )
     finally:
         for label in labels:
-            if label.scene() is scene:
-                scene.removeItem(label)
+            if (owner := label.scene()) is not None:
+                owner.removeItem(label)
     paste_source_json, paste_count = clipboard_copy_cache_values(plan.payload_json)
     canvas.runtime_state.scene_clipboard_state.record_paste_source(
         paste_source_json, paste_count
