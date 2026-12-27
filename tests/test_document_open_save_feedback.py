@@ -10,7 +10,8 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QPointF
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QPointF
 from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QMessageBox
 
 from chemvas.bootstrap.main_window import build_main_window
@@ -30,8 +31,7 @@ from chemvas.ui.window.recent_documents_store import record_recent
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
+def window(tmp_path, monkeypatch, qt_application):
     documents = tmp_path / "Documents"
     documents.mkdir()
     monkeypatch.setattr(
@@ -43,8 +43,11 @@ def window(tmp_path, monkeypatch):
     yield window
     for canvas in window.tab_references.all_canvases():
         window.services.canvas_document_service.mark_clean(canvas)
-    window.close()
-    app.processEvents()
+    assert window.close()
+    # Drain WA_DeleteOnClose while this window still owns its menu callbacks.
+    qt_application.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(window)
+    qt_application.processEvents()
 
 
 def _draw(window) -> None:
