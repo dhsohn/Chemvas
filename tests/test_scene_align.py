@@ -330,3 +330,45 @@ class AlignGuiTest(unittest.TestCase):
         self.assertAlmostEqual(gaps[0], gaps[1], places=6)
         self.assertEqual(starts[0], 0.0)
         self.assertEqual(starts[-1], 200.0)
+
+    def test_align_and_distribute_include_attached_reaction_conditions(self) -> None:
+        canvas = self.canvas
+        service = canvas.services.scene_decoration_service
+        left, middle, right = arrows = [
+            service.add_arrow(QPointF(x, 0), QPointF(x + 50, 0), "arrow")
+            for x in (-240, 60, 200)
+        ]
+        service.set_arrow_labels(left, {"above": "K_{2}CO_{3}, 1 equiv in DMSO"})
+        service.set_arrow_labels(middle, {"above": "MeOH\nreflux"})
+        note = canvas.services.note_controller.create_text_note(QPointF(-235, 15), "1a")
+        self._select(left, note)
+        self.assertTrue(group_selection_for(canvas))
+        self._select(*arrows, note)
+        controller = canvas.services.scene_transform_controller
+        snapshot = canvas.services.canvas_document_session_service.snapshot_state
+        before = snapshot()
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertTrue(controller.distribute_selected_items("horizontal"))
+
+        def bounds(arrow):
+            (label,) = arrow.childItems()
+            return arrow.sceneBoundingRect().united(label.export_scene_bounding_rect())
+
+        a, b, c = (
+            bounds(left).united(note.sceneBoundingRect()),
+            bounds(middle),
+            right.sceneBoundingRect(),
+        )
+        self.assertAlmostEqual(a.top(), b.top())
+        self.assertAlmostEqual(a.top(), c.top())
+        self.assertAlmostEqual(b.left() - a.right(), c.left() - b.right())
+        self.assertFalse(controller.align_selected_items("top"))
+        self.assertFalse(controller.distribute_selected_items("horizontal"))
+        after = snapshot()
+        history = canvas.services.history_service
+        history.undo()
+        history.undo()
+        self.assertEqual(snapshot(), before)
+        history.redo()
+        history.redo()
+        self.assertEqual(snapshot(), after)

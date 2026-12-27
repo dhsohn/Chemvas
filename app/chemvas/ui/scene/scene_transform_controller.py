@@ -21,6 +21,7 @@ from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import ArrowLabelItem, ArrowPathItem
 from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     SetSceneGeometryCommand,
@@ -489,7 +490,13 @@ class SceneTransformController:
                 item_rect = item.export_scene_bounding_rect()
             else:
                 item_rect = item.sceneBoundingRect()
-                if isinstance(item, NoteItem) and (box := item.data(20)) is not None:
+                if isinstance(item, ArrowPathItem):
+                    # The shaft excludes its labels. Space neighbouring objects
+                    # by the painted text, without the editor's empty margins.
+                    for child in item.childItems():
+                        if isinstance(child, ArrowLabelItem):
+                            item_rect = item_rect.united(item_export_bounds(child))
+                elif isinstance(item, NoteItem) and (box := item.data(20)) is not None:
                     # The note's own rectangle excludes padding and border.
                     # A hidden or fully transparent box contributes no bounds.
                     item_rect = item_rect.united(item_export_bounds(box))
