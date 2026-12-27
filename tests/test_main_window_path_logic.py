@@ -5,7 +5,7 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest import mock
 
-from chemvas.ui.window import main_window_path_logic
+from chemvas.features import cdxml_copy_paths
 from chemvas.ui.window.main_window_path_logic import (
     is_desktop_document_path,
     is_recent_document_path,
@@ -21,7 +21,7 @@ class MainWindowPathLogicTest(unittest.TestCase):
         # The names fit on Windows but exceed a Linux host's byte limit.
         windows = SimpleNamespace(name="nt", fsencode=os.fsencode)
         with (
-            mock.patch.object(main_window_path_logic, "os", windows),
+            mock.patch.object(cdxml_copy_paths, "os", windows),
             mock.patch.object(Path, "exists", return_value=False),
             mock.patch.object(Path, "is_symlink", return_value=False),
         ):
@@ -42,7 +42,7 @@ class MainWindowPathLogicTest(unittest.TestCase):
         )
         with (
             tempfile.TemporaryDirectory() as folder,
-            mock.patch.object(main_window_path_logic, "os", posix),
+            mock.patch.object(cdxml_copy_paths, "os", posix),
         ):
             source = Path(folder) / ("가" * 19 + ".cdxml")
             first = Path(suggested_partial_import_copy_path(str(source)))

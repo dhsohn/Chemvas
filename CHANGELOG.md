@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Extract Page and Replace Page now open the save dialog for multipage
+  CDXML files with long names. The suggested names keep the page number
+  or edited label and avoid existing files.
 - Esc in the bond length or atom field cancels the edit and returns
   keyboard shortcuts to the drawing. Changing tools after Esc no longer
   rescales the drawing or appends a shortcut key to the atom symbol.
