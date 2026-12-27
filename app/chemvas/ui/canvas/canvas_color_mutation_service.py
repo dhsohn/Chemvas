@@ -92,7 +92,7 @@ class UpdateBondColorCommand(HistoryCommand):
 
 
 class CanvasColorMutationService:
-    # Opaque pastel panels read as tinted paper behind a structure.
+    # New fills default to opaque pastel. Recoloring keeps any existing opacity.
     SHAPE_FILL_TINT = SHAPE_FILL_TINT
 
     def __init__(
@@ -190,7 +190,6 @@ class CanvasColorMutationService:
                     replace(
                         require_shape_record_for(self.canvas, item),
                         fill=fill.name(),
-                        fill_alpha=fill.alphaF(),
                     ),
                 ),
             )

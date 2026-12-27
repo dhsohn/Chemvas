@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Recoloring one or more shapes keeps each fill’s opacity, so objects
+  behind translucent shapes stay visible.
 - Changing the outline style of several selected shapes now takes one
   Undo or Redo for the whole selection.
 - Pasting into a zoomed or panned canvas scrolls to the new selection
