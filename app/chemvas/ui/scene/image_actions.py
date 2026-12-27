@@ -283,7 +283,18 @@ def image_properties_for_window(window: MainWindowLike) -> None:
     dialog = ImagePropertiesDialog(item.image_state(), window)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
+    before = item.sceneBoundingRect()
     try:
-        update_image_properties(canvas, item, dialog.image_state())
+        if not update_image_properties(canvas, item, dialog.image_state()):
+            return
     except ValueError as error:
         QMessageBox.warning(window, IMAGE_PROPERTIES_SPEC["title"], str(error))
+        return
+    # Follow the edited panel even if its group still spans the viewport.
+    # Leave the view alone while part of a large image remains visible.
+    bounds = item.sceneBoundingRect()
+    viewport = canvas.viewport()
+    if bounds != before and viewport is not None:
+        visible = canvas.mapToScene(viewport.rect()).boundingRect()
+        if not visible.intersects(bounds):
+            canvas.ensureVisible(item)

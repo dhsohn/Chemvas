@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
 
 from chemvas.domain.document import image_state_from_bytes
 from chemvas.ui.canvas.canvas_group_state import register_group_for
+from chemvas.ui.canvas.input_view_access import set_zoom_for
 from chemvas.ui.scene.image_actions import ImagePropertiesDialog
 from tests.document_file_helpers import read_document
 from tests.gui_workflow_support import app as app
@@ -159,6 +160,50 @@ def test_single_image_still_opens_directly(fresh_window, monkeypatch):
     monkeypatch.setattr(ImagePropertiesDialog, "exec", edit)
     _action(window).trigger()
     assert calls == [panels[0].image_state()]
+
+
+@pytest.mark.parametrize("count", [1, 2])
+def test_properties_keep_moved_image_in_view_at_high_zoom(
+    fresh_window, monkeypatch, count
+):
+    window, canvas = fresh_window
+    panels, _group_id = _panels(canvas, count=count)
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    viewport = canvas.viewport()
+    first = panels[0]
+    assert viewport.rect().contains(
+        canvas.mapFromScene(first.sceneBoundingRect().center())
+    )
+
+    def choose(_parent, _title, _label, values, *_args):
+        return values[0], True
+
+    def move(dialog):
+        dialog.fields["x"].setValue(-320)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(QInputDialog, "getItem", choose)
+    monkeypatch.setattr(ImagePropertiesDialog, "exec", move)
+    _action(window).trigger()
+    assert first.image_state()["x"] == -320
+    assert viewport.rect().contains(
+        canvas.mapFromScene(first.sceneBoundingRect().center())
+    )
+    assert canvas.transform().m11() == 4
+    assert all(item.isSelected() for item in panels)
+
+    canvas.centerOn(0, 0)
+    origin = canvas.mapFromScene(first.sceneBoundingRect().center())
+
+    def fade(dialog):
+        dialog.opacity.setValue(30)
+        return QDialog.DialogCode.Accepted
+
+    monkeypatch.setattr(ImagePropertiesDialog, "exec", fade)
+    _action(window).trigger()
+    assert first.opacity() == 0.3
+    assert canvas.mapFromScene(first.sceneBoundingRect().center()) == origin
 
 
 def test_real_chooser_and_property_dialog_preserve_group(fresh_window, app):

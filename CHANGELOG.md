@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Moving or resizing an image in Image Properties scrolls it back into
+  view if it would disappear offscreen, including within a group.
 - Accepting Image Properties without edits preserves the original opacity
   and Redo history even when the displayed percentage is rounded.
 - Export Figure now explains when rounding hides a height or font size
