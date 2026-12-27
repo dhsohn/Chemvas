@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor, QPainterPath
 from PyQt6.QtWidgets import QGraphicsLineItem
 
@@ -154,12 +154,7 @@ class SelectionOutlineService:
             item.data(0) in ROTATABLE_OBJECT_KINDS for item in object_items
         )
         if selection_frame_applies(len(atom_ids), rotatable_count):
-            turned_atom_ids, bound_marks, turned_items = rotation_targets_for(
-                self.canvas
-            )
-            frame_rect = self.selection_frame_rect(
-                turned_atom_ids, bound_marks + turned_items
-            )
+            frame_rect = self.current_selection_frame_rect()
             if frame_rect is not None:
                 self.add_selection_frame_overlay(frame_rect)
         emit_selection_info_for(self.canvas)
@@ -357,6 +352,10 @@ class SelectionOutlineService:
         ):
             add_item_to_canvas_scene(self.canvas, item)
             append_selection_outline_for(self.canvas, item)
+
+    def current_selection_frame_rect(self) -> QRectF | None:
+        atom_ids, bound_marks, items = rotation_targets_for(self.canvas)
+        return self.selection_frame_rect(atom_ids, bound_marks + items)
 
     def selection_frame_rect(self, atom_ids: set[int], items: list):
         """The box the rotation frame draws: every atom mark and turning item."""

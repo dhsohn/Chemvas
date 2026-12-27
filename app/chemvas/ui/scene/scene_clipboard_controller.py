@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from PyQt6.QtWidgets import QApplication, QGraphicsItem, QMessageBox
+from PyQt6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView, QMessageBox
 
 from chemvas.domain.document import (
     Bond,
@@ -189,7 +189,21 @@ class SceneClipboardController:
             active = self.canvas.services.tool_controller.active
             if active is None or active.name != "select":
                 self.canvas.services.tool_mode_controller.set_tool("select")
+            self._reveal_pasted_selection()
         return pasted
+
+    def _reveal_pasted_selection(self) -> None:
+        view = self.canvas
+        if not isinstance(view, QGraphicsView) or not view.isVisible():
+            return
+        viewport = view.viewport()
+        outline = self.canvas.services.selection.outline_service
+        rect = outline.current_selection_frame_rect()
+        if viewport is None or rect is None:
+            return
+        visible = view.mapToScene(viewport.rect()).boundingRect()
+        if not visible.contains(rect):
+            view.ensureVisible(rect, 24, 24)
 
     def _paste_payload(
         self, payload_provider: Callable[[], tuple[dict | None, str | None]]

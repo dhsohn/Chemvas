@@ -20,6 +20,7 @@ from PyQt6.QtWidgets import QApplication
 
 from chemvas.ui.canvas.canvas_document_state import snapshot_canvas_document_state
 from chemvas.ui.canvas.canvas_group_state import register_group_for
+from chemvas.ui.canvas.input_view_access import set_zoom_for
 from chemvas.ui.molecule.structure_mutation_access import add_bond_for
 from chemvas.ui.scene.scene_clipboard_controller import SceneClipboardController
 from chemvas.ui.scene.scene_clipboard_copy_service import (
@@ -382,6 +383,63 @@ def test_paste_keeps_crossing_arrows_in_paint_order_inside_a_group(canvas):
         original, pasted = snapshot_canvas_document_state(canvas)["groups"]
         assert original["items"] == [["arrows", 0], ["arrows", 1], ["notes", 0]]
         assert pasted["items"] == [["arrows", 2], ["arrows", 3], ["notes", 1]]
+
+
+@pytest.mark.parametrize("kind", ["atom", "mark", "note"])
+def test_paste_scrolls_to_offscreen_selection_without_moving_the_copy(
+    canvas, app, kind
+):
+    services = canvas.services
+    if kind == "note":
+        note = services.scene_item_controller.create_scene_item_from_state(
+            {"kind": "note", "text": "Step 1", "x": 0, "y": 0}
+        )
+        services.selection.select_note(note)
+    else:
+        atom = services.canvas_atom_mutation_service.add_atom("N", 0, 0)
+        mark = add_mark_for_atom_for(canvas, atom, QPointF(12, -12), kind="plus")
+        if kind == "atom":
+            services.atom_label_service.atom_item_for_id(atom).setSelected(True)
+        else:
+            mark.setSelected(True)
+    canvas.resize(700, 500)
+    canvas.show()
+    app.processEvents()
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(260, -160)
+
+    def visible():
+        return canvas.mapToScene(canvas.viewport().rect()).boundingRect()
+
+    assert not visible().contains(QPointF(18, 18))
+    clipboard = services.scene_clipboard_controller
+    assert clipboard.copy_selection_to_clipboard()
+    before = snapshot_canvas_document_state(canvas)
+    try:
+        QTest.keyClick(
+            canvas.viewport(), Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier
+        )
+        pasted = snapshot_canvas_document_state(canvas)
+        assert pasted != before
+        if kind == "atom":
+            assert pasted["model"]["atoms"][1]["x"] == 18
+            assert pasted["marks"][-1]["atom_id"] == 1
+        if kind == "mark":
+            assert pasted["marks"][-1]["atom_id"] is None
+        items = selection_items_for_copy_for(canvas)
+        assert items
+        for item in items:
+            assert visible().contains(item.sceneBoundingRect())
+        services.history_service.undo()
+        assert snapshot_canvas_document_state(canvas) == before
+        services.history_service.redo()
+        assert snapshot_canvas_document_state(canvas) == pasted
+        canvas.centerOn(36, 36)
+        view = visible()
+        assert clipboard.paste_selection_from_clipboard()
+        assert visible() == view
+    finally:
+        app.clipboard().clear()
 
 
 def test_qt_atom_click_copy_paste_and_undo_keep_images_and_payload_consistent(
