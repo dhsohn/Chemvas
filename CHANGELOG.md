@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editing handles now follow lines, arrows, shapes and orbitals when
+  rotating or flipping a selection. Dragging a rotated endpoint edits
+  that end without moving the rest of the selection.
 - Save and Save As now open for partially imported CDXML drawings with
   long file names. Chemvas shortens the suggested name as needed to fit
   the copy label, number and extension.

@@ -74,6 +74,7 @@ from chemvas.ui.selection.selection_queries import (
     selected_items_for_transform_for,
 )
 from chemvas.ui.selection.selection_state import RotationPivot
+from chemvas.ui.tools.handle_overlay_service import show_handles_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -349,6 +350,14 @@ class SceneTransformController:
             or selected_items_for_transform_for(self.canvas)
         )
 
+    def _refresh_transformed_selection(self) -> None:
+        self.canvas.services.selection.update_selection_outline()
+        # Item handles are separate scene objects. Rebuild the visible set
+        # after all endpoints have moved so snap indicators are current too.
+        handles = self.canvas.runtime_state.handle_state
+        if handles.target is not None and handles.active_handles:
+            show_handles_for(self.canvas, handles.target)
+
     def flip_selected_items(self, horizontal: bool) -> None:
         items = selected_items_for_transform_for(self.canvas)
         atom_ids = selected_atom_ids_for_transform_for(self.canvas)
@@ -454,7 +463,7 @@ class SceneTransformController:
 
             if not atom_commands and not item_commands:
                 return
-            self.canvas.services.selection.update_selection_outline()
+            self._refresh_transformed_selection()
             geometry_command = SetSceneGeometryCommand(atom_commands, item_commands)
             self.history.push(geometry_command)
 
@@ -651,7 +660,7 @@ class SceneTransformController:
                 )
             if atom_command is None and not item_commands:
                 return
-            self.canvas.services.selection.update_selection_outline()
+            self._refresh_transformed_selection()
             self.history.push(
                 SetSceneGeometryCommand(
                     [atom_command] if atom_command else [], item_commands
@@ -717,7 +726,7 @@ class SceneTransformController:
             ]
         for item, _before_state, after_state in item_updates:
             self._apply_scene_item_state(item, after_state)
-        self.canvas.services.selection.update_selection_outline()
+        self._refresh_transformed_selection()
 
     def rotation_drag_command(
         self, session: RotationDragSession

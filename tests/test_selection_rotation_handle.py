@@ -17,6 +17,7 @@ from chemvas.ui.scene.scene_decoration_access import (
     add_shape_for,
     add_ts_bracket_for,
 )
+from chemvas.ui.selection.selection_handles import curved_midpoint
 from chemvas.ui.selection.selection_outline_paths import simplified_outline_path
 from chemvas.ui.window.main_window_config import (
     HANDLE_SCREEN_PX,
@@ -220,6 +221,87 @@ def test_a_single_arrow_gets_a_frame(drawing):
 
     assert len(_outlines(canvas, "frame")) == 1
     _knob(canvas)
+
+
+def _select_item_and_bond(window, canvas, point):
+    window.ui_references.tool_action_for_key("select").trigger()
+    _click(canvas, point)
+    QTest.mouseClick(
+        canvas.viewport(),
+        Qt.MouseButton.LeftButton,
+        Qt.KeyboardModifier.ShiftModifier,
+        canvas.mapFromScene(ORIGIN),
+    )
+    QApplication.processEvents()
+
+
+@pytest.mark.parametrize(
+    ("kind", "method"), [("line", "keys"), ("curved_single", "keys"), ("line", "knob")]
+)
+def test_rotated_endpoint_edits_only_its_line_in_a_mixed_selection(
+    drawing, kind, method
+):
+    window, canvas = drawing
+    set_zoom_percent_for_window(window, 200)
+    ids = _bonded_pair(canvas)
+    item = canvas.services.scene_decoration_service.add_arrow(
+        QPointF(-60, 60), QPointF(60, 60), kind
+    )
+    _select_item_and_bond(window, canvas, item.path().pointAtPercent(0.25))
+    handles = canvas.runtime_state.handle_state
+    assert handles.target is item and handles.active_handles
+    if method == "knob":
+        _drag_knob(canvas, 45, center=QPointF(0, 30))
+    else:
+        _key(canvas, Qt.Key.Key_Up, Qt.KeyboardModifier.AltModifier)
+
+    record = canvas.render_context.arrows.record(item)
+    start, end = QPointF(*record.start), QPointF(*record.end)
+    expected = [start, end]
+    if record.control is not None:
+        expected.insert(1, curved_midpoint(start, QPointF(*record.control), end))
+    assert [handle.scenePos() for handle in handles.active_handles] == expected
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    turned = snapshot()
+    positions = _positions(canvas, *ids)
+    view = canvas.viewport()
+    pos = canvas.mapFromScene(end)
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=pos)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=pos + QPoint(30, 24))
+    edited = canvas.render_context.arrows.record(item)
+    assert edited.start == record.start and edited.end != record.end
+    assert _positions(canvas, *ids) == positions
+    after = snapshot()
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert snapshot() == turned
+    _redo(canvas)
+    assert snapshot() == after
+
+
+@pytest.mark.parametrize("kind", ["shape", "orbital"])
+def test_flipping_a_mixed_selection_moves_the_visible_handles_with_the_item(
+    drawing, kind
+):
+    window, canvas = drawing
+    _bonded_pair(canvas)
+    point = QPointF(0, 60)
+    if kind == "shape":
+        item = add_shape_for(canvas, QRectF(-30, 40, 60, 40), shape_kind="rect")
+    else:
+        item = canvas.services.scene_decoration_service.add_orbital(point)
+    _select_item_and_bond(window, canvas, point)
+    handles = canvas.runtime_state.handle_state
+    assert handles.target is item and handles.active_handles
+    before = [h.scenePos() for h in handles.active_handles]
+    center = item.sceneBoundingRect().center()
+    _key(
+        canvas,
+        Qt.Key.Key_V,
+        Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+    )
+    delta = item.sceneBoundingRect().center() - center
+    assert delta.y() < -20
+    assert [h.scenePos() for h in handles.active_handles] == [p + delta for p in before]
 
 
 def _asymmetric_group(window, canvas):

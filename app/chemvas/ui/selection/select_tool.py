@@ -6,7 +6,7 @@ from typing import override
 from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView
 
-from chemvas.domain.document import VALID_ARROW_KINDS, VALID_CURVED_ARROW_KINDS
+from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.features.selection import (
     DIRECT_SELECT_OBJECT_KINDS,
     ROTATION_SNAP_STEP_DEGREES,
@@ -19,6 +19,7 @@ from chemvas.ui.history.history_commands import UpdateSceneItemCommand
 from chemvas.ui.selection.selection_drag_tool import SelectionDragMixin
 from chemvas.ui.selection.selection_lasso import SelectionLasso
 from chemvas.ui.selection.selection_queries import selection_snapshot_for
+from chemvas.ui.tools.handle_overlay_service import show_handles_for
 from chemvas.ui.tools.tool_base import Tool
 from chemvas.ui.window.main_window_config import ROTATION_HANDLE_TYPE
 
@@ -238,19 +239,12 @@ class SelectTool(SelectionDragMixin, Tool):
 
         self._commit_drag_and_reset(commit, self._clear_handle_drag_state)
 
-    def _commit_pending_handle_toggle(self, item, action, *, arrow: bool) -> None:
+    def _commit_pending_handle_toggle(self, item, action) -> None:
         self._require_drag_token()
 
         def commit(owner) -> None:
             if action == "show":
-                if arrow:
-                    self._show_arrow_handles_for_item(self.canvas, item)
-                elif item.data(0) == "orbital":
-                    self.canvas.services.handle_overlay_service.show_orbital_handles(
-                        item
-                    )
-                else:
-                    self.canvas.services.handle_overlay_service.show_shape_handles(item)
+                show_handles_for(self.canvas, item)
             elif action == "hide":
                 self.canvas.services.handle_overlay_service.clear_handles()
             self._ensure_drag_owner(
@@ -314,15 +308,6 @@ class SelectTool(SelectionDragMixin, Tool):
         if item is None or item.data(0) not in VALID_ARROW_KINDS:
             return None
         return item
-
-    @staticmethod
-    def _show_arrow_handles_for_item(canvas, item) -> None:
-        # A curved arrow also gets its control handle; every other arrow and
-        # line is defined by its two ends alone.
-        if item.data(0) in VALID_CURVED_ARROW_KINDS:
-            canvas.services.handle_overlay_service.show_curved_handles(item)
-        else:
-            canvas.services.handle_overlay_service.show_endpoint_handles(item)
 
     @override
     def on_mouse_press(self, event) -> bool:
@@ -528,14 +513,12 @@ class SelectTool(SelectionDragMixin, Tool):
                 self._commit_pending_handle_toggle(
                     self._pending_arrow_handle_item,
                     self._pending_arrow_handle_action,
-                    arrow=True,
                 )
                 return True
             if self._pending_object_handle_item is not None:
                 self._commit_pending_handle_toggle(
                     self._pending_object_handle_item,
                     self._pending_object_handle_action,
-                    arrow=False,
                 )
                 return True
         if self._start_pos is None and not self._drag_selection:
