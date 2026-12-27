@@ -34,7 +34,10 @@ from chemvas.ui.window.main_window_document_action_service import (
 from chemvas.ui.window.main_window_panel_toolbar import (
     MainWindowPanelToolbarCallbacks,
 )
-from chemvas.ui.window.main_window_ports import active_canvas_or_none_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_or_none_for_window,
+    prepare_document_edit_for_window,
+)
 from chemvas.ui.window.main_window_service_types import MainWindowServices
 from chemvas.ui.window.main_window_status_service import MainWindowStatusService
 from chemvas.ui.window.main_window_text_style_service import (
@@ -59,6 +62,13 @@ def _frameless_canvas_view() -> CanvasView:
     canvas = CanvasView(renderer=Renderer())
     canvas.setFrameStyle(0)
     return canvas
+
+
+def _new_canvas(window: Any) -> Any:
+    # The original window can still receive the mouse release after Ctrl+N.
+    # Cancel its unfinished drag before opening the new document.
+    prepare_document_edit_for_window(window)
+    return open_new_window(window, inherit_settings=True)
 
 
 def build_main_window_services() -> MainWindowServices:
@@ -121,7 +131,7 @@ def build_main_window_services() -> MainWindowServices:
         export_mol=lambda window: document_action_service.export_mol(
             window, selected_only=True
         ),
-        new_canvas=lambda window: open_new_window(window, inherit_settings=True),
+        new_canvas=_new_canvas,
         show_rotate_options=tool_state_service.show_rotate_options,
         set_note_font_family=text_style_service.set_note_font_family,
         open_recent_path=lambda window, path: (

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Opening a new canvas during a drag now cancels the unfinished edit.
+  Releasing the mouse leaves the original drawing and its Redo history intact.
 - Align and Distribute include the labels above and below reaction arrows.
   The dashed group outline also encloses the labels after pasting or rotating.
 - Drawing a second branch at a small ring vertex now chooses an open
