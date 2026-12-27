@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Changing the outline style of several selected shapes now takes one
+  Undo or Redo for the whole selection.
 - Pasting into a zoomed or panned canvas scrolls to the new selection
   when it falls outside the view. The paste position and zoom stay the same.
 - Placing charges on neighbouring atoms avoids existing signs when there

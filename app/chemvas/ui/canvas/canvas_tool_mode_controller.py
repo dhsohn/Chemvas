@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, ClassVar
 
+from chemvas.core.history import CompositeCommand, HistoryCommand
 from chemvas.domain.document import VALID_LINE_KINDS
 from chemvas.domain.document.schema import VALID_TS_BRACKET_KINDS
 from chemvas.ui.annotations.shape_geometry import SHAPE_KINDS, STROKE_STYLES
@@ -152,6 +153,7 @@ class CanvasToolModeController:
         ]
 
     def _set_shape_stroke(self, shapes: list, stroke_style: str) -> None:
+        commands: list[HistoryCommand] = []
         for item in shapes:
             before = shape_state_dict_for(self.canvas, item)
             new_state = dict(before)
@@ -161,9 +163,13 @@ class CanvasToolModeController:
             )
             after = shape_state_dict_for(self.canvas, item)
             if before != after:
-                self.history.push(
+                commands.append(
                     UpdateSceneItemCommand(require_scene_record_id(item), before, after)
                 )
+        if commands:
+            self.history.push(
+                commands[0] if len(commands) == 1 else CompositeCommand(commands)
+            )
         self.canvas.services.selection.update_selection_outline()
 
     def set_shape_stroke(self, stroke_style: str) -> None:
