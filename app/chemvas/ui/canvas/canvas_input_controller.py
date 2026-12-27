@@ -298,7 +298,7 @@ class CanvasInputController:
         if callable(handle_shortcut):
             handled = bool(handle_shortcut(event))
             if handled and object_edit:
-                self.hover.refresh_after_selection_edit()
+                self.hover.refresh_after_geometry_change()
             return handled
         return False
 

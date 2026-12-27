@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Ring previews now follow Undo and Redo under a stationary pointer.
+  After removing or restoring a bond, the next click places the ring
+  where the preview shows it.
 - Double-clicking a label below a reaction arrow now focuses the Below
   field, so typing immediately edits the label you clicked.
 - Export Figure shows an unmarked carbon as C when the selection

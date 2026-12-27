@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PyQt6.QtCore import QCoreApplication, QEvent, QPointF
+from PyQt6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+from PyQt6.QtGui import QCursor, QKeySequence
+from PyQt6.QtTest import QTest
 
 from chemvas.domain.document import Atom, Bond
 from chemvas.features.insertion import (
@@ -12,6 +14,7 @@ from chemvas.features.insertion import (
     TemplateInsertResolution,
     plan_template_preview,
 )
+from chemvas.ui.molecule.structure_mutation_access import add_bond_between_points_for
 from tests.canvas_factory import build_canvas_view
 from tests.test_insert_controller import _controller_for, _FakeCanvas
 
@@ -175,6 +178,49 @@ def test_rejected_fusion_keeps_the_ring_ready_for_another_click(canvas, size, st
     assert snapshot() == before
     history.redo()
     assert snapshot() == after
+
+
+@pytest.mark.parametrize(
+    "action,size,style,target,atom_count",
+    [
+        (QKeySequence.StandardKey.Undo, 6, "benzene", QPointF(0, 2), 6),
+        (QKeySequence.StandardKey.Redo, 5, "regular", QPointF(0, 2), 5),
+        (QKeySequence.StandardKey.Redo, 5, "regular", QPointF(10, 0), 6),
+    ],
+)
+def test_ring_preview_matches_placement_after_history_under_a_still_pointer(
+    canvas, monkeypatch, action, size, style, target, atom_count
+):
+    canvas.resize(800, 560)
+    canvas.show()
+    assert QTest.qWaitForWindowExposed(canvas)
+    canvas.centerOn(0, 0)
+    add_bond_between_points_for(canvas, QPointF(-10, 0), QPointF(10, 0))
+    redoing = action == QKeySequence.StandardKey.Redo
+    if redoing:
+        canvas.services.history_service.undo()
+    pos = canvas.mapFromScene(target)
+    cursor = canvas.viewport().mapToGlobal(pos)
+    monkeypatch.setattr(QCursor, "pos", staticmethod(lambda: cursor))
+    canvas.services.tool_mode_controller.set_tool("benzene")
+    controller = canvas.services.insert_controller
+    controller.begin_ring_template_insert(size, style)
+    controller.render_template_preview(canvas.mapToScene(pos))
+    state = canvas.runtime_state.insert_state
+    assert len(state.template_preview_dots) == size
+
+    # Removing or restoring the bond switches between free and attached rings.
+    QTest.keySequence(canvas, QKeySequence(action))
+    assert len(canvas.model.atoms) == (2 if redoing else 0)
+    preview = [dot.sceneBoundingRect().center() for dot in state.template_preview_dots]
+    assert len(preview) == size
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert len(canvas.model.atoms) == atom_count
+    for point in preview:
+        assert any(
+            (point - QPointF(atom.x, atom.y)).manhattanLength() < 1e-6
+            for atom in canvas.model.atoms.values()
+        )
 
 
 @pytest.mark.parametrize("event_type", [QEvent.Type.Leave, QEvent.Type.Hide])

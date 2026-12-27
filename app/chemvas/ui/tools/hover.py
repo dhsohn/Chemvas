@@ -286,8 +286,12 @@ class HoverController:
         state.style = preview_key
         self.add_hover_preview_items([item])
 
-    def refresh_after_selection_edit(self) -> None:
-        """Recheck Select's target when the drawing moves under a still pointer."""
+    def refresh_after_geometry_change(self) -> None:
+        """Recheck the target when the drawing changes under a still pointer."""
+        if self.canvas.runtime_state.insert_state.template_active:
+            # Undo or Redo can remove, restore or occupy the fusion edge.
+            self.refresh(render_insert_preview=True)
+            return
         if self._suspended or self._active_tool_name() != "select":
             return
         # The same atom or bond can still be under the pointer at a new
