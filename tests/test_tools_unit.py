@@ -223,6 +223,9 @@ class _FakeEvent:
 class _FakeSelectCanvas:
     DragMode = SimpleNamespace(RubberBandDrag="rubber", NoDrag="none")
 
+    def mapFromScene(self, position: QPointF):
+        return position.toPoint()
+
     def __init__(self) -> None:
         self.drag_mode = None
         self.scene_obj = _FakeScene()
@@ -1049,7 +1052,8 @@ class ToolsUnitTest(unittest.TestCase):
             "monotonic",
             return_value=100.0 + tool._drag_interval * 2.0,
         ):
-            self.assertTrue(tool.on_mouse_move(_FakeEvent(QPointF(4.0, 5.0))))
+            position = QPointF(1.0 + QApplication.startDragDistance(), 5.0)
+            self.assertTrue(tool.on_mouse_move(_FakeEvent(position)))
         self.assertTrue(canvas.shift_calls)
         self.assertIsNone(tool._pending_arrow_handle_item)
 

@@ -478,11 +478,13 @@ class SelectTool(SelectionDragMixin, Tool):
         delta = scene_pos - self._start_pos
         if not self._drag_delta_is_effective(delta):
             return
-        if not self._moved and any(
-            item.data(0) in VALID_ARROW_KINDS for item in self._selection_items
-        ):
-            transform = self.canvas.transform()
-            screen_delta = transform.map(scene_pos) - transform.map(self._start_pos)
+        if not self._moved:
+            # Compare the original viewport pixels. At fractional zoom,
+            # transforming scene coordinates can put a full drag just below
+            # the threshold through floating-point roundoff.
+            screen_delta = self.canvas.mapFromScene(
+                scene_pos
+            ) - self.canvas.mapFromScene(self._start_pos)
             if screen_delta.manhattanLength() < QApplication.startDragDistance():
                 # Keep the press position until the gesture starts: several
                 # small frames must accumulate, while click jitter stays inert.

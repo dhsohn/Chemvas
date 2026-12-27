@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A slight wobble while selecting atoms, bonds, notes or shapes no longer
+  shifts the drawing or discards Redo. Drags at the system threshold now
+  work consistently at fractional zoom levels.
 - Pasting plain digits after a formula count in an arrow label now extends
   the subscript. Copying a selection with superscripts or subscripts still
   keeps its formatting.

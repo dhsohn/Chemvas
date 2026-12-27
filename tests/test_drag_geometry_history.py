@@ -4,7 +4,7 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QPoint, QPointF, QRectF, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtTest import QTest
 
@@ -17,6 +17,7 @@ from chemvas.ui.molecule.structure_mutation_access import add_bond_for
 from chemvas.ui.scene.scene_decoration_access import (
     add_mark_for,
     add_mark_for_atom_for,
+    add_shape_for,
 )
 from tests.native_canvas_support import _plain_ring
 from tests.native_canvas_support import app as app
@@ -136,6 +137,47 @@ def test_actual_pointer_drag_roundtrip_is_exact(canvas, app, tool_name):
     )
     canvas.services.history_service.redo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
+
+
+@pytest.mark.parametrize("kind", ["atom", "bond", "note", "shape"])
+@pytest.mark.parametrize("zoom", [0.5, 2.85])
+def test_selection_click_jitter_keeps_saved_geometry_and_redo(canvas, app, kind, zoom):
+    if kind == "shape":
+        add_shape_for(canvas, QRectF(-50, -15, 100, 30), shape_kind="rectangle")
+    prepare(canvas)
+    canvas.services.tool_mode_controller.set_tool("select")
+    canvas.scene().clearSelection()
+    canvas.scale(zoom, zoom)
+    point = {
+        "atom": QPointF(-180, -52.67),
+        "bond": QPointF(-160, -40.5),
+        "note": canvas.runtime_state.note_items()[0].sceneBoundingRect().center(),
+        "shape": QPointF(0, 0),
+    }[kind]
+    canvas.centerOn(point)
+    app.processEvents()
+    start = canvas.mapFromScene(point)
+    left = Qt.MouseButton.LeftButton
+    viewport = canvas.viewport()
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    initial = snapshot()
+    mark_document_clean_for(canvas, initial)
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    QTest.mousePress(viewport, left, pos=start)
+    QTest.mouseMove(viewport, start + QPoint(1, 0))
+    QTest.mouseRelease(viewport, left, pos=start + QPoint(1, 0))
+    assert snapshot() == initial
+    assert not document_is_dirty_for(canvas, snapshot())
+    history.verify_stack_snapshot(stacks)
+    if kind == "shape":
+        assert canvas.runtime_state.handle_state.active_handles
+    # A fast intentional drag can arrive with just the press and release.
+    QTest.mousePress(viewport, left, pos=start)
+    QTest.mouseRelease(viewport, left, pos=start + QPoint(app.startDragDistance(), 0))
+    assert snapshot() != initial
+    history.undo()
+    assert snapshot() == initial
 
 
 def test_direct_move_arrow_uses_exact_geometry(canvas):
