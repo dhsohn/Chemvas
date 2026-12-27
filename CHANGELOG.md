@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Copying or cutting overlapping reaction arrows keeps the same arrow on
+  top when you paste them into the same drawing or another document.
 - Dragging a selection back to its starting point now restores its exact
   position and keeps Redo, even near another arrow's endpoint.
 - Export Figure restores your minimum font size check when you return to

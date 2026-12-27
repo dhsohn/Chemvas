@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QRectF
+from PyQt6.QtCore import QRectF, Qt
 from PyQt6.QtGui import QFont, QTextDocument
 
 from chemvas.domain.document import CLIPBOARD_SELECTION_VERSION, Bond
@@ -80,6 +80,18 @@ def build_selection_clipboard_payload_for_canvas(
             )
         return state
 
+    # Qt's selectedItems() is unordered. Paste creates annotations in payload
+    # order, so equal-depth strokes need to arrive back to front. Structures
+    # and rings already use model order and need no scene traversal.
+    annotations = {
+        item for item in selected_items if item.data(0) not in {"atom", "bond", "ring"}
+    }
+    if len(annotations) > 1:
+        selected_items = [
+            item
+            for item in canvas.scene().items(Qt.SortOrder.AscendingOrder)
+            if item in annotations
+        ]
     payload = build_selection_clipboard_payload(
         selected_items=selected_items,
         explicit_atom_ids=explicit_atom_ids,

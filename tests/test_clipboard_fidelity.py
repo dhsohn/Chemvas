@@ -347,6 +347,43 @@ def test_copy_preserves_group_identity_and_explicit_decorations(canvas):
     assert snapshot_canvas_document_state(canvas) == original
 
 
+def test_paste_keeps_crossing_arrows_in_paint_order_inside_a_group(canvas):
+    create = canvas.services.scene_item_controller.create_scene_item_from_state
+    bottom = create(
+        {"kind": "arrow", "start": (-40, 0), "end": (40, 0), "color": "#ff0000"}
+    )
+    top = create(
+        {"kind": "arrow", "start": (0, -40), "end": (0, 40), "color": "#0000ff"}
+    )
+    note = create({"kind": "note", "text": "Step", "x": 50, "y": 50})
+    register_group_for(
+        canvas, set(), [require_scene_record_id(item) for item in (bottom, top, note)]
+    )
+    canvas.services.selection.select_all()
+    controller = canvas.services.scene_clipboard_controller
+    # Qt does not guarantee selectedItems() order. Notes have separate selection.
+    with patch.object(canvas.scene(), "selectedItems", return_value=[top, bottom]):
+        payload = controller.selection_payload_for_clipboard()
+    assert controller.paste_selection_from_clipboard(
+        payload_provider=lambda: (payload, json.dumps(payload))
+    )
+    history = canvas.services.history_service
+    for replay in (False, True):
+        if replay:
+            history.undo()
+            history.redo()
+        copied = canvas.runtime_state.arrow_items()[2:]
+        crossing = copied[0].sceneBoundingRect().center()
+        assert [
+            item.pen().color().name()
+            for item in canvas.scene().items(crossing)
+            if item in copied
+        ] == ["#0000ff", "#ff0000"]
+        original, pasted = snapshot_canvas_document_state(canvas)["groups"]
+        assert original["items"] == [["arrows", 0], ["arrows", 1], ["notes", 0]]
+        assert pasted["items"] == [["arrows", 2], ["arrows", 3], ["notes", 1]]
+
+
 def test_qt_atom_click_copy_paste_and_undo_keep_images_and_payload_consistent(
     canvas, app
 ):
