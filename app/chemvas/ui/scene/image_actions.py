@@ -44,6 +44,7 @@ from chemvas.ui.history.history_commands import (
     UpdateSceneItemCommand,
 )
 from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
+from chemvas.ui.scene.scene_clipboard_transaction_logic import paste_origin
 from chemvas.ui.window.main_window_config import IMAGE_PROPERTIES_SPEC
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 
@@ -84,17 +85,22 @@ def image_bytes_from_mime(mime: QMimeData) -> bytes | None:
         buffer.close()
 
 
-def insert_image_bytes(canvas, data: bytes) -> ImageItem | None:
+def insert_image_bytes(
+    canvas, data: bytes, *, center: tuple[float, float] | None = None
+) -> ImageItem | None:
     """Insert an image; None when a native document could not save it."""
     state = image_state_from_bytes(data)
     viewport = canvas.viewport()
     visible = canvas.mapToScene(viewport.rect()).boundingRect()
+    sheet = sheet_rect_for(canvas)
     x, y, width, height = inserted_image_box(
         float(cast("float", state["width"])),
         float(cast("float", state["height"])),
         visible.getRect(),
-        sheet_rect_for(canvas).getRect(),
+        sheet.getRect(),
     )
+    if center is not None:
+        x, y = paste_origin(center, width, height, sheet)
     state.update(width=width, height=height, x=x, y=y)
     existing = canvas.runtime_state.image_state.snapshot(image_to_state)
     # Incoming bytes were validated above; existing live sources were validated

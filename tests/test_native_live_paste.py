@@ -8,7 +8,7 @@ from chemvas.features.cdxml_document import parse_cdxml_document
 from chemvas.ui.molecule.native_atom_labels import NativeAtomLabelItem
 from tests.test_native_clipboard_attributes import _carbon_bond, _copy
 from tests.test_native_clipboard_attributes import views as views
-from tests.test_native_structure_clipboard import _open, _paste
+from tests.test_native_structure_clipboard import OMe, _open, _paste
 
 RAW = (
     _carbon_bond("O", "8", "0")
@@ -54,6 +54,36 @@ def test_native_paste_draws_labels_and_bonds_through_history(views, raw):
     history.redo()
     check_live()
     assert not history.can_redo()
+
+
+def test_paste_here_measures_the_final_native_label(views, tmp_path):
+    source, target = views
+    _open(source, OMe)
+    payload = _copy(source)
+    session = target.services.canvas_document_session_service
+    before = session.snapshot_state()
+    center = (100.5, 52.5)
+    assert target.services.scene_clipboard_controller.paste_selection_from_clipboard(
+        payload_provider=lambda: (payload, "native"), center=center
+    )
+    outline = target.services.selection.outline_service
+
+    def check_position():
+        point = outline.current_selection_frame_rect().center()
+        assert (point.x(), point.y()) == pytest.approx(center)
+
+    check_position()
+    pasted = session.snapshot_state()
+    history = target.services.history_service
+    history.undo()
+    assert session.snapshot_state() == before
+    history.redo()
+    assert session.snapshot_state() == pasted
+    check_position()
+    path = tmp_path / "native-here.cdxml"
+    assert not session.save_to_file(str(path))
+    _open(target, path.read_bytes())
+    check_position()
 
 
 def test_failed_native_paste_restores_existing_projections(views):

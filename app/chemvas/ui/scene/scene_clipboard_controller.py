@@ -11,6 +11,7 @@ from chemvas.domain.document import (
     validate_image_states,
 )
 from chemvas.domain.document.perspective import reprojected_pasted_coords_3d
+from chemvas.features.selection import independent_selection_items
 from chemvas.ui.annotations.state import (
     atom_state_dict_for,
     bond_state_dict,
@@ -21,6 +22,7 @@ from chemvas.ui.canvas.canvas_group_state import register_group_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.input_view_access import reveal_selection_for
+from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 from chemvas.ui.history.history_commands import GroupSceneItemsCommand
 from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
 from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
@@ -45,6 +47,7 @@ from chemvas.ui.scene.scene_clipboard_selection import (
 from chemvas.ui.scene.scene_clipboard_transaction_logic import (
     build_clipboard_paste_plan,
     clipboard_paste_offset,
+    paste_origin,
     translated_scene_item_state,
 )
 from chemvas.ui.scene.scene_item_access import (
@@ -159,7 +162,9 @@ class SceneClipboardController:
             QMessageBox.warning(self.canvas, "Copy", str(error))
             return False
 
-    def paste_selection_from_clipboard(self, *, payload_provider=None) -> bool:
+    def paste_selection_from_clipboard(
+        self, *, payload_provider=None, center: tuple[float, float] | None = None
+    ) -> bool:
         if payload_provider is None:
             mime = self._clipboard().mimeData()
             if mime is not None and not mime.hasFormat(
@@ -168,7 +173,10 @@ class SceneClipboardController:
                 try:
                     data = image_bytes_from_mime(mime)
                     if data is not None:
-                        return insert_image_bytes(self.canvas, data) is not None
+                        return (
+                            insert_image_bytes(self.canvas, data, center=center)
+                            is not None
+                        )
                 except ValueError as error:
                     QMessageBox.warning(self.canvas, "Paste Image", str(error))
                     return False
@@ -178,7 +186,7 @@ class SceneClipboardController:
             else self.clipboard_selection_payload
         )
         try:
-            pasted = self._paste_payload(provider)
+            pasted = self._paste_payload(provider, center=center)
         except ValueError as error:
             if payload_provider is not None:
                 raise
@@ -194,7 +202,10 @@ class SceneClipboardController:
         return pasted
 
     def _paste_payload(
-        self, payload_provider: Callable[[], tuple[dict | None, str | None]]
+        self,
+        payload_provider: Callable[[], tuple[dict | None, str | None]],
+        *,
+        center: tuple[float, float] | None,
     ) -> bool:
         canvas = self.canvas
         payload, payload_json = payload_provider()
@@ -247,8 +258,8 @@ class SceneClipboardController:
                 marks=plan.marks,
                 scene_items=plan.scene_items,
                 perspective=plan.perspective,
-                dx=plan.dx,
-                dy=plan.dy,
+                dx=plan.dx if center is None else 0.0,
+                dy=plan.dy if center is None else 0.0,
                 add_atom=canvas.services.canvas_atom_mutation_service.add_atom,
                 apply_atom_color=canvas.services.history_service.operations.apply_atom_color_for_history,
                 set_atom_annotation=canvas.model.set_atom_annotation,
@@ -287,13 +298,22 @@ class SceneClipboardController:
             # Finalize their geometry only after all pasted state is installed.
             canvas.services.move_controller.redraw_bonds_for_atoms(result.new_atom_ids)
             self.select_pasted_content(result.new_atom_ids, added_scene_items)
+            position_copy = (
+                partial(
+                    self._place_copy, center, result.new_atom_ids, added_scene_items
+                )
+                if center is not None
+                else None
+            )
             source_command = None
             if payload is not None and "native_structure" in payload:
                 from chemvas.ui.scene.scene_native_paste import install_pasted_structure
 
                 source_command = install_pasted_structure(
-                    canvas, payload, result.atom_id_map
+                    canvas, payload, result.atom_id_map, position_copy=position_copy
                 )
+            elif position_copy is not None:
+                position_copy()
             canvas.services.canvas_history_recording_service.record_additions(
                 plan.before_next_atom_id,
                 plan.before_bond_count,
@@ -302,10 +322,33 @@ class SceneClipboardController:
                 source_command=source_command,
                 pasted_atom_ids=result.new_atom_ids,
             )
-            canvas.runtime_state.scene_clipboard_state.record_paste_source(
-                plan.paste_source_json, plan.paste_count
-            )
+            if center is None:
+                canvas.runtime_state.scene_clipboard_state.record_paste_source(
+                    plan.paste_source_json, plan.paste_count
+                )
         return edit is None or not edit.refused
+
+    def _place_copy(
+        self,
+        center: tuple[float, float],
+        atom_ids: set[int],
+        items: list[QGraphicsItem],
+    ) -> None:
+        """Move the fully rendered copy before its single history snapshot."""
+        selection = self.canvas.services.selection
+        frame = selection.outline_service.current_selection_frame_rect()
+        if frame is None:
+            return
+        x, y = paste_origin(
+            center, frame.width(), frame.height(), sheet_rect_for(self.canvas)
+        )
+        self.canvas.services.scene_transform_controller.translate_geometry(
+            atom_ids,
+            independent_selection_items(items, atom_ids),
+            x - frame.left(),
+            y - frame.top(),
+        )
+        selection.update_selection_outline()
 
     def _apply_pasted_perspective(
         self,

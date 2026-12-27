@@ -52,13 +52,22 @@ def _add(
     action.triggered.connect(lambda _checked=False: run())
 
 
-def add_edit_commands(menu: QMenu, window: MainWindowLike) -> None:
+def add_edit_commands(
+    menu: QMenu, window: MainWindowLike, *, paste_at: tuple[float, float] | None = None
+) -> None:
     """Append the commands that apply to what is selected right now."""
     if not menu.isEmpty():
         menu.addSeparator()
     items = selected_scene_items_for_window(window, excluded_kinds=set())
     if not items:
-        _add(menu, "Paste", lambda: paste_selection_for_window(window), _Key.Paste)
+        if paste_at is None:
+            _add(menu, "Paste", lambda: paste_selection_for_window(window), _Key.Paste)
+        else:
+            _add(
+                menu,
+                "Paste Here",
+                lambda: paste_selection_for_window(window, center=paste_at),
+            )
         _add(menu, "Select All", lambda: select_all_for_window(window), _Key.SelectAll)
         menu.addSeparator()
         _add(menu, "Fit to Window", lambda: fit_canvas_to_view_for_window(window))

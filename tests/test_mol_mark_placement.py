@@ -30,6 +30,33 @@ def _open_mol(drawing, tmp_path, model, annotations):
     return canvas
 
 
+def test_paste_here_replays_charge_positions_exactly(drawing, tmp_path):
+    model = MoleculeModel()
+    for index, element in enumerate(("O", "C", "C", "N", "C")):
+        model.add_atom(element, index * 20, 0)
+        if index:
+            model.add_bond(index - 1, index)
+    annotations = {
+        0: {"formal_charge": -1},
+        3: {"formal_charge": 1, "radical_electrons": 1},
+    }
+    canvas = _open_mol(drawing, tmp_path, model, annotations)
+    canvas.services.selection.select_all()
+    controller = canvas.services.scene_clipboard_controller
+    payload = controller.selection_payload_for_clipboard()
+    session = canvas.services.canvas_document_session_service
+    before = session.snapshot_state()
+    assert controller.paste_selection_from_clipboard(
+        payload_provider=lambda: (payload, "ions"), center=(-116, 69)
+    )
+    pasted = session.snapshot_state()
+    assert len(pasted["marks"]) == 6
+    canvas.services.history_service.undo()
+    assert session.snapshot_state() == before
+    canvas.services.history_service.redo()
+    assert session.snapshot_state() == pasted
+
+
 def test_imported_charge_clears_outer_strokes_of_triple_bond(drawing, tmp_path):
     model = MoleculeModel()
     oxygen = model.add_atom("O", 0, 0)

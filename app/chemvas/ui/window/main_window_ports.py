@@ -325,13 +325,19 @@ def delete_selection_for_window(window: MainWindowLike) -> None:
         scene_delete_controller_for_window(window).delete_selected_items()
 
 
-def paste_selection_for_window(window: MainWindowLike) -> None:
+def paste_selection_for_window(
+    window: MainWindowLike, *, center: tuple[float, float] | None = None
+) -> None:
     if _edit_text_for_window(window, "Paste"):
         return
     if active_canvas_or_none_for_window(window) is None:
         return
     prepare_document_edit_for_window(window)
-    scene_clipboard_controller_for_window(window).paste_selection_from_clipboard()
+    controller = scene_clipboard_controller_for_window(window)
+    if center is None:
+        controller.paste_selection_from_clipboard()
+    else:
+        controller.paste_selection_from_clipboard(center=center)
 
 
 def select_all_for_window(window: MainWindowLike) -> None:

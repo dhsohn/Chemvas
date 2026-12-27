@@ -338,15 +338,20 @@ class CanvasPointerController:
             event, self.hit_testing_service.item_at_event(event)
         )
         menu = menu_factory(self.canvas)
-        self._add_edit_commands(menu)
+        pos = self.hit_testing_service.scene_pos_from_event(event)
+        self._add_edit_commands(
+            menu, paste_at=None if self._outside_sheet(pos) else (pos.x(), pos.y())
+        )
         self._run_context_menu(menu, event)
         self._accept_event(event)
         return True
 
-    def _add_edit_commands(self, menu) -> None:
+    def _add_edit_commands(
+        self, menu, *, paste_at: tuple[float, float] | None = None
+    ) -> None:
         add_commands = self.canvas.runtime_state.callback_state.context_menu
         assert add_commands is not None
-        add_commands(menu)
+        add_commands(menu, paste_at)
 
     def _select_for_context_menu(self, event, item) -> None:
         """Point the selection at what was clicked, as a left click would.

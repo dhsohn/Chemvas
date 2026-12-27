@@ -45,6 +45,22 @@ class ClipboardPastePlan:
         )
 
 
+def paste_origin(
+    center: tuple[float, float], width: float, height: float, sheet: QRectF
+) -> tuple[float, float]:
+    """Center a copy on the click, keeping each side on paper when possible."""
+
+    def origin(target: float, size: float, start: float, end: float) -> float:
+        if size > end - start:
+            return (start + end - size) / 2
+        return min(max(target - size / 2, start), end - size)
+
+    return (
+        origin(center[0], width, sheet.left(), sheet.right()),
+        origin(center[1], height, sheet.top(), sheet.bottom()),
+    )
+
+
 def build_clipboard_copy_plan(
     items: Sequence[QGraphicsItem],
     *,
@@ -217,6 +233,7 @@ __all__ = [
     "build_clipboard_paste_plan",
     "clipboard_copy_cache_values",
     "clipboard_paste_offset",
+    "paste_origin",
     "selection_payload_json",
     "translated_point_value",
     "translated_scene_item_state",

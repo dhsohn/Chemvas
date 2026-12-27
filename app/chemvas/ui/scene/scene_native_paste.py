@@ -14,6 +14,8 @@ from chemvas.ui.export.cdxml_document_writer import serialize_cdxml_document
 from chemvas.ui.selection.selection_update_batch import batch_selection_updates
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
+
     from chemvas.ui.history.history_operations import CanvasHistoryOperations
 
 
@@ -34,7 +36,11 @@ class PasteNativeSourceCommand(HistoryCommand):
 
 
 def install_pasted_structure(
-    canvas, payload: dict, id_map: dict[int, int]
+    canvas,
+    payload: dict,
+    id_map: dict[int, int],
+    *,
+    position_copy: Callable[[], None] | None = None,
 ) -> PasteNativeSourceCommand:
     metadata = canvas.runtime_state.document_metadata_state
     state = snapshot_canvas_document_state(canvas)
@@ -67,6 +73,9 @@ def install_pasted_structure(
             [graphics.atom_items[key] for key in selected], True, block_signals=False
         )
         canvas.services.hit_testing_service.mark_spatial_index_dirty()
+    if position_copy is not None:
+        # Contracted labels and native bond metrics change the selection bounds.
+        position_copy()
     # Prove that the complete destination, including existing annotations, is
     # representable before publishing the paste. Serialization writes no file.
     serialize_cdxml_document(canvas, snapshot_canvas_document_state(canvas))

@@ -52,7 +52,9 @@ class MainWindowActiveCanvasUIService:
             error_callback=lambda message: self._status.show_error_message(
                 window, message, timeout=6000
             ),
-            context_menu_callback=lambda menu: add_edit_commands(menu, window),
+            context_menu_callback=lambda menu, paste_at: add_edit_commands(
+                menu, window, paste_at=paste_at
+            ),
         )
 
     def _on_history_change(self, window: MainWindowLike) -> None:

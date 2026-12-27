@@ -14,7 +14,7 @@ class CanvasCallbackState:
     tool_change: Callable[[], None] | None = None
     error: Callable[[str], None] | None = None
     zoom: Callable[..., None] | None = None
-    context_menu: Callable[[QMenu], None] | None = None
+    context_menu: Callable[[QMenu, tuple[float, float] | None], None] | None = None
     document_change: Callable[..., None] | None = None
     scene_selection_group: Callable[[], None] | None = None
     scene_selection_outline: Callable[[], None] | None = None
@@ -25,7 +25,7 @@ class CanvasCallbackState:
         error: Callable[[str], None] | None,
         tool_change: Callable[[], None] | None,
         zoom: Callable[..., None] | None,
-        context_menu: Callable[[QMenu], None] | None = None,
+        context_menu: Callable[[QMenu, tuple[float, float] | None], None] | None = None,
     ) -> None:
         """The callbacks a window binds to its active canvas, as one step."""
         self.error = error

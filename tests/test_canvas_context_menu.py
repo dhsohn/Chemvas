@@ -4,10 +4,12 @@ from __future__ import annotations
 
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer
+from PyQt6.QtGui import QImage
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QMenu
 
 from chemvas.bootstrap.main_window import build_main_window
+from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 from chemvas.ui.scene.scene_decoration_access import add_mark_for_atom_for
 from chemvas.ui.selection.selection_queries import selected_scene_items_for
 from chemvas.ui.window.main_window_ports import (
@@ -76,7 +78,7 @@ def _right_click(canvas, scene_pos, choose=None):
         labels = [action.text().split("\t")[0] for action in actions]
         seen.extend(labels)
         menu.close()
-        if choose is not None:
+        if choose is not None and choose in labels:
             actions[labels.index(choose)].trigger()
 
     QTimer.singleShot(50, answer)
@@ -86,6 +88,7 @@ def _right_click(canvas, scene_pos, choose=None):
         pos=canvas.mapFromScene(scene_pos),
     )
     QTest.qWait(80)
+    assert choose is None or choose in seen
     return seen
 
 
@@ -117,10 +120,68 @@ def test_click_on_an_unselected_object_selects_only_that_object(drawing):
 def test_click_on_blank_canvas_clears_the_selection(drawing):
     _window, canvas = drawing
     canvas.services.selection.select_all()
-    assert _right_click(canvas, BLANK) == ["Paste", "Select All", "Fit to Window"]
+    assert _right_click(canvas, BLANK) == ["Paste Here", "Select All", "Fit to Window"]
     assert _kinds(canvas) == []
     _right_click(canvas, BLANK, "Select All")
     assert _kinds(canvas).count("arrow") == 2
+
+
+@pytest.mark.parametrize("bitmap", [False, True], ids=["group", "bitmap"])
+def test_paste_here_centers_the_copy_and_replays_as_one_edit(drawing, bitmap):
+    _window, canvas = drawing
+    clipboard = QApplication.clipboard()
+    if bitmap:
+        image = QImage(36, 20, QImage.Format.Format_ARGB32)
+        image.fill(Qt.GlobalColor.darkBlue)
+        clipboard.setImage(image)
+    else:
+        canvas.services.selection.select_all()
+        _right_click(canvas, UPPER_ARROW, "Group")
+        assert canvas.services.scene_clipboard_controller.copy_selection_to_clipboard()
+    before = _state(canvas)
+    target = canvas.mapToScene(canvas.mapFromScene(BLANK))
+    try:
+        _right_click(canvas, BLANK, "Paste Here")
+    finally:
+        clipboard.clear()
+    pasted = _state(canvas)
+    frame = canvas.services.selection.outline_service.current_selection_frame_rect()
+    assert (frame.center() - target).manhattanLength() < 0.01
+    if bitmap:
+        assert len(pasted["images"]) == 1
+    else:
+        assert len(pasted["arrows"]) == 4
+        assert len(pasted["model"]["bonds"]) == 2
+        assert len(pasted["groups"]) == 2
+    canvas.services.history_service.undo()
+    assert _state(canvas) == before
+    canvas.services.history_service.redo()
+    assert _state(canvas) == pasted
+
+
+def test_paste_here_keeps_the_copy_on_paper_and_preserves_keyboard_offset(drawing):
+    window, canvas = drawing
+    set_zoom_percent_for_window(window, 50)
+    sheet = sheet_rect_for(canvas)
+    target = sheet.topLeft() + QPointF(5, 5)
+    canvas.centerOn(target)
+    canvas.services.selection.select_all()
+    outline = canvas.services.selection.outline_service
+    original = outline.current_selection_frame_rect()
+    controller = canvas.services.scene_clipboard_controller
+    assert controller.copy_selection_to_clipboard()
+    try:
+        _right_click(canvas, target, "Paste Here")
+        frame = outline.current_selection_frame_rect()
+        assert (frame.topLeft() - sheet.topLeft()).manhattanLength() < 0.01
+        assert canvas.runtime_state.scene_clipboard_state.paste_count == 0
+        assert controller.paste_selection_from_clipboard()
+        offset = outline.current_selection_frame_rect().center() - original.center()
+        assert offset.x() == pytest.approx(offset.y())
+        assert offset.x() > 0
+        assert canvas.runtime_state.scene_clipboard_state.paste_count == 1
+    finally:
+        QApplication.clipboard().clear()
 
 
 def test_delete_is_one_undo_step(drawing):
