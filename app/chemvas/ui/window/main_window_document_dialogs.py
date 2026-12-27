@@ -96,22 +96,27 @@ class FigureExportOptions:
     cdxml_label_bindings_path: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass
 class _ExportLimitControls:
     width: QDoubleSpinBox
     height_check: QCheckBox
     height: QDoubleSpinBox
     font_check: QCheckBox
     font: QDoubleSpinBox
+    _font_requested: bool = False
 
     def sync(self, *, sizing: str, fmt: str, scope: str) -> None:
         self.width.setEnabled(sizing == "custom")
         self.height.setEnabled(self.height_check.isChecked())
         font_available = supports_minimum_font_check(fmt, scope)
+        # Keep the user's choice while previewing scopes or formats that
+        # cannot check the font size. The combo change refreshes the preview.
+        if self.font_check.isEnabled():
+            self._font_requested = self.font_check.isChecked()
         self.font_check.setEnabled(font_available)
-        if not font_available:
-            self.font_check.setChecked(False)
-        self.font.setEnabled(font_available and self.font_check.isChecked())
+        with QSignalBlocker(self.font_check):
+            self.font_check.setChecked(font_available and self._font_requested)
+        self.font.setEnabled(self.font_check.isChecked())
 
 
 def _export_dimension_spin(

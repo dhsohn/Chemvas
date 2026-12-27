@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Export Figure restores your minimum font size check when you return to
+  a whole-canvas PNG or SVG after previewing a selection, PDF or TIFF.
 - Accepting the Atom Label dialog without typing now leaves an unlabeled
   carbon unchanged and keeps Redo available.
 - A slight wobble while selecting atoms, bonds, notes or shapes no longer
