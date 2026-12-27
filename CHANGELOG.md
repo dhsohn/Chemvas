@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Adding several charge signs or radical dots at the same point on an
+  atom now previews and places each symbol separately.
 - Newly placed plus signs, minus signs and radical dots move clear of
   the atom label when their ink overlaps a letter.
 - Clicking an atom to add a circled charge now places the circle clear

@@ -308,6 +308,40 @@ def test_bound_charge_can_be_picked_without_editing_its_atom(canvas, element, to
         assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
+@pytest.mark.parametrize(
+    "element,kinds,annotation",
+    [
+        ("N", ["plus"] * 2, {"formal_charge": 2}),
+        ("C", ["minus"] * 2, {"formal_charge": -2}),
+        ("N", ["circled_plus"] * 2, {"formal_charge": 2}),
+        ("O", ["radical"] * 2, {"radical_electrons": 2}),
+        ("N", ["plus", "radical"], {"formal_charge": 1, "radical_electrons": 1}),
+        ("NH2", ["plus"] * 6, {"formal_charge": 6}),
+    ],
+)
+def test_repeated_mark_clicks_preview_and_add_separate_symbols(
+    canvas, element, kinds, annotation
+):
+    load(canvas, element)
+    pos = QPointF(20, 0)
+    for kind in kinds:
+        canvas.services.tool_mode_controller.set_mark_kind(kind)
+        before = snapshot(canvas)
+        canvas.services.hover.update_hover_highlight(pos)
+        preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+        click(canvas, pos)
+        after = snapshot(canvas)
+        assert after["marks"][:-1] == before["marks"]
+        assert canvas.runtime_state.mark_items()[-1].scenePos() == preview
+        assert_one_step_undo(canvas, before, after)
+    assert canvas.model.atom_annotations[2] == annotation
+    boxes = [
+        item.export_scene_bounding_rect() for item in canvas.runtime_state.mark_items()
+    ]
+    assert len(boxes) == len(kinds)
+    assert all(not a.intersects(b) for a, b in combinations(boxes, 2))
+
+
 @pytest.mark.parametrize("text", ["++++++", "------", "+-", "-+"])
 def test_charge_shortcuts_are_visible_and_each_step_is_exactly_undoable(canvas, text):
     load(canvas)

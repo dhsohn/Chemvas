@@ -246,23 +246,30 @@ def shortcut_mark_offset(
     *,
     bond_length: float,
     click_offset: Callable[[float, float], Point],
+    preferred: Point,
 ) -> Point:
-    """Place the native charge shortcut in the first unoccupied compass direction."""
+    """Keep the chosen direction when clear, otherwise try open compass points."""
     gap = max(0.5, bond_length * 0.04)
     expanded = [
         (ol - gap, ot - gap, oright + gap, ob + gap) for ol, ot, oright, ob in obstacles
     ]
     left, top, right, bottom = local_ink
-    for x, y in ((1, -1), (-1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)):
-        dx, dy = click_offset(atom[0] + x, atom[1] + y)
+
+    def fits(dx: float, dy: float) -> bool:
         cx, cy = atom[0] + dx, atom[1] + dy
-        if not any(
+        return not any(
             left + cx < oright
             and right + cx > ol
             and top + cy < ob
             and bottom + cy > ot
             for ol, ot, oright, ob in expanded
-        ):
+        )
+
+    if fits(*preferred):
+        return preferred
+    for x, y in ((1, -1), (-1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)):
+        dx, dy = click_offset(atom[0] + x, atom[1] + y)
+        if fits(dx, dy):
             return dx, dy
     # An occupied compass is not a four-direction cycle: place the
     # next symbol outside existing ink, without moving saved marks.
