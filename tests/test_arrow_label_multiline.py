@@ -326,10 +326,11 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
     (arrow,) = canvas.runtime_state.arrow_items()
     canvas.services.tool_mode_controller.set_tool("select")
     before = canvas.services.canvas_document_session_service.snapshot_state()
+    expected = {"above": "K2CO3\n    DMSO", "below": "68%,   96% ee\nrt"}
 
     def drive(dialog):
         above, below = _fields(dialog)
-        above.setPlainText("K2CO3\nDMSO")
+        above.setPlainText(expected["above"])
         above.setFocus()
         subscript = dialog.findChild(QToolButton, "arrowLabelSubscript")
         for start in (1, 4):
@@ -339,7 +340,7 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
             above.setTextCursor(cursor)
             QTest.mouseClick(subscript, Qt.MouseButton.LeftButton)
         below.setFocus()
-        QTest.keyClicks(below, "68%, 96% ee")
+        QTest.keyClicks(below, "68%,   96% ee")
         QTest.keyClick(below, Qt.Key.Key_Return)
         QTest.keyClicks(below, "rt")
         QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
@@ -359,11 +360,11 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
         LabelRun("2", "sub"),
         LabelRun("CO", "normal"),
         LabelRun("3", "sub"),
-        LabelRun("\nDMSO", "normal"),
+        LabelRun("\n    DMSO", "normal"),
     )
-    assert labels["below"] == "68%, 96% ee\nrt"
+    assert labels["below"] == expected["below"]
     for child in arrow.childItems():
-        assert child.toPlainText().count("\n") == 1
+        assert child.toPlainText() == expected[child.data(1)]
         assert child.document().firstBlock().layout().lineCount() == 2
         if child.data(1) == "above":
             assert child.sceneBoundingRect().bottom() < 0
@@ -408,6 +409,9 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
     documents.apply_state(saved)
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
     (restored,) = canvas.runtime_state.arrow_items()
+    assert {
+        child.data(1): child.toPlainText() for child in restored.childItems()
+    } == expected
     assert all(
         child.document().firstBlock().layout().lineCount() == 2
         for child in restored.childItems()
