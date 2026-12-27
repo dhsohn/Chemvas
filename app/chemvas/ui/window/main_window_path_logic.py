@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 CANONICAL_SAVED_DOCUMENT_SUFFIX = ".cdxml"
@@ -34,13 +35,19 @@ def resolve_save_path(current_path: str | None) -> str | None:
 
 def suggested_partial_import_copy_path(source_path: str) -> str:
     path = Path(source_path)
-    base = f"{path.stem} (Chemvas copy)"
-    candidate = path.with_name(base + CANONICAL_SAVED_DOCUMENT_SUFFIX)
-    index = 2
-    while candidate.exists() or candidate.is_symlink():
-        candidate = path.with_name(f"{base} {index}{CANONICAL_SAVED_DOCUMENT_SUFFIX}")
+    stem = path.stem
+    index = 1
+    while True:
+        number = "" if index == 1 else f" {index}"
+        suffix = f" (Chemvas copy){number}{CANONICAL_SAVED_DOCUMENT_SUFFIX}"
+        # Even probing an overlong name can fail before the dialog opens.
+        # Leave room for the counter without splitting a multibyte character.
+        while len(os.fsencode(stem + suffix)) > 255:
+            stem = stem[:-1]
+        candidate = path.with_name(stem + suffix)
+        if not candidate.exists() and not candidate.is_symlink():
+            return str(candidate)
         index += 1
-    return str(candidate)
 
 
 def resolve_save_as_path(dialog_path: str | None) -> str | None:

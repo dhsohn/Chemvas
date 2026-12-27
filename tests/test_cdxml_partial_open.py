@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+from pathlib import Path
 from unittest import mock
 
 import pytest
@@ -205,6 +206,28 @@ def test_suggested_copy_path_uses_cdxml_suffix(tmp_path):
     source = tmp_path / "scheme.cdxml"
     suggested = suggested_partial_import_copy_path(str(source))
     assert suggested.endswith(" (Chemvas copy).cdxml")
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX byte filename limits")
+@pytest.mark.parametrize(
+    "stem", ["실험.2차 " + "가" * 77, "a" * 234], ids=["korean", "numbered"]
+)
+def test_partial_import_can_save_long_names_even_when_first_copy_exists(tmp_path, stem):
+    source = tmp_path / f"{stem}.cdxml"
+    source.write_bytes(_with_arc())
+    first = Path(suggested_partial_import_copy_path(str(source)))
+    assert first.name.endswith(" (Chemvas copy).cdxml")
+    first.write_bytes(b"keep")
+
+    second = Path(suggested_partial_import_copy_path(str(source)))
+    suffix = " (Chemvas copy) 2.cdxml"
+    assert second.parent == source.parent
+    assert second.name.endswith(suffix)
+    assert stem.startswith(second.name.removesuffix(suffix))
+    assert len(os.fsencode(second.name)) <= 255
+    second.write_bytes(b"new")
+    assert first.read_bytes() == b"keep"
+    assert source.read_bytes() == _with_arc()
 
 
 def test_partial_manifest_round_trip_protected_path():
