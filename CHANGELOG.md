@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Zooming or scrolling with Select held still no longer moves or rotates
+  objects or stretches their handles when you release the mouse button.
 - Copying or cutting overlapping reaction arrows keeps the same arrow on
   top when you paste them into the same drawing or another document.
 - Dragging a selection back to its starting point now restores its exact

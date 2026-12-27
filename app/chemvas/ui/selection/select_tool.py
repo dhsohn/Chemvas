@@ -3,7 +3,7 @@ from __future__ import annotations
 import time
 from typing import override
 
-from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView
 
 from chemvas.domain.document import VALID_ARROW_KINDS, VALID_CURVED_ARROW_KINDS
@@ -27,6 +27,9 @@ class SelectTool(SelectionDragMixin, Tool):
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("select", canvas, context=context)
         self._drag_transaction = None
+        self._press_pixel: QPoint | None = None
+        self._pointer_pixel: QPoint | None = None
+        self._pointer_scene_pos: QPointF | None = None
         self._active_handle: QGraphicsItem | None = None
         self._handle_target = None
         self._handle_before_state: dict | None = None
@@ -323,6 +326,15 @@ class SelectTool(SelectionDragMixin, Tool):
         else:
             canvas.services.handle_overlay_service.show_endpoint_handles(item)
 
+    def _drag_scene_pos(self, event) -> QPointF:
+        # A view change can put a different scene point under a stationary
+        # pointer. Only a new viewport pixel should change the drag preview.
+        pixel = event.position().toPoint()
+        if self._pointer_pixel != pixel or self._pointer_scene_pos is None:
+            self._pointer_scene_pos = self.context.scene_pos_from_event(event)
+            self._pointer_pixel = pixel
+        return self._pointer_scene_pos
+
     @override
     def on_mouse_press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -330,15 +342,16 @@ class SelectTool(SelectionDragMixin, Tool):
         # A failed release or an interrupted tool switch must not let this press
         # overwrite the only savepoint for the prior interaction.
         self._cancel_active_interaction()
+        self._press_pixel = event.position().toPoint()
+        self._pointer_scene_pos = None
+        press_pos = self._drag_scene_pos(event)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             item = self.context.item_at_event(event)
             if self.context.toggle_item_selection(item):
                 return True
         item = self.context.item_at_event(event)
         if item is not None and item.data(1) == ROTATION_HANDLE_TYPE:
-            session = self.context.begin_rotation_drag(
-                self.context.scene_pos_from_event(event)
-            )
+            session = self.context.begin_rotation_drag(press_pos)
             if session is None:
                 return False
             self._begin_drag_transaction()
@@ -346,7 +359,6 @@ class SelectTool(SelectionDragMixin, Tool):
             return True
         if item is not None and item.data(0) == "handle":
             handle_target = item.data(2)
-            press_pos = self.context.scene_pos_from_event(event)
             handle_before_state = scene_item_state_for(
                 self.canvas,
                 handle_target,
@@ -357,7 +369,6 @@ class SelectTool(SelectionDragMixin, Tool):
             self._handle_before_state = handle_before_state
             self._handle_press_pos = self._handle_last_pos = press_pos
             return True
-        press_pos = self.context.scene_pos_from_event(event)
         snapshot = selection_snapshot_for(self.canvas)
         if (
             item is not None
@@ -452,15 +463,13 @@ class SelectTool(SelectionDragMixin, Tool):
     @override
     def on_mouse_move(self, event) -> bool:
         if self._lasso is not None:
-            self._lasso.extend(self.context.scene_pos_from_event(event))
+            self._lasso.extend(self._drag_scene_pos(event))
             return True
         if self._rotation_session is not None:
-            self._update_rotation_drag(
-                self.context.scene_pos_from_event(event), event.modifiers()
-            )
+            self._update_rotation_drag(self._drag_scene_pos(event), event.modifiers())
             return True
         if self._active_handle is not None:
-            self._update_handle_drag(self.context.scene_pos_from_event(event))
+            self._update_handle_drag(self._drag_scene_pos(event))
             return True
         if self._start_pos is None:
             return False
@@ -469,22 +478,18 @@ class SelectTool(SelectionDragMixin, Tool):
             if now - self._last_drag_time < self._drag_interval:
                 return True
             self._last_drag_time = now
-        self._move_selection_to(self.context.scene_pos_from_event(event))
+        self._move_selection_to(event)
         return True
 
-    def _move_selection_to(self, scene_pos) -> None:
+    def _move_selection_to(self, event) -> None:
         if self._start_pos is None or not self._drag_selection:
             return
+        scene_pos = self._drag_scene_pos(event)
         delta = scene_pos - self._start_pos
         if not self._drag_delta_is_effective(delta):
             return
-        if not self._moved:
-            # Compare the original viewport pixels. At fractional zoom,
-            # transforming scene coordinates can put a full drag just below
-            # the threshold through floating-point roundoff.
-            screen_delta = self.canvas.mapFromScene(
-                scene_pos
-            ) - self.canvas.mapFromScene(self._start_pos)
+        if not self._moved and self._press_pixel is not None:
+            screen_delta = event.position().toPoint() - self._press_pixel
             if screen_delta.manhattanLength() < QApplication.startDragDistance():
                 # Keep the press position until the gesture starts: several
                 # small frames must accumulate, while click jitter stays inert.
@@ -503,14 +508,14 @@ class SelectTool(SelectionDragMixin, Tool):
             # Other buttons pressed mid-lasso were never ours; only the left
             # release that began it closes the polygon.
             if event.button() == Qt.MouseButton.LeftButton:
-                self._finish_lasso(self.context.scene_pos_from_event(event))
+                self._finish_lasso(self._drag_scene_pos(event))
             return True
         if self._rotation_session is not None:
             if event.button() != Qt.MouseButton.LeftButton:
                 return True
             # Qt can omit the final move. Keep a snapped preview if Shift
             # alone was released after the pointer stopped.
-            scene_pos = self.context.scene_pos_from_event(event)
+            scene_pos = self._drag_scene_pos(event)
             if scene_pos != self._rotation_session.last_pos:
                 self._update_rotation_drag(scene_pos, event.modifiers())
             self._commit_rotation_drag()
@@ -518,7 +523,7 @@ class SelectTool(SelectionDragMixin, Tool):
         if self._active_handle is not None:
             if event.button() != Qt.MouseButton.LeftButton:
                 return True
-            scene_pos = self.context.scene_pos_from_event(event)
+            scene_pos = self._drag_scene_pos(event)
             if scene_pos == self._handle_press_pos:
                 # The press may be off centre or near a snap target. Restore
                 # the exact geometry instead of snapping a click or round trip.
@@ -529,7 +534,7 @@ class SelectTool(SelectionDragMixin, Tool):
             return True
         # The final pointer position matters even when Qt coalesces every move
         # frame. Resolve it before deciding whether this was a handle click.
-        self._move_selection_to(self.context.scene_pos_from_event(event))
+        self._move_selection_to(event)
         if not self._moved:
             if self._pending_arrow_handle_item is not None:
                 self._commit_pending_handle_toggle(

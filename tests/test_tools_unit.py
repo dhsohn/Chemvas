@@ -223,9 +223,6 @@ class _FakeEvent:
 class _FakeSelectCanvas:
     DragMode = SimpleNamespace(RubberBandDrag="rubber", NoDrag="none")
 
-    def mapFromScene(self, position: QPointF):
-        return position.toPoint()
-
     def __init__(self) -> None:
         self.drag_mode = None
         self.scene_obj = _FakeScene()

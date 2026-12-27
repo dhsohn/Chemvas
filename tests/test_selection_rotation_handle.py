@@ -32,6 +32,7 @@ from chemvas.ui.window.main_window_ports import (
 from tests.gui_workflow_support import _click, _key, _redo
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
+from tests.gui_workflow_support import qt_errors as qt_errors
 
 
 def _ctrl(canvas, key):
@@ -84,6 +85,64 @@ def _knob_screen_pos(canvas, knob) -> QPoint:
     # in screen pixels, whatever the zoom.
     anchor = canvas.mapFromScene(knob.pos())
     return anchor - QPoint(0, round(ROTATION_HANDLE_STEM_PX + HANDLE_SCREEN_PX / 2))
+
+
+@pytest.mark.parametrize(
+    "gesture", ["selection", "handle", "rotation", "drag", "scroll"]
+)
+def test_stationary_release_after_view_change_keeps_the_last_preview(
+    drawing, qt_errors, gesture
+):
+    window, canvas = drawing
+    add = canvas.services.scene_decoration_service.add_arrow
+    add(QPointF(18, 30), QPointF(83, 30), "arrow")
+    add(QPointF(-70, 40), QPointF(-20, 40), "arrow")
+    history = canvas.services.history_service
+    history.undo()
+    stacks = history.capture_stack_snapshot()
+    assert stacks.redo_stack
+    canvas.services.tool_mode_controller.set_tool("select")
+    set_zoom_percent_for_window(window, 285)
+    canvas.centerOn(0, 0)
+    point = QPointF(46, 30)
+    _click(canvas, point)
+    canvas.services.selection.update_selection_outline()
+    start = canvas.mapFromScene(point)
+    if gesture == "handle":
+        start = canvas.mapFromScene(QPointF(83, 30))
+    elif gesture == "rotation":
+        start = _knob_screen_pos(canvas, _knob(canvas))
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    view = canvas.viewport()
+    left = Qt.MouseButton.LeftButton
+    QTest.mousePress(view, left, pos=start)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    if gesture == "handle":
+        assert tool._active_handle is not None
+    elif gesture == "rotation":
+        assert tool._rotation_session is not None
+    if gesture == "drag":
+        start += QPoint(-85, 40)
+        QTest.mouseMove(view, start)
+    preview = snapshot()
+    position = canvas.mapToScene(start)
+    if gesture == "scroll":
+        bar = canvas.verticalScrollBar()
+        bar.setValue(bar.value() + 60)
+    else:
+        _key(canvas, Qt.Key.Key_F5)
+    assert canvas.mapToScene(start) != position
+    QTest.mouseRelease(view, left, pos=start)
+    assert not qt_errors
+    assert snapshot() == preview
+    if gesture == "drag":
+        assert preview != before
+        history.undo()
+        assert snapshot() == before
+    else:
+        history.verify_stack_snapshot(stacks)
 
 
 def _swept(canvas, start: QPoint, center_scene: QPointF, degrees: float) -> QPoint:
