@@ -200,6 +200,7 @@ class ImagePropertiesDialog(QDialog):
         self.opacity.setDecimals(spec["opacity_decimals"])
         self.opacity.setSuffix(spec["opacity_suffix"])
         self.opacity.setValue(state["opacity"] * 100)
+        self._initial_values["opacity"] = self.opacity.value()
         layout.addRow(spec["opacity"], self.opacity)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -227,9 +228,7 @@ class ImagePropertiesDialog(QDialog):
             if spin.value() != self._initial_values[key]:
                 state[key] = spin.value()
         state["lock_aspect"] = self.lock_aspect.isChecked()
-        if self.opacity.value() != round(
-            self._state["opacity"] * 100, IMAGE_PROPERTIES_SPEC["opacity_decimals"]
-        ):
+        if self.opacity.value() != self._initial_values["opacity"]:
             state["opacity"] = self.opacity.value() / 100
         return state
 

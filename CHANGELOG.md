@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Accepting Image Properties without edits preserves the original opacity
+  and Redo history even when the displayed percentage is rounded.
 - Export Figure now explains when rounding hides a height or font size
   limit violation and suggests a setting that fits the drawing.
 - Export MOL now keeps every bond between selected atoms, including

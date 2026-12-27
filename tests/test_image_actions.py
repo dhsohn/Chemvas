@@ -90,6 +90,27 @@ def test_file_image_insert_properties_undo_redo_and_failed_history(monkeypatch):
             assert snapshot_canvas_document_state(canvas) == snapshot
 
 
+def test_accepting_rounded_image_opacity_preserves_original_and_redo():
+    state = _empty()
+    state["images"] = [image_state_from_bytes(_png(), opacity=0.5625)]
+    with offscreen_canvas(state, command="image-opacity") as (canvas, _service):
+        (item,) = canvas.runtime_state.image_items()
+        original = item.image_state()
+        moved = {**original, "x": 20.0}
+        assert update_image_properties(canvas, item, moved)
+        history = canvas.services.history_service
+        history.undo()
+        dialog = ImagePropertiesDialog(item.image_state())
+        try:
+            # 56.25% falls halfway between two values the spin box can display.
+            assert not update_image_properties(canvas, item, dialog.image_state())
+            assert item.image_state() == original
+            history.redo()
+            assert item.image_state() == moved
+        finally:
+            dialog.close()
+
+
 def test_properties_dialog_exact_noop_ratio_and_opacity():
     state = image_state_from_bytes(_png(), x=1.123456789, width=193.123456789)
     dialog = ImagePropertiesDialog(state)
