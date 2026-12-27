@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Export Figure now explains when rounding hides a height or font size
+  limit violation and suggests a setting that fits the drawing.
 - Export MOL now keeps every bond between selected atoms, including
   ring edges and stereobonds between separately selected bonds.
 - In Structure Template search, arrow and page keys skip category headings.
