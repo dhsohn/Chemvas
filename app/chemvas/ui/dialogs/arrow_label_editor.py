@@ -22,6 +22,7 @@ from chemvas.features.annotations import (
     serialize_arrow_label,
 )
 from chemvas.ui.annotations.formula_script import (
+    paste_formula_continuation,
     reset_formula_typing,
     subscript_formula_counts,
 )
@@ -118,6 +119,9 @@ class ArrowLabelEditor(QTextEdit):
             fragment = source.property(_LOCAL_FRAGMENT)
             if isinstance(fragment, QTextDocumentFragment) and not fragment.isEmpty():
                 cursor.insertFragment(fragment)
+                self.setTextCursor(cursor)
+                return
+            if paste_formula_continuation(cursor, source):
                 self.setTextCursor(cursor)
                 return
         if reset_formula_typing(cursor, source):

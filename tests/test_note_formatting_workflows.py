@@ -923,6 +923,34 @@ def test_continuing_a_note_after_returning_to_a_formula(drawing, method):
     assert note.toPlainText() == "K2CO3"
 
 
+def test_pasted_conditions_after_an_extended_count_return_to_the_baseline(drawing):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "P4O1")
+    _select(note, 4, 4)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
+    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
+    before = note.toHtml()
+    try:
+        QApplication.clipboard().setText("0, 2 equiv\nTHF, 20 min")
+        _window_key(window, QKeySequence.StandardKey.Paste)
+    finally:
+        QApplication.clipboard().clear()
+    assert note.toPlainText() == "P4O10, 2 equiv\nTHF, 20 min"
+    assert [
+        i
+        for i in range(len(note.toPlainText()))
+        if _char_format(note, i).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    ] == [1, 3, 4]
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
+    assert note.textCursor().position() == len(note.toPlainText())
+
+
 def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
     window, canvas = drawing
     controller, note = _note(drawing, "K2CO3, 80 °C")

@@ -37,7 +37,10 @@ from chemvas.domain.document.notes import Note, note_to_state
 from chemvas.domain.document.orbitals import orbital_from_state, orbital_to_state
 from chemvas.domain.document.ring_fills import RingFill, ring_fill_to_state
 from chemvas.features.annotations import sanitize_note_html
-from chemvas.ui.annotations.formula_script import reset_formula_typing
+from chemvas.ui.annotations.formula_script import (
+    paste_formula_continuation,
+    reset_formula_typing,
+)
 from chemvas.ui.annotations.text import refresh_note_box_geometry
 from chemvas.ui.canvas.graphics_items import (
     RING_FILL_Z_VALUE,
@@ -341,14 +344,15 @@ class NoteItem(ExportTextItem):
         ):
             clipboard = QApplication.clipboard()
             mime = clipboard.mimeData() if clipboard is not None else None
-            if (
-                mime is not None
-                and not mime.hasHtml()
-                and reset_formula_typing(cursor, mime)
-            ):
-                self.setTextCursor(cursor)
 
             def paste() -> None:
+                if mime is not None and not mime.hasHtml():
+                    if paste_formula_continuation(cursor, mime):
+                        self.setTextCursor(cursor)
+                        event.accept()
+                        return
+                    if reset_formula_typing(cursor, mime):
+                        self.setTextCursor(cursor)
                 super(NoteItem, self).keyPressEvent(event)
 
             self._keep_line_height(paste)

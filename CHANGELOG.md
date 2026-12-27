@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When a plain-text paste extends a formula subscript in a note or arrow
+  label, only the leading digits stay subscripted. The rest of the pasted
+  text returns to the baseline, including any further lines.
 - When a bond or a neighbouring atom label would obscure a new charge
   or radical, Chemvas now looks for a clear direction around the atom.
 - Adding several charge signs or radical dots at the same point on an

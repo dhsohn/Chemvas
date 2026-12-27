@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from PyQt6.QtCore import QMimeData, Qt
 from PyQt6.QtGui import QInputMethodEvent, QKeyEvent, QTextCharFormat, QTextCursor
 
@@ -46,6 +48,25 @@ def reset_formula_typing(
         return False
     typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
     cursor.setCharFormat(typing)
+    return True
+
+
+def paste_formula_continuation(cursor: QTextCursor, source: QMimeData) -> bool:
+    """Split plain text like "0, rt" after a count, as typing it would."""
+    if cursor.hasSelection() or cursor.charFormat().verticalAlignment() != _SUBSCRIPT:
+        return False
+    text = source.text()
+    digits = re.match(r"\d+", text)
+    if not digits or digits.end() == len(text) or not _after_formula_count(cursor):
+        return False
+    baseline = cursor.charFormat()
+    baseline.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+    cursor.beginEditBlock()
+    try:
+        cursor.insertText(digits.group())
+        cursor.insertText(text[digits.end() :], baseline)
+    finally:
+        cursor.endEditBlock()
     return True
 
 
@@ -106,4 +127,8 @@ def _utf16_length(text: str) -> int:
     return len(text.encode("utf-16-le")) // 2
 
 
-__all__ = ["reset_formula_typing", "subscript_formula_counts"]
+__all__ = [
+    "paste_formula_continuation",
+    "reset_formula_typing",
+    "subscript_formula_counts",
+]

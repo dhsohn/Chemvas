@@ -135,6 +135,29 @@ def test_pasting_after_a_reopened_formula(qt_application, suffix):
     assert editor.label_value() == expected
 
 
+@pytest.mark.parametrize(
+    ("label", "suffix", "expected"),
+    [
+        ("P_{4}O_{1}", "0, 2 equiv\nTHF, 20 min", "P_{4}O_{10}, 2 equiv\nTHF, 20 min"),
+        ("C_{1}", "20, rt", "C_{120}, rt"),
+        ("k_{obs}", "2, rt", "k_{obs2, rt}"),
+    ],
+)
+def test_pasting_digits_and_text_only_extends_a_formula_by_the_digits(
+    qt_application, label, suffix, expected
+):
+    editor = ArrowLabelEditor(label)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    source = QMimeData()
+    source.setText(suffix)
+    editor.insertFromMimeData(source)
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == label
+    editor.redo()
+    assert editor.label_value() == expected
+
+
 def test_composing_korean_after_a_formula(qt_application):
     editor = ArrowLabelEditor("🧪 MnO_{2}")
     editor.moveCursor(QTextCursor.MoveOperation.End)
