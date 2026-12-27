@@ -2,7 +2,7 @@
 
 import pytest
 from PyQt6.QtCore import QMimeData, Qt
-from PyQt6.QtGui import QTextCharFormat, QTextCursor
+from PyQt6.QtGui import QKeySequence, QTextCharFormat, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -178,6 +178,44 @@ def test_copy_between_label_fields_preserves_scripts_as_one_edit(app, monkeypatc
         app.clipboard().clear()
 
 
+@pytest.mark.parametrize("transfer", ["copy", "cut", "external"])
+@pytest.mark.parametrize("shortcut", [False, True])
+def test_pasting_a_plain_digit_continues_a_formula_count(
+    app, monkeypatch, transfer, shortcut
+):
+    def drive(dialog):
+        source, target = _field(dialog, "Above"), _field(dialog, "Below")
+        # Only the final digit is selected. The earlier subscript is outside it.
+        source.moveCursor(QTextCursor.MoveOperation.End)
+        source.moveCursor(
+            QTextCursor.MoveOperation.PreviousCharacter, QTextCursor.MoveMode.KeepAnchor
+        )
+        if transfer == "external":
+            app.clipboard().setText("0")
+        elif transfer == "cut":
+            source.cut()
+        else:
+            source.copy()
+        assert app.clipboard().text() == "0"
+        target.setFocus()
+        target.moveCursor(QTextCursor.MoveOperation.End)
+        if shortcut:
+            QTest.keySequence(target, QKeySequence(QKeySequence.StandardKey.Paste))
+        else:
+            target.paste()
+        assert target.label_value() == "MnO_{20}"
+        target.undo()
+        assert target.label_value() == "MnO_{2}"
+        target.redo()
+
+    try:
+        result = _run(monkeypatch, drive, above="🧪 H_{2}O 0", below="MnO_{2}")
+        assert result["above"] == ("🧪 H_{2}O " if transfer == "cut" else "🧪 H_{2}O 0")
+        assert result["below"] == "MnO_{20}"
+    finally:
+        app.clipboard().clear()
+
+
 def test_partial_label_copy_keeps_only_the_selected_formatting(app):
     source = ArrowLabelEditor("🧪 H_{2}O, heat")
     cursor = source.textCursor()
@@ -193,6 +231,17 @@ def test_partial_label_copy_keeps_only_the_selected_formatting(app):
     target.selectAll()
     target.insertFromMimeData(external)
     assert target.label_value() == "CO2"
+
+
+def test_partial_copy_keeps_a_scripted_line_break_before_plain_text(app):
+    source = ArrowLabelEditor("k_{a\n}0")
+    cursor = source.textCursor()
+    cursor.setPosition(2)
+    cursor.movePosition(QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor)
+    source.setTextCursor(cursor)
+    target = ArrowLabelEditor("")
+    target.insertFromMimeData(source.createMimeDataFromSelection())
+    assert target.label_runs() == (LabelRun("\n", "sub"), LabelRun("0", "normal"))
 
 
 def test_script_preserves_unicode_and_multiline_selection(app, monkeypatch):

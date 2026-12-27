@@ -2,13 +2,14 @@
 
 from __future__ import annotations
 
-from typing import Any, override
+from typing import TYPE_CHECKING, Any, override
 
 from PyQt6.QtCore import QMimeData, pyqtSignal
 from PyQt6.QtGui import (
     QFocusEvent,
     QInputMethodEvent,
     QKeyEvent,
+    QKeySequence,
     QTextCharFormat,
     QTextCursor,
     QTextDocumentFragment,
@@ -25,12 +26,28 @@ from chemvas.ui.annotations.formula_script import (
     subscript_formula_counts,
 )
 
+if TYPE_CHECKING:
+    from collections.abc import Iterator
+
 _LOCAL_FRAGMENT = "chemvasArrowLabelFragment"
 _ALIGNMENTS = {
     "normal": QTextCharFormat.VerticalAlignment.AlignNormal,
     "sub": QTextCharFormat.VerticalAlignment.AlignSubScript,
     "super": QTextCharFormat.VerticalAlignment.AlignSuperScript,
 }
+
+
+def _selected_alignments(
+    cursor: QTextCursor,
+) -> Iterator[QTextCharFormat.VerticalAlignment]:
+    probe = QTextCursor(cursor)
+    for position in range(cursor.selectionStart(), cursor.selectionEnd()):
+        probe.setPosition(position + 1)
+        # As in label_runs, the next block carries the line break's format.
+        format_ = (
+            probe.block().charFormat() if probe.atBlockStart() else probe.charFormat()
+        )
+        yield format_.verticalAlignment()
 
 
 class ArrowLabelEditor(QTextEdit):
@@ -63,7 +80,13 @@ class ArrowLabelEditor(QTextEdit):
     @override
     def keyPressEvent(self, event: QKeyEvent | None) -> None:
         cursor = self.textCursor()
-        if reset_formula_typing(cursor, event):
+        # Paste uses the clipboard text in insertFromMimeData. The shortcut's
+        # own "v" would reset a formula count before we see the text.
+        if (
+            event is not None
+            and not event.matches(QKeySequence.StandardKey.Paste)
+            and reset_formula_typing(cursor, event)
+        ):
             self.setTextCursor(cursor)
         super().keyPressEvent(event)
 
@@ -77,10 +100,15 @@ class ArrowLabelEditor(QTextEdit):
     @override
     def createMimeDataFromSelection(self) -> QMimeData | None:
         mime = super().createMimeDataFromSelection()
-        if mime is not None:
+        cursor = self.textCursor()
+        # Plain selections inherit the destination's typing format.
+        if mime is not None and any(
+            alignment in (_ALIGNMENTS["sub"], _ALIGNMENTS["super"])
+            for alignment in _selected_alignments(cursor)
+        ):
             # A Qt object property stays local to Chemvas. Keep the normal
             # clipboard formats for other apps without accepting external HTML.
-            mime.setProperty(_LOCAL_FRAGMENT, self.textCursor().selection())
+            mime.setProperty(_LOCAL_FRAGMENT, cursor.selection())
         return mime
 
     @override
@@ -153,15 +181,9 @@ class ArrowLabelEditor(QTextEdit):
         cursor = self.textCursor()
         target = _ALIGNMENTS[role]
         if cursor.hasSelection():
-            probe = QTextCursor(cursor)
-            start, end = cursor.selectionStart(), cursor.selectionEnd()
-            all_selected = True
-            for position in range(start, end):
-                probe.setPosition(position)
-                probe.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
-                if probe.charFormat().verticalAlignment() != target:
-                    all_selected = False
-                    break
+            all_selected = all(
+                value == target for value in _selected_alignments(cursor)
+            )
         else:
             all_selected = self.currentCharFormat().verticalAlignment() == target
         format_ = QTextCharFormat()

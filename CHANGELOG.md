@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pasting plain digits after a formula count in an arrow label now extends
+  the subscript. Copying a selection with superscripts or subscripts still
+  keeps its formatting.
 - Dragging a bond to or from the far end of a label such as NH₂ or CO₂Me
   now connects to that atom without changing a nearby bond.
 - Releasing the wheel button during a left drag no longer finishes a
