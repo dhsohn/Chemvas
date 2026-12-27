@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In Structure Template search, arrow and page keys skip category headings.
+  The preview stays visible and Enter inserts the highlighted structure.
 - A newly drawn or pasted charge next to an atom label in an imported
   CDXML file no longer prevents saving the drawing after reopening it.
 - Save, Save As, New Canvas and Close now use the bond length you

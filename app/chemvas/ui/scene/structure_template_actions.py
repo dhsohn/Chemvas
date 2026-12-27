@@ -456,6 +456,24 @@ class StructureTemplateDialog(QDialog):
         if _template_key(item) is not None:
             self._accept_selection()
 
+    def _skip_result_heading(self, key: int) -> None:
+        # Let Qt calculate page jumps and scrolling. A heading is useful when
+        # folding categories in the tree, but cannot be inserted from search.
+        current = self.tree.currentItem()
+        if current is None or _template_key(current) is not None:
+            return
+        steps = (self.tree.itemBelow, self.tree.itemAbove)
+        if key in (Qt.Key.Key_Up, Qt.Key.Key_PageUp):
+            steps = steps[::-1]
+        # At either end, fall back to the nearest result on the other side.
+        for step in steps:
+            item = step(current)
+            while item is not None:
+                if self._is_reachable(item):
+                    self.tree.setCurrentItem(item)
+                    return
+                item = step(item)
+
     @override
     def eventFilter(self, a0: QObject | None, a1: QEvent | None) -> bool:
         # Arrow keys in the search box move through the results without leaving it.
@@ -466,6 +484,7 @@ class StructureTemplateDialog(QDialog):
             and a1.key() in _RESULT_NAVIGATION_KEYS
         ):
             QApplication.sendEvent(self.tree, a1)
+            self._skip_result_heading(a1.key())
             return True
         return super().eventFilter(a0, a1)
 
