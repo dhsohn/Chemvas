@@ -517,9 +517,6 @@ class SceneTransformController:
 
     def alignment_objects(self) -> list[_AlignObject]:
         selected_atoms = selected_atom_ids_for_transform_for(self.canvas)
-        items = independent_selection_items(
-            selected_items_for_transform_for(self.canvas), selected_atoms
-        )
         # A structure moves whole even when only part of it is selected, so
         # Align never stretches a bond: expand each selected atom to its full
         # molecule rather than to the component of the selected atoms only.
@@ -530,6 +527,12 @@ class SceneTransformController:
             )
             if component & selected_atoms
         ]
+        # A selected mark travels with its owner even when the selection
+        # only touches a different part of the same molecule.
+        moving_atoms = {atom_id for structure in structures for atom_id in structure}
+        items = independent_selection_items(
+            selected_items_for_transform_for(self.canvas), moving_atoms
+        )
         return alignment_objects(
             structures,
             items,

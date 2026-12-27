@@ -261,6 +261,46 @@ def test_mixed_geometry_roundtrip_is_exact_and_captures_once(canvas, kind):
     assert canvas.runtime_state.atom_coords_3d_state.atom_coords_3d == before_coords
 
 
+@pytest.mark.parametrize("operation", ["align", "distribute"])
+@pytest.mark.parametrize("kind", ["minus", "radical"])
+def test_layout_moves_a_selected_mark_once_with_its_partially_selected_molecule(
+    canvas, operation, kind
+):
+    ids = _chain(canvas, count=3, offset=30)
+    owner = ids[-1]
+    mark = add_mark_for_atom_for(canvas, owner, QPointF(75, -10), kind=kind)
+    arrow = canvas.services.scene_decoration_service.add_arrow
+    left = arrow(QPointF(-100, 30), QPointF(-60, 30), "arrow")
+    right = arrow(QPointF(130, 40), QPointF(160, 40), "line")
+    controller = canvas.services.scene_transform_controller
+    canvas.scene().clearSelection()
+    mark.setSelected(True)
+    left.setSelected(True)
+    # Without its molecule, the mark is still independently editable.
+    assert len(controller.alignment_objects()) == 2
+
+    # The first bond does not touch the mark's owner, but alignment moves
+    # the whole chain and every mark attached to it.
+    canvas.runtime_state.bond_graphics_state.bond_items[0][0].setSelected(True)
+    right.setSelected(True)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    if operation == "align":
+        assert controller.align_selected_items("left")
+    else:
+        assert controller.distribute_selected_items("horizontal")
+    after = snapshot()
+    assert before["model"]["atoms"][owner]["x"] != after["model"]["atoms"][owner]["x"]
+    for key in ("dx", "dy"):
+        assert after["marks"][0][key] == pytest.approx(before["marks"][0][key])
+    assert len(controller.alignment_objects()) == 3
+    history = canvas.services.history_service
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after
+
+
 @pytest.mark.parametrize("kind", ["nudge", "horizontal", "vertical", "rotate"])
 def test_partial_transform_preserves_boundary_bond_and_unselected_depth(canvas, kind):
     ids = _chain(canvas)
