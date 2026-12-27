@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dragging a bond to or from the far end of a label such as NH₂ or CO₂Me
+  now connects to that atom without changing a nearby bond.
 - Releasing the wheel button during a left drag no longer finishes a
   drawing, move, perspective rotation or eraser stroke early.
 - Line angles and arc arrow previews now update when you press or release

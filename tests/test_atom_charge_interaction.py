@@ -208,6 +208,58 @@ def test_full_label_ink_stays_pickable_without_changing_export_geometry(
     assert (item.export_scene_bounding_rect(), item.glyph_path()) == before
 
 
+@pytest.mark.parametrize(("element", "quick"), [("NH2", False), ("CO2Me", True)])
+@pytest.mark.parametrize("inward", [False, True])
+def test_bond_drag_connects_at_label_edge_beside_another_bond(
+    canvas, tmp_path, element, quick, inward
+):
+    label_id = canvas.model.add_atom(element, 0, 0)
+    builder = canvas.services.structure_build_service
+    builder.render_model()
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    QApplication.processEvents()
+    label = canvas.runtime_state.atom_graphics_state.atom_items[label_id]
+    ink = label.mapToScene(label.glyph_path()).boundingRect()
+    edge = canvas.mapFromScene(QPointF(ink.right(), ink.center().y())) - QPoint(2, 0)
+    pos = canvas.mapToScene(edge)
+    assert pos.x() > 7
+
+    # Within the bond tool's pick radius of a separate double bond, but
+    # outside the radius of every atom center.
+    a = canvas.model.add_atom("C", pos.x() + 5, pos.y() - 10)
+    b = canvas.model.add_atom("C", pos.x() + 5, pos.y() + 10)
+    canvas.model.add_bond(a, b, 2)
+    builder.render_model()
+    canvas.services.tool_mode_controller.set_tool("bond")
+    canvas.services.hover.update_hover_highlight(pos)
+    assert canvas.runtime_state.hover_preview_state.atom_id == label_id
+    before = snapshot(canvas)
+    free = canvas.mapFromScene(QPointF(-25, -35))
+    start, end = (free, edge) if inward else (edge, free)
+    viewport = canvas.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    if not quick:
+        QTest.mouseMove(viewport, end, delay=30)
+        if inward:
+            assert canvas.services.tool_controller.active.angle_guide is None
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+
+    assert canvas.model.bonds[0].order == 2
+    assert len(canvas.model.atoms) == 4
+    assert len(canvas.model.bonds) == 2
+    bond = canvas.model.bonds[1]
+    assert (bond.a, bond.b) == ((3, label_id) if inward else (label_id, 3))
+    after = snapshot(canvas)
+    assert_one_step_undo(canvas, before, after)
+    session = canvas.services.canvas_document_session_service
+    path = tmp_path / "attached.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    assert snapshot(canvas)["model"] == after["model"]
+
+
 @pytest.mark.parametrize("element", ["C", "N"])
 @pytest.mark.parametrize("tool", ["select", "delete"])
 def test_bound_charge_can_be_picked_without_editing_its_atom(canvas, element, tool):

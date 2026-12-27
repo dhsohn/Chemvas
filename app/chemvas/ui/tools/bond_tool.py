@@ -9,6 +9,7 @@ from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsSimpleTex
 
 from chemvas.shell.palette import PALETTE
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items
 from chemvas.ui.molecule.bond_preview_access import (
     add_bond_preview_items_for,
@@ -238,12 +239,7 @@ class BondTool(Tool):
             return False
         self._clear_existing_selection()
         press_pos = self.context.scene_pos_from_event(event)
-        atom_id = self.context.find_atom_near(
-            press_pos.x(),
-            press_pos.y(),
-            self.canvas.renderer.style.bond_length_px * BOND_PICK_RADIUS_RATIO,
-        )
-        item = self.context.item_at_event(event)
+        item, atom_id = self._pointer_target(press_pos)
         if item is None:
             item = self.context.preferred_structure_item_at_scene_pos(press_pos)
         nearby_bond_id = None
@@ -263,7 +259,7 @@ class BondTool(Tool):
             return self._apply_active_style_to_bond(press_bond_id)
         self._press_scene_pos = press_pos
         self._previewed_chain = None
-        self._start_pos = self._snap_to_atom(self._press_scene_pos)
+        self._start_pos = self._snap_to_atom(press_pos, atom_id)
         self._chain_anchor = chain_anchor_neighbor(
             self.canvas.model, self._start_atom_id
         )
@@ -281,11 +277,7 @@ class BondTool(Tool):
                 self._previewed_chain = True
                 self.canvas.viewport().update()
                 return True
-        current_pos = self._snap_to_atom(
-            self.context.scene_pos_from_event(event),
-            ignore_start=True,
-        )
-        snapped = self._snap_endpoint(self._start_pos, current_pos)
+        snapped = self._drag_endpoint(self.context.scene_pos_from_event(event))
         # Atom targets keep their exact geometry; they are not angle snaps.
         target_atom = self.context.find_atom_near(
             snapped.x(),
@@ -331,12 +323,12 @@ class BondTool(Tool):
             finally:
                 self._reset_gesture()
             return True
-        end_pos = self._snap_to_atom(release_pos, ignore_start=True)
-        end_pos = self._snap_endpoint(self._start_pos, end_pos)
         if short_gesture:
             end_pos = default_bond_endpoint_for(
                 self.canvas, self._start_pos, self._start_atom_id
             )
+        else:
+            end_pos = self._drag_endpoint(release_pos)
         self._clear_preview_items()
         settings = self.canvas.runtime_state.tool_settings_state
         add_bond_between_points_for(
@@ -349,12 +341,28 @@ class BondTool(Tool):
         self._reset_gesture()
         return True
 
-    def _snap_to_atom(self, pos, ignore_start: bool = False):
-        atom_id = self.context.find_atom_near(
+    def _pointer_target(self, pos: QPointF) -> tuple[QGraphicsItem | None, int | None]:
+        # A label can extend past the atom's pick radius and even into a
+        # nearby bond's. Use the same visible label hit as hover.
+        item = self.context.item_at_scene_pos(pos)
+        if isinstance(item, AtomLabelItem) and item.data(0) == "atom":
+            atom_id = item.data(1)
+            if isinstance(atom_id, int) and atom_id in self.canvas.model.atoms:
+                return item, atom_id
+        return item, self.context.find_atom_near(
             pos.x(),
             pos.y(),
             self.canvas.renderer.style.bond_length_px * BOND_PICK_RADIUS_RATIO,
         )
+
+    def _drag_endpoint(self, pos: QPointF) -> QPointF:
+        _, atom_id = self._pointer_target(pos)
+        end = self._snap_to_atom(pos, atom_id, ignore_start=True)
+        return self._snap_endpoint(self._start_pos, end)
+
+    def _snap_to_atom(
+        self, pos: QPointF, atom_id: int | None, *, ignore_start: bool = False
+    ) -> QPointF:
         bond_id = None
         if atom_id is None:
             bond_id = self.context.find_bond_near(

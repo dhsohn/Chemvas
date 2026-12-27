@@ -275,7 +275,7 @@ def _tool(style: str = "single", order: int = 1):
         scene_pos_from_event=lambda event: QPointF(event.pos),
         find_atom_near=lambda *_args: None,
         find_bond_near=lambda *_args: None,
-        item_at_event=lambda _event: None,
+        item_at_scene_pos=lambda _pos: None,
         preferred_structure_item_at_scene_pos=lambda _pos: None,
     )
     return BondTool(canvas, context=context), scene

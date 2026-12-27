@@ -487,7 +487,7 @@ class _FakeBondCanvas:
             ),
             hit_testing_service=SimpleNamespace(
                 scene_pos_from_event=self.scene_pos_from_event,
-                item_at_event=self.item_at_event,
+                item_at_scene_pos=self.item_at_scene_pos,
                 find_atom_near=self.find_atom_near,
                 find_bond_near=self.find_bond_near,
             ),
@@ -535,7 +535,7 @@ class _FakeBondCanvas:
     def find_atom_near(self, x, y, radius):
         return self.atom_near
 
-    def item_at_event(self, event):
+    def item_at_scene_pos(self, pos):
         return self.item
 
     def preferred_structure_item_at_scene_pos(self, pos):
@@ -1801,16 +1801,20 @@ class ToolsUnitTest(unittest.TestCase):
         self.assertEqual(tool._preview_signature, "single:1")
 
         canvas.atom_near = 1
-        snapped = tool._snap_to_atom(QPointF(2.0, 3.0))
+        pos = QPointF(2.0, 3.0)
+        _, atom_id = tool._pointer_target(pos)
+        snapped = tool._snap_to_atom(pos, atom_id)
         self.assertEqual((snapped.x(), snapped.y()), (10.0, 0.0))
         self.assertEqual(tool._start_atom_id, 1)
 
-        unsnapped = tool._snap_to_atom(QPointF(2.0, 3.0), ignore_start=True)
+        unsnapped = tool._snap_to_atom(pos, atom_id, ignore_start=True)
         self.assertEqual((unsnapped.x(), unsnapped.y()), (2.0, 3.0))
 
         canvas.atom_near = None
         canvas.bond_near = 0
-        bond_snap = tool._snap_to_atom(QPointF(8.0, 1.0))
+        pos = QPointF(8.0, 1.0)
+        _, atom_id = tool._pointer_target(pos)
+        bond_snap = tool._snap_to_atom(pos, atom_id)
         self.assertEqual((bond_snap.x(), bond_snap.y()), (10.0, 0.0))
         endpoint = tool._snap_endpoint(QPointF(0.0, 0.0), QPointF(8.0, 4.0))
         self.assertAlmostEqual(endpoint.x(), 17.320508075688775)
