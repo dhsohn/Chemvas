@@ -78,6 +78,7 @@ class MainWindowCanvasDocumentService:
         if select:
             tab_refs.canvas_tabs.setCurrentIndex(index)
             window.runtime_state.last_canvas_tab_index = index
+            self._refresh_window_title(window, canvas, dirty=False)
         self._active_canvas_ui.bind_active_canvas(window)
         return canvas
 
@@ -239,12 +240,12 @@ class MainWindowCanvasDocumentService:
     ) -> None:
         if dirty is None:
             dirty = self.is_dirty(canvas)
-        set_modified = getattr(window, "setWindowModified", None)
-        if callable(set_modified):
-            set_modified(dirty)
         set_title = getattr(window, "setWindowTitle", None)
         if callable(set_title):
             set_title(window_title(self.display_name(canvas)))
+        set_modified = getattr(window, "setWindowModified", None)
+        if callable(set_modified):
+            set_modified(dirty)
 
     @staticmethod
     def display_name_for_path(path: str | None) -> str | None:

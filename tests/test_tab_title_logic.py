@@ -25,3 +25,10 @@ def test_window_title_uses_native_modified_placeholder_not_the_dot():
     assert title == f"Canvas 1 — {APP_TITLE_SUFFIX}[*]"
     assert UNSAVED_MARKER not in title
     assert title.endswith("[*]")
+
+
+def test_window_title_escapes_literal_qt_placeholders_in_file_names():
+    # In a doubled pair Qt displays one literal [*] even in a modified window.
+    assert window_title("aryl-[*]-site.mol") == "aryl-[*][*]-site.mol — Chemvas[*]"
+    assert window_title("isomer[*][*].cdxml") == "isomer[*][*][*][*].cdxml — Chemvas[*]"
+    assert decorate_tab_title("aryl-[*]-site.mol", dirty=False) == "aryl-[*]-site.mol"

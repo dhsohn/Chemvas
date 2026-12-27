@@ -40,6 +40,7 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
 
         self.assertEqual(self.window.tab_references.canvas_count(), 1)
         self.assertEqual(self.window.tab_references.canvas_tabs.tabText(0), "Canvas 1")
+        self.assertEqual(self.window.windowTitle(), "Canvas 1 — Chemvas[*]")
         self.assertIsNone(canvas.runtime_state.document_metadata_state.file_path)
         self.assertFalse(self.service.is_dirty(canvas))
 
@@ -54,6 +55,7 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
         self.assertIsNot(first, second)
         self.assertEqual(self.window.tab_references.canvas_count(), 2)
         self.assertEqual(self.window.tab_references.canvas_tabs.tabText(1), "Canvas 2")
+        self.assertEqual(self.window.windowTitle(), "Canvas 2 — Chemvas[*]")
         self.assertIs(self.window.tab_references.canvas_tabs.currentWidget(), second)
         self.assertEqual(second.renderer.style.bond_length_px, 42.0)
         self.assertFalse(self.service.is_dirty(second))
@@ -79,6 +81,7 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
         self.assertEqual(
             self.window.tab_references.canvas_tabs.tabText(1), "opened.cdxml"
         )
+        self.assertEqual(self.window.windowTitle(), "opened.cdxml — Chemvas[*]")
         self.assertEqual(
             opened.runtime_state.document_metadata_state.file_path, opened_path
         )
