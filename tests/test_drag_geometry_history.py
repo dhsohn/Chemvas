@@ -180,6 +180,45 @@ def test_selection_click_jitter_keeps_saved_geometry_and_redo(canvas, app, kind,
     assert snapshot() == initial
 
 
+@pytest.mark.parametrize("tool_name", ["select", "move"])
+@pytest.mark.parametrize("nearby", [False, True])
+def test_drag_back_to_press_preserves_exact_geometry_and_redo(
+    canvas, app, tool_name, nearby
+):
+    add = canvas.services.scene_decoration_service.add_arrow
+    add(QPointF(-62, 22), QPointF(66, 22), "arrow")
+    if nearby:
+        add(QPointF(-110, 22), QPointF(-65, 22), "arrow")
+    history = canvas.services.history_service
+    add(QPointF(-30, 80), QPointF(70, 80), "line")
+    history.undo()
+    canvas.services.tool_mode_controller.set_tool(tool_name)
+    canvas.scene().clearSelection()
+    canvas.scale(2.85, 2.85)
+    canvas.centerOn(0, 0)
+    app.processEvents()
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    original = snapshot()
+    mark_document_clean_for(canvas, original)
+    stacks = history.capture_stack_snapshot()
+    assert stacks.redo_stack
+    start = canvas.mapFromScene(QPointF(23, 22))
+    view = canvas.viewport()
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+    for offset in (QPoint(71, 32), QPoint(-21, 53)):
+        QTest.mouseMove(view, start + offset)
+        QTest.qWait(25)  # Exercise each frame beyond the drag throttle.
+    assert snapshot() != original
+    if nearby:
+        QTest.mouseMove(view, start)
+    marker = canvas.services.tool_controller.active._connect_mark
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=start)
+    assert marker is None
+    assert snapshot() == original
+    history.verify_stack_snapshot(stacks)
+    assert not document_is_dirty_for(canvas, snapshot())
+
+
 def test_direct_move_arrow_uses_exact_geometry(canvas):
     ids, arrow, bound, free = prepare(canvas)
     canvas.services.tool_mode_controller.set_tool("move")

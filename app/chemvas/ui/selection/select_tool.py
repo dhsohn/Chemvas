@@ -491,12 +491,11 @@ class SelectTool(SelectionDragMixin, Tool):
                 return
         self._clear_pending_handle_toggle()
         try:
-            self._apply_drag_delta_with_connect(delta)
+            self._move_drag_to(scene_pos)
         except Exception:
             if self._drag_transaction is None:
                 self._clear_pending_handle_toggle()
             raise
-        self._start_pos = scene_pos
 
     @override
     def on_mouse_release(self, event) -> bool:

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dragging a selection back to its starting point now restores its exact
+  position and keeps Redo, even near another arrow's endpoint.
 - Export Figure restores your minimum font size check when you return to
   a whole-canvas PNG or SVG after previewing a selection, PDF or TIFF.
 - Accepting the Atom Label dialog without typing now leaves an unlabeled
