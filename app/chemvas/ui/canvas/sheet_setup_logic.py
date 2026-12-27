@@ -2,8 +2,8 @@ from __future__ import annotations
 
 from chemvas.domain.document.sheet import (
     CUSTOM_SHEET_SIZE,
-    POINTS_PER_MM,
     SHEET_SIZES_MM,
+    sheet_dimensions_points,
     validate_custom_sheet_size,
 )
 
@@ -96,20 +96,11 @@ def sheet_dimensions_px(
     orientation: object,
     custom_size_mm: tuple[float, float] | None = None,
 ) -> tuple[float, float]:
-    normalized_size, normalized_orientation, custom = normalize_sheet_setup(
-        size_name, orientation, custom_size_mm
+    return sheet_dimensions_points(
+        normalize_sheet_size(size_name),
+        normalize_sheet_orientation(orientation),
+        custom_size_mm,
     )
-    if custom is not None:
-        width, height = custom
-        return width * POINTS_PER_MM, height * POINTS_PER_MM
-    width_mm, height_mm = SHEET_SIZES_MM[normalized_size]
-    portrait_width, portrait_height = (
-        round(width_mm * POINTS_PER_MM),
-        round(height_mm * POINTS_PER_MM),
-    )
-    if normalized_orientation == "landscape":
-        return portrait_height, portrait_width
-    return portrait_width, portrait_height
 
 
 __all__ = [

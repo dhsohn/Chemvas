@@ -28,10 +28,12 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
     stereo_edit_seeds,
 )
 from chemvas.domain.document.inspection import document_annotations, document_model
+from chemvas.domain.document.sheet import sheet_dimensions_points
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_label_presentation import native_label_font
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_pages import PAGE_SOURCE_ATTRIBUTE
 from chemvas.features.cdxml_reference_policy import (
     PRUNABLE_STEP_KEYS,
     REFERENCE_KEYS,
@@ -941,7 +943,30 @@ class _NativeWriter:
                         f"Deleting this object would break native {e.tag}.{key} references; undo the deletion before saving."
                     )
 
+    def update_extracted_page_size(self) -> None:
+        # Page replacement discards the single-page editing snapshot. Carry
+        # a resize in native page bounds, keeping the drawing origin fixed.
+        if PAGE_SOURCE_ATTRIBUTE not in self.root.attrib:
+            return
+
+        def dimensions(settings: dict[str, Any]) -> tuple[float, float]:
+            return sheet_dimensions_points(
+                settings["sheet_size"],
+                settings["sheet_orientation"],
+                settings.get("sheet_custom_size_mm"),
+            )
+
+        width, height = dimensions(self.state["settings"])
+        if (width, height) == dimensions(self.original["settings"]):
+            return
+        x, y = self.offset
+        bounds = x - width / 2, y - height / 2, x + width / 2, y + height / 2
+        self.page.set("Width", str(width))
+        self.page.set("Height", str(height))
+        self.page.set("BoundingBox", " ".join(map(str, bounds)))
+
     def build(self) -> tuple[ET.Element, dict[tuple[str, str | int], str]]:
+        self.update_extracted_page_size()
         self.update_atoms()
         self.add_atoms()
         self.update_charges()

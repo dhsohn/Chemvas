@@ -161,6 +161,47 @@ def test_unedited_page_replaces_to_the_same_document(index):
     assert PAGE_SOURCE_ATTRIBUTE.encode() not in result
 
 
+@pytest.mark.parametrize(
+    "size,orientation,custom,expected",
+    [
+        ("A4", "portrait", None, (595, 842)),
+        ("A4", "landscape", None, (842, 595)),
+        ("Custom", "portrait", [127.25, 76.2], (127.25 * 72 / 25.4, 216)),
+    ],
+)
+def test_replaced_page_retains_resized_sheet_and_drawing_coordinates(
+    size, orientation, custom, expected
+):
+    source = MULTI.replace(
+        b'id="200" BoundingBox="0 0 400 300"',
+        b'id="200" Width="400" Height="300" BoundingBox="10 20 410 320"',
+    )
+    state = parse_cdxml_document(split_pages(source)[1]).state
+    settings = state["settings"]
+    settings.update(sheet_size=size, sheet_orientation=orientation)
+    if custom is None:
+        del settings["sheet_custom_size_mm"]
+    else:
+        settings["sheet_custom_size_mm"] = custom
+    saved = embed_document(update_native_document(state), state)
+    merged = replace_page(source, 1, saved)
+    before, after = pages_of(source), pages_of(merged)
+    for index in (0, 2):
+        assert canon(after[index]) == canon(before[index])
+    width, height = expected
+    assert float(after[1].get("Width")) == pytest.approx(width)
+    assert float(after[1].get("Height")) == pytest.approx(height)
+    assert list(map(float, after[1].get("BoundingBox").split())) == pytest.approx(
+        [210 - width / 2, 170 - height / 2, 210 + width / 2, 170 + height / 2]
+    )
+    reopened = parse_cdxml_document(split_pages(merged)[1]).state
+    assert reopened["settings"]["sheet_custom_size_mm"] == pytest.approx(
+        [width * 25.4 / 72, height * 25.4 / 72]
+    )
+    assert reopened["model"] == state["model"]
+    assert reopened["arrows"] == state["arrows"]
+
+
 def test_edited_page_roundtrip_keeps_siblings_and_renumbers_collisions():
     state = parse_cdxml_document(split_pages(MULTI)[1]).state
     state["model"]["atoms"][0]["x"] += 5
@@ -206,6 +247,7 @@ def test_edited_page_roundtrip_keeps_siblings_and_renumbers_collisions():
 def test_snapshot_from_a_saved_page_is_not_carried_into_the_document():
     state = parse_cdxml_document(split_pages(MULTI)[0]).state
     written = update_native_document(state)
+    assert pages_of(written)[0].attrib == pages_of(MULTI)[0].attrib
     saved = embed_document(written, state)
     assert b"ChemvasDocument" in saved
     assert ET.fromstring(saved).get(PAGE_SOURCE_ATTRIBUTE) == provenance(MULTI, 1)

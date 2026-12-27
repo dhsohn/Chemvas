@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replace Page now keeps the canvas size you saved on an extracted
+  CDXML page. Resizing leaves the drawing coordinates and other pages
+  unchanged.
 - Extract Page and Replace Page now open the save dialog for multipage
   CDXML files with long names. The suggested names keep the page number
   or edited label and avoid existing files.

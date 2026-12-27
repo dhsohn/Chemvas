@@ -35,3 +35,20 @@ def validate_custom_sheet_size(value: object) -> tuple[float, float]:
                 f"Custom sheet dimensions must be finite numbers from {MIN_SHEET_MM:g} to {MAX_SHEET_MM:g} mm."
             )
     return float(value[0]), float(value[1])
+
+
+def sheet_dimensions_points(
+    size_name: str, orientation: str, custom_size_mm: object = None
+) -> tuple[float, float]:
+    """Canvas and native page dimensions, with presets rounded to whole points."""
+    if size_name == CUSTOM_SHEET_SIZE:
+        width, height = validate_custom_sheet_size(custom_size_mm)
+        return width * POINTS_PER_MM, height * POINTS_PER_MM
+    width_mm, height_mm = SHEET_SIZES_MM[size_name]
+    portrait_width, portrait_height = (
+        round(width_mm * POINTS_PER_MM),
+        round(height_mm * POINTS_PER_MM),
+    )
+    if orientation == "landscape":
+        return portrait_height, portrait_width
+    return portrait_width, portrait_height
