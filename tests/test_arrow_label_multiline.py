@@ -2,7 +2,7 @@
 
 import pytest
 from PyQt6.QtCore import QPointF, Qt, QTimer
-from PyQt6.QtGui import QImage, QTextCursor
+from PyQt6.QtGui import QImage, QKeySequence, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -311,6 +311,46 @@ def test_new_multiline_edges_are_preserved_and_whitespace_only_removes_label(
     assert documents.save_to_file(str(path)) == []
     documents.apply_state(read_document(path).state)
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
+
+
+@pytest.mark.parametrize(
+    "side,vertical", [("above", False), ("below", False), ("below", True)]
+)
+def test_double_click_edit_replaces_only_the_clicked_label(drawing, side, vertical):
+    _window, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool("select")
+    service = canvas.services.scene_decoration_service
+    end = QPointF(0, 60) if vertical else QPointF(60, 0)
+    arrow = service.add_arrow(-end, end, "arrow")
+    labels = {"above": "K_{2}CO_{3} · Δ\nTHF, 25 °C", "below": "2 h, 87%\n± 1% ee"}
+    assert service.set_arrow_labels(arrow, labels)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    child = next(item for item in arrow.childItems() if item.data(1) == side)
+    pos = canvas.mapFromScene(child.sceneBoundingRect().center())
+
+    def replace(dialog):
+        field = dialog.focusWidget()
+        assert isinstance(field, QTextEdit)
+        QTest.keySequence(field, QKeySequence(QKeySequence.StandardKey.SelectAll))
+        QTest.keyClicks(field, "4 h, 93%")
+        QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
+
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    _drive_modal(
+        lambda: QTest.mouseDClick(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos
+        ),
+        replace,
+    )
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    after = snapshot()
+    assert after["arrows"][0]["labels"] == {**labels, side: "4 h, 93%"}
+    history = canvas.services.history_service
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after
 
 
 def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(

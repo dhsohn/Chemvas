@@ -142,12 +142,13 @@ class SceneDecorationService:
             raise
         return item
 
-    def edit_arrow_labels(self, item) -> bool:
+    def edit_arrow_labels(self, item, *, initial_side: str = "above") -> bool:
         current = arrow_state_dict_for(self.canvas, item).get("labels") or {}
         selection = prompt_arrow_labels(
             self.canvas,
             above=str(current.get("above", "")),
             below=str(current.get("below", "")),
+            initial_side=initial_side,
         )
         if selection is None:
             return False
