@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtGui import QKeyEvent, QPainterPathStroker
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -423,6 +423,38 @@ def test_mark_preview_and_click_bind_at_own_charge_position_but_keep_free_symbol
     assert canvas.runtime_state.hover_preview_state.atom_id is None
     click(canvas, free_pos)
     assert canvas.runtime_state.mark_items()[-1].data(1)["atom_id"] is None
+
+
+@pytest.mark.parametrize(
+    "element,kind,x,y",
+    [
+        ("N", "circled_plus", 0, 0),
+        ("O", "circled_minus", 2, 0),
+        ("NH2", "circled_plus", 0, -2),
+    ],
+)
+def test_circled_charge_preview_and_click_clear_label_on_chosen_ray(
+    canvas, element, kind, x, y
+):
+    load(canvas, element)
+    pos = QPointF(20 + x, y)
+    canvas.services.tool_mode_controller.set_mark_kind(kind)
+    canvas.services.hover.update_hover_highlight(pos)
+    preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+    before = snapshot(canvas)
+    click(canvas, pos)
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 2
+    assert mark.scenePos() == preview
+    offset = mark.scenePos() - QPointF(20, 0)
+    if not (x or y):
+        x, y = 1, -1
+    assert offset.x() * y == pytest.approx(offset.y() * x)
+    assert offset.x() * x + offset.y() * y > 0
+    label = canvas.runtime_state.atom_graphics_state.atom_items[2]
+    stroke = QPainterPathStroker(mark.pen()).createStroke(mark.path())
+    assert not mark.mapToScene(stroke).intersects(label.mapToScene(label.glyph_path()))
+    assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
 @pytest.mark.parametrize("kind,text", [("circled_minus", "+"), ("circled_plus", "-")])

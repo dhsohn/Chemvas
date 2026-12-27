@@ -369,7 +369,7 @@ class SceneGeometry:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return QPointF(0.0, 0.0)
-        return QPointF(
+        offset = QPointF(
             *mark_click_offset(
                 (atom.x, atom.y),
                 _xy(click_pos),
@@ -379,6 +379,24 @@ class SceneGeometry:
                 ),
             )
         )
+        if kind not in {"circled_plus", "circled_minus"}:
+            return offset
+        label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
+        if not isinstance(label, AtomLabelItem):
+            return offset
+        ink = label.export_scene_bounding_rect()
+        if ink.isEmpty():
+            return offset
+        # The usual fractional clearance can put the circle through the label.
+        # Using the offset as the ray vector gives the scale needed to clear it.
+        scale = mark_target_distance(
+            (atom.x, atom.y),
+            _bounds(ink),
+            self.mark_clearance_for_kind(kind),
+            offset.x(),
+            offset.y(),
+        )
+        return offset * max(1.0, scale)
 
     def trim_line_for_labels(
         self,

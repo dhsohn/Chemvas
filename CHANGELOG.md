@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking an atom to add a circled charge now places the circle clear
+  of the atom label in the chosen direction. Saved positions stay intact.
 - Export Figure no longer adds extra whitespace around circled charges.
   Both Selection only and Whole canvas use the visible edge of the circle
   when fitting a figure to a fixed width.
