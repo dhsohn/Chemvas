@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Unbonded atoms and ions keep their spacing when you export a MOL file
+  and reopen it at the same bond length.
 - Moving or resizing an image in Image Properties scrolls it back into
   view if it would disappear offscreen, including within a group.
 - Accepting Image Properties without edits preserves the original opacity

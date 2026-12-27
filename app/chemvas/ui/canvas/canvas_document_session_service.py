@@ -624,7 +624,11 @@ class CanvasDocumentSessionService:
         else:
             export_model, atom_annotations = build_mol_export_payload_for(self.canvas)
         # The one MOL policy every export uses: writer and hard limits.
-        block = export_molfile_block(export_model, atom_annotations=atom_annotations)
+        block = export_molfile_block(
+            export_model,
+            atom_annotations=atom_annotations,
+            fallback_bond_length=self.canvas.renderer.style.bond_length_px,
+        )
         atomic_write_text(path, block)
 
     def export_figure(

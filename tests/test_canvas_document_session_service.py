@@ -158,7 +158,7 @@ def _attach_history_service(canvas, **history_kwargs):
 
 def _session_service(canvas):
     if not hasattr(canvas, "renderer"):
-        canvas.renderer = SimpleNamespace(style=SimpleNamespace())
+        canvas.renderer = SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0))
     services = getattr(canvas, "services", None)
     if services is None:
         services = canvas_runtime_services()

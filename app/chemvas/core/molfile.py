@@ -118,12 +118,15 @@ def write_molfile(
     *,
     atom_annotations: Mapping[int, Mapping[str, int]] | None = None,
     title: str = "",
+    fallback_bond_length: float = _TARGET_BOND_LENGTH,
 ) -> str:
     """Serialise ``model`` as an MDL Molfile (V2000) block.
 
     Drawn 2D coordinates, bond orders, wedge/hash and double-either flags survive.
     Formal charges and radicals are read from ``atom_annotations`` (the
     per-atom mapping the export payload builds from charge and radical marks).
+    When there are no measurable bonds, pass the canvas bond length to
+    invert the scaling in ``fit_molfile_model``. The default keeps MDL units.
     """
     atom_ids = sorted(model.atoms)
     index_by_id = {
@@ -165,7 +168,7 @@ def write_molfile(
                 "structure without contacts instead."
             )
     _reject_non_element_labels(model, atom_ids)
-    scale = _coordinate_scale(model, bonds)
+    scale = _coordinate_scale(model, bonds, fallback_bond_length)
     center_x, center_y = _coordinate_center(model, atom_ids)
     annotations = atom_annotations or {}
 
@@ -205,7 +208,9 @@ def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) ->
         )
 
 
-def _coordinate_scale(model: MoleculeModel, bonds: Sequence[Bond]) -> float:
+def _coordinate_scale(
+    model: MoleculeModel, bonds: Sequence[Bond], fallback_bond_length: float
+) -> float:
     lengths = []
     for bond in bonds:
         a = model.atoms[bond.a]
@@ -218,9 +223,7 @@ def _coordinate_scale(model: MoleculeModel, bonds: Sequence[Bond]) -> float:
             )
         if distance > 0.0:
             lengths.append(distance)
-    if not lengths:
-        return 1.0
-    average = sum(lengths) / len(lengths)
+    average = sum(lengths) / len(lengths) if lengths else fallback_bond_length
     if not math.isfinite(average) or average <= 0.0:
         raise MolfileLimitError(
             "Cannot export to MOL: bond lengths are outside the finite V2000 "
@@ -788,6 +791,7 @@ def export_molfile_block(
     model: MoleculeModel,
     *,
     atom_annotations: Mapping[int, Mapping[str, int]] | None,
+    fallback_bond_length: float = _TARGET_BOND_LENGTH,
 ) -> str:
     """The MOL text File > Export MOL writes for an export payload.
 
@@ -797,7 +801,11 @@ def export_molfile_block(
     """
     if not model.atoms:
         raise ValueError("There is no molecular structure to export.")
-    return write_molfile(model, atom_annotations=atom_annotations)
+    return write_molfile(
+        model,
+        atom_annotations=atom_annotations,
+        fallback_bond_length=fallback_bond_length,
+    )
 
 
 __all__ = [
