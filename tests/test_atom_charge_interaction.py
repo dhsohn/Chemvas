@@ -187,6 +187,32 @@ def test_atom_label_press_uses_the_new_endpoint_or_empty_space(
     assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
+@pytest.mark.parametrize("label", ["", "C", "CO2Me"])
+def test_accepting_unchanged_atom_prompt_preserves_label_and_redo(canvas, label):
+    load(canvas, label or "C")
+    if label == "C":
+        shortcut(canvas, "c")
+    before = snapshot(canvas)
+    shortcut(canvas, "o")
+    oxygen = snapshot(canvas)
+    history = canvas.services.history_service
+    history.undo()
+    assert snapshot(canvas) == before
+
+    tools = canvas.services.tool_mode_controller
+    tools.set_tool("text")
+    tools.set_atom_symbol("")
+    with mock.patch(
+        "chemvas.ui.tools.text_tool.prompt_atom_symbol",
+        side_effect=lambda _parent, initial: initial,
+    ) as prompt:
+        click(canvas, QPointF(20, 0))
+    prompt.assert_called_once_with(canvas, label)
+    assert snapshot(canvas) == before
+    history.redo()
+    assert snapshot(canvas) == oxygen
+
+
 @pytest.mark.parametrize("element", ["CO2Me", "NH2", "NH2-stacked", "Cl"])
 def test_full_label_ink_stays_pickable_without_changing_export_geometry(
     canvas, element

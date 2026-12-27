@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any, Protocol
 
+from chemvas.domain.document import atom_shows_itself
 from chemvas.ui.molecule.atom_label_merge_service import (
     STEREO_CONFLICT_MESSAGE,
     AtomLabelMergeService,
@@ -369,11 +370,7 @@ class AtomLabelService:
         atom = self.ports.model().atom_for_id(atom_id)
         if atom is None:
             return None
-        return (
-            ""
-            if atom.element.upper() == "C" and not atom.explicit_label
-            else atom.element
-        )
+        return atom.element if atom_shows_itself(atom) else ""
 
     def apply_atom_label_prompt(
         self, atom_id: int, text: str, *, record: bool = True

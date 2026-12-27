@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Accepting the Atom Label dialog without typing now leaves an unlabeled
+  carbon unchanged and keeps Redo available.
 - A slight wobble while selecting atoms, bonds, notes or shapes no longer
   shifts the drawing or discards Redo. Drags at the system threshold now
   work consistently at fractional zoom levels.

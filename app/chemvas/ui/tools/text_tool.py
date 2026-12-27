@@ -4,6 +4,7 @@ from typing import cast, override
 
 from PyQt6.QtCore import QPointF, Qt
 
+from chemvas.domain.document import atom_shows_itself
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.dialogs.atom_label_prompt import prompt_atom_symbol
 from chemvas.ui.molecule.atom_label_access import (
@@ -62,9 +63,12 @@ class TextTool(Tool):
         pos = QPointF(*target.pos)
         atom = self.canvas.model.atom_for_id(atom_id)
         existing_element = atom.element if atom is not None else ""
+        # Match the Enter prompt. Accepting an unchanged implicit carbon
+        # must not turn it into an explicit C and discard Redo.
+        initial = atom.element if atom is not None and atom_shows_itself(atom) else ""
         input_plan = plan_text_input(
             self.context.current_atom_symbol(),
-            existing_element=existing_element,
+            existing_element=initial,
         )
         text = input_plan.text
         if input_plan.needs_prompt:
