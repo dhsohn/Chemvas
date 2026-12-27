@@ -16,7 +16,12 @@ from chemvas.core.document_io import (
     validate_output_path_text,
 )
 from chemvas.core.molfile import fit_molfile_model, read_molfile
-from chemvas.domain.document import MoleculeModel, serialize_model_state
+from chemvas.domain.document import (
+    MoleculeModel,
+    atom_shows_itself,
+    orphaned_atom_ids,
+    serialize_model_state,
+)
 from chemvas.features.document_files import (
     read_desktop_cdxml_document,
 )
@@ -965,6 +970,14 @@ class MainWindowDocumentActionService:
         settings = dict(template_state["settings"])
         bond_length = float(settings["bond_length_px"])
         fit_molfile_model(model, bond_length=bond_length)
+        # MOL has no explicit-label setting. An isolated carbon needs its
+        # symbol even when it carries a charge or a radical.
+        for atom_id in orphaned_atom_ids(
+            model.bonds,
+            candidate_atom_ids=model.atoms,
+            keeps_visible=lambda key: atom_shows_itself(model.atoms[key]),
+        ):
+            model.atoms[atom_id].explicit_label = True
         return {
             "model": serialize_model_state(model),
             "ring_fills": [],

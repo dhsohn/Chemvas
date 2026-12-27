@@ -1956,6 +1956,48 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
                 self.assertAlmostEqual(b.x - a.x, 4.5)
                 self.assertAlmostEqual(b.y - a.y, 1.5)
 
+    def test_mol_isolated_carbon_is_visible_and_exportable(self) -> None:
+        source = MoleculeModel()
+        source.add_atom("C", 0.0, 0.0)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "carbon.mol"
+            path.write_text(write_molfile(source))
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window, str(path), target_provider=lambda: self.window
+                )
+            )
+            canvas = active_canvas_for_window(self.window)
+            self.assertIn(0, canvas.runtime_state.atom_graphics_state.atom_items)
+            canvas.services.selection.select_all()
+            svg = path.with_suffix(".svg")
+            canvas.services.canvas_document_session_service.export_figure(
+                str(svg), fmt="svg", scope="selection"
+            )
+            self.assertIn("<svg", svg.read_text(encoding="utf-8"))
+
+    def test_mol_shows_annotated_isolated_carbons_and_keeps_bonded_carbons_implicit(
+        self,
+    ) -> None:
+        source = MoleculeModel()
+        for x in range(4):
+            source.add_atom("C", x * 30.0, 0.0)
+        source.add_bond(1, 2)
+        annotations = {0: {"formal_charge": -1}, 3: {"radical_electrons": 2}}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "mixed.mol"
+            path.write_text(write_molfile(source, atom_annotations=annotations))
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window, str(path), target_provider=lambda: self.window
+                )
+            )
+            canvas = active_canvas_for_window(self.window)
+            self.assertEqual(
+                set(canvas.runtime_state.atom_graphics_state.atom_items), {0, 3}
+            )
+            self.assertEqual(canvas.model.atom_annotations, annotations)
+
     def test_load_canvas_from_path_imports_mol_as_untitled_document(self) -> None:
         source = MoleculeModel()
         a = source.add_atom("C", 0.0, 0.0)
