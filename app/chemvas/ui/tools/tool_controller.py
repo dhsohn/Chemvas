@@ -95,6 +95,14 @@ class ToolController:
         }
         self.active: Tool | None = None
 
+    def hover_tool_name(self) -> str | None:
+        # Key events still need the atom or bond under the pointer for
+        # shortcuts. During a bond drag the tool already draws its preview.
+        active = self.active
+        if isinstance(active, BondTool) and active.has_active_gesture:
+            return None
+        return active.name if active is not None else None
+
     def cancel_active_gesture(self) -> None:
         # Perspective alone commits on ordinary deactivation. Escape must
         # explicitly cancel it before switching tools; other tools retain

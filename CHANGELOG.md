@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pressing Shift during a bond or chain drag no longer shows a second
+  bond at the pointer. The preview still changes when you move the mouse.
 - Zooming or scrolling the sheet away from a stationary pointer during
   a drag now keeps the drawing shown in the preview. Moving the pointer
   off the sheet still cancels the drag.

@@ -15,7 +15,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtGui import QCursor, QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -302,6 +302,56 @@ def _chain_count_labels(canvas: CanvasView) -> list[str]:
         for item in canvas.scene().items()
         if isinstance(item, QGraphicsSimpleTextItem) and item.text().isdigit()
     ]
+
+
+@pytest.mark.parametrize("drag", [NO_MODIFIER, SHIFT])
+def test_shift_key_during_bond_drag_keeps_only_the_drag_preview(
+    window, monkeypatch, drag
+) -> None:
+    canvas = active_canvas_for_window(window)
+    _choose_single_bond(window, canvas)
+    start = canvas.mapToScene(canvas.viewport().rect().center())
+    end = start + QPointF(CHAIN_DRAG_BOND_LENGTHS * _bond_length(canvas), 0)
+    cursor = canvas.viewport().mapToGlobal(canvas.mapFromScene(end))
+    monkeypatch.setattr(QCursor, "pos", lambda: cursor)
+    _press(canvas, start, drag)
+    _move(canvas, end, drag)
+    tool = canvas.services.tool_controller.active
+    guide = tool.angle_guide
+    count = _chain_count_labels(canvas)
+    hover = canvas.runtime_state.hover_preview_state
+    assert not hover.items
+    QTest.keyClick(canvas, Qt.Key.Key_Shift)
+    assert not hover.items
+    assert tool.angle_guide == guide
+    assert _chain_count_labels(canvas) == count
+    _release(canvas, end, NO_MODIFIER)
+    assert len(_live_bonds(canvas)) == (int(count[0]) if drag == SHIFT else 1)
+    assert hover.items
+
+
+def test_shift_over_atom_during_drag_keeps_hotkey_target_without_an_extra_bond(
+    window, monkeypatch
+) -> None:
+    canvas = active_canvas_for_window(window)
+    _choose_single_bond(window, canvas)
+    start = canvas.mapToScene(canvas.viewport().rect().center())
+    _press(canvas, start, NO_MODIFIER)
+    _release(canvas, start, NO_MODIFIER)
+    atom_id, atom = next(reversed(canvas.model.atoms.items()))
+    end = QPointF(atom.x, atom.y)
+    cursor = canvas.viewport().mapToGlobal(canvas.mapFromScene(end))
+    monkeypatch.setattr(QCursor, "pos", lambda: cursor)
+    _press(canvas, end + QPointF(0, 3 * _bond_length(canvas)), NO_MODIFIER)
+    _move(canvas, end, NO_MODIFIER)
+    QTest.keyClick(canvas, Qt.Key.Key_Shift)
+    hover = canvas.runtime_state.hover_preview_state
+    assert hover.atom_id == atom_id
+    assert hover.style is None
+    QTest.keyClick(canvas, Qt.Key.Key_N)
+    _release(canvas, end, NO_MODIFIER)
+    assert _element(canvas.model.atoms[atom_id]) == "N"
+    assert len(_live_bonds(canvas)) == 1
 
 
 def _drag_then_release(
