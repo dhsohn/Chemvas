@@ -43,9 +43,16 @@ a new multipage file.
 The extracted root carries `ChemvasPageSource` with the original byte digest and one-based page number. Replacement checks and removes this attribute before merging and verifies the result can be split again. This prevents accidental replacement from the wrong page or an older source.
 
 Snapshot comments are not carried in either direction, because a Chemvas
-snapshot is bound to the bytes of one single-page file. Limits are 1000 pages, a
-nesting depth of 256 and the document byte limit, with splitting bounded to twice
-that limit because shared resources are copied into every page.
+snapshot is bound to the bytes of one single-page file. Resizing an extracted
+page updates its native bounds around the same drawing origin. Older versions
+stored that resize only in the snapshot. When native bounds still match the
+original page, replacement can recover the size from a valid snapshot bound
+to the edited XML and the same source page. Standalone document saves keep
+their original native page bounds.
+
+Limits are 1000 pages, a nesting depth of 256 and the document byte limit,
+with splitting bounded to twice that limit because shared resources are copied
+into every page.
 
 ## Verification and limits
 

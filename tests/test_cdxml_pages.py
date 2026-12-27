@@ -202,6 +202,47 @@ def test_replaced_page_retains_resized_sheet_and_drawing_coordinates(
     assert reopened["arrows"] == state["arrows"]
 
 
+def test_replace_recovers_sheet_resize_saved_only_in_an_older_snapshot():
+    extracted = split_pages(MULTI)[1]
+    state = parse_cdxml_document(extracted).state
+    # Older Chemvas saves wrote the drawing changes into native XML but
+    # recorded a sheet resize only in the attached editing snapshot.
+    state["model"]["atoms"][0]["x"] += 5
+    native = update_native_document(state)
+    state["settings"].update(sheet_size="A4", sheet_orientation="portrait")
+    del state["settings"]["sheet_custom_size_mm"]
+    edited = embed_document(native, state)
+    merged = replace_page(MULTI, 1, edited)
+    assert b"ChemvasDocument" not in merged
+    before, after = pages_of(MULTI), pages_of(merged)
+    assert [canon(after[i]) for i in (0, 2)] == [canon(before[i]) for i in (0, 2)]
+    assert after[1].get("BoundingBox") == "-97.5 -271.0 497.5 571.0"
+    reopened = parse_cdxml_document(split_pages(merged)[1]).state
+    assert reopened["settings"]["sheet_custom_size_mm"] == pytest.approx(
+        [595 * 25.4 / 72, 842 * 25.4 / 72]
+    )
+    assert reopened["model"] == state["model"]
+
+
+@pytest.mark.parametrize("kind", ["stale", "unrelated", "invalid", "native-resize"])
+def test_replace_keeps_native_size_without_a_matching_legacy_resize(kind):
+    pages = split_pages(MULTI)
+    native = pages[1]
+    state = parse_cdxml_document(pages[0] if kind == "unrelated" else native).state
+    state["settings"].update(sheet_size="Letter", sheet_orientation="landscape")
+    del state["settings"]["sheet_custom_size_mm"]
+    if kind == "native-resize":
+        native = native.replace(b"0 0 400 300", b"0 0 310 210")
+    edited = embed_document(native, state)
+    if kind == "stale":
+        edited = edited.replace(b"Unnumbered", b"Changed externally")
+    if kind == "invalid":
+        edited = edited.rsplit(b":", 1)[0] + b":e30= -->\n"
+    merged = replace_page(MULTI, 1, edited)
+    assert pages_of(merged)[1].attrib == pages_of(native)[0].attrib
+    assert b"ChemvasDocument" not in merged
+
+
 def test_edited_page_roundtrip_keeps_siblings_and_renumbers_collisions():
     state = parse_cdxml_document(split_pages(MULTI)[1]).state
     state["model"]["atoms"][0]["x"] += 5
