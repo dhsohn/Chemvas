@@ -26,13 +26,19 @@ def _copied_carbon_labels(canvas, items, payload: dict | None) -> list[AtomLabel
         for atom in payload.get("atoms", ())
         if atom.get("explicit_label") and atom.get("element") == "C"
     }
+    if not colors:
+        return []
     labels = []
     for item in items:
-        if not isinstance(item, AtomDotItem) or item.data(1) not in colors:
+        # Radical dots share this graphics class and carry mark metadata.
+        if not isinstance(item, AtomDotItem) or item.data(0) != "atom":
+            continue
+        color = colors.get(item.data(1))
+        if color is None:
             continue
         label = AtomLabelItem()
         label.setFont(canvas.renderer.atom_font())
-        label.setDefaultTextColor(QColor(colors[item.data(1)]))
+        label.setDefaultTextColor(QColor(color))
         label.setPlainText("C")
         label.setZValue(item.zValue())
         point = item.scenePos()

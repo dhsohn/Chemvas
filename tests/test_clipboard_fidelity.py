@@ -391,6 +391,20 @@ def test_copy_leaves_intentionally_hidden_and_marked_carbons_alone(canvas):
     assert not any(a["explicit_label"] for a in payload["atoms"])
 
 
+def test_copy_distinguishes_radical_dots_from_detached_carbons(canvas):
+    ids, _ = _ring(canvas)
+    add_mark_for_atom_for(canvas, ids[0], QPointF(50, -10), kind="radical")
+    for atom_id in (ids[0], ids[3]):
+        canvas.runtime_state.atom_graphics_state.atom_dots[atom_id].setSelected(True)
+    mime = _copy(canvas)
+    payload = json.loads(bytes(mime.data(canvas.CLIPBOARD_SELECTION_MIME)))
+    assert [a["id"] for a in payload["atoms"] if a["explicit_label"]] == [ids[3]]
+    assert [(m["mark_kind"], m["atom_id"]) for m in payload["marks"]] == [
+        ("radical", ids[0])
+    ]
+    assert mime.hasFormat("image/svg+xml") and mime.hasFormat("application/pdf")
+
+
 def test_partial_ring_does_not_copy_whole_fill_or_unselected_atom(canvas):
     ids, fill = _ring(canvas)
     for atom_id in ids[:3]:
