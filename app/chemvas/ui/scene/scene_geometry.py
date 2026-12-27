@@ -379,13 +379,27 @@ class SceneGeometry:
                 ),
             )
         )
-        if kind not in {"circled_plus", "circled_minus"}:
-            return offset
         label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
         if not isinstance(label, AtomLabelItem):
             return offset
         ink = label.export_scene_bounding_rect()
         if ink.isEmpty():
+            return offset
+        if kind in {"plus", "minus", "radical"}:
+            # Preserve compact spacing when the actual glyphs fit, even if
+            # their rectangles overlap. The pick halo is not painted.
+            center = QPointF(atom.x, atom.y) + offset
+            symbol = self.context.decorations.plain_mark_ink(kind).translated(center)
+            if not symbol.intersects(label.mapToScene(label.glyph_path())):
+                return offset
+            shift = mark_clearance_shift(
+                ink.adjusted(-1, -1, 1, 1),
+                symbol.boundingRect(),
+                offset.x(),
+                offset.y(),
+            )
+            return offset + QPointF(*shift)
+        if kind not in {"circled_plus", "circled_minus"}:
             return offset
         # The usual fractional clearance can put the circle through the label.
         # Using the offset as the ray vector gives the scale needed to clear it.

@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QKeyEvent, QPainterPathStroker
+from PyQt6.QtGui import QKeyEvent, QPainterPath, QPainterPathStroker
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -454,6 +454,36 @@ def test_circled_charge_preview_and_click_clear_label_on_chosen_ray(
     label = canvas.runtime_state.atom_graphics_state.atom_items[2]
     stroke = QPainterPathStroker(mark.pen()).createStroke(mark.path())
     assert not mark.mapToScene(stroke).intersects(label.mapToScene(label.glyph_path()))
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
+@pytest.mark.parametrize(
+    "element,kind,x,y",
+    [
+        ("Cl", "plus", 0, 0),
+        ("N", "minus", 3, 0),
+        ("N", "radical", 3, -3),
+        ("NH2", "radical", 3, 0),
+    ],
+)
+def test_new_mark_ink_is_clear_of_its_label(canvas, element, kind, x, y):
+    load(canvas, element)
+    pos = QPointF(20 + x, y)
+    canvas.services.tool_mode_controller.set_mark_kind(kind)
+    canvas.services.hover.update_hover_highlight(pos)
+    preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+    before = snapshot(canvas)
+    click(canvas, pos)
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 2
+    assert mark.scenePos() == preview
+    if kind == "radical":
+        path = QPainterPath()
+        path.addEllipse(mark.rect())
+    else:
+        path = mark.glyph_path()
+    label = canvas.runtime_state.atom_graphics_state.atom_items[2]
+    assert not mark.mapToScene(path).intersects(label.mapToScene(label.glyph_path()))
     assert_one_step_undo(canvas, before, snapshot(canvas))
 
 

@@ -151,6 +151,26 @@ def _painter_path(commands: list[tuple[str, tuple[float, ...]]]) -> QPainterPath
 class AnnotationGraphics:
     def __init__(self, context: SceneRenderContext) -> None:
         self.context = context
+        self._sign_ink: dict[str, tuple[str, QPainterPath]] = {}
+
+    def plain_mark_ink(self, kind: str) -> QPainterPath:
+        """Local ink about the mark center, without creating a scene record."""
+        if kind == "radical":
+            radius, _, _ = mark_dimensions(
+                kind, self.context.renderer.style.bond_line_width, 0.0
+            )
+            path = QPainterPath()
+            path.addEllipse(QPointF(), radius, radius)
+            return path
+        font = self.context.renderer.atom_font()
+        cached = self._sign_ink.get(kind)
+        if cached is None or cached[0] != font.key():
+            sign = AtomLabelItem()
+            sign.setFont(font)
+            sign.setPlainText(charge_mark_glyph(CHARGE_MARK_TEXT[kind]))
+            path = sign.glyph_path().translated(-sign.boundingRect().center())
+            self._sign_ink[kind] = (font.key(), path)
+        return self._sign_ink[kind][1]
 
     def apply_mark_color(self, item, color: str | None) -> None:
         """Apply an explicit mark override, or restore the document default."""

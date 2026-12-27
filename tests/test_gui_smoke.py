@@ -827,9 +827,11 @@ class GuiShortcutSmokeTest(unittest.TestCase):
         self.assertAlmostEqual(preview_center.y(), committed_center.y(), places=2)
 
     def test_atom_marks_use_fractional_label_clearance(self) -> None:
+        # Both symbols fit at the fractional distance beside I. On wider
+        # labels such as Cl, the plus can touch the l and must move farther.
         atom_id = active_canvas_for_window(
             self.window
-        ).services.canvas_atom_mutation_service.add_atom("Cl", 0.0, 0.0)
+        ).services.canvas_atom_mutation_service.add_atom("I", 0.0, 0.0)
         atom = active_canvas_for_window(self.window).model.atoms[atom_id]
         base = active_canvas_for_window(self.window).renderer.style.bond_length_px * 0.2
 
