@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Save As and Export keep the `(recovered copy)` label on long drawing
+  names. If a recovered CDXML copy already exists, Chemvas suggests a
+  numbered copy so you can keep both.
 - Ring previews now follow Undo and Redo under a stationary pointer.
   After removing or restoring a bond, the next click places the ring
   where the preview shows it.

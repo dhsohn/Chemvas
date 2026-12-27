@@ -22,6 +22,7 @@ from chemvas.domain.document import (
     orphaned_atom_ids,
     serialize_model_state,
 )
+from chemvas.features.cdxml_copy_paths import suggested_cdxml_copy_path
 from chemvas.features.document_files import (
     read_desktop_cdxml_document,
 )
@@ -124,19 +125,22 @@ def _default_directory() -> str:
     return str(Path.home())
 
 
-def _suggested_file_name(display_name: str, suffix: str) -> str:
-    # Only the final extension, possibly before the recovery tag, is a
-    # file type. In "sample.mol (reviewed).MOL" the first ".mol" is data.
-    stem = re.sub(
-        r"\.(cdxml|mol)(?=$| \(recovered copy\)$)",
-        "",
-        display_name,
-        flags=re.IGNORECASE,
-    )
+def _suggested_dialog_path(directory: str, display_name: str, suffix: str) -> str:
+    # Shorten only the stem. Losing the recovery tag can suggest the original.
+    recovered = re.search(r" \(recovered copy\)$", display_name, re.IGNORECASE)
+    if recovered:
+        display_name = display_name[: recovered.start()]
+    # In "sample.mol (reviewed).MOL" the first ".mol" is data.
+    stem = re.sub(r"\.(cdxml|mol)$", "", display_name, flags=re.IGNORECASE)
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
     # Leave room for the suffix within the 255-byte file name limit.
     stem = stem.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").rstrip(" .")
-    return f"{stem or 'Untitled'}{suffix}"
+    base = os.path.join(directory, stem or "Untitled")
+    if recovered:
+        if suffix == ".cdxml":
+            return suggested_cdxml_copy_path(base + suffix, recovered.group().strip())
+        suffix = recovered.group() + suffix
+    return base + suffix
 
 
 def _save_failure_text(error: Exception, path: str) -> str:
@@ -222,7 +226,7 @@ class MainWindowDocumentActionService:
     ) -> str:
         target = active_canvas_for_window(window) if canvas is None else canvas
         name = window.services.canvas_document_service.display_name(target)
-        return os.path.join(_default_directory(), _suggested_file_name(name, suffix))
+        return _suggested_dialog_path(_default_directory(), name, suffix)
 
     def _default_figure_path(self, window: MainWindowLike, fmt: str) -> str:
         current = self.current_file_path(window)

@@ -133,6 +133,29 @@ def test_save_and_export_keep_extensions_inside_the_name(
     ]
 
 
+def test_recovered_copy_keeps_its_label_when_the_stem_fills_the_byte_limit(
+    window, tmp_path, monkeypatch
+):
+    stem = "R&D (1) " + "대조" * 32  # 200 UTF-8 bytes
+    original = tmp_path / f"{stem}.cdxml"
+    original.touch()
+    record_recent(str(original))
+    _draw(window)
+    window.services.canvas_document_service.set_display_name(
+        active_canvas_for_window(window), f"{original.name} (recovered copy)"
+    )
+
+    paths = [Path(path) for path in _suggestions(window, monkeypatch)]
+
+    assert paths[0] != original
+    assert [path.name for path in paths] == [
+        f"{stem} (recovered copy){suffix}" for suffix in (".cdxml", ".svg", ".mol")
+    ]
+    paths[0].touch()
+    next_save = window.services.document_action_service.default_save_dialog_path(window)
+    assert Path(next_save).name == f"{stem} (recovered copy) 2.cdxml"
+
+
 @pytest.mark.parametrize("protected", [False, True])
 def test_cdxml_export_does_not_suggest_the_open_file(
     window, tmp_path, monkeypatch, protected
