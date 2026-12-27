@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When a bond or a neighbouring atom label would obscure a new charge
+  or radical, Chemvas now looks for a clear direction around the atom.
 - Adding several charge signs or radical dots at the same point on an
   atom now previews and places each symbol separately.
 - Newly placed plus signs, minus signs and radical dots move clear of

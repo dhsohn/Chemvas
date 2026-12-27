@@ -246,7 +246,8 @@ def shortcut_mark_offset(
     *,
     bond_length: float,
     click_offset: Callable[[float, float], Point],
-    preferred: Point,
+    preferred: Point | None = None,
+    blocked: Callable[[float, float], bool] | None = None,
 ) -> Point:
     """Keep the chosen direction when clear, otherwise try open compass points."""
     gap = max(0.5, bond_length * 0.04)
@@ -265,12 +266,22 @@ def shortcut_mark_offset(
             for ol, ot, oright, ob in expanded
         )
 
-    if fits(*preferred):
-        return preferred
+    fallback = None
+    if preferred is not None and fits(*preferred):
+        if blocked is None or not blocked(*preferred):
+            return preferred
+        fallback = preferred
     for x, y in ((1, -1), (-1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)):
         dx, dy = click_offset(atom[0] + x, atom[1] + y)
         if fits(dx, dy):
-            return dx, dy
+            if blocked is None or not blocked(dx, dy):
+                return dx, dy
+            if fallback is None:
+                fallback = dx, dy
+    # A crowded structure can block every direction. In that case keep
+    # the first position that separates the marks on this atom.
+    if fallback is not None:
+        return fallback
     # An occupied compass is not a four-direction cycle: place the
     # next symbol outside existing ink, without moving saved marks.
     extent = max(

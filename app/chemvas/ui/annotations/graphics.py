@@ -153,8 +153,8 @@ class AnnotationGraphics:
         self.context = context
         self._sign_ink: dict[str, tuple[str, QPainterPath]] = {}
 
-    def mark_ink_bounds(self, kind: str) -> QRectF:
-        """Local painted bounds of a new symbol, excluding its pick halo."""
+    def mark_footprint(self, kind: str) -> QPainterPath:
+        """Reserve the inside of a circled charge as well as its outline."""
         if kind in {"circled_plus", "circled_minus"}:
             radius, stroke, _ = mark_dimensions(
                 kind,
@@ -162,8 +162,10 @@ class AnnotationGraphics:
                 QFontMetricsF(self.context.renderer.atom_font()).height(),
             )
             edge = radius + stroke / 2
-            return QRectF(-edge, -edge, 2 * edge, 2 * edge)
-        return self.plain_mark_ink(kind).boundingRect()
+            path = QPainterPath()
+            path.addEllipse(QPointF(), edge, edge)
+            return path
+        return self.plain_mark_ink(kind)
 
     def plain_mark_ink(self, kind: str) -> QPainterPath:
         """Local ink about the mark center, without creating a scene record."""

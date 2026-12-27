@@ -23,6 +23,7 @@ from chemvas.ui.canvas.canvas_geometry_logic import shortcut_mark_offset
 from chemvas.ui.canvas.canvas_hit_testing_service import scene_items_in_rect_for_canvas
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     ChangeAtomLabelCommand,
@@ -162,11 +163,26 @@ class CanvasMarkSceneService:
     def _new_mark_offset(self, atom_id: int, pos: QPointF, kind: str) -> QPointF:
         """Use the same free position for hover, click and shortcut additions."""
         preferred = self.mark_offset_from_click(atom_id, pos, kind=kind)
-        existing = self.marks.get_for_atom(atom_id)
-        if not existing:
+        existing = self.marks.get_for_atom(atom_id) or []
+        if not existing and len(self.canvas.model.atoms) == 1:
             return preferred
         atom = self.canvas.model.atoms[atom_id]
-        local_ink = self.canvas.render_context.decorations.mark_ink_bounds(kind)
+        context = self.canvas.render_context
+        local_ink = context.decorations.mark_footprint(kind)
+
+        def blocked(dx: float, dy: float) -> bool:
+            ink = local_ink.translated(atom.x + dx, atom.y + dy)
+            for other in context.scene.items(ink):
+                if other.data(0) == "bond":
+                    return True
+                if (
+                    other.data(0) == "atom"
+                    and other.data(1) != atom_id
+                    and isinstance(other, AtomLabelItem)
+                    and ink.intersects(other.mapToScene(other.glyph_path()))
+                ):
+                    return True
+            return False
 
         def bounds(rect: QRectF):
             return rect.left(), rect.top(), rect.right(), rect.bottom()
@@ -178,11 +194,12 @@ class CanvasMarkSceneService:
         return QPointF(
             *shortcut_mark_offset(
                 (atom.x, atom.y),
-                bounds(local_ink),
+                bounds(local_ink.boundingRect()),
                 [bounds(other.export_scene_bounding_rect()) for other in existing],
                 bond_length=self.canvas.renderer.style.bond_length_px,
                 click_offset=tuple_offset,
                 preferred=(preferred.x(), preferred.y()),
+                blocked=blocked,
             )
         )
 

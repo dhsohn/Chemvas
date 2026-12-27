@@ -342,6 +342,58 @@ def test_repeated_mark_clicks_preview_and_add_separate_symbols(
     assert all(not a.intersects(b) for a, b in combinations(boxes, 2))
 
 
+@pytest.mark.parametrize("kind", ["plus", "radical", "circled_minus", "shortcut"])
+@pytest.mark.parametrize("obstacle", ["bond", "atom"])
+def test_new_mark_avoids_nearby_ink(canvas, kind, obstacle):
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "N", "x": 0, "y": 0},
+                {
+                    "id": 1,
+                    "element": "C" if obstacle == "bond" else "O",
+                    "x": 12,
+                    "y": -12,
+                },
+            ],
+            "bonds": [{"a": 0, "b": 1, "order": 1}] if obstacle == "bond" else [],
+        }
+    )
+    canvas.services.canvas_document_session_service.apply_state(state)
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    QApplication.processEvents()
+    pos = QPointF()
+    before = snapshot(canvas)
+    if kind == "shortcut":
+        shortcut(canvas, "+", pos=pos)
+    else:
+        canvas.services.tool_mode_controller.set_mark_kind(kind)
+        canvas.services.hover.update_hover_highlight(pos)
+        preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+        click(canvas, pos)
+        assert canvas.runtime_state.mark_items()[-1].scenePos() == preview
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 0
+    if kind == "radical":
+        glyph = QPainterPath()
+        glyph.addEllipse(mark.rect())
+    elif kind == "circled_minus":
+        glyph = QPainterPathStroker(mark.pen()).createStroke(mark.path())
+    else:
+        glyph = mark.glyph_path()
+    ink = mark.mapToScene(glyph)
+    if obstacle == "bond":
+        for stroke in canvas.runtime_state.bond_graphics_state.bond_items[0]:
+            assert not ink.intersects(stroke.mapToScene(stroke.shape()))
+    else:
+        label = canvas.runtime_state.atom_graphics_state.atom_items[1]
+        assert not ink.intersects(label.mapToScene(label.glyph_path()))
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
 @pytest.mark.parametrize("text", ["++++++", "------", "+-", "-+"])
 def test_charge_shortcuts_are_visible_and_each_step_is_exactly_undoable(canvas, text):
     load(canvas)
