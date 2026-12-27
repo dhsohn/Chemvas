@@ -74,6 +74,17 @@ def scene_items_in_rect_for_canvas(canvas, rect):
     )
 
 
+def _mark_hit_distance(item, pos: QPointF) -> float:
+    """Distance to the painted bounds, excluding the extra picking margin."""
+    rect = item.export_scene_bounding_rect()
+    if rect.isEmpty():
+        return math.inf
+    return math.hypot(
+        max(rect.left() - pos.x(), pos.x() - rect.right(), 0.0),
+        max(rect.top() - pos.y(), pos.y() - rect.bottom(), 0.0),
+    )
+
+
 class CanvasHitTestingService:
     def __init__(
         self, canvas: CanvasView, *, viewport_transform, scene_pos_mapper=None
@@ -121,8 +132,13 @@ class CanvasHitTestingService:
             if kind == "atom" and atom_item is None:
                 atom_item = item
                 continue
-            if kind == "mark" and mark_item is None:
-                mark_item = item
+            if kind == "mark":
+                # Pick the nearest symbol before comparing it to the atom.
+                # Descending scene order still resolves ties on visible ink.
+                if mark_item is None or _mark_hit_distance(
+                    item, pos
+                ) < _mark_hit_distance(mark_item, pos):
+                    mark_item = item
                 continue
             if kind == "bond" and bond_item is None:
                 bond_item = item

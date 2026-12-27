@@ -286,6 +286,38 @@ def test_bond_drag_connects_at_label_edge_beside_another_bond(
     assert snapshot(canvas)["model"] == after["model"]
 
 
+@pytest.mark.parametrize("tool", ["select", "delete", "color", "context"])
+@pytest.mark.parametrize("zoom", [1, 4])
+def test_picking_upper_minus_ignores_padding_of_lower_minus(canvas, tool, zoom):
+    load(canvas, "C", zoom=zoom)
+    upper = add_mark_for_atom_for(canvas, 2, QPointF(23, -3), kind="minus")
+    lower = add_mark_for_atom_for(canvas, 2, QPointF(23, 3), kind="minus")
+    pos = canvas.services.scene_decoration_build_service.mark_center(upper)
+    before = snapshot(canvas)
+    if tool == "context":
+        hit = canvas.services.hit_testing_service.item_at_scene_pos(
+            pos, prefer_marks=True
+        )
+        assert hit is upper
+        return
+    canvas.services.tool_mode_controller.set_tool(tool)
+    if tool == "color":
+        canvas.services.tool_controller.tools["color"].set_color("#336699")
+    click(canvas, pos)
+    assert len(canvas.model.atoms) == 3
+    assert canvas.model.atoms[2].color == "#000000"
+    if tool == "select":
+        assert canvas.scene().selectedItems() == [upper]
+        return
+    if tool == "delete":
+        assert canvas.runtime_state.mark_items() == [lower]
+        assert canvas.model.atom_annotations[2] == {"formal_charge": -1}
+    else:
+        assert upper.data(1)["color"] == "#336699"
+        assert not lower.data(1).get("color")
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
 @pytest.mark.parametrize("element", ["C", "N"])
 @pytest.mark.parametrize("tool", ["select", "delete"])
 def test_bound_charge_can_be_picked_without_editing_its_atom(canvas, element, tool):

@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking a charge sign next to another now targets the visible sign.
+  Erasing it no longer removes the atom behind the two click areas.
 - Editing handles now follow lines, arrows, shapes and orbitals when
   rotating or flipping a selection. Dragging a rotated endpoint edits
   that end without moving the rest of the selection.
