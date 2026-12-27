@@ -3,7 +3,7 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
-from PyQt6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView, QMessageBox
+from PyQt6.QtWidgets import QApplication, QGraphicsItem, QMessageBox
 
 from chemvas.domain.document import (
     Bond,
@@ -20,6 +20,7 @@ from chemvas.ui.canvas.canvas_format_access import clipboard_selection_version_f
 from chemvas.ui.canvas.canvas_group_state import register_group_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
+from chemvas.ui.canvas.input_view_access import reveal_selection_for
 from chemvas.ui.history.history_commands import GroupSceneItemsCommand
 from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
 from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
@@ -189,21 +190,8 @@ class SceneClipboardController:
             active = self.canvas.services.tool_controller.active
             if active is None or active.name != "select":
                 self.canvas.services.tool_mode_controller.set_tool("select")
-            self._reveal_pasted_selection()
+            reveal_selection_for(self.canvas)
         return pasted
-
-    def _reveal_pasted_selection(self) -> None:
-        view = self.canvas
-        if not isinstance(view, QGraphicsView) or not view.isVisible():
-            return
-        viewport = view.viewport()
-        outline = self.canvas.services.selection.outline_service
-        rect = outline.current_selection_frame_rect()
-        if viewport is None or rect is None:
-            return
-        visible = view.mapToScene(viewport.rect()).boundingRect()
-        if not visible.contains(rect):
-            view.ensureVisible(rect, 24, 24)
 
     def _paste_payload(
         self, payload_provider: Callable[[], tuple[dict | None, str | None]]

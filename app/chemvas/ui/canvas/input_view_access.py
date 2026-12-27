@@ -223,6 +223,41 @@ def scroll_view_by_for(canvas, dx: int, dy: int) -> bool:
     return True
 
 
+def reveal_selection_for(canvas) -> None:
+    """Pan just the axes needed to see a pasted or nudged selection."""
+    view = canvas
+    if not isinstance(view, QGraphicsView) or not view.isVisible():
+        return
+    viewport = view.viewport()
+    frame = canvas.services.selection.outline_service.current_selection_frame_rect()
+    if viewport is None or frame is None:
+        return
+    box = view.mapFromScene(frame).boundingRect()
+
+    def offset(start: int, end: int, span: int) -> int:
+        # Keep the visible end of a wide selection while nudging vertically
+        # (and vice versa). If entirely outside, reveal the nearer end.
+        size = end - start + 1
+        if size > span:
+            if start >= span:
+                return start
+            if end < 0:
+                return end - span + 1
+            return 0
+        margin = min(24, (span - size) // 2)
+        if start < 0:
+            return start - margin
+        if end >= span:
+            return end - span + 1 + margin
+        return 0
+
+    scroll_view_by_for(
+        canvas,
+        offset(box.left(), box.right(), viewport.width()),
+        offset(box.top(), box.bottom(), viewport.height()),
+    )
+
+
 def zoom_percent_for(canvas) -> int:
     return max(1, round(float(canvas.runtime_state.input_view_state.zoom) * 100))
 
@@ -467,6 +502,7 @@ __all__ = [
     "keep_sheet_fitted_for",
     "reset_view_transform_for",
     "reset_zoom_for",
+    "reveal_selection_for",
     "scene_pos_from_global_pos_for",
     "scroll_view_by_for",
     "set_focused_scene_item_for",

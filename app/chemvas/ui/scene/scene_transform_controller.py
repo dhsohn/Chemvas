@@ -22,6 +22,7 @@ from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.graphics_items import ArrowLabelItem, ArrowPathItem
+from chemvas.ui.canvas.input_view_access import reveal_selection_for
 from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     SetSceneGeometryCommand,
@@ -480,6 +481,8 @@ class SceneTransformController:
             command = self.translate_geometry(atom_ids, items, dx, dy)
             self.canvas.services.selection.update_selection_outline()
             self.history.push(command)
+        if not edit.refused:
+            reveal_selection_for(self.canvas)
         return not edit.refused
 
     def _object_rect(self, atom_ids: set[int], items: list) -> QRectF | None:

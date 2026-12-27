@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Nudging a selection with Shift+Arrow scrolls it into view without
+  jumping across a drawing wider or taller than the window.
 - Replace Page now keeps the canvas size you saved on an extracted
   CDXML page. Resizing leaves the drawing coordinates and other pages
   unchanged.

@@ -158,6 +158,35 @@ def test_real_drag_refreshes_only_after_release_and_history_restores_bounds(
     assert len(updates) == 3
 
 
+@pytest.mark.parametrize("wide", [False, True])
+def test_keyboard_nudge_follows_the_selection_without_losing_the_visible_end(
+    drawing, app, wide
+):
+    _window, canvas = drawing
+    if wide:
+        add_bond_between_points_for(canvas, QPointF(-250, 0), QPointF(-230, 0))
+        canvas.services.selection.select_all()
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(210, 0)
+    app.processEvents()
+    viewport = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(210, 0))
+    assert viewport.rect().contains(start)
+    for step in range(1, 13):
+        QTest.keyClick(viewport, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+        end = canvas.mapFromScene(QPointF(210, step * 10))
+        assert viewport.rect().contains(end)
+        assert end.x() == start.x()
+        if step == 1:
+            assert canvas.mapFromScene(QPointF(210, 0)) == start
+    assert {atom.y for atom in canvas.model.atoms.values()} == {120}
+    assert canvas.transform().m11() == 4
+    canvas.services.history_service.undo()
+    assert {atom.y for atom in canvas.model.atoms.values()} == {110}
+    canvas.services.history_service.redo()
+    assert {atom.y for atom in canvas.model.atoms.values()} == {120}
+
+
 def test_real_nudge_delete_and_undo_shrink_and_restore_scroll_range(drawing, app):
     _window, canvas = drawing
     sheet_range = QRectF(canvas.sceneRect())
