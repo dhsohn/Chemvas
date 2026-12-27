@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtWidgets import (
     QApplication,
@@ -30,6 +30,7 @@ from chemvas.ui.window.main_window_config import BOND_MODIFIERS, BOND_ORDER_SEGM
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     redo_for_window,
+    set_zoom_percent_for_window,
     undo_for_window,
 )
 
@@ -323,6 +324,38 @@ def _drag_then_release(
     assert not canvas.services.tool_controller.active.has_active_gesture
     assert _chain_count_labels(canvas) == []
     return chain_previewed
+
+
+@pytest.mark.parametrize("modifiers", [NO_MODIFIER, SHIFT])
+@pytest.mark.parametrize("anchored", [False, True])
+def test_bond_click_preview_matches_release_despite_jitter(
+    window, modifiers, anchored
+) -> None:
+    canvas = active_canvas_for_window(window)
+    _choose_single_bond(window, canvas)
+    set_zoom_percent_for_window(window, 285)
+    start = canvas.mapToScene(canvas.viewport().rect().center())
+    if anchored:
+        _press(canvas, start, NO_MODIFIER)
+        _release(canvas, start, NO_MODIFIER)
+        atom = next(reversed(canvas.model.atoms.values()))
+        start = QPointF(atom.x, atom.y)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    end = canvas.mapToScene(canvas.mapFromScene(start) + QPoint(0, 1))
+    _press(canvas, start, modifiers)
+    _move(canvas, end, modifiers)
+    tool = canvas.services.tool_controller.active
+    guide = tool.angle_guide
+    count = _chain_count_labels(canvas)
+    _release(canvas, end, modifiers)
+    assert count == []
+    assert guide is not None
+    atom = next(reversed(canvas.model.atoms.values()))
+    assert guide[1] == pytest.approx((atom.x, atom.y))
+    assert tool.angle_guide is None
+    undo_for_window(window)
+    assert snapshot() == before
 
 
 def test_shift_released_before_mouse_release_still_commits_the_chain(window) -> None:

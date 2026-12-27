@@ -368,6 +368,7 @@ def test_angle_snap_near_but_outside_commit_radius(views, monkeypatch):
     start, end = builder.atom_point(1), builder.atom_point(0)
     tool = BondTool(source, context=source.services.tool_controller.context)
     tool._start_pos = start
+    tool._press_scene_pos = start
     tool._start_atom_id = 1
     snapped = end + QPointF(source.renderer.style.bond_length_px * 0.18, 0)
     monkeypatch.setattr(tool.context, "scene_pos_from_event", lambda _: snapped)

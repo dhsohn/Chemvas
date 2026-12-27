@@ -266,19 +266,33 @@ class BondTool(Tool):
         self._set_preview_items(self._start_pos, self._start_pos)
         return True
 
+    def _click_endpoint(self, pos: QPointF) -> QPointF | None:
+        if self._start_pos is None or not is_short_bond_gesture(
+            (self._press_scene_pos.x(), self._press_scene_pos.y())
+            if self._press_scene_pos is not None
+            else None,
+            (pos.x(), pos.y()),
+            self.canvas.renderer.style.bond_length_px,
+        ):
+            return None
+        return default_bond_endpoint_for(
+            self.canvas, self._start_pos, self._start_atom_id
+        )
+
     @override
     def on_mouse_move(self, event) -> bool:
         if self._start_pos is None:
             return False
         pos = self._drag_scene_pos(event)
-        if self._chain_mode(event):
+        click_end = self._click_endpoint(pos)
+        if click_end is None and self._chain_mode(event):
             chain = self._zigzag_chain(pos)
             if chain is not None:
                 self._set_chain_preview(chain)
                 self._previewed_chain = True
                 self.canvas.viewport().update()
                 return True
-        snapped = self._drag_endpoint(pos)
+        snapped = click_end if click_end is not None else self._drag_endpoint(pos)
         # Atom targets keep their exact geometry; they are not angle snaps.
         target_atom = self.context.find_atom_near(
             snapped.x(),
@@ -286,7 +300,9 @@ class BondTool(Tool):
             bond_endpoint_tolerance(self.canvas),
         )
         self._set_preview_items(self._start_pos, snapped, target_atom)
-        self._previewed_chain = False
+        # A tiny movement has not established a drag mode. A fast Shift-drag
+        # can still end far away without another move event.
+        self._previewed_chain = None if click_end is not None else False
         self._angle_guide = (
             ((self._start_pos.x(), self._start_pos.y()), (snapped.x(), snapped.y()))
             if target_atom is None and snapped != self._start_pos
@@ -304,13 +320,7 @@ class BondTool(Tool):
             # button released mid-drag must not commit the unfinished bond.
             return False
         release_pos = self._drag_scene_pos(event)
-        short_gesture = is_short_bond_gesture(
-            (self._press_scene_pos.x(), self._press_scene_pos.y())
-            if self._press_scene_pos is not None
-            else None,
-            (release_pos.x(), release_pos.y()),
-            self.canvas.renderer.style.bond_length_px,
-        )
+        end_pos = self._click_endpoint(release_pos)
         # Commit what the last preview showed: Shift may change after the final
         # move (no event follows), and the release's modifiers must not win.
         commit_chain = (
@@ -318,17 +328,13 @@ class BondTool(Tool):
             if self._previewed_chain is not None
             else self._chain_mode(event)
         )
-        if not short_gesture and commit_chain:
+        if end_pos is None and commit_chain:
             try:
                 self._commit_chain(release_pos)
             finally:
                 self._reset_gesture()
             return True
-        if short_gesture:
-            end_pos = default_bond_endpoint_for(
-                self.canvas, self._start_pos, self._start_atom_id
-            )
-        else:
+        if end_pos is None:
             end_pos = self._drag_endpoint(release_pos)
         self._clear_preview_items()
         settings = self.canvas.runtime_state.tool_settings_state

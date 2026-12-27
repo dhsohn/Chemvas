@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A slight movement during a bond click now previews the bond that will
+  actually be drawn, including when Shift is held.
 - Zooming or scrolling while the pointer stays still no longer changes
   a selection or the end of a drawing when you release the mouse button.
 - Copying or cutting overlapping reaction arrows keeps the same arrow on
