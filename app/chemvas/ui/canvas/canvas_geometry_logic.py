@@ -271,8 +271,10 @@ def shortcut_mark_offset(
         if blocked is None or not blocked(*preferred):
             return preferred
         fallback = preferred
+    compass = []
     for x, y in ((1, -1), (-1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)):
         dx, dy = click_offset(atom[0] + x, atom[1] + y)
+        compass.append((x, y, dx, dy))
         if fits(dx, dy):
             if blocked is None or not blocked(dx, dy):
                 return dx, dy
@@ -282,8 +284,14 @@ def shortcut_mark_offset(
     # the first position that separates the marks on this atom.
     if fallback is not None:
         return fallback
-    # An occupied compass is not a four-direction cycle: place the
-    # next symbol outside existing ink, without moving saved marks.
+    # All eight positions are occupied by this atom's marks. Check two
+    # more rows near the label before stepping beyond the farthest mark.
+    pitch = max(right - left, bottom - top) + 2 * gap
+    for step in (pitch, 2 * pitch):
+        row = [(dx + x * step, dy + y * step) for x, y, dx, dy in compass]
+        for dx, dy in sorted(row, key=lambda point: math.hypot(*point)):
+            if fits(dx, dy) and (blocked is None or not blocked(dx, dy)):
+                return dx, dy
     extent = max(
         (
             math.hypot(x - atom[0], y - atom[1])

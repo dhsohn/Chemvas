@@ -1,5 +1,6 @@
 """Auto-placement uses the scene's painted geometry when opening a Molfile."""
 
+import math
 from itertools import combinations
 
 import pytest
@@ -81,6 +82,13 @@ def test_ninth_imported_charge_is_visible_and_its_position_is_saved(drawing, tmp
     paths = [mark.mapToScene(mark.glyph_path()) for mark in marks]
     for a, b in combinations(paths, 2):
         assert not a.intersects(b)
+
+    # The overflow sign still belongs next to this atom, even when every
+    # preferred direction was already occupied.
+    reach = 2 * canvas.renderer.style.bond_length_px
+    for path in paths:
+        center = path.boundingRect().center()
+        assert math.hypot(center.x(), center.y()) <= reach
 
     session = canvas.services.canvas_document_session_service
     before = session.snapshot_state()["marks"]

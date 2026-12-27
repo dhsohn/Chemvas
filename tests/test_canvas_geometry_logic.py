@@ -37,6 +37,27 @@ class CanvasGeometryLogicTest(unittest.TestCase):
             (8, -8),
         )
 
+    def test_full_compass_uses_nearby_space_away_from_other_ink(self) -> None:
+        occupied = [
+            (x - 1, y - 1, x + 1, y + 1)
+            for x in (-8, 0, 8)
+            for y in (-8, 0, 8)
+            if x or y
+        ]
+        # A distant mark should not push the next one further away.
+        occupied.append((99, 99, 101, 101))
+        dx, dy = shortcut_mark_offset(
+            (0, 0),
+            (-1, -1, 1, 1),
+            occupied,
+            bond_length=20,
+            click_offset=lambda x, y: (8 * x, 8 * y),
+            blocked=lambda x, y: x != 0 or y <= 0,
+        )
+        self.assertEqual(dx, 0)
+        self.assertGreater(dy, 10)
+        self.assertLess(dy, 20)
+
     def test_line_rect_clip_t_handles_crossing_parallel_and_disjoint_cases(
         self,
     ) -> None:
