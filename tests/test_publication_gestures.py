@@ -16,6 +16,7 @@ os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QMouseEvent
+from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsSimpleTextItem,
@@ -386,3 +387,37 @@ def test_shift_pressed_before_mouse_release_still_commits_one_bond(window) -> No
     assert len(canvas.model.atoms) == 2
     undo_for_window(window)
     assert session.snapshot_state() == empty
+
+
+@pytest.mark.parametrize("repeat_move", [False, True])
+def test_stationary_chain_survives_zoom_that_moves_sheet_away_from_pointer(
+    window, repeat_move
+) -> None:
+    canvas = active_canvas_for_window(window)
+    _choose_single_bond(window, canvas)
+    set_zoom_percent_for_window(window, 400)
+    canvas.centerOn(0, 0)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    start, end = QPointF(0, 0), QPointF(125, 0)
+    _require_on_sheet(canvas, start, end)
+    pixel = canvas.mapFromScene(end)
+    assert canvas.viewport().rect().contains(pixel)
+    _press(canvas, start, SHIFT)
+    _move(canvas, end, SHIFT)
+    (count,) = _chain_count_labels(canvas)
+
+    QTest.keyClick(canvas, Qt.Key.Key_F5)
+    under_pointer = canvas.mapToScene(pixel)
+    assert not scene_pos_in_sheet_for(canvas, under_pointer)
+    if repeat_move:
+        _move(canvas, under_pointer, SHIFT)
+    assert _chain_count_labels(canvas) == [count]
+    _release(canvas, under_pointer, NO_MODIFIER)
+    assert len(_live_bonds(canvas)) == int(count)
+    _assert_carbon_chain(canvas)
+    after = snapshot()
+    undo_for_window(window)
+    assert snapshot() == before
+    redo_for_window(window)
+    assert snapshot() == after

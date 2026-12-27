@@ -25,13 +25,18 @@ class Tool:
         self._pointer_pixel: QPoint | None = None
         self._pointer_scene_pos: QPointF | None = None
 
-    def _drag_scene_pos(self, event, *, press: bool = False) -> QPointF:
+    def cached_drag_position(self, pixel: QPoint) -> QPointF | None:
         # A view change can put a different scene point under a stationary
         # pointer. Only a new viewport pixel should change this drag's target.
+        return self._pointer_scene_pos if self._pointer_pixel == pixel else None
+
+    def _drag_scene_pos(self, event, *, press: bool = False) -> QPointF:
         pixel = event.position().toPoint()
-        if press or self._pointer_pixel != pixel or self._pointer_scene_pos is None:
-            self._pointer_scene_pos = self.context.scene_pos_from_event(event)
-            self._pointer_pixel = pixel
+        cached = None if press else self.cached_drag_position(pixel)
+        if cached is not None:
+            return cached
+        self._pointer_scene_pos = self.context.scene_pos_from_event(event)
+        self._pointer_pixel = pixel
         return self._pointer_scene_pos
 
     @property

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtWidgets import QMenu
 
 from chemvas.domain.document import VALID_ARROW_KINDS
@@ -123,6 +123,20 @@ class CanvasPointerController:
 
     def _outside_sheet(self, scene_pos) -> bool:
         return not scene_pos_in_sheet_for(self.canvas, scene_pos)
+
+    def _drag_scene_pos(self, event) -> QPointF:
+        # Check the same target the drawing tool will use. Zoom or scroll
+        # can move the sheet away from a stationary pointer during a drag.
+        tool = self.tool_controller.active
+        if (
+            tool is not None
+            and self._tool_draws_on_sheet(tool)
+            and tool.has_active_gesture
+        ):
+            target = tool.cached_drag_position(event.position().toPoint())
+            if target is not None:
+                return target
+        return self.hit_testing_service.scene_pos_from_event(event)
 
     def _notify_offsheet_gesture(self) -> None:
         if not self._offsheet_gesture_notified:
@@ -444,10 +458,12 @@ class CanvasPointerController:
         )
 
     def mouse_move_event(self, event, *, base_mouse_move_event) -> None:
-        scene_pos = self.hit_testing_service.scene_pos_from_event(event)
         if event.buttons() == Qt.MouseButton.NoButton:
+            scene_pos = self.hit_testing_service.scene_pos_from_event(event)
             # A held button keeps the cursor its press showed.
             self._update_cursor(event, scene_pos)
+        else:
+            scene_pos = self._drag_scene_pos(event)
         if self._outside_sheet(scene_pos):
             if self.insert_state.template_active:
                 self._clear_insert_preview("template")
@@ -490,7 +506,7 @@ class CanvasPointerController:
             base_mouse_release_event(event)
             return
         if active_tool and self._tool_draws_on_sheet(active_tool):
-            scene_pos = self.hit_testing_service.scene_pos_from_event(event)
+            scene_pos = self._drag_scene_pos(event)
             if self._outside_sheet(scene_pos):
                 self._cancel_offsheet_drawing(active_tool, event.button())
                 self.hover.clear_hover_highlight()

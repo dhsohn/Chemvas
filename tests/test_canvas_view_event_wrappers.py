@@ -272,6 +272,7 @@ class CanvasViewEventWrapperTest(unittest.TestCase):
             with self.subTest(name=name):
                 tool = SimpleNamespace(
                     name=name,
+                    has_active_gesture=False,
                     on_mouse_move=mock.Mock(),
                     activate=mock.Mock(),
                     deactivate=mock.Mock(),

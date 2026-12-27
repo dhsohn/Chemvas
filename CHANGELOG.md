@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Zooming or scrolling the sheet away from a stationary pointer during
+  a drag now keeps the drawing shown in the preview. Moving the pointer
+  off the sheet still cancels the drag.
 - Save As and Export keep the `(recovered copy)` label on long drawing
   names. If a recovered CDXML copy already exists, Chemvas suggests a
   numbered copy so you can keep both.
