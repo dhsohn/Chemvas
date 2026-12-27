@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Save As and Export keep `.mol` and `.cdxml` inside imported and recovered
+  drawing names, so a name such as `sample.mol (reviewed).mol` keeps its
+  full stem when you save it as `sample.mol (reviewed).cdxml`.
 - Repeated charge and radical marks now stay closer to their atom when
   the nearest positions fill up. Existing marks stay in place.
 - Opening a MOL file now places charges and radical dots clear of nearby

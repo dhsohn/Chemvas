@@ -110,6 +110,26 @@ def test_untitled_drawing_suggests_its_name_in_documents_then_recent_folder(
     assert _open_folder(window) == str(recent)
 
 
+@pytest.mark.parametrize(
+    ("name", "stem"),
+    [
+        ("실험 2.0.mol (교정).MOL", "실험 2.0.mol (교정)"),
+        ("sample.cdxml v2.mol", "sample.cdxml v2"),
+        ("draft.mol v2.CDXML (recovered copy)", "draft.mol v2 (recovered copy)"),
+    ],
+)
+def test_save_and_export_keep_extensions_inside_the_name(
+    window, monkeypatch, name, stem
+):
+    _draw(window)
+    window.services.canvas_document_service.set_display_name(
+        active_canvas_for_window(window), name
+    )
+    assert [Path(path).name for path in _suggestions(window, monkeypatch)] == [
+        stem + suffix for suffix in (".cdxml", ".svg", ".mol")
+    ]
+
+
 @pytest.mark.parametrize("protected", [False, True])
 def test_cdxml_export_does_not_suggest_the_open_file(
     window, tmp_path, monkeypatch, protected

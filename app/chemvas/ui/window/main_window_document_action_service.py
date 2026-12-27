@@ -125,8 +125,14 @@ def _default_directory() -> str:
 
 
 def _suggested_file_name(display_name: str, suffix: str) -> str:
-    # Recovered copies carry the extension before their "(recovered copy)" tag.
-    stem = re.sub(r"\.(cdxml|mol)(?=$| )", "", display_name, flags=re.IGNORECASE)
+    # Only the final extension, possibly before the recovery tag, is a
+    # file type. In "sample.mol (reviewed).MOL" the first ".mol" is data.
+    stem = re.sub(
+        r"\.(cdxml|mol)(?=$| \(recovered copy\)$)",
+        "",
+        display_name,
+        flags=re.IGNORECASE,
+    )
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
     # Leave room for the suffix within the 255-byte file name limit.
     stem = stem.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").rstrip(" .")
