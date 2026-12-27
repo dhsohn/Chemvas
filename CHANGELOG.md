@@ -16,6 +16,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- A newly drawn or pasted charge next to an atom label in an imported
+  CDXML file no longer prevents saving the drawing after reopening it.
 - Save, Save As, New Canvas and Close now use the bond length you
   just typed, even before you press Enter. Esc still cancels the edit.
 - Undo and Redo bring a restored or moved selection back into view,

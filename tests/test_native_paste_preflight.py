@@ -207,22 +207,42 @@ def test_circled_label_becomes_one_circled_mark_and_pastes_once(
 
 
 @pytest.mark.parametrize(
-    ("label", "charge"), [("N+", 1), ("N-", -1), ("N⁺", 1), ("N−", -1)]
+    ("label", "charge", "kind", "symbol"),
+    [
+        ("N+", 1, "plus", "Plus"),
+        ("N-", -1, "minus", "Minus"),
+        ("N⁺", 1, "plus", "Plus"),
+        ("N−", -1, "minus", "Minus"),
+        ("N⊕", 1, "circled_plus", "CirclePlus"),
+        ("N⊖", -1, "circled_minus", "CircleMinus"),
+    ],
 )
-def test_plain_signed_label_pastes_into_a_native_document_with_one_sign(
-    views, tmp_path, label, charge
+def test_signed_label_pastes_into_a_native_document_and_survives_resave(
+    views, tmp_path, label, charge, kind, symbol
 ):
     source, target = views
     session = _open(source, _anchor_atom(f'Element="7" Charge="{charge}"', label))
     original = session.snapshot_state()
     destination = _open(target, EMPTY)
     _cut_and_paste(source, target)
-    root = _saved(destination, tmp_path, "plain.cdxml")
-    nitrogen = next(n for n in root.iter("n") if n.get("Element") == "7")
-    assert nitrogen.get("Charge") == str(charge)
-    assert not set("".join(nitrogen.itertext())) & set("+-−⁺⁻")
-    glyphs = [g.get("SymbolType") for g in root.iter("graphic") if g.get("SymbolType")]
-    assert glyphs == ["Plus" if charge > 0 else "Minus"]
+    assert not source.model.atoms
+    for i in range(3):
+        path = tmp_path / f"pasted-{i}.cdxml"
+        root = _saved(destination, tmp_path, path.name)
+        nitrogen = root.find('.//n[@Element="7"]')
+        assert nitrogen.get("Charge") == str(charge)
+        assert "".join(nitrogen.itertext()) == "N"
+        (glyph,) = root.findall(".//graphic[@SymbolType]")
+        assert glyph.get("SymbolType") == symbol
+        assert glyph.find("represent").get("object") == nitrogen.get("id")
+        assert glyph.get("Z") != nitrogen.get("Z")
+        destination.apply_state(parse_cdxml_document(path.read_bytes()).state)
+        state = destination.snapshot_state()
+        (mark,) = state["marks"]
+        owner = mark["atom_id"]
+        assert state["model"]["atoms"][owner]["element"] == "N"
+        assert state["model"]["atom_annotations"] == {owner: {"formal_charge": charge}}
+        assert mark["kind"] == kind
     source.services.history_service.undo()
     assert session.snapshot_state() == original
 
@@ -233,7 +253,11 @@ def test_circled_mark_that_cannot_be_restored_in_native_paste_refuses_cut(
 ):
     """The circle overlaps the attached fragment; Paste cannot order its paint."""
     source, _ = views
-    session = _open(source, _anchor_atom(f'Element="7" Charge="{charge}"', label))
+    # Put the fragment on the circle's ink. The normal horizontal bond
+    # touches only its click padding and can be saved without a conflict.
+    raw = _anchor_atom(f'Element="7" Charge="{charge}"', label)
+    raw = raw.replace(b'p="70 60"', b'p="60 52"').replace(b'p="90 60"', b'p="80 52"')
+    session = _open(source, raw)
     _refused_cut(source, session, "Paste could not restore it")
     assert len(source.model.atoms) == 2
 
