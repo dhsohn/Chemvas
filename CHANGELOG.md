@@ -16,6 +16,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Opening a MOL file now places charges and radical dots clear of nearby
+  labels, bonds and other marks when space permits. A ninth charge sign
+  no longer lands on top of the first one.
+
 - With Select active, the highlight under a stationary pointer now follows
   the current atom or bond after keyboard moves, flips, rotations, Undo
   and Redo. Moving a structure away no longer leaves a circle behind.

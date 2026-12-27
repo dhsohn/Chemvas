@@ -19,11 +19,9 @@ from chemvas.features.insertion import (
 )
 from chemvas.features.selection import choose_mark_atom
 from chemvas.ui.annotations.state import mark_state_dict_for, scene_item_history_state
-from chemvas.ui.canvas.canvas_geometry_logic import shortcut_mark_offset
 from chemvas.ui.canvas.canvas_hit_testing_service import scene_items_in_rect_for_canvas
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
-from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
@@ -164,50 +162,10 @@ class CanvasMarkSceneService:
     def _new_mark_offset(self, atom_id: int, pos: QPointF, kind: str) -> QPointF:
         """Use the same free position for hover, click and shortcut additions."""
         preferred = self.mark_offset_from_click(atom_id, pos, kind=kind)
-        existing = self.marks.get_for_atom(atom_id) or []
-        if not existing and len(self.canvas.model.atoms) == 1:
+        if len(self.canvas.model.atoms) == 1 and not self.marks.get_for_atom(atom_id):
             return preferred
-        atom = self.canvas.model.atoms[atom_id]
-        context = self.canvas.render_context
-        local_ink = context.decorations.mark_footprint(kind)
-
-        def blocked(dx: float, dy: float) -> bool:
-            ink = local_ink.translated(atom.x + dx, atom.y + dy)
-            for other in context.scene.items(ink):
-                if other.data(0) == "bond":
-                    return True
-                if (
-                    other.data(0) == "mark"
-                    and other.data(1).get("atom_id") not in (None, atom_id)
-                    and ink.intersects(item_export_bounds(other))
-                ):
-                    return True
-                if (
-                    other.data(0) == "atom"
-                    and other.data(1) != atom_id
-                    and isinstance(other, AtomLabelItem)
-                    and ink.intersects(other.mapToScene(other.glyph_path()))
-                ):
-                    return True
-            return False
-
-        def bounds(rect: QRectF):
-            return rect.left(), rect.top(), rect.right(), rect.bottom()
-
-        def tuple_offset(x: float, y: float):
-            offset = self.mark_offset_from_click(atom_id, QPointF(x, y), kind=kind)
-            return offset.x(), offset.y()
-
-        return QPointF(
-            *shortcut_mark_offset(
-                (atom.x, atom.y),
-                bounds(local_ink.boundingRect()),
-                [bounds(item_export_bounds(other)) for other in existing],
-                bond_length=self.canvas.renderer.style.bond_length_px,
-                click_offset=tuple_offset,
-                preferred=(preferred.x(), preferred.y()),
-                blocked=blocked,
-            )
+        return self.canvas.render_context.geometry.free_mark_offset(
+            atom_id, preferred, kind=kind
         )
 
     def find_atom_for_mark(

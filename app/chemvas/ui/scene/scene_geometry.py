@@ -30,6 +30,7 @@ from chemvas.ui.canvas.canvas_geometry_logic import (
     mark_clearance,
     mark_click_offset,
     mark_target_distance,
+    shortcut_mark_offset,
 )
 from chemvas.ui.canvas.canvas_geometry_logic import (
     line_rect_clip_t as line_rect_clip_t_helper,
@@ -411,6 +412,52 @@ class SceneGeometry:
             offset.y(),
         )
         return offset * max(1.0, scale)
+
+    def free_mark_offset(
+        self, atom_id: int, preferred: QPointF, *, kind: str
+    ) -> QPointF:
+        """Try the new sign's preferred position before searching for clear ink."""
+        from chemvas.ui.export.export_scope import item_export_bounds
+
+        context = self.context
+        atom = context.model.atoms[atom_id]
+        existing = context.state.mark_registry.get_for_atom(atom_id) or []
+        local_ink = context.decorations.mark_footprint(kind)
+
+        def blocked(dx: float, dy: float) -> bool:
+            ink = local_ink.translated(atom.x + dx, atom.y + dy)
+            for other in context.scene.items(ink):
+                if other.data(0) == "bond":
+                    return True
+                if (
+                    other.data(0) == "mark"
+                    and other.data(1).get("atom_id") not in (None, atom_id)
+                    and ink.intersects(item_export_bounds(other))
+                ):
+                    return True
+                if (
+                    other.data(0) == "atom"
+                    and other.data(1) != atom_id
+                    and isinstance(other, AtomLabelItem)
+                    and ink.intersects(other.mapToScene(other.glyph_path()))
+                ):
+                    return True
+            return False
+
+        def tuple_offset(x: float, y: float) -> tuple[float, float]:
+            return _xy(self.mark_offset_from_click(atom_id, QPointF(x, y), kind=kind))
+
+        return QPointF(
+            *shortcut_mark_offset(
+                (atom.x, atom.y),
+                _bounds(local_ink.boundingRect()),
+                [_bounds(item_export_bounds(other)) for other in existing],
+                bond_length=context.renderer.style.bond_length_px,
+                click_offset=tuple_offset,
+                preferred=_xy(preferred),
+                blocked=blocked,
+            )
+        )
 
     def trim_line_for_labels(
         self,

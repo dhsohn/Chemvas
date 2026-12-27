@@ -192,6 +192,12 @@ def populate_document_scene(
                 QPointF(float(item_state["x"]), float(item_state["y"])),
                 kind=item_state["kind"],
             )
+            if not state.get("cdxml_source"):
+                # MOL supplies no mark positions. Native CDXML has its own
+                # rendering pass below and saved offsets bypass both.
+                offset = context.geometry.free_mark_offset(
+                    atom_id, offset, kind=item_state["kind"]
+                )
             mark.update(
                 dx=offset.x(),
                 dy=offset.y(),
