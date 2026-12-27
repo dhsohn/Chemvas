@@ -3,6 +3,9 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import Qt
+from PyQt6.QtGui import QKeySequence, QShortcut
+
 from chemvas.ui.window.main_window_config import (
     CONTEXT_PAGE_CAPTIONS,
     TEXT_FORMAT_TARGET_MESSAGE,
@@ -125,6 +128,12 @@ class MainWindowContextBarPageBuilder:
         length_edit = bond_page.length_spin.lineEdit()
         if length_edit is not None:
             length_edit.returnPressed.connect(focus_canvas)
+        for field in (atom_page.atom_input, bond_page.length_spin):
+            cancel = QShortcut(QKeySequence(Qt.Key.Key_Escape), field)
+            cancel.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+            # Leaving the field commits edits, so restore the value first.
+            cancel.activated.connect(field.restore_baseline)
+            cancel.activated.connect(focus_canvas)
         ring_page = build_template_page(
             window,
             lambda ring_size, *, style: insert_controller_for_window(

@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QColorDialog,
@@ -15,7 +15,7 @@ from PyQt6.QtWidgets import (
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
-from tests.gui_workflow_support import _tool
+from tests.gui_workflow_support import _click, _tool
 
 
 @pytest.fixture
@@ -106,6 +106,68 @@ def test_enter_in_a_field_returns_the_keyboard_to_the_drawing(window, tool, name
     assert canvas.hasFocus()
     if tool == "bond":
         assert canvas.renderer.style.bond_length_px == 25
+
+
+def test_escape_in_length_discards_the_resize_and_keeps_redo(window):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    _click(canvas, QPointF(0, 0))
+    assert canvas.model.atoms
+    history = canvas.services.history_service
+    geometry = canvas.services.geometry_controller
+    geometry.set_bond_length(24.125)
+    geometry.set_bond_length(30)
+    history.undo()
+    assert history.can_redo()
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    stacks = history.capture_stack_snapshot()
+    field = window.services.context_bar_service._bond_length_spin
+    QTest.mouseMove(field)
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "42")
+    assert field.value() == 42 and snapshot() == before
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    assert canvas.hasFocus() and field.value() == 24.125
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_A)
+    assert canvas.services.tool_controller.active.name == "text"
+    assert snapshot() == before
+    history.verify_stack_snapshot(stacks)
+    history.redo()
+    assert canvas.renderer.style.bond_length_px == 30
+
+
+@pytest.mark.parametrize("previous", ["Br", "OTs"])
+def test_escape_in_atom_input_restores_the_previous_choice_and_tool_keys(
+    window, previous
+):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "text")
+    field = window.findChild(QLineEdit, "atomInput")
+    if previous == "Br":
+        button = next(
+            b
+            for b in field.parentWidget().findChildren(QToolButton)
+            if b.text() == previous
+        )
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    else:
+        field.setFocus()
+        field.selectAll()
+        QTest.keyClicks(field, previous)
+        QTest.keyClick(field, Qt.Key.Key_Return)
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "OMe")
+    assert canvas.runtime_state.tool_settings_state.atom_symbol == "OMe"
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    assert canvas.hasFocus()
+    assert field.text() == previous
+    assert _marked_atoms(window) == (["Br"] if previous == "Br" else [])
+    QTest.keyClick(window.focusWidget(), Qt.Key.Key_X)
+    assert canvas.services.tool_controller.active.name == "bond"
+    assert canvas.runtime_state.tool_settings_state.atom_symbol == previous
 
 
 def test_captions_are_equally_wide_and_not_cut(window):

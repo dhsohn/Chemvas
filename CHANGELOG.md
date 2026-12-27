@@ -16,6 +16,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Esc in the bond length or atom field cancels the edit and returns
+  keyboard shortcuts to the drawing. Changing tools after Esc no longer
+  rescales the drawing or appends a shortcut key to the atom symbol.
 - Recoloring one or more shapes keeps each fill’s opacity, so objects
   behind translucent shapes stay visible.
 - Changing the outline style of several selected shapes now takes one
