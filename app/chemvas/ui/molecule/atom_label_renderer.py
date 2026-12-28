@@ -173,6 +173,9 @@ class AtomLabelRenderer:
         dot.setData(0, "atom")
         dot.setData(1, atom_id)
         make_item_selectable(dot)
+        # Canvas tools pick this invisible target through scene queries.
+        # Native Qt text gestures must reach the visible caption below it.
+        dot.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
         x, y = self.display_atom_coords(atom_id)
         dot.setPos(x, y)
         self.context.scene.addItem(dot)

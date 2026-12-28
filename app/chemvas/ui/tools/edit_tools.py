@@ -86,7 +86,7 @@ class FlipTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         item = self.context.item_at_event(event)
-        if item is None:
+        if item is None or item.data(0) != "bond":
             return True
         bond_id = item.data(1)
         if isinstance(bond_id, int):

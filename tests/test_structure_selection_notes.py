@@ -154,3 +154,25 @@ def test_perspective_picks_note_over_selected_structure(canvas, app, ending):
         assert snapshot()["model"] == before["model"]
         history.undo()
         assert snapshot() == before
+
+
+@pytest.mark.parametrize("tool", ["select", "note", "perspective"])
+def test_double_click_on_caption_does_not_select_hidden_carbon(canvas, app, tool):
+    canvas.services.structure_build_service.add_bond_between_points(
+        QPointF(), QPointF(40, 0), style="single", order=1
+    )
+    note = _note(canvas, "Caption", x=-5, y=-8)
+    canvas.services.tool_mode_controller.set_tool(tool)
+    app.processEvents()
+    view = canvas.viewport()
+    point = canvas.mapFromScene(QPointF())
+    assert canvas.services.selection.item_at_scene_pos(QPointF()) is note
+    QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseDClick(view, Qt.MouseButton.LeftButton, pos=point)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=point)
+    assert selected_ids_for(canvas) == (set(), set())
+    if tool == "note":
+        assert note.hasFocus()
+        assert note.textCursor().selectedText() == "Caption"
+    else:
+        assert canvas.runtime_state.selection_state.selected_notes == [note]

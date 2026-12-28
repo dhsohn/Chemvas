@@ -22,6 +22,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Double-clicking a caption over an implicit carbon no longer selects
+  the carbon along with the text.
+- The bond direction tool ignores atom clicks, which could reverse an
+  unrelated wedge or hashed bond with the same numeric ID.
+
 - Clicking a foreground note in Perspective selects it without rotating
   or also selecting the structure underneath. Delete removes only the note
   when it is ungrouped and selected on its own.
