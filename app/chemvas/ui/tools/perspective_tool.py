@@ -4,6 +4,7 @@ from typing import override
 
 from PyQt6.QtCore import Qt
 
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.selection.selection_queries import selected_scene_notes_for
 from chemvas.ui.tools.perspective_drag_logic import resolve_perspective_drag_update
 from chemvas.ui.tools.perspective_tool_controller import PerspectiveToolController
@@ -73,10 +74,17 @@ class PerspectiveTool(Tool):
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             if self.context.toggle_item_selection(item):
                 return True
-        if item is not None and item.data(0) == "note":
+        if item is not None and is_caption_at(
+            item, self.context.scene_pos_from_event(event)
+        ):
             # A selection outline may extend behind a foreground caption.
             # Consume the press so Qt cannot also select the atom below it.
-            if item not in selected_scene_notes_for(self.canvas):
+            selected = (
+                item in selected_scene_notes_for(self.canvas)
+                if item.data(0) == "note"
+                else item.isSelected()
+            )
+            if not selected:
                 self.context.selection_controller.select_structure_for_item(item)
             return True
         self._rotating = _perspective_tool_controller_for(

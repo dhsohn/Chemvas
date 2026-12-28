@@ -39,9 +39,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - The bond direction tool ignores atom clicks, which could reverse an
   unrelated wedge or hashed bond with the same numeric ID.
 
-- Clicking a foreground note in Perspective selects it without rotating
-  or also selecting the structure underneath. Delete removes only the note
-  when it is ungrouped and selected on its own.
+- In Perspective, clicking a note selects the note and clicking an arrow
+  label selects the arrow. Dragging either caption no longer rotates a
+  nearby molecule, and Delete no longer removes it by accident.
 
 - Rotating back to the original orientation in Perspective restores the
   exact starting coordinates and preserves Redo despite rounding errors.

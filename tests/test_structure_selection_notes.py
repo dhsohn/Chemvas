@@ -176,3 +176,47 @@ def test_double_click_on_caption_does_not_select_hidden_carbon(canvas, app, tool
         assert note.textCursor().selectedText() == "Caption"
     else:
         assert canvas.runtime_state.selection_state.selected_notes == [note]
+
+
+@pytest.mark.parametrize("selected", [False, True])
+@pytest.mark.parametrize("drag", [False, True])
+def test_perspective_arrow_caption_press_does_not_reach_nearby_structure(
+    canvas, app, selected, drag
+):
+    service = canvas.services.scene_decoration_service
+    arrow = service.add_arrow(QPointF(-60, 0), QPointF(60, 0), "arrow")
+    assert service.set_arrow_labels(arrow, {"above": "THF"})
+    (label,) = arrow.childItems()
+    point = label.sceneBoundingRect().center()
+    center = point - QPointF(0, 3)
+    canvas.services.structure_build_service.add_bond_between_points(
+        center - QPointF(20, 0), center + QPointF(20, 0), style="single", order=1
+    )
+    selection = canvas.services.selection
+    selection.clear()
+    if selected:
+        bond = canvas.runtime_state.bond_graphics_state.bond_items[0][0]
+        assert selection.select_structure_for_item(bond)
+    canvas.services.tool_mode_controller.set_tool("perspective")
+    app.processEvents()
+    assert selection.item_at_scene_pos(point) is arrow
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    view = canvas.viewport()
+    start = canvas.mapFromScene(point)
+    end = start + QPoint(55, 35) if drag else start
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+    if drag:
+        QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    assert snapshot() == before
+    history.verify_stack_snapshot(stacks)
+    assert selected_ids_for(canvas) == (set(), set())
+    assert arrow.isSelected()
+    QTest.keyClick(canvas, Qt.Key.Key_Delete)
+    assert not canvas.runtime_state.arrow_items()
+    assert snapshot()["model"] == before["model"]
+    history.undo()
+    assert snapshot() == before
