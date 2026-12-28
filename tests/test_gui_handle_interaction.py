@@ -143,6 +143,39 @@ class GuiHandleInteractionTest(unittest.TestCase):
         canvas.services.history_service.redo()
         self.assertAlmostEqual(orbital.rotation(), 180.0)
 
+    def test_orbital_frame_tracks_resize_and_rotation_before_and_after_release(self):
+        canvas, orbital = self._select_p_orbital()
+        radius = orbital.base_handle_dist
+        view = canvas.viewport()
+        left = Qt.MouseButton.LeftButton
+        for kind, delta in (
+            ("orbital_scale", QPointF(radius, 0)),
+            ("orbital_rotate", QPointF(radius, radius)),
+        ):
+            start = next(
+                handle.scenePos()
+                for handle in canvas.runtime_state.handle_state.active_handles
+                if handle.data(1) == kind
+            )
+            QTest.mousePress(view, left, pos=canvas.mapFromScene(start))
+            QTest.mouseMove(view, canvas.mapFromScene(start + delta / 2))
+            for released in (False, True):
+                if released:
+                    QTest.mouseRelease(
+                        view, left, pos=canvas.mapFromScene(start + delta)
+                    )
+                with self.subTest(kind=kind, released=released):
+                    (frame,) = (
+                        item
+                        for item in canvas.scene().items()
+                        if item.data(0) == "selection_outline"
+                        and item.data(2) == {"kind": "frame"}
+                    )
+                    self.assertEqual(
+                        frame.mapRectToScene(frame.path().boundingRect()),
+                        canvas.services.selection.outline_service.current_selection_frame_rect(),
+                    )
+
     def test_orbital_options_include_molecular_orbital_kinds(self):
         canvas = active_canvas_for_window(self.window)
         canvas.services.tool_mode_controller.set_tool("orbital")

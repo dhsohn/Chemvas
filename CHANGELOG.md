@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The selection frame and rotation knob follow an orbital as you resize
+  it or turn it using its handles.
 - Dragging an orbital handle starts from the current size and angle.
   A small adjustment after resizing or rotating no longer resets the
   size or turns the orbital by a quarter turn.

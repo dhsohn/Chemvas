@@ -52,6 +52,7 @@ class HandleMutationService:
             center, pos, radius or item.base_handle_dist, initial_scale=initial_scale
         )
         item.apply_orbital_state({"scale": scale})
+        self.canvas.services.selection.update_selection_outline()
 
     def update_shape_resize(self, item, anchor: str, pos: QPointF) -> None:
         shape = require_shape_record_for(self.canvas, item)
@@ -77,6 +78,7 @@ class HandleMutationService:
             snap_step=self.canvas.runtime_state.tool_settings_state.orbital_snap_step,
         )
         item.apply_orbital_state({"rotation": angle})
+        self.canvas.services.selection.update_selection_outline()
 
     def update_arrow_endpoint(
         self, item, pos: QPointF, endpoint: str, *, pressed: Arrow
