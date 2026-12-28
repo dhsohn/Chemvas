@@ -335,3 +335,35 @@ def test_note_actions_remain_reachable_on_short_screen(window, monkeypatch):
 
     assert _drive(dialog.exec, inspect) == QDialog.DialogCode.Accepted
     assert dialog.appearance_values() == NOTE_VALUES
+
+
+def test_short_image_dialog_keeps_ratio_and_keyboard_access(window, monkeypatch):
+    class ShortScreen:
+        def availableGeometry(self):
+            return QRect(0, 0, 640, 300)
+
+    monkeypatch.setattr(ImagePropertiesDialog, "screen", lambda self: ShortScreen())
+    dialog = ImagePropertiesDialog(IMAGE_STATE, window)
+
+    def inspect(shown):
+        assert QTest.qWaitForWindowActive(shown, 3000)
+        assert QTest.qWaitForWindowExposed(shown, 3000)
+        QApplication.processEvents()
+        assert shown.height() <= 300
+        assert shown.focusWidget() is dialog.fields["x"]
+        width = dialog.fields["width"]
+        width.setFocus()
+        width.selectAll()
+        QTest.keyClicks(width, "240")
+        QTest.keyClick(width, Qt.Key.Key_Tab)
+        assert dialog.fields["height"].value() == 180
+        for _ in range(3):
+            if dialog.opacity.hasFocus():
+                break
+            QTest.keyClick(shown.focusWidget(), Qt.Key.Key_Tab)
+        assert dialog.opacity.hasFocus()
+        assert shown.findChild(QScrollArea).verticalScrollBar().value() > 0
+        QTest.keyClick(dialog.opacity, Qt.Key.Key_Return)
+
+    assert _drive(dialog.exec, inspect) == QDialog.DialogCode.Accepted
+    assert dialog.image_state() == {**IMAGE_STATE, "width": 240, "height": 180}

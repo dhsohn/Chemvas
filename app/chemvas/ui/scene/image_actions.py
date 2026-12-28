@@ -9,11 +9,11 @@ from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
     QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFileDialog,
     QInputDialog,
     QMessageBox,
+    QVBoxLayout,
 )
 
 from chemvas.core.history import CompositeCommand
@@ -34,7 +34,7 @@ from chemvas.ui.dialogs.action_prompt import wait_cursor
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
     align_checkbox,
-    dialog_column,
+    finish_settings_dialog,
     focus_for_typing,
     form_rows,
     secondary_label,
@@ -182,7 +182,7 @@ class ImagePropertiesDialog(QDialog):
         self.setWindowTitle(spec["title"])
         self._state = dict(state)
         self._dimensions = {key: state[key] for key in ("width", "height")}
-        column = dialog_column(self)
+        column = QVBoxLayout()
         column.addWidget(
             secondary_label(
                 spec["original"].format(
@@ -231,13 +231,7 @@ class ImagePropertiesDialog(QDialog):
         self.opacity.setValue(state["opacity"] * 100)
         self._initial_values["opacity"] = self.opacity.value()
         layout.addRow(spec["opacity"], self.opacity)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            self,
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        column.addWidget(buttons)
+        finish_settings_dialog(self, column)
         focus_for_typing(self.fields["x"])
 
     def _sync_size(self, changed: str, *, relock: bool = False) -> None:

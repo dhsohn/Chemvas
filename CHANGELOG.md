@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep Image Properties actions visible on short screens while editing dimensions.
+
 - Keep the Note Appearance buttons visible on short screens by scrolling
   the settings when they exceed the available space.
 
