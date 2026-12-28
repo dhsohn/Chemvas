@@ -28,6 +28,7 @@ from chemvas.ui.annotations.text import (
     apply_note_style,
     update_note_box,
 )
+from chemvas.ui.annotations.text_selection import selected_text_blocks
 from chemvas.ui.canvas.canvas_note_snapshots import (
     _call_optional_rollback_method,
     _call_required_rollback_method,
@@ -701,12 +702,7 @@ class CanvasNoteController:
                 sizes.append(self._text_point_size(cursor.charFormat(), item))
                 alignments.append(cursor.blockFormat().alignment())
                 continue
-            start, end = cursor.selectionStart(), cursor.selectionEnd()
-            document = item.document()
-            if document is None:
-                continue
-            block = document.findBlock(start)
-            while block.isValid() and block.position() < end:
+            for block, start, end in selected_text_blocks(cursor):
                 alignments.append(block.blockFormat().alignment())
                 iterator = block.begin()
                 while not iterator.atEnd():
@@ -719,7 +715,6 @@ class CanvasNoteController:
                         formats.append(fragment.charFormat())
                         sizes.append(self._text_point_size(fragment.charFormat(), item))
                     iterator = iterator.__iadd__(1)
-                block = block.next()
         return formats, sizes, alignments
 
     def text_format_state(self) -> dict[str, bool | float | None]:
@@ -841,13 +836,8 @@ class CanvasNoteController:
                 return fmt
 
             if cursor.hasSelection():
-                start, end = cursor.selectionStart(), cursor.selectionEnd()
                 runs: list[tuple[int, int, QTextCharFormat]] = []
-                document = cursor.document()
-                if document is None:
-                    raise RuntimeError("cannot format text without its document")
-                block = document.findBlock(start)
-                while block.isValid() and block.position() < end:
+                for block, start, end in selected_text_blocks(cursor):
                     fragments = block.begin()
                     while not fragments.atEnd():
                         fragment = fragments.fragment()
@@ -858,7 +848,6 @@ class CanvasNoteController:
                                 (first, last, stepped_format(fragment.charFormat()))
                             )
                         fragments.__iadd__(1)
-                    block = block.next()
                 # Capture every run before merging: format changes may coalesce
                 # adjacent QTextFragments. One click is one native text Undo.
                 work = QTextCursor(cursor)
@@ -898,7 +887,12 @@ class CanvasNoteController:
             # A line selected with Shift+Down ends at the next paragraph's
             # start. Qt includes that paragraph in mergeBlockFormat. Shorten
             # only the formatting cursor, leaving the visible selection intact.
-            if item is self._editing_note() and cursor.hasSelection():
+            # Qt already handles a rectangular cell selection directly.
+            if (
+                item is self._editing_note()
+                and cursor.hasSelection()
+                and not cursor.hasComplexSelection()
+            ):
                 end = cursor.selectionEnd()
                 document = cursor.document()
                 if document is not None and document.findBlock(end).position() == end:

@@ -1033,6 +1033,59 @@ def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
     assert note.toHtml() == before
 
 
+@pytest.mark.parametrize(
+    "action",
+    ["Increase font size", "Bold the selected text", "Align center"],
+)
+def test_table_controls_use_only_the_selected_column(drawing, action):
+    window, canvas = drawing
+    controller, note = _note(drawing)
+    note.setHtml(
+        '<table><tr><td>A</td><td rowspan="2">NaCl</td><td>D</td></tr>'
+        "<tr><td>B</td><td>E</td></tr>"
+        "<tr><td>C</td><td>KBr</td><td>F</td></tr></table>"
+    )
+    table = note.document().rootFrame().childFrames()[0]
+    _select(
+        note,
+        table.cellAt(0, 1).firstCursorPosition().position(),
+        table.cellAt(2, 1).firstCursorPosition().position(),
+    )
+    assert note.textCursor().selectedTableCells() == (0, 3, 1, 1)
+    before = note.toHtml()
+    original_size = controller.text_format_state()["size"]
+
+    _button(window, action)
+    after = note.toHtml()
+    assert note.textCursor().selectedTableCells() == (0, 3, 1, 1)
+    for row in range(3):
+        for column in range(3):
+            cursor = table.cellAt(row, column).firstCursorPosition()
+            fmt = _char_format(note, cursor.position())
+            if action == "Increase font size":
+                size = fmt.font().resolve(note.font()).pointSizeF()
+                assert size == original_size + (column == 1)
+            elif action == "Align center":
+                centered = (
+                    cursor.blockFormat().alignment() & Qt.AlignmentFlag.AlignHCenter
+                )
+                assert bool(centered) == (column == 1)
+            else:
+                assert (fmt.fontWeight() > QFont.Weight.Normal) == (column == 1)
+
+    state = controller.text_format_state()
+    if action == "Bold the selected text":
+        assert state["bold"]
+    elif action == "Align center":
+        assert state["center"]
+    else:
+        assert state["size"] == original_size + 1
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toHtml() == before
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Redo))
+    assert note.toHtml() == after
+
+
 def test_text_option_without_target_does_not_stay_checked(drawing):
     window, _canvas = drawing
     _tool(window, "note")

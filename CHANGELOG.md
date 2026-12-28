@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Selecting a column in a note table and changing the font size or
+  alignment leaves the other columns alone. The text toolbar reflects
+  the selected cells so clicking Bold again turns it off.
+
 - The formula button in a note table formats only the selected cells,
   including the last one. Formatting part of a long note skips unrelated
   paragraphs and no longer rereads the text before every digit.
