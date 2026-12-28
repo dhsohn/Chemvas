@@ -582,3 +582,62 @@ def test_right_click_selected_label_preserves_multi_selection(drawing):
     selected = _kinds(canvas)
     assert "Outward" not in _right_click(canvas, QPointF(20, -60))
     assert _kinds(canvas) == selected
+
+
+@pytest.mark.parametrize(
+    "kind, annotation, action, mark_only",
+    [
+        ("plus", {"formal_charge": 1}, "Copy", False),
+        ("circled_minus", {"formal_charge": -1}, "Cut", False),
+        ("radical", {"radical_electrons": 1}, "Copy", True),
+        ("plus", {"formal_charge": 1}, "Cut", True),
+    ],
+)
+def test_paste_here_preserves_mark_ownership_and_chemistry(
+    drawing, tmp_path, kind, annotation, action, mark_only
+):
+    _, canvas = drawing
+    add_or_update_atom_label(canvas, 1, "N")
+    mark = add_mark_for_atom_for(canvas, 1, QPointF(30, -75), kind=kind)
+    canvas.services.selection.clear()
+    before = _state(canvas)
+    assert canvas.model.atom_annotations == {1: annotation}
+    source = mark.sceneBoundingRect().center() if mark_only else QPointF(20, -60)
+    try:
+        _right_click(canvas, source, action)
+        intermediate = _state(canvas)
+        _right_click(canvas, BLANK, "Paste Here")
+    finally:
+        QApplication.clipboard().clear()
+    new_ids = set(canvas.model.atoms) - set(intermediate["model"]["atoms"])
+    if mark_only:
+        assert not new_ids
+    else:
+        (new_owner,) = new_ids
+        assert canvas.model.atom_annotations[new_owner] == annotation
+    pasted = _state(canvas)
+    history = canvas.services.history_service
+    history.undo()
+    assert _state(canvas) == intermediate
+    if action == "Cut":
+        history.undo()
+        assert _state(canvas) == before
+        history.redo()
+    history.redo()
+    assert _state(canvas) == pasted
+
+    def check_marks():
+        marks = _state(canvas)["marks"]
+        assert [m["kind"] for m in marks] == [kind] * (2 if action == "Copy" else 1)
+        owners = [m["atom_id"] for m in marks if m.get("atom_id") is not None]
+        assert len(owners) == len(marks) - int(mark_only)
+        assert len(set(owners)) == len(owners)
+        assert all(canvas.model.atoms[i].element == "N" for i in owners)
+        assert canvas.model.atom_annotations == {i: annotation for i in owners}
+
+    check_marks()
+    session = canvas.services.canvas_document_session_service
+    path = tmp_path / "pasted-mark.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    check_marks()
