@@ -303,3 +303,22 @@ def test_atom_tool_respects_foreground_note(window, move):
     assert [atom.element for atom in canvas.model.atoms.values()] == ["C", "C"]
     assert history.capture_stack_snapshot() == stacks
     assert selection.preferred_structure_item_at_scene_pos(point) is note
+
+
+@pytest.mark.parametrize("with_bond", [False, True])
+def test_bond_tool_respects_foreground_note(window, with_bond):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    if with_bond:
+        _click(canvas, QPointF())
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(QPointF(-10, 0)))
+    note = canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    assert canvas.services.selection.item_at_scene_pos(QPointF()) is note
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(QPointF()))
+    assert not canvas.runtime_state.hover_preview_state.items
+    _click(canvas, QPointF())
+    assert snapshot() == before
+    _click(canvas, QPointF(0, 60))
+    assert len(canvas.model.atoms) == (4 if with_bond else 2)

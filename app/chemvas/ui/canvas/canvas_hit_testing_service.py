@@ -109,6 +109,8 @@ class CanvasHitTestingService:
         other_item = None
         foreground_note = None
         for item in scene_items_at_pos_for_canvas(self.canvas, pos):
+            if item in self.canvas.runtime_state.hover_preview_state.items:
+                continue
             kind = item.data(0)
             if kind == "selection_outline":
                 continue

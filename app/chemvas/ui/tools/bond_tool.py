@@ -240,6 +240,8 @@ class BondTool(Tool):
         self._clear_existing_selection()
         press_pos = self._drag_scene_pos(event, press=True)
         item, atom_id = self._pointer_target(press_pos)
+        if item is not None and item.data(0) == "note":
+            return True
         if item is None:
             item = self.context.preferred_structure_item_at_scene_pos(press_pos)
         nearby_bond_id = None

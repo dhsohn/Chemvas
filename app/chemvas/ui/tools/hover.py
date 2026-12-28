@@ -62,6 +62,7 @@ class _SelectionController(Protocol):
 
 
 class _HitTestingService(Protocol):
+    def item_at_scene_pos(self, pos: QPointF) -> QGraphicsItem | None: ...
     def find_atom_near(self, x: float, y: float, max_dist: float) -> int | None: ...
 
 
@@ -141,6 +142,13 @@ class HoverController:
             else None
         )
         free_preview_key = self._free_preview_key(pos)
+        if free_preview_key is not None and (
+            not has_atoms
+            or (preferred_hit is not None and preferred_hit.kind == "other")
+        ):
+            item = self.hit_testing_service.item_at_scene_pos(pos)
+            if item is not None and item.data(0) == "note":
+                free_preview_key = None
         atom_preview_signature, atom_preview_key = self._atom_preview(
             pos, preferred_hit
         )

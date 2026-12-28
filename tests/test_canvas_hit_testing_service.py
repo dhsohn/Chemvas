@@ -58,7 +58,8 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
             viewportTransform=QTransform,
             scene=lambda: _FakeScene([_FakeItem("atom"), handle_item]),
             runtime_state=canvas_runtime_state(
-                bond_graphics_state=CanvasBondGraphicsState()
+                hover_preview_state=HoverState(),
+                bond_graphics_state=CanvasBondGraphicsState(),
             ),
         )
         set_bond_items_for(canvas, {})
@@ -72,7 +73,8 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
             viewportTransform=QTransform,
             scene=lambda: _FakeScene([handle_item]),
             runtime_state=canvas_runtime_state(
-                bond_graphics_state=CanvasBondGraphicsState()
+                hover_preview_state=HoverState(),
+                bond_graphics_state=CanvasBondGraphicsState(),
             ),
         )
         set_bond_items_for(near_bond_canvas, {4: [_FakeItem("bond_graphic")]})
@@ -100,7 +102,8 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
                 ]
             ),
             runtime_state=canvas_runtime_state(
-                bond_graphics_state=CanvasBondGraphicsState()
+                hover_preview_state=HoverState(),
+                bond_graphics_state=CanvasBondGraphicsState(),
             ),
         )
         set_bond_items_for(canvas, {})
@@ -115,7 +118,8 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
             viewportTransform=QTransform,
             scene=lambda: _FakeScene([_FakeItem("note_box"), _FakeItem("other")]),
             runtime_state=canvas_runtime_state(
-                bond_graphics_state=CanvasBondGraphicsState()
+                hover_preview_state=HoverState(),
+                bond_graphics_state=CanvasBondGraphicsState(),
             ),
         )
         set_bond_items_for(fallback_canvas, {4: [nearby_bond_graphic]})
@@ -133,7 +137,8 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
             viewportTransform=QTransform,
             scene=lambda: _FakeScene([_FakeItem("note_box"), _FakeItem("other")]),
             runtime_state=canvas_runtime_state(
-                bond_graphics_state=CanvasBondGraphicsState()
+                hover_preview_state=HoverState(),
+                bond_graphics_state=CanvasBondGraphicsState(),
             ),
         )
         set_bond_items_for(empty_fallback_canvas, {4: []})
@@ -163,6 +168,9 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
                 if foreground is not None:
                     items.insert(0, foreground)
                 canvas = SimpleNamespace(
+                    runtime_state=canvas_runtime_state(
+                        hover_preview_state=HoverState()
+                    ),
                     model=MoleculeModel(atoms={1: Atom("N", 0.0, 0.0)}),
                     viewportTransform=QTransform,
                     scene=lambda items=items: _FakeScene(items),
