@@ -443,3 +443,22 @@ def test_heading_whitespace_behavior_after_sanitize_roundtrip(qt_application) ->
     restored = QTextDocument()
     restored.setHtml(roundtrip)
     assert restored.toPlainText() == "A   b"
+
+
+def test_repeated_paragraph_styles_are_checked_once_per_document(monkeypatch):
+    from chemvas.features.annotations import note_html
+
+    checked = []
+    sanitize = note_html._sanitized_style_value
+
+    def track(value):
+        checked.append(value)
+        return sanitize(value)
+
+    monkeypatch.setattr(note_html, "_sanitized_style_value", track)
+    markup = '<p style="color:red">H2O</p><p style="color:url(x)">KCl</p>' * 100
+    for _ in range(2):
+        result = sanitize_note_html(markup)
+        assert "url(" not in result
+        assert result.count("red") == 100
+    assert checked == ["color:red", "color:url(x)"] * 2

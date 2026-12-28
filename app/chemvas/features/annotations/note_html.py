@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from functools import lru_cache
 from html import escape
 from html.parser import HTMLParser
 from typing import override
@@ -331,6 +332,9 @@ class _NoteHtmlSanitizer(HTMLParser):
     def __init__(self, *, allow_tables: bool = True) -> None:
         super().__init__(convert_charrefs=True)
         self.parts: list[str] = []
+        # Qt repeats inline styles across paragraphs. Cache only during this
+        # parse, including rejected values, without retaining document data.
+        self._sanitize_style = lru_cache(maxsize=16)(_sanitized_style_value)
         self._skip_depth = 0
         self._allowed_tags = (
             SAFE_NOTE_HTML_TAGS
@@ -395,7 +399,7 @@ class _NoteHtmlSanitizer(HTMLParser):
             if name.startswith("on") or name not in allowed_attrs or value is None:
                 continue
             if name == "style":
-                value = _sanitized_style_value(value)
+                value = self._sanitize_style(value)
                 if value is None:
                     continue
                 style_values.append(value)

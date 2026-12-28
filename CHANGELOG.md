@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Editing long notes takes less work when many paragraphs share a style.
+  Chemvas reuses recent style checks during each document conversion.
+
 - Selecting a column in a note table and changing the font size or
   alignment leaves the other columns alone. The text toolbar reflects
   the selected cells so clicking Bold again turns it off.
