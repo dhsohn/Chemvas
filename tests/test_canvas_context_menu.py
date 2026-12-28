@@ -16,6 +16,7 @@ from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     set_zoom_percent_for_window,
 )
+from tests.document_file_helpers import read_document
 
 UPPER_ARROW = QPointF(0, 60)
 LOWER_ARROW = QPointF(0, 100)
@@ -396,3 +397,64 @@ def test_keyboard_paste_turns_inward_at_sheet_edges(drawing, edge):
             assert outline.current_selection_frame_rect() == frame
     finally:
         QApplication.clipboard().clear()
+
+
+def test_repeated_paste_of_nearly_full_sheet_uses_remaining_space(drawing):
+    _, canvas = drawing
+    for x in (-375, 330):
+        for y in (-245, 235):
+            canvas.services.note_controller.create_text_note(QPointF(x, y), "THF")
+    canvas.services.selection.select_all()
+    clipboard = canvas.services.scene_clipboard_controller
+    outline = canvas.services.selection.outline_service
+    sheet = sheet_rect_for(canvas)
+    frames = [outline.current_selection_frame_rect()]
+    try:
+        assert clipboard.copy_selection_to_clipboard()
+        for _ in range(5):
+            assert clipboard.paste_selection_from_clipboard()
+            frame = outline.current_selection_frame_rect()
+            assert sheet.adjusted(-0.01, -0.01, 0.01, 0.01).contains(frame)
+            assert all(
+                (frame.center() - old.center()).manhattanLength() > 1 for old in frames
+            )
+            frames.append(frame)
+        pasted = _state(canvas)
+        canvas.services.history_service.undo()
+        canvas.services.history_service.redo()
+        assert _state(canvas) == pasted
+    finally:
+        QApplication.clipboard().clear()
+
+
+def test_cut_group_paste_here_and_reopen(drawing, tmp_path):
+    _, canvas = drawing
+    canvas.services.note_controller.create_text_note(QPointF(0, -120), "THF, 실온")
+    canvas.services.selection.select_all()
+    _right_click(canvas, UPPER_ARROW, "Group")
+    before = _state(canvas)
+    try:
+        _right_click(canvas, UPPER_ARROW, "Cut")
+        cut = _state(canvas)
+        assert not cut.get("groups") and not cut["notes"] and not cut["arrows"]
+        _right_click(canvas, BLANK, "Paste Here")
+    finally:
+        QApplication.clipboard().clear()
+    pasted = _state(canvas)
+    assert len(pasted["groups"]) == len(pasted["notes"]) == 1
+    assert len(pasted["arrows"]) == 2
+    history = canvas.services.history_service
+    history.undo()
+    assert _state(canvas) == cut
+    history.undo()
+    assert _state(canvas) == before
+    history.redo()
+    history.redo()
+    assert _state(canvas) == pasted
+    session = canvas.services.canvas_document_session_service
+    path = tmp_path / "pasted-group.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    restored = _state(canvas)
+    for key in ("groups", "notes", "arrows", "model"):
+        assert restored[key] == pasted[key]

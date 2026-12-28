@@ -47,6 +47,7 @@ from chemvas.ui.scene.scene_clipboard_selection import (
 from chemvas.ui.scene.scene_clipboard_transaction_logic import (
     build_clipboard_paste_plan,
     clipboard_paste_offset,
+    keyboard_paste_origin,
     paste_origin,
     translated_scene_item_state,
 )
@@ -62,6 +63,8 @@ from chemvas.ui.transactions.document import document_transaction
 
 if TYPE_CHECKING:
     from collections.abc import Callable
+
+    from chemvas.ui.scene.scene_clipboard_transaction_logic import ClipboardPastePlan
 
 
 class SceneClipboardController:
@@ -307,8 +310,7 @@ class SceneClipboardController:
                     center,
                     result.new_atom_ids,
                     added_scene_items,
-                    plan.dx,
-                    plan.dy,
+                    plan,
                 )
                 if center is not None or on_sheet
                 else None
@@ -341,8 +343,7 @@ class SceneClipboardController:
         center: tuple[float, float] | None,
         atom_ids: set[int],
         items: list[QGraphicsItem],
-        dx: float,
-        dy: float,
+        plan: ClipboardPastePlan,
     ) -> None:
         """Move the fully rendered copy before its single history snapshot."""
         selection = self.canvas.services.selection
@@ -353,13 +354,9 @@ class SceneClipboardController:
         if center is None:
             if sheet.contains(frame):
                 return
-            # The cascade offset is already applied. Reflect it on axes
-            # where the copy runs off the page, then clamp as for Paste Here.
-            center = (
-                frame.center().x() - (2 * dx if frame.right() > sheet.right() else 0),
-                frame.center().y() - (2 * dy if frame.bottom() > sheet.bottom() else 0),
-            )
-        x, y = paste_origin(center, frame.width(), frame.height(), sheet)
+            x, y = keyboard_paste_origin(frame, sheet, plan)
+        else:
+            x, y = paste_origin(center, frame.width(), frame.height(), sheet)
         self.canvas.services.scene_transform_controller.translate_geometry(
             atom_ids,
             independent_selection_items(items, atom_ids),

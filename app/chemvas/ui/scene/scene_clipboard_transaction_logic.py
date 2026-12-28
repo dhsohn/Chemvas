@@ -61,6 +61,34 @@ def paste_origin(
     )
 
 
+def keyboard_paste_origin(
+    frame: QRectF, sheet: QRectF, plan: ClipboardPastePlan
+) -> tuple[float, float]:
+    """Place an already offset copy within the available page margins."""
+
+    def origin(pos: float, offset: float, start: float, room: float) -> float:
+        if room <= 0:
+            return start + room / 2
+        if pos <= start + room:
+            return max(start, pos)
+        # Reflect the cascade about the source if it fits on the other side.
+        reflected = pos - 2 * offset
+        if reflected >= start:
+            return min(reflected, start + room)
+        # Neither direction fits. Cycle through the free space, staggering
+        # by half a slot to avoid returning straight to the source position.
+        step = offset / plan.paste_count
+        slots = max(4, math.ceil(room / step))
+        source = pos - offset - start
+        shift = (plan.paste_count - 0.5) * room / slots
+        return start + (source + shift) % room
+
+    return (
+        origin(frame.left(), plan.dx, sheet.left(), sheet.width() - frame.width()),
+        origin(frame.top(), plan.dy, sheet.top(), sheet.height() - frame.height()),
+    )
+
+
 def build_clipboard_copy_plan(
     items: Sequence[QGraphicsItem],
     *,
@@ -233,6 +261,7 @@ __all__ = [
     "build_clipboard_paste_plan",
     "clipboard_copy_cache_values",
     "clipboard_paste_offset",
+    "keyboard_paste_origin",
     "paste_origin",
     "selection_payload_json",
     "translated_point_value",
