@@ -51,33 +51,92 @@ def reset_formula_typing(
     return True
 
 
-def paste_formula_continuation(cursor: QTextCursor, source: QMimeData) -> bool:
-    """Split plain text like "0, rt" after a count, as typing it would."""
-    if cursor.hasSelection() or cursor.charFormat().verticalAlignment() != _SUBSCRIPT:
+def insert_formula_text(
+    cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | str | None
+) -> bool:
+    """Handle plain replacements touching a formula count, in either direction."""
+    if source is None or cursor.hasComplexSelection():
         return False
-    text = source.text()
-    digits = re.match(r"\d+", text)
-    if not digits or digits.end() == len(text) or not _after_formula_count(cursor):
+    if isinstance(source, QKeyEvent):
+        # Leave shortcuts, navigation, paragraph breaks and deletion to Qt.
+        if not cursor.hasSelection() or source.modifiers() & ~(
+            Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier
+        ):
+            return False
+        text = source.text()
+        if not text.isprintable():
+            return False
+    elif isinstance(source, QInputMethodEvent):
+        if (
+            source.preeditString()
+            or source.attributes()
+            or source.replacementLength()
+            or source.replacementStart()
+        ):
+            return False
+        text = source.commitString()
+    else:
+        text = source if isinstance(source, str) else source.text()
+    if not text:
         return False
-    baseline = cursor.charFormat()
-    baseline.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+
+    if cursor.hasSelection():
+        # Qt can inherit the format at the active end or just before the
+        # selection. Neither should turn all of a new reagent into a count.
+        probe = QTextCursor(cursor)
+        probe.setPosition(cursor.selectionStart())
+        before = _on_count(probe)
+        probe.movePosition(QTextCursor.MoveOperation.NextCharacter)
+        first = _on_count(probe)
+        fmt = probe.charFormat()
+        probe.setPosition(cursor.selectionEnd())
+        if not (before or first or _on_count(probe)):
+            return False
+        count = first and cursor.selectedText().isdecimal()
+    else:
+        # A leading digit in "0, rt" extends the preceding count.
+        if not text[0].isdecimal() or text.isdecimal() or not _on_count(cursor):
+            return False
+        fmt = cursor.charFormat()
+        count = True
+
+    digits = re.match(r"\d+", text) if count else None
+    if not digits or digits.end() == len(text):
+        if (
+            not digits
+            and fmt.verticalAlignment() != QTextCharFormat.VerticalAlignment.AlignNormal
+        ):
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+        cursor.insertText(text, fmt)
+        return True
     cursor.beginEditBlock()
     try:
-        cursor.insertText(digits.group())
-        cursor.insertText(text[digits.end() :], baseline)
+        cursor.insertText(digits.group(), fmt)
+        fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+        cursor.insertText(text[digits.end() :], fmt)
     finally:
         cursor.endEditBlock()
     return True
 
 
-def _after_formula_count(cursor: QTextCursor) -> bool:
+def _on_count(cursor: QTextCursor) -> bool:
+    return (
+        cursor.charFormat().verticalAlignment() == _SUBSCRIPT
+        and _after_formula_count(cursor, inside=True)
+    )
+
+
+def _after_formula_count(cursor: QTextCursor, *, inside: bool = False) -> bool:
     # Translate Qt's UTF-16 position to the Python offsets of this paragraph.
     prefix = QTextCursor(cursor)
     prefix.movePosition(
         QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor
     )
     caret = len(prefix.selectedText())
-    return any(end == caret for _, end in formula_count_spans(cursor.block().text()))
+    return any(
+        end == caret or (inside and start < caret < end)
+        for start, end in formula_count_spans(cursor.block().text())
+    )
 
 
 def subscript_formula_counts(cursor: QTextCursor) -> None:
@@ -128,7 +187,7 @@ def _utf16_length(text: str) -> int:
 
 
 __all__ = [
-    "paste_formula_continuation",
+    "insert_formula_text",
     "reset_formula_typing",
     "subscript_formula_counts",
 ]

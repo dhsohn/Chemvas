@@ -206,3 +206,55 @@ def test_editing_counts_and_other_scripts_keeps_their_format(qt_application):
     editor.moveCursor(QTextCursor.MoveOperation.End)
     QTest.keyClicks(editor, ",1")
     assert editor.label_value() == "k_{obs,1}"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "start,method,text,expected",
+    [
+        (0, "key", "THF", "THF"),
+        (2, "key", "OH", "K_{2}OH"),
+        (2, "paste", "OH", "K_{2}OH"),
+        (4, "key", "2", "K_{2}CO_{2}"),
+        (4, "paste", "2, RT", "K_{2}CO_{2}, RT"),
+        (4, "ime", "2, 상온", "K_{2}CO_{2}, 상온"),
+        (4, "symbol", "Δ", "K_{2}COΔ"),
+    ],
+)
+def test_replace_formula_selection(
+    qt_application, reverse, start, method, text, expected
+):
+    original = "K_{2}CO_{3}"
+    editor = ArrowLabelEditor(original)
+    cursor = editor.textCursor()
+    cursor.setPosition(5 if reverse else start)
+    cursor.setPosition(start if reverse else 5, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    if method == "key":
+        QTest.keyClicks(editor, text)
+    elif method == "paste":
+        source = QMimeData()
+        source.setText(text)
+        editor.insertFromMimeData(source)
+    elif method == "ime":
+        event = QInputMethodEvent()
+        event.setCommitString(text)
+        editor.inputMethodEvent(event)
+    else:
+        editor.insert_symbol(text)
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == original
+    editor.redo()
+    assert editor.label_value() == expected
+
+
+def test_replacing_a_digit_within_a_count_preserves_surrounding_scripts(qt_application):
+    editor = ArrowLabelEditor("🧪 C_{12}H_{22}O_{11} + k_{obs}")
+    cursor = editor.textCursor()
+    cursor.setPosition(5)
+    cursor.setPosition(4, QTextCursor.MoveMode.KeepAnchor)
+    assert cursor.selectedText() == "1"
+    editor.setTextCursor(cursor)
+    QTest.keyClicks(editor, "3")
+    assert editor.label_value() == "🧪 C_{32}H_{22}O_{11} + k_{obs}"

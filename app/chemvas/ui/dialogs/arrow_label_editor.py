@@ -22,7 +22,7 @@ from chemvas.features.annotations import (
     serialize_arrow_label,
 )
 from chemvas.ui.annotations.formula_script import (
-    paste_formula_continuation,
+    insert_formula_text,
     reset_formula_typing,
     subscript_formula_counts,
 )
@@ -81,6 +81,14 @@ class ArrowLabelEditor(QTextEdit):
     @override
     def keyPressEvent(self, event: QKeyEvent | None) -> None:
         cursor = self.textCursor()
+        if (
+            event is not None
+            and not self.isReadOnly()
+            and insert_formula_text(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+            event.accept()
+            return
         # Paste uses the clipboard text in insertFromMimeData. The shortcut's
         # own "v" would reset a formula count before we see the text.
         if (
@@ -94,6 +102,14 @@ class ArrowLabelEditor(QTextEdit):
     @override
     def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
         cursor = self.textCursor()
+        if (
+            event is not None
+            and not self.isReadOnly()
+            and insert_formula_text(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+            event.accept()
+            return
         if reset_formula_typing(cursor, event):
             self.setTextCursor(cursor)
         super().inputMethodEvent(event)
@@ -121,7 +137,7 @@ class ArrowLabelEditor(QTextEdit):
                 cursor.insertFragment(fragment)
                 self.setTextCursor(cursor)
                 return
-            if paste_formula_continuation(cursor, source):
+            if insert_formula_text(cursor, source):
                 self.setTextCursor(cursor)
                 return
         if reset_formula_typing(cursor, source):
@@ -177,8 +193,9 @@ class ArrowLabelEditor(QTextEdit):
 
     def insert_symbol(self, symbol: str) -> None:
         cursor = self.textCursor()
-        reset_formula_typing(cursor, symbol)
-        cursor.insertText(symbol)
+        if not insert_formula_text(cursor, symbol):
+            reset_formula_typing(cursor, symbol)
+            cursor.insertText(symbol)
         self.setTextCursor(cursor)
 
     def toggle_script(self, role: str) -> None:

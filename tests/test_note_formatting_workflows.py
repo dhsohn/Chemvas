@@ -951,6 +951,45 @@ def test_pasted_conditions_after_an_extended_count_return_to_the_baseline(drawin
     assert note.textCursor().position() == len(note.toPlainText())
 
 
+@pytest.mark.parametrize("method", ["type", "paste", "ime"])
+def test_replacing_a_note_formula_or_count_preserves_scripts_and_undo(drawing, method):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "K2CO3")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    before = note.toHtml()
+    if method == "type":
+        QTest.keySequence(
+            canvas.viewport(), QKeySequence(QKeySequence.StandardKey.SelectAll)
+        )
+        QTest.keyClicks(canvas.viewport(), "THF")
+        assert note.toPlainText() == "THF"
+        counts = []
+    else:
+        _select(note, 5, 4)
+        if method == "paste":
+            QApplication.clipboard().setText("2, 20 °C")
+            QTest.keySequence(
+                canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Paste)
+            )
+        else:
+            event = QInputMethodEvent()
+            event.setCommitString("2, 20 °C")
+            QApplication.sendEvent(canvas, event)
+        assert note.toPlainText() == "K2CO2, 20 °C"
+        counts = [1, 4]
+    assert [
+        i
+        for i in range(len(note.toPlainText()))
+        if _char_format(note, i).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    ] == counts
+    after = note.toHtml()
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toHtml() == before
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Redo))
+    assert note.toHtml() == after
+
+
 def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
     window, canvas = drawing
     controller, note = _note(drawing, "K2CO3, 80 °C")

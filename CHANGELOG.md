@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- When replacing a formula in a note or arrow label, the new text
+  starts on the baseline. Replacing just a subscript count with
+  another number keeps it subscripted in either selection direction.
 - The formula button in notes and arrow labels leaves ionic charges
   alone after a coefficient or before Korean text, as in `2Fe3+` and
   `SO42−와`. The oxygen count in sulfate still becomes a subscript.

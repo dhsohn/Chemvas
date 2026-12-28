@@ -38,7 +38,7 @@ from chemvas.domain.document.orbitals import orbital_from_state, orbital_to_stat
 from chemvas.domain.document.ring_fills import RingFill, ring_fill_to_state
 from chemvas.features.annotations import sanitize_note_html
 from chemvas.ui.annotations.formula_script import (
-    paste_formula_continuation,
+    insert_formula_text,
     reset_formula_typing,
 )
 from chemvas.ui.annotations.text import refresh_note_box_geometry
@@ -347,7 +347,7 @@ class NoteItem(ExportTextItem):
 
             def paste() -> None:
                 if mime is not None and not mime.hasHtml():
-                    if paste_formula_continuation(cursor, mime):
+                    if insert_formula_text(cursor, mime):
                         self.setTextCursor(cursor)
                         event.accept()
                         return
@@ -356,6 +356,14 @@ class NoteItem(ExportTextItem):
                 super(NoteItem, self).keyPressEvent(event)
 
             self._keep_line_height(paste)
+            return
+        if (
+            event is not None
+            and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+            and insert_formula_text(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+            event.accept()
             return
         if reset_formula_typing(cursor, event):
             self.setTextCursor(cursor)
@@ -378,6 +386,14 @@ class NoteItem(ExportTextItem):
     @override
     def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
         cursor = self.textCursor()
+        if (
+            event is not None
+            and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+            and insert_formula_text(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+            event.accept()
+            return
         if reset_formula_typing(cursor, event):
             self.setTextCursor(cursor)
         super().inputMethodEvent(event)
