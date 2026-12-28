@@ -277,6 +277,9 @@ class _FakeCanvas:
                 record_additions=self._record_additions
             ),
             selection=SimpleNamespace(
+                outline_service=SimpleNamespace(
+                    current_selection_frame_rect=lambda: None
+                ),
                 clear_note_selection=self.clear_note_selection,
                 select_note=self.select_note,
                 update_selection_outline=self.refresh_selection_outline,

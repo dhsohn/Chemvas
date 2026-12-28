@@ -186,7 +186,9 @@ class SceneClipboardController:
             else self.clipboard_selection_payload
         )
         try:
-            pasted = self._paste_payload(provider, center=center)
+            pasted = self._paste_payload(
+                provider, center=center, on_sheet=payload_provider is None
+            )
         except ValueError as error:
             if payload_provider is not None:
                 raise
@@ -206,6 +208,7 @@ class SceneClipboardController:
         payload_provider: Callable[[], tuple[dict | None, str | None]],
         *,
         center: tuple[float, float] | None,
+        on_sheet: bool,
     ) -> bool:
         canvas = self.canvas
         payload, payload_json = payload_provider()
@@ -300,9 +303,14 @@ class SceneClipboardController:
             self.select_pasted_content(result.new_atom_ids, added_scene_items)
             position_copy = (
                 partial(
-                    self._place_copy, center, result.new_atom_ids, added_scene_items
+                    self._place_copy,
+                    center,
+                    result.new_atom_ids,
+                    added_scene_items,
+                    plan.dx,
+                    plan.dy,
                 )
-                if center is not None
+                if center is not None or on_sheet
                 else None
             )
             source_command = None
@@ -330,18 +338,28 @@ class SceneClipboardController:
 
     def _place_copy(
         self,
-        center: tuple[float, float],
+        center: tuple[float, float] | None,
         atom_ids: set[int],
         items: list[QGraphicsItem],
+        dx: float,
+        dy: float,
     ) -> None:
         """Move the fully rendered copy before its single history snapshot."""
         selection = self.canvas.services.selection
         frame = selection.outline_service.current_selection_frame_rect()
         if frame is None:
             return
-        x, y = paste_origin(
-            center, frame.width(), frame.height(), sheet_rect_for(self.canvas)
-        )
+        sheet = sheet_rect_for(self.canvas)
+        if center is None:
+            if sheet.contains(frame):
+                return
+            # The cascade offset is already applied. Reflect it on axes
+            # where the copy runs off the page, then clamp as for Paste Here.
+            center = (
+                frame.center().x() - (2 * dx if frame.right() > sheet.right() else 0),
+                frame.center().y() - (2 * dy if frame.bottom() > sheet.bottom() else 0),
+            )
+        x, y = paste_origin(center, frame.width(), frame.height(), sheet)
         self.canvas.services.scene_transform_controller.translate_geometry(
             atom_ids,
             independent_selection_items(items, atom_ids),

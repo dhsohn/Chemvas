@@ -3,8 +3,10 @@
 from unittest.mock import patch
 
 import pytest
+from PyQt6.QtWidgets import QApplication
 
 from chemvas.features.cdxml_document import parse_cdxml_document
+from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 from chemvas.ui.molecule.native_atom_labels import NativeAtomLabelItem
 from tests.test_native_clipboard_attributes import _carbon_bond, _copy
 from tests.test_native_clipboard_attributes import views as views
@@ -124,3 +126,38 @@ def test_ordinary_paste_keeps_working_graphics(views):
     assert item.isSelected() and not isinstance(item, NativeAtomLabelItem)
     assert not atoms.native_labels
     assert not target.runtime_state.bond_graphics_state.native_metrics
+
+
+def test_keyboard_paste_native_label_at_sheet_corner(views, tmp_path):
+    source, target = views
+    _open(source, OMe)
+    payload = _copy(source)
+    sheet = sheet_rect_for(target)
+    clip = target.services.scene_clipboard_controller
+    assert clip.paste_selection_from_clipboard(
+        payload_provider=lambda: (payload, "native"),
+        center=(sheet.right(), sheet.bottom()),
+    )
+    session = target.services.canvas_document_session_service
+    history = target.services.history_service
+    original = session.snapshot_state()
+    try:
+        assert clip.copy_selection_to_clipboard()
+        assert clip.paste_selection_from_clipboard()
+        frame = target.services.selection.outline_service.current_selection_frame_rect()
+        assert sheet.contains(frame)
+        positions = sorted((atom.x, atom.y) for atom in target.model.atoms.values())
+        after = session.snapshot_state()
+        history.undo()
+        assert session.snapshot_state() == original
+        history.redo()
+        assert session.snapshot_state() == after
+        path = tmp_path / "edge.cdxml"
+        assert not session.save_to_file(str(path))
+        _open(target, path.read_bytes())
+        assert len(target.model.atoms) == 2 * len(source.model.atoms)
+        reopened = sorted((atom.x, atom.y) for atom in target.model.atoms.values())
+        for actual, expected in zip(reopened, positions, strict=True):
+            assert actual == pytest.approx(expected, abs=0.01)
+    finally:
+        QApplication.clipboard().clear()

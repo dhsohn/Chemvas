@@ -357,3 +357,42 @@ def test_number_field_holds_its_arrows(drawing, field, stepper):
     before = spin.value()
     arrows.findChildren(QToolButton)[0].click()
     assert spin.value() > before
+
+
+@pytest.mark.parametrize("edge", ["right", "bottom", "corner"])
+def test_keyboard_paste_turns_inward_at_sheet_edges(drawing, edge):
+    _, canvas = drawing
+    sheet = sheet_rect_for(canvas)
+    note = canvas.services.note_controller.create_text_note(QPointF(), "THF, 실온")
+    canvas.services.selection.select_note(note)
+    clipboard = canvas.services.scene_clipboard_controller
+    outline = canvas.services.selection.outline_service
+    history = canvas.services.history_service
+    try:
+        assert clipboard.copy_selection_to_clipboard()
+        assert clipboard.paste_selection_from_clipboard(
+            center=(
+                sheet.right() if edge != "bottom" else 0,
+                sheet.bottom() if edge != "right" else 0,
+            )
+        )
+        origin = outline.current_selection_frame_rect().center()
+        assert clipboard.copy_selection_to_clipboard()
+        for step in (1, 2):
+            before = _state(canvas)
+            QTest.keyClick(
+                canvas.viewport(), Qt.Key.Key_V, Qt.KeyboardModifier.ControlModifier
+            )
+            frame = outline.current_selection_frame_rect()
+            assert sheet.contains(frame)
+            delta = frame.center() - origin
+            assert delta.x() == pytest.approx(step * (18 if edge == "bottom" else -18))
+            assert delta.y() == pytest.approx(step * (18 if edge == "right" else -18))
+            pasted = _state(canvas)
+            history.undo()
+            assert _state(canvas) == before
+            history.redo()
+            assert _state(canvas) == pasted
+            assert outline.current_selection_frame_rect() == frame
+    finally:
+        QApplication.clipboard().clear()
