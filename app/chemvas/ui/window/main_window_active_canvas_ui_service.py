@@ -138,6 +138,7 @@ class MainWindowActiveCanvasUIService:
             return
         window.runtime_state.last_canvas_tab_index = index
         self.refresh_active_canvas_ui(window)
+        self._refresh_document_chrome_for_window(window)
 
 
 __all__ = ["MainWindowActiveCanvasUIService"]

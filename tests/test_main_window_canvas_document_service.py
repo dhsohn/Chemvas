@@ -60,6 +60,26 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
         self.assertEqual(second.renderer.style.bond_length_px, 42.0)
         self.assertFalse(self.service.is_dirty(second))
 
+    def test_title_and_modified_flag_follow_active_canvas(self) -> None:
+        first = active_canvas_for_window(self.window)
+        add_bond_between_points_for(first, QPointF(-20, 0), QPointF(20, 0))
+        second = self.service.new_canvas(self.window)
+        tabs = self.window.tab_references.canvas_tabs
+        self.service.refresh_tab_title(self.window, first)
+        self.assertEqual(self.window.windowTitle(), "Canvas 2 — Chemvas[*]")
+        self.assertFalse(self.window.isWindowModified())
+
+        tabs.setCurrentWidget(first)
+        self.assertEqual(self.window.windowTitle(), "Canvas 1 — Chemvas[*]")
+        self.assertTrue(self.window.isWindowModified())
+        tabs.setCurrentWidget(second)
+        self.assertEqual(self.window.windowTitle(), "Canvas 2 — Chemvas[*]")
+        self.assertFalse(self.window.isWindowModified())
+
+        self.service.remove_canvas(self.window, second)
+        self.assertEqual(self.window.windowTitle(), "Canvas 1 — Chemvas[*]")
+        self.assertTrue(self.window.isWindowModified())
+
     def test_open_state_reuses_only_clean_untitled_single_canvas(self) -> None:
         first = active_canvas_for_window(self.window)
         add_bond_between_points_for(first, QPointF(-20.0, 0.0), QPointF(20.0, 0.0))

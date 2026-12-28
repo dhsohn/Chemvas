@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep the window title and unsaved marker in sync with the active canvas
+  when switching canvases or closing one.
+
 - Show shorter selection hints in narrow windows so rotation and deletion
   instructions stay visible. Hover for the full shortcuts.
 

@@ -78,7 +78,6 @@ class MainWindowCanvasDocumentService:
         if select:
             tab_refs.canvas_tabs.setCurrentIndex(index)
             window.runtime_state.last_canvas_tab_index = index
-            self._refresh_window_title(window, canvas, dirty=False)
         self._active_canvas_ui.bind_active_canvas(window)
         return canvas
 
@@ -233,7 +232,8 @@ class MainWindowCanvasDocumentService:
             tab_refs.canvas_tabs.setTabText(
                 index, decorate_tab_title(self.display_name(canvas), dirty=dirty)
             )
-        self._refresh_window_title(window, canvas, dirty=dirty)
+        if tab_refs.canvas_tabs.currentWidget() is canvas:
+            self._refresh_window_title(window, canvas, dirty=dirty)
 
     def _refresh_window_title(
         self, window: MainWindowLike, canvas: CanvasView, *, dirty: bool | None = None
