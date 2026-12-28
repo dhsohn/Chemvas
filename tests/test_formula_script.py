@@ -6,6 +6,7 @@ from PyQt6.QtGui import QInputMethodEvent, QTextCharFormat, QTextCursor, QTextDo
 from PyQt6.QtTest import QTest
 
 from chemvas.features.annotations import formula_count_spans
+from chemvas.ui.annotations import formula_script
 from chemvas.ui.annotations.formula_script import subscript_formula_counts
 from chemvas.ui.dialogs.arrow_label_editor import ArrowLabelEditor
 
@@ -90,6 +91,63 @@ def test_only_the_selection_changes(qt_application):
     cursor.setPosition(7, QTextCursor.MoveMode.KeepAnchor)
     subscript_formula_counts(cursor)
     assert _roles(document) == "....._."
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_formula_button_respects_a_column_selection(qt_application, reverse):
+    document = QTextDocument()
+    document.setHtml(
+        "<table><tr><td>K2CO3</td><td>H2O</td></tr>"
+        "<tr><td>🧪 Na2SO4</td><td>CH3OH</td></tr>"
+        "<tr><td>CaCl2</td><td>MgSO4</td></tr></table>"
+    )
+    table = document.rootFrame().childFrames()[0]
+    first, last = (2, 0) if reverse else (0, 2)
+    cursor = table.cellAt(first, 0).firstCursorPosition()
+    cursor.setPosition(
+        table.cellAt(last, 0).firstCursorPosition().position(),
+        QTextCursor.MoveMode.KeepAnchor,
+    )
+    assert cursor.selectedTableCells() == (0, 3, 0, 1)
+    before = document.toHtml()
+    subscript_formula_counts(cursor)
+    after = document.toHtml()
+    qt_roles = _roles(document)
+    for text, expected in (
+        ("K2CO3", "._.._"),
+        ("H2O", "..."),
+        ("Na2SO4", ".._.._"),
+        ("CH3OH", "....."),
+        ("CaCl2", "...._"),
+        ("MgSO4", "....."),
+    ):
+        hit = document.find(text)
+        assert qt_roles[hit.selectionStart() : hit.selectionEnd()] == expected
+    assert cursor.selectedTableCells() == (0, 3, 0, 1)
+    document.undo()
+    assert document.toHtml() == before
+    document.redo()
+    assert document.toHtml() == after
+
+
+def test_formatting_a_short_selection_only_scans_its_paragraph(
+    qt_application, monkeypatch
+):
+    paragraph = "🧪 C12H22O11 " * 80 + "SO42−와 Fe3+"
+    document = QTextDocument("H2O\n" * 100 + paragraph + "\nK2CO3" * 100)
+    cursor = document.find("42")
+    scanned = []
+
+    def count_spans(text):
+        scanned.append(text)
+        return formula_count_spans(text)
+
+    monkeypatch.setattr(formula_script, "formula_count_spans", count_spans)
+    subscript_formula_counts(cursor)
+    assert scanned == [paragraph]
+    roles = _roles(document)
+    assert roles.count("_") == 1
+    assert roles[cursor.selectionStart() : cursor.selectionEnd()] == "_."
 
 
 def test_arrow_label_stores_the_formula_markup(qt_application):

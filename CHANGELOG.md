@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The formula button in a note table formats only the selected cells,
+  including the last one. Formatting part of a long note skips unrelated
+  paragraphs and no longer rereads the text before every digit.
+
 - Open Recent keeps only the latest name for a drawing opened through
   multiple hard links. A folder that replaced a drawing no longer
   appears in the list.

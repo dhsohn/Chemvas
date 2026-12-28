@@ -3,11 +3,16 @@
 from __future__ import annotations
 
 import re
+from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QMimeData, Qt
 from PyQt6.QtGui import QInputMethodEvent, QKeyEvent, QTextCharFormat, QTextCursor
 
 from chemvas.features.annotations import formula_count_spans
+from chemvas.ui.annotations.text_selection import selected_text_blocks
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 _SUBSCRIPT = QTextCharFormat.VerticalAlignment.AlignSubScript
 _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
@@ -147,33 +152,20 @@ def subscript_formula_counts(cursor: QTextCursor) -> None:
     text typed at a cursor after a count goes on in the normal position; an editor
     has to take the cursor back for that.
     """
-    document = cursor.document()
-    if document is None:
-        raise RuntimeError("cannot format text without its document")
-    text = document.toPlainText()
-    if cursor.hasSelection():
-        first, last = cursor.selectionStart(), cursor.selectionEnd()
-    else:
-        first, last = 0, document.characterCount()
+    selection = QTextCursor(cursor)
+    if not selection.hasSelection():
+        selection.select(QTextCursor.SelectionType.Document)
     typing = cursor.charFormat()
     subscript = QTextCharFormat()
     subscript.setVerticalAlignment(_SUBSCRIPT)
     work = QTextCursor(cursor)
     work.beginEditBlock()
     try:
-        for start, end in formula_count_spans(text):
-            for index in range(start, end):
-                # Qt counts UTF-16 units, so an emoji before it shifts a digit.
-                position = _utf16_length(text[:index])
-                if not first <= position < last:
-                    continue
-                work.setPosition(position)
-                work.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
-                if work.charFormat().verticalAlignment() not in (
-                    _SUBSCRIPT,
-                    _SUPERSCRIPT,
-                ):
-                    work.mergeCharFormat(subscript)
+        for position in _count_positions(selection):
+            work.setPosition(position)
+            work.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
+            if work.charFormat().verticalAlignment() not in (_SUBSCRIPT, _SUPERSCRIPT):
+                work.mergeCharFormat(subscript)
     finally:
         work.endEditBlock()
     if not cursor.hasSelection():
@@ -182,8 +174,19 @@ def subscript_formula_counts(cursor: QTextCursor) -> None:
         cursor.setCharFormat(typing)
 
 
-def _utf16_length(text: str) -> int:
-    return len(text.encode("utf-16-le")) // 2
+def _count_positions(selection: QTextCursor) -> Iterator[int]:
+    for block, first, last in selected_text_blocks(selection):
+        text = block.text()
+        previous = 0
+        position = block.position()
+        for start, end in formula_count_spans(text):
+            # Advance in Qt's UTF-16 units once per gap. Counts themselves
+            # contain only ASCII digits, each occupying exactly one unit.
+            position += len(text[previous:start].encode("utf-16-le")) // 2
+            previous = start
+            if position >= last:
+                break
+            yield from range(max(first, position), min(last, position + end - start))
 
 
 __all__ = [
