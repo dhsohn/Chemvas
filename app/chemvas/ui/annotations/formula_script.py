@@ -21,7 +21,7 @@ _SUBSCRIPT = QTextCharFormat.VerticalAlignment.AlignSubScript
 _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
 _CHARGE_SIGNS = "+−–-"
 _CHARGE = re.compile(rf"[0-9]*[{_CHARGE_SIGNS}]+")
-_ION_END = re.compile(rf"(?:[A-Z][a-z]?|[)\]]){_CHARGE.pattern}$")
+_ION_END = re.compile(rf"(?:[A-Z][a-z]?|[)\]])({_CHARGE.pattern})$")
 
 
 def reset_formula_typing(
@@ -72,7 +72,13 @@ def _after_ionic_charge(cursor: QTextCursor) -> bool:
     prefix.movePosition(
         QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor
     )
-    return bool(_ION_END.search(prefix.selectedText()))
+    ion = _ION_END.search(prefix.selectedText())
+    if ion is None:
+        return False
+    # In X^(n+1), the n is raised too. The matched digits and signs are
+    # each one UTF-16 unit, even when the paragraph starts with an emoji.
+    prefix.setPosition(cursor.position() - len(ion[1]))
+    return prefix.charFormat().verticalAlignment() != _SUPERSCRIPT
 
 
 def insert_formula_text(

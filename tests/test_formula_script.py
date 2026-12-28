@@ -455,6 +455,8 @@ def test_charge_typing_keeps_repeated_signs_and_unrelated_superscripts(qt_applic
     for label, text, expected in [
         ("Fe^{+}", "+", "Fe^{++}"),
         ("x^{2}", "n", "x^{2n}"),
+        ("X^{n+}", "1", "X^{n+1}"),
+        ("E^{a-}", "1", "E^{a-1}"),
         ("k^{obs}", ", rt", "k^{obs, rt}"),
     ]:
         editor = ArrowLabelEditor(label)
