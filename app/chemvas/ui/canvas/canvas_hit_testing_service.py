@@ -215,6 +215,14 @@ class CanvasHitTestingService:
                 return mark_item
         if atom_item is not None:
             return atom_item
+        # A direct stroke hit wins over the extra pick margin of a bond.
+        if (
+            bond_item is None
+            and ring_item is None
+            and other_item is not None
+            and other_item.data(0) in VALID_ARROW_KINDS
+        ):
+            return other_item
         if bond_item is None:
             nearby_bond_id = self.find_bond_near(
                 pos,

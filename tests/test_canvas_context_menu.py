@@ -641,3 +641,49 @@ def test_paste_here_preserves_mark_ownership_and_chemistry(
     assert session.save_to_file(str(path)) == []
     session.apply_state(read_document(path).state)
     check_marks()
+
+
+@pytest.mark.parametrize("target", ["above", "below", "shaft"])
+@pytest.mark.parametrize("action", ["Delete", "Copy"])
+def test_arrow_next_to_double_bond(drawing, target, action):
+    _, canvas = drawing
+    decoration = canvas.services.scene_decoration_service
+    arrow = decoration.add_arrow(QPointF(-60, 0), QPointF(60, 0), "arrow")
+    assert decoration.set_arrow_labels(arrow, {"above": "THF", "below": "2 h"})
+    point = (
+        QPointF()
+        if target == "shaft"
+        else next(i for i in arrow.childItems() if i.data(1) == target)
+        .sceneBoundingRect()
+        .center()
+    )
+    bond_y = point.y() + (8 if target != "above" else -8)
+    canvas.services.structure_build_service.add_bond_between_points(
+        QPointF(-20, bond_y), QPointF(20, bond_y), style="double", order=2
+    )
+    canvas.services.selection.clear()
+    hit = canvas.services.selection.preferred_structure_hit_at_scene_pos(point)
+    assert hit is None or hit.kind == "other"
+    assert (
+        canvas.services.selection.preferred_structure_hit_at_scene_pos(
+            QPointF(0, bond_y)
+        ).kind
+        == "bond"
+    )
+    before = _state(canvas)
+    try:
+        labels = _right_click(canvas, point, action)
+        assert "Outward" not in labels
+        if action == "Copy":
+            _right_click(canvas, BLANK, "Paste Here")
+    finally:
+        QApplication.clipboard().clear()
+    after = _state(canvas)
+    assert after["model"] == before["model"]
+    assert len(after["arrows"]) == len(before["arrows"]) + (
+        1 if action == "Copy" else -1
+    )
+    canvas.services.history_service.undo()
+    assert _state(canvas) == before
+    canvas.services.history_service.redo()
+    assert _state(canvas) == after

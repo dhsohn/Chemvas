@@ -22,6 +22,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking an arrow shaft next to a bond now targets the arrow for copy
+  and delete, keeping the nearby bond intact.
 - Double-clicking an arrow label near a bond opens the clicked label
   field without selecting the nearby bond.
 
