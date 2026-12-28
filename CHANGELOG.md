@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Undo and Redo keep visible editing handles on the selected line, arrow,
+  shape or orbital. You can adjust the same end again without moving
+  the whole item. Handles you hid stay hidden.
 - Replacing selected note or arrow-label text with an input method
   such as a Korean keyboard now restores the original text and its
   formatting in one Undo.

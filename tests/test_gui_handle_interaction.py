@@ -126,6 +126,27 @@ class GuiHandleInteractionTest(unittest.TestCase):
         canvas.services.history_service.redo()
         self.assertEqual(orbital.orbital_state(), after)
 
+    def test_orbital_resize_after_undo_and_redo_keeps_the_center_fixed(self):
+        canvas, orbital = self._select_p_orbital()
+        delta = QPointF(orbital.base_handle_dist / 2, 0)
+        self._drag_orbital_grip(canvas, "orbital_scale", QPointF(), delta)
+        history = canvas.services.history_service
+        for action in (history.undo, history.redo):
+            action()
+            self.assertEqual(
+                [h.data(1) for h in canvas.runtime_state.handle_state.active_handles],
+                ["orbital_scale", "orbital_rotate"],
+            )
+        self._drag_orbital_grip(canvas, "orbital_scale", QPointF(), delta)
+        self.assertAlmostEqual(orbital.scale(), 2.25)
+        self.assertEqual(orbital.orbital_state()["center"], (0.0, 0.0))
+
+        canvas.services.handle_overlay_service.clear_handles()
+        history.undo()
+        history.redo()
+        self.assertTrue(orbital.isSelected())
+        self.assertEqual(canvas.runtime_state.handle_state.active_handles, [])
+
     def test_rotation_grip_adds_the_sweep_to_the_existing_orbital_angle(self):
         canvas, orbital = self._select_p_orbital()
         radius = orbital.base_handle_dist

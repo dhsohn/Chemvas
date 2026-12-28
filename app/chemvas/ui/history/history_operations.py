@@ -52,6 +52,7 @@ from chemvas.ui.selection.selection_queries import (
     selected_scene_items_for,
     selected_scene_notes_for,
 )
+from chemvas.ui.tools.handle_overlay_service import refresh_visible_handles_for
 from chemvas.ui.transactions.document import DocumentSavepoint
 from chemvas.ui.transactions.scene_runtime import capture_scene_runtime
 from chemvas.ui.transactions.scene_runtime_restore import (
@@ -303,18 +304,8 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         item = restore_active_projection(self.__canvas, item_id, state)
         self.__canvas.services.scene_item_controller.apply_scene_item_state(item, state)
 
-    def clear_handles_for_target(self, item_id: int) -> None:
-        """Drop handles placed from the geometry this command replaced.
-
-        A lightweight canvas without a runtime container has no handles.
-        """
-        runtime_state = getattr(self.__canvas, "runtime_state", None)
-        handle_state = getattr(runtime_state, "handle_state", None)
-        if handle_state is None or getattr(
-            handle_state, "target", None
-        ) is not find_projection(self.__canvas, item_id):
-            return
-        self.__canvas.services.handle_overlay_service.clear_handles()
+    def refresh_visible_handles(self) -> None:
+        refresh_visible_handles_for(self.__canvas)
 
     def refresh_selection_outline(self) -> None:
         self.__canvas.services.selection.update_selection_outline()

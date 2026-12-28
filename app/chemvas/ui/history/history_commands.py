@@ -44,7 +44,7 @@ from chemvas.ui.transactions.scene_runtime_restore import restore_absolute_snaps
 
 class HistorySceneItemOperations(Protocol):
     def apply_scene_item_state(self, item_id: int, state: dict) -> None: ...
-    def clear_handles_for_target(self, item_id: int) -> None: ...
+    def refresh_visible_handles(self) -> None: ...
     def refresh_selection_outline(self) -> None: ...
     def capture_scene_runtime(self) -> SceneRuntimeSnapshot: ...
 
@@ -328,8 +328,8 @@ class UpdateSceneItemCommand(HistoryCommand):
         scene_rect_snapshot = capture_scene_rect_snapshot(runtime_snapshot.scene)
         try:
             operations.apply_scene_item_state(self.item_id, state)
-            operations.clear_handles_for_target(self.item_id)
             operations.refresh_selection_outline()
+            operations.refresh_visible_handles()
             release_scene_rect_snapshot(scene_rect_snapshot)
         except Exception as original_error:
             run_rollback_step(
@@ -397,8 +397,9 @@ class SetSceneGeometryCommand(HistoryCommand):
             for item_command in item_commands:
                 state = item_command.before_state if undo else item_command.after_state
                 operations.apply_scene_item_state(item_command.item_id, state)
-                operations.clear_handles_for_target(item_command.item_id)
         operations.refresh_selection_outline()
+        if self.item_commands:
+            operations.refresh_visible_handles()
 
     def _apply(
         self, operations: HistorySelectionGeometryOperations, *, undo: bool

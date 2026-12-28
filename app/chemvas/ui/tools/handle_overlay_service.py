@@ -47,6 +47,17 @@ def show_handles_for(canvas: CanvasView, item) -> None:
         overlay.show_endpoint_handles(item)
 
 
+def refresh_visible_handles_for(canvas: CanvasView) -> None:
+    """After selection refresh, rebuild only the handles still on display.
+
+    Wait for the whole transform so snapped endpoints see their neighbours'
+    final positions. Lightweight history canvases have no handle state.
+    """
+    handles = getattr(getattr(canvas, "runtime_state", None), "handle_state", None)
+    if handles is not None and handles.target is not None and handles.active_handles:
+        show_handles_for(canvas, handles.target)
+
+
 class HandleOverlayService:
     def __init__(self, canvas: CanvasView) -> None:
         self.canvas = canvas
@@ -139,4 +150,4 @@ class HandleOverlayService:
         return add_item_to_canvas_scene(self.canvas, handle)
 
 
-__all__ = ["HandleOverlayService", "show_handles_for"]
+__all__ = ["HandleOverlayService", "refresh_visible_handles_for", "show_handles_for"]

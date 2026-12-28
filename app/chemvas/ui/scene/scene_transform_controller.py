@@ -75,7 +75,7 @@ from chemvas.ui.selection.selection_queries import (
     selected_items_for_transform_for,
 )
 from chemvas.ui.selection.selection_state import RotationPivot
-from chemvas.ui.tools.handle_overlay_service import show_handles_for
+from chemvas.ui.tools.handle_overlay_service import refresh_visible_handles_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -353,11 +353,7 @@ class SceneTransformController:
 
     def _refresh_transformed_selection(self) -> None:
         self.canvas.services.selection.update_selection_outline()
-        # Item handles are separate scene objects. Rebuild the visible set
-        # after all endpoints have moved so snap indicators are current too.
-        handles = self.canvas.runtime_state.handle_state
-        if handles.target is not None and handles.active_handles:
-            show_handles_for(self.canvas, handles.target)
+        refresh_visible_handles_for(self.canvas)
 
     def flip_selected_items(self, horizontal: bool) -> None:
         items = selected_items_for_transform_for(self.canvas)

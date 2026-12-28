@@ -274,8 +274,10 @@ def test_rotated_endpoint_edits_only_its_line_in_a_mixed_selection(
     after = snapshot()
     _ctrl(canvas, Qt.Key.Key_Z)
     assert snapshot() == turned
+    assert [handle.scenePos() for handle in handles.active_handles] == expected
     _redo(canvas)
     assert snapshot() == after
+    assert handles.active_handles[-1].scenePos() == QPointF(*edited.end)
 
 
 @pytest.mark.parametrize("kind", ["shape", "orbital"])
@@ -301,6 +303,10 @@ def test_flipping_a_mixed_selection_moves_the_visible_handles_with_the_item(
     )
     delta = item.sceneBoundingRect().center() - center
     assert delta.y() < -20
+    assert [h.scenePos() for h in handles.active_handles] == [p + delta for p in before]
+    _ctrl(canvas, Qt.Key.Key_Z)
+    assert [h.scenePos() for h in handles.active_handles] == before
+    _redo(canvas)
     assert [h.scenePos() for h in handles.active_handles] == [p + delta for p in before]
 
 
