@@ -189,6 +189,8 @@ class BondTool(Tool):
         label = QGraphicsPathItem(path)
         label.setPen(QPen(QColor(PALETTE["checked_border"]), 0.75))
         label.setBrush(QColor(PALETTE["checked_bg"]))
+        label.setData(0, "bond_preview")
+        text.setData(0, "bond_preview")
         text.setParentItem(label)
         text.setPos(rect.center() - text_rect.center())
         label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
@@ -239,9 +241,10 @@ class BondTool(Tool):
             return False
         self._clear_existing_selection()
         press_pos = self._drag_scene_pos(event, press=True)
-        item, atom_id = self._pointer_target(press_pos)
-        if item is not None and item.data(0) == "note":
+        target = self._pointer_target(press_pos)
+        if target is None:
             return True
+        item, atom_id = target
         if item is None:
             item = self.context.preferred_structure_item_at_scene_pos(press_pos)
         nearby_bond_id = None
@@ -286,6 +289,12 @@ class BondTool(Tool):
         if self._start_pos is None:
             return False
         pos = self._drag_scene_pos(event)
+        target = self._pointer_target(pos)
+        if target is None:
+            self._clear_preview_items()
+            self._previewed_chain = None
+            return True
+        _, atom_id = target
         click_end = self._click_endpoint(pos)
         if click_end is None and self._chain_mode(event):
             chain = self._zigzag_chain(pos)
@@ -294,7 +303,9 @@ class BondTool(Tool):
                 self._previewed_chain = True
                 self.canvas.viewport().update()
                 return True
-        snapped = click_end if click_end is not None else self._drag_endpoint(pos)
+        snapped = (
+            click_end if click_end is not None else self._drag_endpoint(pos, atom_id)
+        )
         # Atom targets keep their exact geometry; they are not angle snaps.
         target_atom = self.context.find_atom_near(
             snapped.x(),
@@ -322,6 +333,12 @@ class BondTool(Tool):
             # button released mid-drag must not commit the unfinished bond.
             return False
         release_pos = self._drag_scene_pos(event)
+        target = self._pointer_target(release_pos)
+        if target is None:
+            self._clear_preview_items()
+            self._reset_gesture()
+            return True
+        _, atom_id = target
         end_pos = self._click_endpoint(release_pos)
         # Commit what the last preview showed: Shift may change after the final
         # move (no event follows), and the release's modifiers must not win.
@@ -337,7 +354,7 @@ class BondTool(Tool):
                 self._reset_gesture()
             return True
         if end_pos is None:
-            end_pos = self._drag_endpoint(release_pos)
+            end_pos = self._drag_endpoint(release_pos, atom_id)
         self._clear_preview_items()
         settings = self.canvas.runtime_state.tool_settings_state
         add_bond_between_points_for(
@@ -350,10 +367,14 @@ class BondTool(Tool):
         self._reset_gesture()
         return True
 
-    def _pointer_target(self, pos: QPointF) -> tuple[QGraphicsItem | None, int | None]:
+    def _pointer_target(
+        self, pos: QPointF
+    ) -> tuple[QGraphicsItem | None, int | None] | None:
         # A label can extend past the atom's pick radius and even into a
         # nearby bond's. Use the same visible label hit as hover.
         item = self.context.item_at_scene_pos(pos)
+        if item is not None and item.data(0) == "note":
+            return None
         if isinstance(item, AtomLabelItem) and item.data(0) == "atom":
             atom_id = item.data(1)
             if isinstance(atom_id, int) and atom_id in self.canvas.model.atoms:
@@ -364,8 +385,7 @@ class BondTool(Tool):
             self.canvas.renderer.style.bond_length_px * BOND_PICK_RADIUS_RATIO,
         )
 
-    def _drag_endpoint(self, pos: QPointF) -> QPointF:
-        _, atom_id = self._pointer_target(pos)
+    def _drag_endpoint(self, pos: QPointF, atom_id: int | None) -> QPointF:
         end = self._snap_to_atom(pos, atom_id, ignore_start=True)
         return self._snap_endpoint(self._start_pos, end)
 

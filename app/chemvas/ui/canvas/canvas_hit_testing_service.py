@@ -112,7 +112,7 @@ class CanvasHitTestingService:
             if item in self.canvas.runtime_state.hover_preview_state.items:
                 continue
             kind = item.data(0)
-            if kind in {"selection_outline", "template_preview"}:
+            if kind in {"selection_outline", "template_preview", "bond_preview"}:
                 continue
             if kind in {"note_box", "note_select"}:
                 continue

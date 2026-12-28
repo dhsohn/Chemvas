@@ -354,3 +354,57 @@ def test_ring_tool_does_not_attach_through_foreground_note(window, x, move):
     assert len(canvas.model.atoms) == 8
     history.undo()
     assert snapshot() == before
+
+
+@pytest.mark.parametrize("shift, move", [(False, True), (False, False), (True, False)])
+def test_bond_drag_ending_on_note_leaves_structure_unchanged(window, shift, move):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    _click(canvas, QPointF())
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    note = canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    assert canvas.services.selection.item_at_scene_pos(QPointF()) is note
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    view = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(-70 if shift else -20, 0))
+    end = canvas.mapFromScene(QPointF())
+    button = Qt.MouseButton.LeftButton
+    modifiers = (
+        Qt.KeyboardModifier.ShiftModifier if shift else Qt.KeyboardModifier.NoModifier
+    )
+    QTest.mousePress(view, button, modifiers, start)
+    if move:
+        QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, button, modifiers, end)
+    assert snapshot() == before
+    assert history.capture_stack_snapshot() == stacks
+    _click(canvas, QPointF(0, 60))
+    assert len(canvas.model.atoms) == 4
+    history.undo()
+    assert snapshot() == before
+
+
+def test_bond_drag_resumes_after_leaving_note(window):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    view = canvas.viewport()
+    button = Qt.MouseButton.LeftButton
+    start = canvas.mapFromScene(QPointF(-20, 0))
+    end = canvas.mapFromScene(QPointF(-20, 20))
+    QTest.mousePress(view, button, pos=start)
+    QTest.mouseMove(view, canvas.mapFromScene(QPointF()))
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, button, pos=end)
+    first, second = canvas.model.atoms.values()
+    assert (first.x, first.y, second.x, second.y) == pytest.approx((-20, 0, -20, 20))
+    canvas.services.history_service.undo()
+    assert snapshot() == before
