@@ -4,7 +4,7 @@ from itertools import pairwise
 from unittest import mock
 
 import pytest
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -108,3 +108,49 @@ def test_structure_selection_of_a_grouped_note_selects_its_group(canvas):
     assert canvas.runtime_state.selection_state.selected_notes == [note]
     assert _note_box_visible(note)
     assert selected_ids_for(canvas)[0] == set(ids)
+
+
+@pytest.mark.parametrize("ending", ["click", "release", "switch", "escape"])
+def test_perspective_picks_note_over_selected_structure(canvas, app, ending):
+    ids = [
+        canvas.services.canvas_atom_mutation_service.add_atom("C", x, 0)
+        for x in (0, 20, 40)
+    ]
+    for first, second in pairwise(ids):
+        add_bond_for(canvas, first, second)
+    canvas.services.structure_build_service.render_model()
+    assert canvas.services.selection.select_all()
+    note = _note(canvas, "Caption", x=-5, y=-8)
+    canvas.services.tool_mode_controller.set_tool("perspective")
+    app.processEvents()
+    assert canvas.services.selection.item_at_scene_pos(QPointF()) is note
+    assert selected_ids_for(canvas)[0] == set(ids)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    view = canvas.viewport()
+    start = canvas.mapFromScene(QPointF())
+    end = start if ending == "click" else start + QPoint(55, 35)
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+    if ending != "click":
+        QTest.mouseMove(view, end)
+    if ending == "switch":
+        canvas.services.tool_mode_controller.set_tool("bond")
+    elif ending == "escape":
+        QTest.keyClick(canvas, Qt.Key.Key_Escape)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    assert snapshot() == before
+    history.verify_stack_snapshot(stacks)
+    if ending == "click":
+        assert canvas.runtime_state.selection_state.selected_notes == [note]
+        assert _note_box_visible(note)
+        assert not selected_ids_for(canvas)[0]
+        QTest.mouseClick(view, Qt.MouseButton.LeftButton, pos=start)
+        assert canvas.runtime_state.selection_state.selected_notes == [note]
+        assert not selected_ids_for(canvas)[0]
+        QTest.keyClick(canvas, Qt.Key.Key_Delete)
+        assert not canvas.runtime_state.note_items()
+        assert snapshot()["model"] == before["model"]
+        history.undo()
+        assert snapshot() == before

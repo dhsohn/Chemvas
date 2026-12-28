@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking a foreground note in Perspective selects it without rotating
+  or also selecting the structure underneath. Delete removes only the note
+  when it is ungrouped and selected on its own.
+
 - Rotating back to the original orientation in Perspective restores the
   exact starting coordinates and preserves Redo despite rounding errors.
 

@@ -4,6 +4,7 @@ from typing import override
 
 from PyQt6.QtCore import Qt
 
+from chemvas.ui.selection.selection_queries import selected_scene_notes_for
 from chemvas.ui.tools.perspective_drag_logic import resolve_perspective_drag_update
 from chemvas.ui.tools.perspective_tool_controller import PerspectiveToolController
 from chemvas.ui.tools.tool_base import Tool
@@ -68,10 +69,16 @@ class PerspectiveTool(Tool):
             # click begins a fresh gesture.
             self._commit_active_rotation()
             return True
+        item = self.context.item_at_event(event)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            item = self.context.item_at_event(event)
             if self.context.toggle_item_selection(item):
                 return True
+        if item is not None and item.data(0) == "note":
+            # A selection outline may extend behind a foreground caption.
+            # Consume the press so Qt cannot also select the atom below it.
+            if item not in selected_scene_notes_for(self.canvas):
+                self.context.selection_controller.select_structure_for_item(item)
+            return True
         self._rotating = _perspective_tool_controller_for(
             self.canvas, context=self.context
         ).begin_selection_rotation(event)
