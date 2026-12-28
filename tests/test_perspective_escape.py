@@ -4,7 +4,8 @@ from itertools import pairwise
 from unittest import mock
 
 import pytest
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
+from PyQt6.QtGui import QMouseEvent
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -193,3 +194,43 @@ def test_release_applies_only_missing_rotation_delta(canvas, app, axis, partial)
     assert snapshot() == before
     history.redo()
     assert snapshot() == after
+
+
+@pytest.mark.parametrize("axis", [False, True])
+@pytest.mark.parametrize("cached", [False, True])
+@pytest.mark.parametrize("shift", [False, True])
+def test_perspective_round_trip_preserves_exact_document_and_redo(
+    canvas, app, axis, cached, shift
+):
+    before, coords, stacks, selected, end = _start_drag(
+        canvas, app, cached=cached, axis=axis, moves=False
+    )
+    start = end - QPoint(65, 20)
+    view = canvas.viewport()
+    modifiers = (
+        Qt.KeyboardModifier.ShiftModifier if shift else Qt.KeyboardModifier.NoModifier
+    )
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    # Unequal steps out and back accumulate floating-point error in radians.
+    for dx in (13, 34, 65, 17, 0):
+        point = start + QPoint(dx, 0)
+        QApplication.sendEvent(
+            view,
+            QMouseEvent(
+                QEvent.Type.MouseMove,
+                QPointF(point),
+                QPointF(view.mapToGlobal(point)),
+                Qt.MouseButton.NoButton,
+                Qt.MouseButton.LeftButton,
+                modifiers,
+            ),
+        )
+        if dx == 65:
+            assert snapshot() != before
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=start)
+    assert snapshot() == before
+    assert dict(canvas.runtime_state.atom_coords_3d_state.atom_coords_3d) == coords
+    assert set(canvas.scene().selectedItems()) == selected
+    canvas.services.history_service.verify_stack_snapshot(stacks)
+    canvas.services.history_service.redo()
+    assert len(snapshot()["arrows"]) == 1

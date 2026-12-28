@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Rotating back to the original orientation in Perspective restores the
+  exact starting coordinates and preserves Redo despite rounding errors.
+
 - Perspective rotation now includes the final drag distance even when Qt
   skips a mouse move before release.
 
