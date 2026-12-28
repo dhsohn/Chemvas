@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- The formula button in notes and arrow labels leaves ionic charges
+  alone after a coefficient or before Korean text, as in `2Fe3+` and
+  `SO42−와`. The oxygen count in sulfate still becomes a subscript.
 - Pressing Shift during a bond or chain drag no longer shows a second
   bond at the pointer. The preview still changes when you move the mouse.
 - Zooming or scrolling the sheet away from a stationary pointer during

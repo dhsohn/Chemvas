@@ -33,19 +33,23 @@ def formula_count_spans(text: str) -> list[tuple[int, int]]:
     for match in _COUNT_RE.finditer(text):
         letters, sign = match["letters"], match["sign"]
         start, end = match.span("count")
-        # "K2CO3-treated" has a hyphen and "H2+O2" a separator, not a charge.
-        charged = bool(sign) and not text[match.end() : match.end() + 1].isalnum()
+        # A Latin word or formula can follow a separator ("K2CO3-treated",
+        # "H2+O2"). A particle next to an ion ("Fe3+와") leaves its charge.
+        following = text[match.end() : match.end() + 1]
+        charged = bool(sign) and not (following.isascii() and following.isalnum())
         if letters is not None and letters != "d":
             if not _are_symbols(letters):
                 continue
-            alone = match.start() == 0 or not (
-                text[match.start() - 1].isalnum() or text[match.start() - 1] in ")]"
-            )
             # "Fe3+" is an ion, but "H2+ Pd/C" is hydrogen and a catalyst.
             gas = letters in _DIATOMIC and match["count"] == "2"
-            if charged and sign == "+" and alone and letters in ATOMIC_NUMBERS:
-                if not gas:
-                    continue
+            if (
+                charged
+                and sign == "+"
+                and letters in ATOMIC_NUMBERS
+                and not gas
+                and _starts_formula(text, match.start())
+            ):
+                continue
         elif letters == "d" and text[max(0, match.start() - 1) : match.start()] != "-":
             continue
         if match["bracket"] is not None:
@@ -58,6 +62,17 @@ def formula_count_spans(text: str) -> list[tuple[int, int]]:
             end -= 1
         spans.append((start, end))
     return spans
+
+
+def _starts_formula(text: str, start: int) -> bool:
+    # Skip a leading coefficient in "2Fe3+" but keep the preceding atom or
+    # group in "C2H5+" and "(CH3)2NH2+" attached to the formula.
+    while start and text[start - 1].isdecimal():
+        start -= 1
+    if not start:
+        return True
+    previous = text[start - 1]
+    return previous not in ")]" and not (previous.isascii() and previous.isalpha())
 
 
 def _are_symbols(letters: str) -> bool:

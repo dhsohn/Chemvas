@@ -26,6 +26,13 @@ ROLES = QTextCharFormat.VerticalAlignment
         ("K2CO3-treated, BF3·OEt2", "2332"),
         ("NH4+ PF6- SO42- H3O+", "4643"),
         ("Fe3+ and Ca2+", ""),
+        ("2Fe3+ + Sn2+ → 2Fe2+ + Sn4+", ""),
+        ("2Cu2+(aq) + 4I−", ""),
+        ("Fe3+와 Cu2+를 구분", ""),
+        ("2Al3+와 3SO42−의 반응", "4"),
+        ("[Fe(CN)6]3−와 [Ru(bpy)3]2+의 전하", "63"),
+        ("2H2+O2 → 2H2O", "222"),
+        ("C2H5+ and C6H12+ and (CH3)2NH2+", "25612322"),
         ("[Ru(bpy)3]2+ or [Fe(CN)6]3-", "36"),
         ("D2O, C6D6, D2 (1 atm)", "2662"),
         ("H2+Pd/C, H2+O2", "222"),
@@ -89,6 +96,18 @@ def test_arrow_label_stores_the_formula_markup(qt_application):
     editor = ArrowLabelEditor("H2SO4, Ac2O")
     editor.subscript_formula_counts()
     assert editor.label_value() == "H_{2}SO_{4}, Ac_{2}O"
+
+
+def test_formula_button_leaves_ionic_charges_in_korean_labels_alone(qt_application):
+    text = "🧪 2Fe3+와 SO42−, [Fe(CN)6]3−를 비교"
+    editor = ArrowLabelEditor(text)
+    editor.subscript_formula_counts()
+    expected = "🧪 2Fe3+와 SO_{4}2−, [Fe(CN)_{6}]3−를 비교"
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == text
+    editor.redo()
+    assert editor.label_value() == expected
 
 
 @pytest.mark.parametrize(
