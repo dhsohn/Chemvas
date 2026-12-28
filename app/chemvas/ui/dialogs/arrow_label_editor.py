@@ -26,6 +26,7 @@ from chemvas.ui.annotations.formula_script import (
     reset_formula_typing,
     subscript_formula_counts,
 )
+from chemvas.ui.annotations.text_input import TextInputMethod
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -56,6 +57,7 @@ class ArrowLabelEditor(QTextEdit):
 
     def __init__(self, source: str) -> None:
         super().__init__()
+        self._text_input = TextInputMethod()
         self.setAcceptRichText(False)
         self.setTabChangesFocus(True)
         cursor = self.textCursor()
@@ -101,18 +103,12 @@ class ArrowLabelEditor(QTextEdit):
 
     @override
     def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
-        cursor = self.textCursor()
-        if (
-            event is not None
-            and not self.isReadOnly()
-            and insert_formula_text(cursor, event)
-        ):
-            self.setTextCursor(cursor)
-            event.accept()
+        if event is None or self.isReadOnly():
+            super().inputMethodEvent(event)
             return
-        if reset_formula_typing(cursor, event):
-            self.setTextCursor(cursor)
-        super().inputMethodEvent(event)
+        self._text_input.apply(
+            event, self.textCursor(), self.setTextCursor, super().inputMethodEvent
+        )
 
     @override
     def createMimeDataFromSelection(self) -> QMimeData | None:

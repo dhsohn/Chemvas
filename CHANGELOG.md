@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replacing selected note or arrow-label text with an input method
+  such as a Korean keyboard now restores the original text and its
+  formatting in one Undo.
 - The selection frame and rotation knob follow an orbital as you resize
   it or turn it using its handles.
 - Dragging an orbital handle starts from the current size and angle.

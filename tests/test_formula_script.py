@@ -197,6 +197,44 @@ def test_extending_a_formula_with_the_next_element(qt_application):
     assert editor.label_value() == "H_{2}O"
 
 
+@pytest.mark.parametrize("multiple", [False, True])
+def test_composed_replacement_is_one_label_edit(qt_application, multiple):
+    original = "Add H_{2}O"
+    editor = ArrowLabelEditor(original)
+    cursor = editor.textCursor()
+    cursor.setPosition(7)
+    cursor.setPosition(4, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    editor.inputMethodEvent(QInputMethodEvent("ㅁ", []))
+    editor.inputMethodEvent(QInputMethodEvent("무", []))
+    commit = QInputMethodEvent("ㅇ" if multiple else "", [])
+    commit.setCommitString("물")
+    editor.inputMethodEvent(commit)
+    if multiple:
+        last = QInputMethodEvent()
+        last.setCommitString("을")
+        editor.inputMethodEvent(last)
+    changed = "Add 물을" if multiple else "Add 물"
+    assert editor.label_value() == changed
+    editor.undo()
+    assert editor.label_value() == original
+    editor.redo()
+    assert editor.label_value() == changed
+
+
+def test_cancelled_preedit_does_not_absorb_a_new_label_edit(qt_application):
+    editor = ArrowLabelEditor("THF")
+    editor.selectAll()
+    editor.inputMethodEvent(QInputMethodEvent("ㅁ", []))
+    editor.inputMethodEvent(QInputMethodEvent())
+    before = editor.label_value()
+    event = QInputMethodEvent()
+    event.setCommitString("물")
+    editor.inputMethodEvent(event)
+    editor.undo()
+    assert editor.label_value() == before
+
+
 def test_editing_counts_and_other_scripts_keeps_their_format(qt_application):
     editor = ArrowLabelEditor("C_{1}")
     editor.moveCursor(QTextCursor.MoveOperation.End)

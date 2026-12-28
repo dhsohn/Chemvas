@@ -990,6 +990,25 @@ def test_replacing_a_note_formula_or_count_preserves_scripts_and_undo(drawing, m
     assert note.toHtml() == after
 
 
+def test_undo_composed_replacement_restores_selected_note_formula(drawing):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "Add H2O now")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    before = note.toHtml()
+    _select(note, 4, 7)
+    for text in ("ㅁ", "무"):
+        QApplication.sendEvent(canvas, QInputMethodEvent(text, []))
+    commit = QInputMethodEvent()
+    commit.setCommitString("물")
+    QApplication.sendEvent(canvas, commit)
+    assert note.toPlainText() == "Add 물 now"
+    after = note.toHtml()
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toHtml() == before
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Redo))
+    assert note.toHtml() == after
+
+
 def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
     window, canvas = drawing
     controller, note = _note(drawing, "K2CO3, 80 °C")

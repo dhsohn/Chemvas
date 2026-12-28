@@ -42,6 +42,7 @@ from chemvas.ui.annotations.formula_script import (
     reset_formula_typing,
 )
 from chemvas.ui.annotations.text import refresh_note_box_geometry
+from chemvas.ui.annotations.text_input import TextInputMethod
 from chemvas.ui.canvas.graphics_items import (
     RING_FILL_Z_VALUE,
     ExportTextItem,
@@ -133,6 +134,7 @@ class NoteItem(ExportTextItem):
         on_focus_out: Callable[[NoteItem], None] | None = None,
     ) -> None:
         super().__init__()
+        self._text_input = TextInputMethod()
         self.notes = notes
         self.record_id = new_scene_record_id()
         notes.records[self.record_id] = Note()
@@ -385,18 +387,15 @@ class NoteItem(ExportTextItem):
 
     @override
     def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
-        cursor = self.textCursor()
         if (
-            event is not None
-            and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
-            and insert_formula_text(cursor, event)
+            event is None
+            or not self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
         ):
-            self.setTextCursor(cursor)
-            event.accept()
+            super().inputMethodEvent(event)
             return
-        if reset_formula_typing(cursor, event):
-            self.setTextCursor(cursor)
-        super().inputMethodEvent(event)
+        self._text_input.apply(
+            event, self.textCursor(), self.setTextCursor, super().inputMethodEvent
+        )
 
     @override
     def dropEvent(self, event) -> None:
