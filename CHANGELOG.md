@@ -21,6 +21,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Replacing the 3 in Fe³⁺ keeps the new digit raised, while replacing the
+  whole ion starts on the baseline. The result is the same in either
+  selection direction, including when composing a replacement with an
+  input method in a note or reaction label.
+
 - Conditions typed or pasted after a superscript ionic charge return to the
   baseline in notes and arrow labels. Pasting a replacement charge and
   conditions together keeps just the charge raised.

@@ -62,13 +62,32 @@ def reset_formula_typing(
     return True
 
 
-def _after_ionic_charge(cursor: QTextCursor) -> bool:
+def _after_ionic_charge(
+    cursor: QTextCursor, *, include_magnitude: bool = False
+) -> bool:
     # Inspect the actual sign, since the toolbar can change the typing
     # format independently of the preceding character.
     prefix = QTextCursor(cursor.document())
     prefix.setPosition(cursor.position())
     if prefix.charFormat().verticalAlignment() != _SUPERSCRIPT:
         return False
+    document = cursor.document()
+    assert document is not None
+    if (
+        include_magnitude
+        and cursor.position()
+        and document.characterAt(cursor.position() - 1).isdecimal()
+    ):
+        # A selection may end on the 3 of Fe³⁺. Read through the sign
+        # without extending the user's selection or changing its direction.
+        end = cursor.position()
+        while document.characterAt(end).isdecimal():
+            end += 1
+        if document.characterAt(end) in _CHARGE_SIGNS:
+            prefix.setPosition(end + 1)
+            if prefix.charFormat().verticalAlignment() != _SUPERSCRIPT:
+                return False
+    charge_end = prefix.position()
     prefix.movePosition(
         QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor
     )
@@ -77,14 +96,42 @@ def _after_ionic_charge(cursor: QTextCursor) -> bool:
         return False
     # In X^(n+1), the n is raised too. The matched digits and signs are
     # each one UTF-16 unit, even when the paragraph starts with an emoji.
-    prefix.setPosition(cursor.position() - len(ion[1]))
+    prefix.setPosition(charge_end - len(ion[1]))
     return prefix.charFormat().verticalAlignment() != _SUPERSCRIPT
+
+
+def formula_replacement_format(cursor: QTextCursor) -> QTextCharFormat | None:
+    """Capture the selected script before Qt removes it on the first preedit."""
+    if not cursor.hasSelection() or cursor.hasComplexSelection():
+        return None
+    probe = QTextCursor(cursor)
+    probe.setPosition(cursor.selectionStart())
+    before = _on_count(probe)
+    probe.movePosition(QTextCursor.MoveOperation.NextCharacter)
+    first = _on_count(probe)
+    fmt = probe.charFormat()
+    probe.setPosition(cursor.selectionEnd())
+    ends_on_charge = _after_ionic_charge(probe, include_magnitude=True)
+    if (
+        fmt.verticalAlignment() == _SUPERSCRIPT
+        and (before or ends_on_charge)
+        and all(alignment == _SUPERSCRIPT for alignment in selected_alignments(cursor))
+    ):
+        return fmt
+    if not (before or first or ends_on_charge or _on_count(probe)):
+        return None
+    # A replacement for a whole reagent must not inherit the script at
+    # the active end of the selection, regardless of selection direction.
+    if not (first and cursor.selectedText().isdecimal()):
+        fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+    return fmt
 
 
 def insert_formula_text(
     cursor: QTextCursor,
     source: QKeyEvent | QInputMethodEvent | QMimeData | str | None,
     *,
+    replacement_format: QTextCharFormat | None = None,
     finish_preedit: Callable[[QInputMethodEvent], None] | None = None,
 ) -> bool:
     """Handle plain replacements touching a formula count, in either direction."""
@@ -114,32 +161,21 @@ def insert_formula_text(
         return False
 
     if cursor.hasSelection():
-        # Qt can inherit the format at the active end or just before the
-        # selection. Neither should turn all of a new reagent into a count.
-        probe = QTextCursor(cursor)
-        probe.setPosition(cursor.selectionStart())
-        before = _on_count(probe)
-        probe.movePosition(QTextCursor.MoveOperation.NextCharacter)
-        first = _on_count(probe)
-        fmt = probe.charFormat()
-        probe.setPosition(cursor.selectionEnd())
-        if (
-            fmt.verticalAlignment() == _SUPERSCRIPT
-            and (before or _after_ionic_charge(probe))
-            and all(
-                alignment == _SUPERSCRIPT for alignment in selected_alignments(cursor)
-            )
-        ):
-            # Replace a charge independently of the preceding count, which
-            # may be absent (Fe³⁺). Leave other superscripts to the editor.
+        replacement_format = formula_replacement_format(cursor)
+        if replacement_format is None:
+            return False
+    if replacement_format is not None:
+        fmt = replacement_format
+        if fmt.verticalAlignment() == _SUPERSCRIPT:
             charge = _CHARGE.match(text)
             split = charge.end() if charge else len(text)
-        elif before or first or _on_count(probe):
-            count = first and cursor.selectedText().isdecimal()
-            digits = re.match(r"\d+", text) if count else None
-            split = digits.end() if digits else 0
         else:
-            return False
+            digits = (
+                re.match(r"\d+", text)
+                if fmt.verticalAlignment() == _SUBSCRIPT
+                else None
+            )
+            split = digits.end() if digits else 0
     else:
         # A leading digit in "0, rt" extends the preceding count.
         digits = re.match(r"\d+", text)
@@ -148,17 +184,17 @@ def insert_formula_text(
         fmt = cursor.charFormat()
         split = digits.end()
 
-    if not split or split == len(text):
-        if not split:
-            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
-        cursor.insertText(text, fmt)
-        return True
-    # A mixed commit may move into another paragraph. End composition in
+    # A formatted commit may move into another paragraph. End composition in
     # its original block before our formatted insert bypasses Qt's commit.
     if finish_preedit is not None:
         layout = cursor.block().layout()
         if layout is not None and layout.preeditAreaText():
             finish_preedit(QInputMethodEvent())
+    if not split or split == len(text):
+        if not split:
+            fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+        cursor.insertText(text, fmt)
+        return True
     cursor.beginEditBlock()
     try:
         cursor.insertText(text[:split], fmt)
@@ -242,6 +278,7 @@ def _count_positions(selection: QTextCursor) -> Iterator[int]:
 
 
 __all__ = [
+    "formula_replacement_format",
     "insert_formula_text",
     "reset_formula_typing",
     "subscript_formula_counts",

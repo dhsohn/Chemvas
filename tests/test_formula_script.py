@@ -485,3 +485,60 @@ def test_replace_charge_and_paste_conditions_in_one_edit(
     assert editor.label_value() == label
     editor.redo()
     assert editor.label_value() == expected
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize("method", ["type", "paste", "ime", "compose"])
+@pytest.mark.parametrize(
+    "label,start,end,replacement,expected",
+    [
+        ("Fe^{3+}", 2, 3, "2", "Fe^{2+}"),
+        ("H_{2}", 1, 2, "3", "H_{3}"),
+        ("SO_{4}^{2-}", 3, 5, "3-", "SO_{4}^{3-}"),
+        ("Fe^{3+}", 0, 4, "THF", "THF"),
+        ("NH_{4}^{+}", 0, 4, "THF", "THF"),
+        ("SO_{4}^{2−}", 0, 5, "THF", "THF"),
+    ],
+)
+def test_replace_ion_or_charge_magnitude(
+    qt_application, reverse, method, label, start, end, replacement, expected
+):
+    editor = ArrowLabelEditor(label)
+    cursor = editor.textCursor()
+    cursor.setPosition(end if reverse else start)
+    cursor.setPosition(start if reverse else end, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    if method == "type":
+        QTest.keyClicks(editor, replacement)
+    elif method == "paste":
+        source = QMimeData()
+        source.setText(replacement)
+        editor.insertFromMimeData(source)
+    else:
+        if method == "compose":
+            editor.inputMethodEvent(QInputMethodEvent(replacement[:1], []))
+            editor.inputMethodEvent(QInputMethodEvent(replacement, []))
+        event = QInputMethodEvent()
+        event.setCommitString(replacement)
+        editor.inputMethodEvent(event)
+    assert editor.label_value() == expected
+    assert not editor.textCursor().block().layout().preeditAreaText()
+    editor.undo()
+    assert editor.label_value() == label
+    editor.redo()
+    assert editor.label_value() == expected
+
+
+def test_cancelled_charge_preedit_does_not_raise_later_input(qt_application):
+    editor = ArrowLabelEditor("Fe^{3+}")
+    cursor = editor.textCursor()
+    cursor.setPosition(2)
+    cursor.setPosition(3, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    editor.inputMethodEvent(QInputMethodEvent("2", []))
+    editor.inputMethodEvent(QInputMethodEvent())
+    editor.moveCursor(QTextCursor.MoveOperation.Start)
+    commit = QInputMethodEvent()
+    commit.setCommitString("2")
+    editor.inputMethodEvent(commit)
+    assert editor.label_value().startswith("2Fe")

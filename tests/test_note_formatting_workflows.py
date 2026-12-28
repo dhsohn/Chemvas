@@ -1352,3 +1352,29 @@ def test_note_conditions_after_a_charge_return_to_normal(drawing):
     assert _char_format(note, 4).verticalAlignment() == alignment.AlignNormal
     _window_key(window, QKeySequence.StandardKey.Undo)
     assert note.toHtml() == before
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_composed_charge_magnitude_in_note_keeps_selection_format(drawing, reverse):
+    window, canvas = drawing
+    _, note = _note(drawing, "Fe3+")
+    _select(note, 2, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 3 if reverse else 2, 2 if reverse else 3)
+    before = note.toHtml()
+    QApplication.sendEvent(canvas, QInputMethodEvent("2", []))
+    commit = QInputMethodEvent()
+    commit.setCommitString("2")
+    QApplication.sendEvent(canvas, commit)
+    assert note.toPlainText() == "Fe2+"
+    assert not note.document().begin().layout().preeditAreaText()
+    for i in (2, 3):
+        assert (
+            _char_format(note, i).verticalAlignment()
+            == QTextCharFormat.VerticalAlignment.AlignSuperScript
+        )
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
