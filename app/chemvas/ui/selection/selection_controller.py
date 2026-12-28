@@ -332,7 +332,7 @@ class SelectionController:
     def preferred_structure_hit_at_scene_pos(self, pos: QPointF) -> StructureHit | None:
         item = self.item_at_scene_pos(pos)
         item_hit, _, _ = self.structure_hit_from_item(item)
-        if item is not None and item.data(0) == "mark":
+        if item is not None and item.data(0) in {"mark", "note"}:
             return item_hit
         if item_hit is not None and item_hit.kind == "atom":
             return item_hit

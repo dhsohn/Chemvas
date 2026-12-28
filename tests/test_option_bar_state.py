@@ -277,3 +277,29 @@ def test_atom_tool_click_matches_structure_highlight(window, dx, dy, expected):
     assert snapshot() == before
     history.redo()
     assert snapshot() == after
+
+
+@pytest.mark.parametrize("move", [False, True])
+def test_atom_tool_respects_foreground_note(window, move):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    _click(canvas, QPointF())
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    note = canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    point = QPointF()
+    _tool(window, "text")
+    field = window.findChild(QLineEdit, "atomInput")
+    field.setText("Cl")
+    selection = canvas.services.selection
+    assert selection.item_at_scene_pos(point) is note
+    if move:
+        QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(point))
+        hover = canvas.runtime_state.hover_preview_state
+        assert (hover.atom_id, hover.bond_id) == (None, None)
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    _click(canvas, point)
+    assert [atom.element for atom in canvas.model.atoms.values()] == ["C", "C"]
+    assert history.capture_stack_snapshot() == stacks
+    assert selection.preferred_structure_item_at_scene_pos(point) is note

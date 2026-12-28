@@ -41,6 +41,9 @@ class TextTool(Tool):
             return False
         pos = self.context.scene_pos_from_event(event)
         item = self.context.item_at_event(event)
+        if item is not None and item.data(0) == "note":
+            # Do not search through a foreground caption for a hidden atom.
+            return True
         item_atom_id = None
         if item is not None and item.data(0) == "atom":
             data_id = item.data(1)
