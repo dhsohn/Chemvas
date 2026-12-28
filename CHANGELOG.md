@@ -7,6 +7,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Search Keyboard Shortcuts by key, action, or chemical label. Press Escape
+  to clear the search and again to close the window.
+
 ### Fixed
 
 - Keep long Open Recent entries on screen and show the full path on hover.

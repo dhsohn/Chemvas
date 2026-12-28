@@ -106,3 +106,44 @@ def test_the_list_opens_without_scroll_bars(drawing, monkeypatch):
     scroll = dialog.findChild(QScrollArea)
     assert scroll.horizontalScrollBar().maximum() == 0
     assert scroll.verticalScrollBar().maximum() == 0
+
+
+def test_search_shortcuts_by_action_key_and_formula(drawing):
+    window, _canvas = drawing
+    _menu_action(window).trigger()
+    (dialog,) = _dialogs(window)
+    assert QTest.qWaitForWindowActive(dialog, 3000)
+    field = dialog.search
+    scroll = dialog.findChild(QScrollArea)
+
+    def labels():
+        return {label.text() for label in scroll.widget().findChildren(QLabel)}
+
+    QTest.keyClicks(field, "benzene")
+    assert {"Benzene ring", "Fuse benzene"} <= labels()
+    assert "Double bond" not in labels()
+    field.setText("5")
+    assert {"Hash bond", "Fuse a ring of that size"} <= labels()
+    field.setText("cf3")
+    assert "CF₃" in labels()
+    field.setText("no-such-key")
+    assert "No matching" in scroll.widget().text()
+    scroll.setFocus()
+    QApplication.processEvents()
+    assert scroll.hasFocus()
+    QTest.keySequence(scroll, QKeySequence(QKeySequence.StandardKey.Find))
+    assert field.selectedText() == "no-such-key"
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    assert dialog.isVisible() and not field.text()
+    assert "Double bond" in labels()
+    QTest.keyClick(field, Qt.Key.Key_Escape)
+    assert not _dialogs(window)
+
+
+def test_window_close_dismisses_filtered_shortcuts(drawing):
+    window, _canvas = drawing
+    _menu_action(window).trigger()
+    (dialog,) = _dialogs(window)
+    dialog.search.setText("rotate")
+    dialog.close()
+    assert not _dialogs(window)
