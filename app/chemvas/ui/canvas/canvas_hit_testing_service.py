@@ -224,24 +224,25 @@ class CanvasHitTestingService:
         ):
             return other_item
         if bond_item is None:
-            nearby_bond_id = self.find_bond_near(
-                pos,
-                self.canvas.renderer.style.bond_length_px
-                * STRUCTURE_BOND_PICK_RADIUS_RATIO,
-            )
-            if nearby_bond_id is not None:
-                nearby_items = (
-                    self.canvas.runtime_state.bond_graphics_state.bond_items.get(
-                        nearby_bond_id, []
-                    )
-                )
-                if nearby_items:
-                    return nearby_items[0]
+            bond_item = self._nearby_bond_item(pos)
         if bond_item is not None or ring_item is not None:
             return bond_item or ring_item
         if other_item is None or other_item.data(0) == "shape":
             return self._arrow_near(pos, stop_at=other_item) or other_item
         return other_item
+
+    def _nearby_bond_item(self, pos: QPointF):
+        bond_id = self.find_bond_near(
+            pos,
+            self.canvas.renderer.style.bond_length_px
+            * STRUCTURE_BOND_PICK_RADIUS_RATIO,
+        )
+        if bond_id is None:
+            return None
+        items = self.canvas.runtime_state.bond_graphics_state.bond_items.get(
+            bond_id, []
+        )
+        return items[0] if items else None
 
     def _handle_at(self, handles: list, pos: QPointF):
         """The nearest handle, or None where the middle of its item is nearer.
