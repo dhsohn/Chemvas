@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import TYPE_CHECKING, Any, override
+from typing import Any, override
 
 from PyQt6.QtCore import QMimeData, pyqtSignal
 from PyQt6.QtGui import (
@@ -27,9 +27,7 @@ from chemvas.ui.annotations.formula_script import (
     subscript_formula_counts,
 )
 from chemvas.ui.annotations.text_input import TextInputMethod
-
-if TYPE_CHECKING:
-    from collections.abc import Iterator
+from chemvas.ui.annotations.text_selection import selected_alignments
 
 _LOCAL_FRAGMENT = "chemvasArrowLabelFragment"
 _ALIGNMENTS = {
@@ -37,19 +35,6 @@ _ALIGNMENTS = {
     "sub": QTextCharFormat.VerticalAlignment.AlignSubScript,
     "super": QTextCharFormat.VerticalAlignment.AlignSuperScript,
 }
-
-
-def _selected_alignments(
-    cursor: QTextCursor,
-) -> Iterator[QTextCharFormat.VerticalAlignment]:
-    probe = QTextCursor(cursor)
-    for position in range(cursor.selectionStart(), cursor.selectionEnd()):
-        probe.setPosition(position + 1)
-        # As in label_runs, the next block carries the line break's format.
-        format_ = (
-            probe.block().charFormat() if probe.atBlockStart() else probe.charFormat()
-        )
-        yield format_.verticalAlignment()
 
 
 class ArrowLabelEditor(QTextEdit):
@@ -117,7 +102,7 @@ class ArrowLabelEditor(QTextEdit):
         # Plain selections inherit the destination's typing format.
         if mime is not None and any(
             alignment in (_ALIGNMENTS["sub"], _ALIGNMENTS["super"])
-            for alignment in _selected_alignments(cursor)
+            for alignment in selected_alignments(cursor)
         ):
             # A Qt object property stays local to Chemvas. Keep the normal
             # clipboard formats for other apps without accepting external HTML.
@@ -198,9 +183,7 @@ class ArrowLabelEditor(QTextEdit):
         cursor = self.textCursor()
         target = _ALIGNMENTS[role]
         if cursor.hasSelection():
-            all_selected = all(
-                value == target for value in _selected_alignments(cursor)
-            )
+            all_selected = all(value == target for value in selected_alignments(cursor))
         else:
             all_selected = self.currentCharFormat().verticalAlignment() == target
         format_ = QTextCharFormat()

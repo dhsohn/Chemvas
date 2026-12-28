@@ -1297,3 +1297,20 @@ def test_fix_missing_element_in_a_formatted_note(drawing):
     assert note.toHtml() == before
     _window_key(window, QKeySequence.StandardKey.Redo)
     assert note.toHtml() == after
+
+
+def test_replace_note_charge_after_count(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "NH4+")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    _select(note, 3, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 4, 3)
+    before = note.toHtml()
+    QTest.keyClicks(canvas.viewport(), "-")
+    assert note.toPlainText() == "NH4-"
+    alignment = QTextCharFormat.VerticalAlignment
+    assert _char_format(note, 2).verticalAlignment() == alignment.AlignSubScript
+    assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before

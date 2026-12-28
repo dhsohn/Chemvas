@@ -4,10 +4,12 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
+from PyQt6.QtGui import QTextCursor
+
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
-    from PyQt6.QtGui import QTextBlock, QTextCursor
+    from PyQt6.QtGui import QTextBlock, QTextCharFormat
 
 
 def _selection_ranges(cursor: QTextCursor) -> Iterator[tuple[int, int]]:
@@ -43,3 +45,16 @@ def selected_text_blocks(cursor: QTextCursor) -> Iterator[tuple[QTextBlock, int,
             position = block.position()
             yield block, max(start, position), min(end, position + block.length() - 1)
             block = block.next()
+
+
+def selected_alignments(
+    cursor: QTextCursor,
+) -> Iterator[QTextCharFormat.VerticalAlignment]:
+    probe = QTextCursor(cursor)
+    for position in range(cursor.selectionStart(), cursor.selectionEnd()):
+        probe.setPosition(position + 1)
+        # As in label_runs, the next block carries the line break's format.
+        format_ = (
+            probe.block().charFormat() if probe.atBlockStart() else probe.charFormat()
+        )
+        yield format_.verticalAlignment()

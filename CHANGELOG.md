@@ -26,6 +26,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Inserting a missing element between two subscript digits now keeps the
   element on the baseline, as when correcting C₂₆ to C₂H₆.
 
+- Replacing a selected superscript charge immediately after a formula count
+  keeps the charge raised in notes and reaction labels.
+
 - Editing long notes takes less work when many paragraphs share a style.
   Chemvas reuses recent style checks during each document conversion.
 

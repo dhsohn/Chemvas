@@ -377,3 +377,29 @@ def test_insert_missing_element_between_count_digits(qt_application, method):
     assert editor.label_value() == "C_{26}"
     editor.redo()
     assert editor.label_value() == "C_{2}H_{6}"
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+@pytest.mark.parametrize(
+    "original,replacement,expected",
+    [
+        ("SO_{4}^{2-}", "3-", "SO_{4}^{3-}"),
+        ("NH_{4}^{+}", "-", "NH_{4}^{-}"),
+        ("NH_{4}^{+} salt", "OH", "NH_{4}OH"),
+    ],
+)
+def test_replace_charge_after_count(
+    qt_application, reverse, original, replacement, expected
+):
+    editor = ArrowLabelEditor(original)
+    cursor = editor.textCursor()
+    end = len(editor.toPlainText())
+    cursor.setPosition(end if reverse else 3)
+    cursor.setPosition(3 if reverse else end, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    QTest.keyClicks(editor, replacement)
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == original
+    editor.redo()
+    assert editor.label_value() == expected

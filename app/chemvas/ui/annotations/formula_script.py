@@ -9,7 +9,10 @@ from PyQt6.QtCore import QMimeData, Qt
 from PyQt6.QtGui import QInputMethodEvent, QKeyEvent, QTextCharFormat, QTextCursor
 
 from chemvas.features.annotations import formula_count_spans
-from chemvas.ui.annotations.text_selection import selected_text_blocks
+from chemvas.ui.annotations.text_selection import (
+    selected_alignments,
+    selected_text_blocks,
+)
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -97,6 +100,12 @@ def insert_formula_text(
         probe.setPosition(cursor.selectionEnd())
         if not (before or first or _on_count(probe)):
             return False
+        # A selected ionic charge next to a count has its own script.
+        if fmt.verticalAlignment() == _SUPERSCRIPT and all(
+            alignment == _SUPERSCRIPT for alignment in selected_alignments(cursor)
+        ):
+            cursor.insertText(text, fmt)
+            return True
         count = first and cursor.selectedText().isdecimal()
     else:
         # A leading digit in "0, rt" extends the preceding count.
