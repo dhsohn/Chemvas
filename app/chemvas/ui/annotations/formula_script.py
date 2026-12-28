@@ -49,7 +49,7 @@ def reset_formula_typing(
         or not (text[0].isprintable() or text[0].isspace())
     ):
         return False
-    if not _after_formula_count(cursor):
+    if not _in_or_after_formula_count(cursor):
         return False
     typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
     cursor.setCharFormat(typing)
@@ -127,11 +127,11 @@ def insert_formula_text(
 def _on_count(cursor: QTextCursor) -> bool:
     return (
         cursor.charFormat().verticalAlignment() == _SUBSCRIPT
-        and _after_formula_count(cursor, inside=True)
+        and _in_or_after_formula_count(cursor)
     )
 
 
-def _after_formula_count(cursor: QTextCursor, *, inside: bool = False) -> bool:
+def _in_or_after_formula_count(cursor: QTextCursor) -> bool:
     # Translate Qt's UTF-16 position to the Python offsets of this paragraph.
     prefix = QTextCursor(cursor)
     prefix.movePosition(
@@ -139,7 +139,7 @@ def _after_formula_count(cursor: QTextCursor, *, inside: bool = False) -> bool:
     )
     caret = len(prefix.selectedText())
     return any(
-        end == caret or (inside and start < caret < end)
+        start < caret <= end
         for start, end in formula_count_spans(cursor.block().text())
     )
 

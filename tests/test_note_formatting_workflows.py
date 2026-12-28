@@ -1276,3 +1276,24 @@ def test_extend_count_immediately_after_formula_button(drawing):
         _char_format(note, 3).verticalAlignment()
         == QTextCharFormat.VerticalAlignment.AlignNormal
     )
+
+
+def test_fix_missing_element_in_a_formatted_note(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "C26")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    _select(note, 2, 2)
+    before = note.toHtml()
+    QTest.keyClicks(canvas.viewport(), "H")
+    assert note.toPlainText() == "C2H6"
+    alignment = QTextCharFormat.VerticalAlignment
+    assert [_char_format(note, i).verticalAlignment() for i in range(1, 4)] == [
+        alignment.AlignSubScript,
+        alignment.AlignNormal,
+        alignment.AlignSubScript,
+    ]
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after

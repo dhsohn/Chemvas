@@ -354,3 +354,26 @@ def test_replacing_a_digit_within_a_count_preserves_surrounding_scripts(qt_appli
     editor.setTextCursor(cursor)
     QTest.keyClicks(editor, "3")
     assert editor.label_value() == "🧪 C_{32}H_{22}O_{11} + k_{obs}"
+
+
+@pytest.mark.parametrize("method", ["type", "paste", "ime"])
+def test_insert_missing_element_between_count_digits(qt_application, method):
+    editor = ArrowLabelEditor("C_{26}")
+    cursor = editor.textCursor()
+    cursor.setPosition(2)
+    editor.setTextCursor(cursor)
+    if method == "type":
+        QTest.keyClicks(editor, "H")
+    elif method == "paste":
+        source = QMimeData()
+        source.setText("H")
+        editor.insertFromMimeData(source)
+    else:
+        event = QInputMethodEvent()
+        event.setCommitString("H")
+        editor.inputMethodEvent(event)
+    assert editor.label_value() == "C_{2}H_{6}"
+    editor.undo()
+    assert editor.label_value() == "C_{26}"
+    editor.redo()
+    assert editor.label_value() == "C_{2}H_{6}"
