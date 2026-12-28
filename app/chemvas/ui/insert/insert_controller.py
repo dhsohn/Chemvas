@@ -100,7 +100,10 @@ class InsertController:
         self.apply_insert_session_state(clear_insert_session())
 
     def template_insert_request(self, pos: QPointF) -> TemplateInsertRequest | None:
-        atom_id, bond_id = self._template_structure_target_ids(pos)
+        item = self._template_item_at(pos)
+        if item is not None and item.data(0) == "note":
+            return None
+        atom_id, bond_id = self._template_structure_target_ids(pos, item)
         return build_template_insert_request(
             self.insert_session_state(),
             cursor_pos=(pos.x(), pos.y()),
@@ -109,15 +112,12 @@ class InsertController:
         )
 
     def _template_structure_target_ids(
-        self, pos: QPointF
+        self, pos: QPointF, item
     ) -> tuple[int | None, int | None]:
-        direct_hit = self._direct_structure_hit(pos)
-        if (
-            direct_hit is not None
-            and direct_hit.kind == "atom"
-            and isinstance(direct_hit.id, int)
-        ):
-            return direct_hit.id, None
+        if item is not None and item.data(0) == "atom":
+            atom_id = item.data(1)
+            if isinstance(atom_id, int):
+                return atom_id, None
 
         preferred_hit = self._preferred_nearby_structure_hit(pos)
         if preferred_hit is not None:
@@ -134,19 +134,9 @@ class InsertController:
             self.canvas.renderer.style.bond_length_px * TEMPLATE_BOND_GATE_RATIO,
         )
 
-    def _direct_structure_hit(self, pos: QPointF) -> StructureHit | None:
-        item_at_scene_pos = getattr(self.hit_testing_service, "item_at_scene_pos", None)
-        if not callable(item_at_scene_pos):
-            return None
-        item = item_at_scene_pos(pos)
-        if item is None:
-            return None
-        kind = item.data(0)
-        if kind == "atom":
-            atom_id = item.data(1)
-            if isinstance(atom_id, int):
-                return StructureHit(kind="atom", id=atom_id)
-        return None
+    def _template_item_at(self, pos: QPointF):
+        item_at = getattr(self.hit_testing_service, "item_at_scene_pos", None)
+        return item_at(pos) if callable(item_at) else None
 
     def _preferred_nearby_structure_hit(self, pos: QPointF) -> StructureHit | None:
         nearest_atom_hit = getattr(self.hit_testing_service, "nearest_atom_hit", None)
@@ -204,6 +194,10 @@ class InsertController:
             return
         request = self.template_insert_request(pos)
         if request is None:
+            item = self._template_item_at(pos)
+            if item is not None and item.data(0) == "note":
+                self.clear_template_preview()
+                return
             self.cancel_template_insert()
             return
         plan = plan_template_commit(request)

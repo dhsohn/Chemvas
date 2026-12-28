@@ -322,3 +322,35 @@ def test_bond_tool_respects_foreground_note(window, with_bond):
     assert snapshot() == before
     _click(canvas, QPointF(0, 60))
     assert len(canvas.model.atoms) == (4 if with_bond else 2)
+
+
+@pytest.mark.parametrize("x, move", [(0, False), (10, True)])
+def test_ring_tool_does_not_attach_through_foreground_note(window, x, move):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    _click(canvas, QPointF())
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    note = canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    _tool(window, "benzene")
+    point = QPointF(x, 0)
+    state = canvas.runtime_state.insert_state
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(QPointF(0, 60)))
+    assert state.template_preview_items
+    assert canvas.services.selection.item_at_scene_pos(point) is note
+    if move:
+        QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(point))
+        assert not state.template_preview_items
+    _click(canvas, point)
+    assert snapshot() == before
+    assert history.capture_stack_snapshot() == stacks
+    assert not state.template_preview_items
+    assert state.template_active
+    _click(canvas, QPointF(0, 60))
+    assert len(canvas.model.atoms) == 8
+    history.undo()
+    assert snapshot() == before
