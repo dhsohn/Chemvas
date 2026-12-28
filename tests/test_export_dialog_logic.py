@@ -3,6 +3,8 @@ import unittest
 from pathlib import Path
 
 from chemvas.features.export import (
+    MaximumHeightError,
+    MinimumFontSizeError,
     default_export_path,
     export_error_message,
     file_filter_for_format,
@@ -78,6 +80,29 @@ class ExportDialogLogicTest(unittest.TestCase):
     def test_normalize_blank_is_none(self):
         self.assertIsNone(normalize_export_path("", "svg"))
         self.assertIsNone(normalize_export_path(None, "svg"))
+
+    def test_height_message_explains_a_difference_hidden_by_rounding(self):
+        # A 41-point SVG or PDF page is displayed as 14.46 mm in the preview.
+        error = MaximumHeightError(41 * 25.4 / 72, 14.46)
+        message = export_error_message(error)
+        self.assertIn("just over 14.46 mm", message)
+        self.assertIn("Maximum height", message)
+        self.assertIn("14.47 mm", message)
+        self.assertIn("No file was written", message)
+
+    def test_font_message_explains_a_difference_hidden_by_rounding(self):
+        error = MinimumFontSizeError(6.5860478, 6.59, None)
+        message = export_error_message(error)
+        self.assertIn("just below 6.59 pt", message)
+        self.assertIn("Minimum font size", message)
+        self.assertIn("6.58 pt", message)
+        self.assertIn("No file was written", message)
+
+    def test_font_message_never_recommends_an_unavailable_zero_point_limit(self):
+        message = export_error_message(MinimumFontSizeError(0.009, 0.01, None))
+        self.assertIn("just below 0.01 pt", message)
+        self.assertNotIn("0.00 pt", message)
+        self.assertIn("Increase the export width", message)
 
     def test_filesystem_failures_explain_the_destination(self):
         missing = FileNotFoundError(errno.ENOENT, "No such file or directory")

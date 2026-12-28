@@ -42,10 +42,10 @@ def snapshot_cdxml_source(canvas: Any, state: dict) -> None:
     source: CdxmlSource = deepcopy(metadata.cdxml_source)
     source["items"] = {}
     for kind, name in GROUP_COLLECTION_STATES.items():
-        collection = canvas.runtime_state.document_collection(name)
         runtime_bindings = metadata.cdxml_item_bindings.get(kind, {})
         source["items"][kind] = [
-            runtime_bindings.get(record_id) for record_id in collection.order
+            runtime_bindings.get(record_id)
+            for record_id in canvas.runtime_state.saved_order(name)
         ]
 
     # Keep the runtime baseline intact for undo, even after a save.

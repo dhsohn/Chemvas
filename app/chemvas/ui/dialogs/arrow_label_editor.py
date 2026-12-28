@@ -4,8 +4,16 @@ from __future__ import annotations
 
 from typing import Any, override
 
-from PyQt6.QtCore import pyqtSignal
-from PyQt6.QtGui import QFocusEvent, QTextCharFormat, QTextCursor
+from PyQt6.QtCore import QMimeData, pyqtSignal
+from PyQt6.QtGui import (
+    QFocusEvent,
+    QInputMethodEvent,
+    QKeyEvent,
+    QKeySequence,
+    QTextCharFormat,
+    QTextCursor,
+    QTextDocumentFragment,
+)
 from PyQt6.QtWidgets import QTextEdit
 
 from chemvas.features.annotations import (
@@ -13,8 +21,15 @@ from chemvas.features.annotations import (
     parse_arrow_label,
     serialize_arrow_label,
 )
-from chemvas.ui.annotations.formula_script import subscript_formula_counts
+from chemvas.ui.annotations.formula_script import (
+    insert_formula_text,
+    reset_formula_typing,
+    subscript_formula_counts,
+)
+from chemvas.ui.annotations.text_input import TextInputMethod
+from chemvas.ui.annotations.text_selection import selected_alignments
 
+_LOCAL_FRAGMENT = "chemvasArrowLabelFragment"
 _ALIGNMENTS = {
     "normal": QTextCharFormat.VerticalAlignment.AlignNormal,
     "sub": QTextCharFormat.VerticalAlignment.AlignSubScript,
@@ -27,6 +42,7 @@ class ArrowLabelEditor(QTextEdit):
 
     def __init__(self, source: str) -> None:
         super().__init__()
+        self._text_input = TextInputMethod()
         self.setAcceptRichText(False)
         self.setTabChangesFocus(True)
         cursor = self.textCursor()
@@ -48,6 +64,66 @@ class ArrowLabelEditor(QTextEdit):
     def focusInEvent(self, event: QFocusEvent | None) -> None:
         super().focusInEvent(event)
         self.focused.emit()
+
+    @override
+    def keyPressEvent(self, event: QKeyEvent | None) -> None:
+        cursor = self.textCursor()
+        if (
+            event is not None
+            and not self.isReadOnly()
+            and insert_formula_text(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+            event.accept()
+            return
+        # Paste uses the clipboard text in insertFromMimeData. The shortcut's
+        # own "v" would reset a formula count before we see the text.
+        if (
+            event is not None
+            and not event.matches(QKeySequence.StandardKey.Paste)
+            and reset_formula_typing(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+        super().keyPressEvent(event)
+
+    @override
+    def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
+        if event is None or self.isReadOnly():
+            super().inputMethodEvent(event)
+            return
+        self._text_input.apply(
+            event, self.textCursor(), self.setTextCursor, super().inputMethodEvent
+        )
+
+    @override
+    def createMimeDataFromSelection(self) -> QMimeData | None:
+        mime = super().createMimeDataFromSelection()
+        cursor = self.textCursor()
+        # Plain selections inherit the destination's typing format.
+        if mime is not None and any(
+            alignment in (_ALIGNMENTS["sub"], _ALIGNMENTS["super"])
+            for alignment in selected_alignments(cursor)
+        ):
+            # A Qt object property stays local to Chemvas. Keep the normal
+            # clipboard formats for other apps without accepting external HTML.
+            mime.setProperty(_LOCAL_FRAGMENT, cursor.selection())
+        return mime
+
+    @override
+    def insertFromMimeData(self, source: QMimeData | None) -> None:
+        cursor = self.textCursor()
+        if source is not None:
+            fragment = source.property(_LOCAL_FRAGMENT)
+            if isinstance(fragment, QTextDocumentFragment) and not fragment.isEmpty():
+                cursor.insertFragment(fragment)
+                self.setTextCursor(cursor)
+                return
+            if insert_formula_text(cursor, source):
+                self.setTextCursor(cursor)
+                return
+        if reset_formula_typing(cursor, source):
+            self.setTextCursor(cursor)
+        super().insertFromMimeData(source)
 
     def label_runs(self) -> tuple[LabelRun, ...]:
         runs: list[LabelRun] = []
@@ -96,19 +172,18 @@ class ArrowLabelEditor(QTextEdit):
         subscript_formula_counts(cursor)
         self.setTextCursor(cursor)
 
+    def insert_symbol(self, symbol: str) -> None:
+        cursor = self.textCursor()
+        if not insert_formula_text(cursor, symbol):
+            reset_formula_typing(cursor, symbol)
+            cursor.insertText(symbol)
+        self.setTextCursor(cursor)
+
     def toggle_script(self, role: str) -> None:
         cursor = self.textCursor()
         target = _ALIGNMENTS[role]
         if cursor.hasSelection():
-            probe = QTextCursor(cursor)
-            start, end = cursor.selectionStart(), cursor.selectionEnd()
-            all_selected = True
-            for position in range(start, end):
-                probe.setPosition(position)
-                probe.setPosition(position + 1, QTextCursor.MoveMode.KeepAnchor)
-                if probe.charFormat().verticalAlignment() != target:
-                    all_selected = False
-                    break
+            all_selected = all(value == target for value in selected_alignments(cursor))
         else:
             all_selected = self.currentCharFormat().verticalAlignment() == target
         format_ = QTextCharFormat()

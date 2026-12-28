@@ -115,11 +115,12 @@ def orbital_scale_factor(
     pos: Point2D,
     base_dist: float,
     *,
+    initial_scale: float = 1.0,
     minimum_scale: float = 0.2,
 ) -> float:
     safe_base_dist = max(float(base_dist), 1e-6)
     dist = math.hypot(pos.x() - center.x(), pos.y() - center.y())
-    return max(minimum_scale, dist / safe_base_dist)
+    return max(minimum_scale, initial_scale * (dist / safe_base_dist))
 
 
 def orbital_rotation_angle(
@@ -128,8 +129,15 @@ def orbital_rotation_angle(
     *,
     snap_enabled: bool,
     snap_step: int,
+    press_pos: Point2D | None = None,
+    initial_rotation: float = 0.0,
 ) -> float:
-    angle = math.degrees(math.atan2(pos.y() - center.y(), pos.x() - center.x()))
+    if press_pos is None:
+        angle = math.degrees(math.atan2(pos.y() - center.y(), pos.x() - center.x()))
+    elif pos.x() == center.x() and pos.y() == center.y():
+        return initial_rotation
+    else:
+        angle = initial_rotation + rotation_drag_angle(center, press_pos, pos)
     if snap_enabled:
         step = max(1, int(snap_step))
         angle = round(angle / step) * step

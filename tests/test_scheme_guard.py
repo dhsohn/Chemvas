@@ -229,6 +229,23 @@ def test_supported_cli_layout_passes_with_invariant_digest(
     assert verify_scheme(SOURCE, noop, layout_candidates["placements_12"]) == digest_12
 
 
+def test_layout_keeps_source_font_and_arrow_metrics_across_substitution(
+    tmp_path: Path,
+) -> None:
+    def use_other_font(root: ET.Element) -> None:
+        for font in root.findall("./fonttable/font"):
+            font.set("name", "Chemvas Fixture Font")
+        preview = root.findall("./page/embeddedobject")[-1]
+        box = preview.attrib["BoundingBox"].split()
+        # A different ink extent that still rounds to the same raster height.
+        box[1] = str(float(box[1]) - 0.01)
+        preview.set("BoundingBox", " ".join(box))
+
+    source = _rebind_xml(SOURCE, tmp_path / "other-font.cdxml", use_other_font)
+    candidate, report = _run_layout(source, tmp_path / "moved", gap=12)
+    assert _SHA256_RE.fullmatch(verify_scheme(source, candidate, report["placements"]))
+
+
 def test_arrow_control_point_translation_verified(tmp_path: Path) -> None:
     before = _mutate_state(
         SOURCE,

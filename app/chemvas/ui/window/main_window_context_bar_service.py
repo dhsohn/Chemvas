@@ -59,6 +59,7 @@ class _TextOptionsObserver(QObject):
     def eventFilter(self, watched, event) -> bool:
         if event.type() in {
             QEvent.Type.KeyRelease,
+            QEvent.Type.InputMethod,
             QEvent.Type.MouseButtonRelease,
             QEvent.Type.FocusIn,
         }:
@@ -79,7 +80,7 @@ class MainWindowContextBarService:
         self._text_buttons: dict[str, QToolButton] = {}
         self._text_size_button: TextSizeButton | None = None
         self._text_observer: _TextOptionsObserver | None = None
-        self._observed_viewport: QWidget | None = None
+        self._observed_text_widgets: tuple[QWidget, ...] = ()
         self._color_page: ColorContextPage | None = None
         self._reflect_atom_symbol: Callable[[], None] | None = None
         self._bond_length_spin = None
@@ -208,15 +209,18 @@ class MainWindowContextBarService:
     def reflect_text_state(self, window: MainWindowLike) -> None:
         canvas = active_canvas_or_none_for_window(window)
         viewport = canvas.viewport() if canvas is not None else None
-        if viewport is not self._observed_viewport and self._text_observer is not None:
-            if self._observed_viewport is not None:
-                from PyQt6 import sip
+        # Qt sends keys and input methods to the focused view, and mouse
+        # selection to its viewport. Observe both on the active canvas only.
+        widgets = tuple(w for w in (canvas, viewport) if w is not None)
+        if widgets != self._observed_text_widgets and self._text_observer is not None:
+            from PyQt6 import sip
 
-                if not sip.isdeleted(self._observed_viewport):
-                    self._observed_viewport.removeEventFilter(self._text_observer)
-            self._observed_viewport = viewport
-            if viewport is not None:
-                viewport.installEventFilter(self._text_observer)
+            for widget in self._observed_text_widgets:
+                if not sip.isdeleted(widget):
+                    widget.removeEventFilter(self._text_observer)
+            self._observed_text_widgets = widgets
+            for widget in widgets:
+                widget.installEventFilter(self._text_observer)
         if self._stack is None or self._stack.currentWidget() is not self._pages.get(
             "text"
         ):

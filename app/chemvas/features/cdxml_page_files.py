@@ -14,13 +14,17 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document import MAX_DOCUMENT_BYTES
+from chemvas.features.cdxml_copy_paths import (
+    CANONICAL_SAVED_DOCUMENT_SUFFIX,
+    suggested_cdxml_copy_path,
+)
 from chemvas.features.cdxml_pages import replace_page, split_pages
 
 if TYPE_CHECKING:
     from collections.abc import Sequence
     from os import PathLike
 
-PAGE_FILE_SUFFIX = ".cdxml"
+PAGE_FILE_SUFFIX = CANONICAL_SAVED_DOCUMENT_SUFFIX
 
 # A cheap gate so ordinary single-page opens never pay for a page split.
 _PAGE_START = re.compile(rb"<page[\s/>]")
@@ -117,25 +121,14 @@ def same_file(first: str | PathLike[str], second: str | PathLike[str]) -> bool:
         return False
 
 
-def _first_unused(directory: Path, stem: str) -> str:
-    candidate = directory / f"{stem}{PAGE_FILE_SUFFIX}"
-    index = 2
-    while candidate.exists() or candidate.is_symlink():
-        candidate = directory / f"{stem} {index}{PAGE_FILE_SUFFIX}"
-        index += 1
-    return str(candidate)
-
-
 def suggested_extracted_page_path(source_path: str, page_index: int) -> str:
     """Default name for the single-page file made from page ``page_index`` (zero-based)."""
-    source = Path(source_path)
-    return _first_unused(source.parent, f"{source.stem} - page {page_index + 1}")
+    return suggested_cdxml_copy_path(source_path, f"- page {page_index + 1}")
 
 
 def suggested_replaced_document_path(source_path: str) -> str:
     """Default name for the new multipage file; never the source itself."""
-    source = Path(source_path)
-    return _first_unused(source.parent, f"{source.stem} (edited)")
+    return suggested_cdxml_copy_path(source_path, "(edited)")
 
 
 def page_choice_labels(pages: Sequence[bytes]) -> list[str]:

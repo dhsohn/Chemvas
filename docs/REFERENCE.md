@@ -100,7 +100,8 @@ chemvas --version     # package version without starting Qt
 - **Editing & transformation**
   - **Selection feedback**: While something is selected, the status bar counts layout objects by kind. A molecule or group counts as one; partial molecular selections follow the same units as alignment. Align requires at least two objects, and Distribute at least three. Disabled controls explain the required count.
   - **Selection**: Click individual atoms/bonds or drag a marquee box. Group/ungroup elements using `Ctrl+G` / `Ctrl+Shift+G`.
-  - **Right-click menu**: Right-click an object for the commands that apply to it, such as Cut, Copy, Delete, Flip and Arrow Labels. Right-click inside a selection to act on all of it; Group, Align and Distribute appear when enough objects are selected. Right-click empty canvas for Paste and Select All.
+  - **Right-click menu**: Right-click an object for the commands that apply to it, such as Cut, Copy, Delete, Flip and Arrow Labels. Right-click inside a selection to act on all of it. Group, Align and Distribute appear when enough objects are selected.
+  - **Paste Here**: Right-click a blank spot on the sheet to center the copy there. Near an edge, Chemvas shifts the copy inward to keep it on the sheet when possible. The same menu offers Select All. Edit ▸ Paste and `Ctrl+V` (`Cmd+V` on macOS) keep their usual placement.
   - **Lasso**: With the Select tool, hold `Alt` (`Option` on macOS) and drag from empty canvas to draw a freehand loop. Releasing selects the objects inside the loop, not everything in its bounding box; touching one member of a group selects the whole group. The loop replaces the current selection; add `Shift` or `Ctrl`/`Cmd` to add to it instead. A plain drag still draws the rectangular marquee, and `Alt`+press on an object selects it as usual. Switching tools mid-drag cancels the lasso and leaves the selection unchanged.
   - **Delete**: Press `Backspace` or `Delete` to remove the selection. With nothing selected, point to an atom or bond and press either key. On a labeled atom with a bond, the first press clears the label. Removing the last bond from an unlabeled carbon also removes the residual atom.
   - **Transformation**: Flip horizontally (`Ctrl+Shift+H`), flip vertically (`Ctrl+Shift+V`), or rotate (`Alt+Up/Down` for 15°, `Alt+Left/Right` for 1°).
@@ -221,7 +222,7 @@ Export publication-grade figures in plain SVG, PDF, PNG, or TIFF formats:
 
 ### MOL interchange
 
-- **File ▸ Open** reads a 2D MDL Molfile (`.mol`, V2000) as a new drawing. **File ▸ Export MOL…** writes the selected explicit atoms, or the whole drawing after Select All.
+- **File ▸ Open** reads a 2D MDL Molfile (`.mol`, V2000) as a new drawing. **File ▸ Export MOL…** writes the selected atoms and both ends of each selected bond. As with Copy, it includes every bond between those atoms. Use Select All to export the whole drawing.
 - The canvas and exported figures can show branches outside a ring and rotate terminal bonds to separate labels. Each branch moves as a unit. Protected stereobonds, blocked placements and moves that would change the E/Z geometry of a double bond prevent adjustment. MOL export keeps the underlying coordinates.
 - Ordinary double bonds to heteroatoms such as C=O and C=N are centered by default when the bond itself is outside a ring.
 - Charges, radicals, and `double_either` flags in that V2000 subset are kept. 3D coordinates, isotopes, aromatic bond type 4, and V3000 are refused.
@@ -230,7 +231,9 @@ Export publication-grade figures in plain SVG, PDF, PNG, or TIFF formats:
 
 ## Keyboard shortcuts
 
-**Help ▸ Keyboard Shortcuts** lists the tool, atom, bond and selection keys in the app. The list can stay open while you draw. Select tools from the canvas or edit hovered atoms/bonds with the shortcuts below. Move the pointer over blank canvas to use a tool shortcut without editing an atom or bond.
+**Help ▸ Keyboard Shortcuts** lists the tool, atom, bond, selection and note shortcuts in the app. The list can stay open while you draw. Select tools from the canvas or edit hovered atoms/bonds with the shortcuts below. Move the pointer over blank canvas to use a tool shortcut without editing an atom or bond.
+
+While editing a note, press `Ctrl+B` for bold or `Ctrl+I` for italics (`⌘B` and `⌘I` on macOS). With no text selected, the style applies to what you type next.
 
 - **Canvas & Tools**: Select `Space`, Bond `X`, Atom `A`, Text `T`, Arrow `E`, Benzene `J`, Brackets `Shift+T`, Orbitals `Shift+G`, Charge/Radical `Shift+E`, Perspective `Alt+D`
 - **Atom Editing (hover over atom)**: Change element via [Atom-label hotkey map](#atom-label-hotkey-map), charge `+`/`-`, edit label `Enter`, sprout bonds/groups/rings via [Atom structure-sprouting hotkeys](#atom-structure-sprouting-hotkeys) (`0`–`9`, `a`, `u`, `v`, `z`)

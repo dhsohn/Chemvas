@@ -110,6 +110,7 @@ class MoveTool(SelectionDragMixin, Tool):
         start_pos = self.context.scene_pos_from_event(event)
         self._begin_drag_transaction()
         self._drag_item = item
+        self._drag_origin = start_pos
         self._start_pos = start_pos
         self._last_drag_time = 0.0
         self._total_delta = QPointF(0.0, 0.0)
@@ -182,10 +183,7 @@ class MoveTool(SelectionDragMixin, Tool):
             if now - self._last_drag_time < self._drag_interval:
                 return True
             self._last_drag_time = now
-        scene_pos = self.context.scene_pos_from_event(event)
-        delta = scene_pos - self._start_pos
-        self._apply_drag_delta_with_connect(delta)
-        self._start_pos = scene_pos
+        self._move_drag_to(self.context.scene_pos_from_event(event))
         return True
 
     @override
@@ -193,11 +191,7 @@ class MoveTool(SelectionDragMixin, Tool):
         if self._start_pos is not None and (
             self._drag_selection or self._drag_item is not None
         ):
-            scene_pos = self.context.scene_pos_from_event(event)
-            delta = scene_pos - self._start_pos
-            if abs(delta.x()) > 1e-6 or abs(delta.y()) > 1e-6:
-                self._apply_drag_delta_with_connect(delta)
-                self._start_pos = scene_pos
+            self._move_drag_to(self.context.scene_pos_from_event(event))
         if self._drag_selection:
             try:
                 self._commit_selection_drag()

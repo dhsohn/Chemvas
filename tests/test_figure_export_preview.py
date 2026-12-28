@@ -1,6 +1,6 @@
 import os
 import xml.etree.ElementTree as ET
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -127,6 +127,45 @@ def test_visible_limits_and_empty_selection_prevent_invalid_export(drawing):
 
     with patch.object(QDialog, "exec", drive):
         prompt_export_options(window)
+
+
+@pytest.mark.parametrize("change", ["scope", "format"])
+def test_preview_round_trip_keeps_minimum_font_check(drawing, tmp_path, change):
+    window, canvas, items = drawing
+    canvas.services.canvas_atom_mutation_service.add_atom("N", 150, 25)
+    items[0].setSelected(True)
+
+    def drive(dialog):
+        fmt = dialog.findChild(QComboBox, "exportFormatCombo")
+        scope = dialog.findChild(QComboBox, "exportScopeCombo")
+        check = dialog.findChild(QCheckBox, "exportMinFontCheck")
+        font = dialog.findChild(QDoubleSpinBox, "exportMinFontSpin")
+        fmt.setCurrentIndex(fmt.findData("png"))
+        check.setChecked(True)
+        font.setValue(72)
+        if change == "scope":
+            scope.setCurrentIndex(scope.findData("selection"))
+        else:
+            fmt.setCurrentIndex(fmt.findData("pdf"))
+            fmt.setCurrentIndex(fmt.findData("tiff"))
+        assert not check.isEnabled() and not check.isChecked()
+        assert not font.isEnabled()
+        scope.setCurrentIndex(scope.findData("sheet"))
+        fmt.setCurrentIndex(fmt.findData("png"))
+        return QDialog.DialogCode.Accepted
+
+    path = tmp_path / "too-small.png"
+    picker, messages = Mock(), Mock()
+    picker.getSaveFileName.return_value = (str(path), "")
+    with patch.object(QDialog, "exec", drive):
+        window.services.document_action_service.export_figure(
+            window, file_dialog=picker, message_box=messages
+        )
+    assert not path.exists()
+    messages.warning.assert_called_once()
+    assert "required minimum is 72 pt" in messages.warning.call_args.args[2]
+    assert window.runtime_state.last_export_options.min_font_pt == 72
+    assert items[0].isSelected()
 
 
 def test_max_height_preview_shows_dialog_message_and_accessibility(drawing):

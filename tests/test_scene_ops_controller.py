@@ -30,7 +30,10 @@ from chemvas.core.model_commands import (
 )
 from chemvas.domain.document import Atom, Bond, MoleculeModel
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
-from chemvas.ui.history.history_commands import DeleteSceneItemsCommand
+from chemvas.ui.history.history_commands import (
+    ClearSelectionOnDeleteUndoCommand,
+    DeleteSceneItemsCommand,
+)
 from chemvas.ui.scene.scene_clipboard_controller import (
     CLIPBOARD_PDF_MIME,
     CLIPBOARD_SVG_MIME,
@@ -210,7 +213,7 @@ class SceneOpsControllerTest(unittest.TestCase):
         self.assertEqual(canvas.remove_atom_calls, [(2, False), (1, False)])
         self.assertEqual(set(canvas.model.atoms), {3, 4})
 
-    def test_delete_selected_items_pushes_single_scene_item_command(self) -> None:
+    def test_delete_selected_items_pushes_one_history_entry(self) -> None:
         canvas = _FakeCanvas()
         note_item = _make_note_item("Solo", 12.0, 14.0)
         canvas.add_item(note_item, selected=True)
@@ -218,7 +221,11 @@ class SceneOpsControllerTest(unittest.TestCase):
 
         self.assertTrue(controller.delete_selected_items())
         self.assertEqual(len(canvas.pushed_commands), 1)
-        self.assertIsInstance(canvas.pushed_commands[0], DeleteSceneItemsCommand)
+        self.assertIsInstance(canvas.pushed_commands[0], CompositeCommand)
+        self.assertEqual(
+            [type(child) for child in canvas.pushed_commands[0].commands],
+            [DeleteSceneItemsCommand, ClearSelectionOnDeleteUndoCommand],
+        )
         self.assertEqual(canvas.removed_scene_items, [note_item])
         self.assertEqual(canvas.clear_handles_calls, 0)
         self.assertEqual(canvas.suspend_selection_outline_calls, [True, False])
@@ -233,7 +240,11 @@ class SceneOpsControllerTest(unittest.TestCase):
 
         self.assertTrue(controller.delete_selected_items())
         self.assertEqual(len(canvas.pushed_commands), 1)
-        self.assertIsInstance(canvas.pushed_commands[0], DeleteSceneItemsCommand)
+        self.assertIsInstance(canvas.pushed_commands[0], CompositeCommand)
+        self.assertEqual(
+            [type(child) for child in canvas.pushed_commands[0].commands],
+            [DeleteSceneItemsCommand, ClearSelectionOnDeleteUndoCommand],
+        )
         self.assertEqual(canvas.removed_scene_items, [note_item])
 
     def test_delete_ring_prefers_scene_item_controller_when_available(self) -> None:

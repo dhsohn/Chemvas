@@ -32,6 +32,7 @@ from chemvas.features.cdxml_page_files import (
 )
 from chemvas.features.export import open_error_message, save_error_message
 from chemvas.ui.dialogs.action_prompt import confirm_action, wait_cursor
+from chemvas.ui.session.open_document_lookup import checked_output_destination
 from chemvas.ui.window.cdxml_page_dialog import prompt_cdxml_page
 from chemvas.ui.window.main_window_ports import status_bar_for
 
@@ -90,18 +91,21 @@ def _ask_new_path(
         return None
     try:
         validate_output_path_text(path)
+        suffix = Path(path).suffix
+        if not suffix and "*.cdxml" in selected_filter:
+            path += PAGE_FILE_SUFFIX
+        elif suffix.lower() != PAGE_FILE_SUFFIX:
+            raise ValueError(
+                "Chemvas documents must use the .cdxml filename extension."
+            )
+        # A file moved outside Chemvas can still belong to a live window.
+        # Check the final name, but keep the chosen path for create-only writing.
+        checked_output_destination(path, "cdxml")
+    except OSError as exc:
+        message_box.warning(window, error_title, save_error_message(exc, path))
+        return None
     except ValueError as exc:
         message_box.warning(window, error_title, f"Failed to save file:\n{exc}")
-        return None
-    suffix = Path(path).suffix
-    if not suffix and "*.cdxml" in selected_filter:
-        return path + PAGE_FILE_SUFFIX
-    if suffix.lower() != PAGE_FILE_SUFFIX:
-        message_box.warning(
-            window,
-            error_title,
-            "Chemvas documents must use the .cdxml filename extension.",
-        )
         return None
     return path
 

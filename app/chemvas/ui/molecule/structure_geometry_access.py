@@ -9,10 +9,12 @@ from chemvas.ui.insert.ring_occupancy import (
     ring_polygon_points_for_bond,
 )
 from chemvas.ui.molecule.structure_geometry_logic import (
+    BOND_ENDPOINT_TOLERANCE_RATIO,
     compute_regular_ring_points_for_atom,
     compute_regular_ring_points_for_bond,
     compute_sprout_bond_endpoint,
     compute_template_points_for_bond,
+    unoccupied_bond_angle,
 )
 from chemvas.ui.molecule.template_geometry import (
     bond_side_is_occupied,
@@ -33,7 +35,7 @@ if TYPE_CHECKING:
 
 def bond_endpoint_tolerance(canvas) -> float:
     """Hit radius after snapping, shared by drag feedback and the final edit."""
-    return canvas.renderer.style.bond_length_px * 0.1
+    return canvas.renderer.style.bond_length_px * BOND_ENDPOINT_TOLERANCE_RATIO
 
 
 def qpoints_from_pairs(
@@ -83,8 +85,10 @@ def default_bond_angle_for_vectors(vectors: list[tuple[float, float]]) -> float:
         sx = sum(dx for dx, _ in vectors)
         sy = sum(dy for _, dy in vectors)
         if math.hypot(sx, sy) > 1e-6:
-            return math.degrees(math.atan2(-sy, -sx))
-        return math.degrees(math.atan2(vectors[0][1], vectors[0][0])) - 90.0
+            angle = math.degrees(math.atan2(-sy, -sx))
+        else:
+            angle = math.degrees(math.atan2(vectors[0][1], vectors[0][0])) - 90.0
+        return unoccupied_bond_angle(angle, vectors)
     if vectors:
         return math.degrees(math.atan2(vectors[0][1], vectors[0][0])) - 120.0
     return 0.0

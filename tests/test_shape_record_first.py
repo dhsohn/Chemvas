@@ -97,6 +97,34 @@ def test_a_file_chemvas_saved_comes_back_unchanged_even_with_qt_read_back_values
     assert session.snapshot_state()["shapes"] == [saved_by_an_earlier_release]
 
 
+def test_recoloring_shapes_preserves_each_fill_opacity(canvas) -> None:
+    session = _session(canvas)
+    shapes = [
+        CANONICAL_SHAPE,
+        {**CANONICAL_SHAPE, "left": 410.0, "right": 460.0, "fill_alpha": 0.75},
+    ]
+    session.apply_state(_document_with(canvas, shapes))
+    items = canvas.runtime_state.shape_items()
+    colors = canvas.services.canvas_color_mutation_service
+    history = canvas.services.history_service
+    picked = QColor("#d84a3a")
+    colors.apply_color_to_items(items, picked)
+    edited = session.snapshot_state()["shapes"]
+    fill = edited[0]["fill"]
+    assert fill != CANONICAL_SHAPE["fill"]
+    assert edited == [{**shape, "fill": fill} for shape in shapes]
+    for item, shape in zip(items, shapes, strict=True):
+        painted = item.brush().color()
+        assert painted.name() == fill
+        assert painted.alphaF() == pytest.approx(shape["fill_alpha"], abs=1e-4)
+
+    colors.apply_color_to_item(items[0], picked)
+    history.undo()
+    assert session.snapshot_state()["shapes"] == shapes
+    history.redo()
+    assert session.snapshot_state()["shapes"] == edited
+
+
 def test_saving_does_not_ask_the_item_what_the_shape_is(canvas) -> None:
     session = _session(canvas)
     session.apply_state(_document_with(canvas, [CANONICAL_SHAPE]))

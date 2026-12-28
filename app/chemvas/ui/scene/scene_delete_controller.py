@@ -26,8 +26,10 @@ from chemvas.ui.canvas.canvas_group_state import group_ids_for_members_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.history.history_commands import (
+    ClearSelectionOnDeleteUndoCommand,
     DeleteSceneItemsCommand,
     GroupSceneItemsCommand,
+    RestoreDeletedStructureSelectionCommand,
     UngroupSceneItemsCommand,
 )
 from chemvas.ui.molecule.atom_label_access import atom_has_visible_label_for
@@ -669,14 +671,15 @@ class SceneDeleteController:
                 command = CompositeCommand([command, *labels])
         return self._with_group_cleanup(command, removed_groups)
 
-    def _selection_delete_plan(self) -> DeleteSelectionPlan | None:
+    def delete_selected_items(self) -> bool:
         items = selected_scene_items_for(
             self.canvas, excluded_kinds={"handle", "note_box", "note_select"}
         )
         if not items:
-            return None
-        return build_delete_selection_plan(
-            classify_delete_selection(items),
+            return False
+        selected = classify_delete_selection(items)
+        plan = build_delete_selection_plan(
+            selected,
             bonds=self.canvas.model.bonds,
             marks_by_atom=self.marks.by_atom,
             atom_has_visible_label=lambda atom_id: atom_has_visible_label_for(
@@ -684,10 +687,6 @@ class SceneDeleteController:
             ),
         )
 
-    def delete_selected_items(self) -> bool:
-        plan = self._selection_delete_plan()
-        if plan is None:
-            return False
         if guard_native_deletion(
             self.canvas,
             set(plan.atom_ids),
@@ -696,7 +695,9 @@ class SceneDeleteController:
         ):
             return False
         with document_transaction(self.canvas, history_service=self.history):
-            return self._delete_selected_items(plan)
+            return self._delete_selected_items(
+                plan, selected.atom_ids, selected.bond_ids
+            )
 
     def _selection_delete_cleanup_errors(self) -> list[tuple[str, BaseException]]:
         errors: list[tuple[str, BaseException]] = []
@@ -717,7 +718,12 @@ class SceneDeleteController:
                 errors.append((phase, exc))
         return errors
 
-    def _delete_selected_items(self, plan: DeleteSelectionPlan) -> bool:
+    def _delete_selected_items(
+        self,
+        plan: DeleteSelectionPlan,
+        selected_atoms: set[int],
+        selected_bonds: set[int],
+    ) -> bool:
         self.style_controller.suspend_selection_outline(True)
         body_error: BaseException | None = None
         try:
@@ -764,8 +770,19 @@ class SceneDeleteController:
 
             if not commands:
                 return False
-            command = commands[0] if len(commands) == 1 else CompositeCommand(commands)
-            command = self._with_group_cleanup(command, removed_groups)
+            if selected_atoms or selected_bonds:
+                # Undo runs backwards. Recreate every projection before selecting it.
+                commands.insert(
+                    0,
+                    RestoreDeletedStructureSelectionCommand(
+                        selected_atoms, selected_bonds
+                    ),
+                )
+            # Undo runs this first, before any note, bond or atom is reselected.
+            commands.append(ClearSelectionOnDeleteUndoCommand())
+            command = self._with_group_cleanup(
+                CompositeCommand(commands), removed_groups
+            )
             self.history.push(command)
             return True
         except Exception as exc:

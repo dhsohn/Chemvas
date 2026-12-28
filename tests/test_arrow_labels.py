@@ -745,7 +745,9 @@ class ArrowLabelGuiTest(unittest.TestCase):
         ) as prompt:
             self._double_click(canvas, QPointF(0.0, 0.0))
         prompt.assert_called_once()
-        self.assertEqual(prompt.call_args.kwargs, {"above": "", "below": ""})
+        self.assertEqual(
+            prompt.call_args.kwargs, {"above": "", "below": "", "initial_side": "above"}
+        )
 
         state = arrow_state_dict_for(canvas, arrow)
         self.assertEqual(state["labels"], expected_labels)
@@ -875,7 +877,10 @@ class ArrowLabelGuiTest(unittest.TestCase):
             return_value=None,
         ) as prompt:
             self._double_click(canvas, above.sceneBoundingRect().center())
-        self.assertEqual(prompt.call_args.kwargs, {"above": "k_1", "below": ""})
+        self.assertEqual(
+            prompt.call_args.kwargs,
+            {"above": "k_1", "below": "", "initial_side": "above"},
+        )
         self.assertEqual(
             arrow_state_dict_for(canvas, arrow)["labels"], {"above": "k_1"}
         )

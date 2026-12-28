@@ -13,6 +13,7 @@ from chemvas.core.history import (
     HistoryCommand,
 )
 from chemvas.core.model_commands import UpdateAtomColorCommand
+from chemvas.domain.document import is_hex_color
 from chemvas.features.graph import selected_ring_cycles
 from chemvas.shell.palette import RING_FILL_TINT, SHAPE_FILL_TINT, pastel_rgb
 from chemvas.ui.annotations.materialize import restore_ring_projections
@@ -50,13 +51,20 @@ if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
 
 
+def _same_rgb(stored: str | None, color: QColor) -> bool:
+    """Compare the painted RGB while keeping an absent mark override distinct."""
+    return stored is not None and QColor(stored).rgb() == color.rgb()
+
+
 def apply_bond_color_in_place(canvas, bond_id: int, color: QColor | str) -> None:
     """Apply a value inside the caller's document/history transaction."""
     bond = canvas.model.bond_for_id(bond_id)
     color_value = QColor(color)
     if bond is None or not color_value.isValid():
         return
-    bond.color = color_value.name()
+    bond.color = (
+        color if isinstance(color, str) and is_hex_color(color) else color_value.name()
+    )
     for item in canvas.runtime_state.bond_graphics_state.bond_items.get(bond_id, []):
         apply_color_to_bond_item_for(canvas, item, color_value)
 
@@ -84,7 +92,7 @@ class UpdateBondColorCommand(HistoryCommand):
 
 
 class CanvasColorMutationService:
-    # Opaque pastel panels read as tinted paper behind a structure.
+    # New fills default to opaque pastel. Recoloring keeps any existing opacity.
     SHAPE_FILL_TINT = SHAPE_FILL_TINT
 
     def __init__(
@@ -162,7 +170,7 @@ class CanvasColorMutationService:
                 if isinstance(bond_id, int)
                 else None
             )
-            if bond is None or bond.color == color.name():
+            if bond is None or _same_rgb(bond.color, color):
                 return []
             before = bond.color
             apply_bond_color_in_place(self.canvas, bond_id, color)
@@ -182,11 +190,12 @@ class CanvasColorMutationService:
                     replace(
                         require_shape_record_for(self.canvas, item),
                         fill=fill.name(),
-                        fill_alpha=fill.alphaF(),
                     ),
                 ),
             )
         if kind == "mark":
+            if _same_rgb((item.data(1) or {}).get("color"), color):
+                return []
             return self._mutate_scene_item(
                 item,
                 mark_state_dict_for,
@@ -246,7 +255,7 @@ class CanvasColorMutationService:
         if atom is None:
             self._apply_atom_item_graphic(item, color)
             return []
-        if atom.color == color.name():
+        if _same_rgb(atom.color, color):
             return []
         before = atom.color
         atom.color = color.name()

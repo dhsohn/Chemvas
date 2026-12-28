@@ -10,6 +10,7 @@ from chemvas.ui.scene.scene_clipboard_transaction_logic import (
     build_clipboard_copy_plan,
     build_clipboard_paste_plan,
     clipboard_copy_cache_values,
+    paste_origin,
 )
 
 
@@ -32,6 +33,11 @@ def _make_rect_item(rect: QRectF, *, visible: bool = True) -> QGraphicsItem:
 
 
 class SceneClipboardTransactionLogicTest(unittest.TestCase):
+    def test_paste_origin_near_edges_and_with_an_oversized_copy(self) -> None:
+        sheet = QRectF(-100, -120, 200, 240)
+        self.assertEqual(paste_origin((99, 119), 30, 50, sheet), (70, 70))
+        self.assertEqual(paste_origin((-95, 25), 220, 40, sheet), (-110, 5))
+
     @classmethod
     def setUpClass(cls) -> None:
         cls.app = QApplication.instance() or QApplication([])

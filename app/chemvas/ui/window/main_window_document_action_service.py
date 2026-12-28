@@ -16,7 +16,13 @@ from chemvas.core.document_io import (
     validate_output_path_text,
 )
 from chemvas.core.molfile import fit_molfile_model, read_molfile
-from chemvas.domain.document import MoleculeModel, serialize_model_state
+from chemvas.domain.document import (
+    MoleculeModel,
+    atom_shows_itself,
+    orphaned_atom_ids,
+    serialize_model_state,
+)
+from chemvas.features.cdxml_copy_paths import suggested_cdxml_copy_path
 from chemvas.features.document_files import (
     read_desktop_cdxml_document,
 )
@@ -62,6 +68,8 @@ from chemvas.ui.session.open_document_lookup import (
 )
 from chemvas.ui.window.main_window_cdxml_pages_actions import offer_multipage_open
 from chemvas.ui.window.main_window_document_dialogs import (
+    focused_note_for_canvas,
+    keep_note_editor_during_dialog,
     prompt_export_options,
 )
 from chemvas.ui.window.main_window_path_logic import (
@@ -81,7 +89,9 @@ from chemvas.ui.window.main_window_path_logic import (
 )
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
+    active_canvas_or_none_for_window,
     document_session_service_for_window,
+    finish_bond_length_edit_for_window,
     status_bar_for,
 )
 from chemvas.ui.window.recent_documents_store import load_recent, record_recent
@@ -115,13 +125,22 @@ def _default_directory() -> str:
     return str(Path.home())
 
 
-def _suggested_file_name(display_name: str, suffix: str) -> str:
-    # Recovered copies carry the extension before their "(recovered copy)" tag.
-    stem = re.sub(r"\.(cdxml|mol)(?=$| )", "", display_name, flags=re.IGNORECASE)
+def _suggested_dialog_path(directory: str, display_name: str, suffix: str) -> str:
+    # Shorten only the stem. Losing the recovery tag can suggest the original.
+    recovered = re.search(r" \(recovered copy\)$", display_name, re.IGNORECASE)
+    if recovered:
+        display_name = display_name[: recovered.start()]
+    # In "sample.mol (reviewed).MOL" the first ".mol" is data.
+    stem = re.sub(r"\.(cdxml|mol)$", "", display_name, flags=re.IGNORECASE)
     stem = re.sub(r'[<>:"/\\|?*\x00-\x1f]', "_", stem).strip(" .")
     # Leave room for the suffix within the 255-byte file name limit.
     stem = stem.encode("utf-8", "ignore")[:200].decode("utf-8", "ignore").rstrip(" .")
-    return f"{stem or 'Untitled'}{suffix}"
+    base = os.path.join(directory, stem or "Untitled")
+    if recovered:
+        if suffix == ".cdxml":
+            return suggested_cdxml_copy_path(base + suffix, recovered.group().strip())
+        suffix = recovered.group() + suffix
+    return base + suffix
 
 
 def _save_failure_text(error: Exception, path: str) -> str:
@@ -207,7 +226,7 @@ class MainWindowDocumentActionService:
     ) -> str:
         target = active_canvas_for_window(window) if canvas is None else canvas
         name = window.services.canvas_document_service.display_name(target)
-        return os.path.join(_default_directory(), _suggested_file_name(name, suffix))
+        return _suggested_dialog_path(_default_directory(), name, suffix)
 
     def _default_figure_path(self, window: MainWindowLike, fmt: str) -> str:
         current = self.current_file_path(window)
@@ -258,12 +277,17 @@ class MainWindowDocumentActionService:
                 "Chemvas documents must use the .cdxml filename extension.",
             )
             return False
+        target = active_canvas_for_window(window) if canvas is None else canvas
+        with keep_note_editor_during_dialog(target):
+            return self._save_document(window, target, path, message_box)
+
+    def _save_document(
+        self, window: MainWindowLike, target: CanvasView, chosen: str, message_box
+    ) -> bool:
         # Store an absolute path so session and recent entries survive a later
         # working-directory change. ``..`` follows directory symlinks, while a
         # final symlink component keeps the name the user saved.
-        chosen = path
-        path = absolute_document_path(path)
-        target = active_canvas_for_window(window) if canvas is None else canvas
+        path = absolute_document_path(chosen)
         protected = (
             target.runtime_state.document_metadata_state.protected_import_source_path
         )
@@ -294,6 +318,7 @@ class MainWindowDocumentActionService:
                 path, "cdxml", metadata, saving=True
             )
             write_path = chosen if isinstance(chosen, PinnedOutputPath) else path
+            finish_bond_length_edit_for_window(window, target)
             target.services.tool_controller.prepare_for_document_edit()
             # Refuse before the overwrite prompt: this save cannot succeed.
             require_preserved_calculation_plan_for(target)
@@ -360,6 +385,11 @@ class MainWindowDocumentActionService:
             target, documents.display_name_for_path(path) or path
         )
         documents.mark_clean(target)
+        # Qt merges adjacent typing into one Undo step across a save unless
+        # the editor records its own clean point. Keep both sides undoable.
+        note = focused_note_for_canvas(target)
+        if note is not None and (document := note.document()) is not None:
+            document.setModified(False)
         documents.refresh_tab_title(window, target)
         record_recent(path)
         # Refresh the autosave manifest now that this document has a (new) path,
@@ -436,10 +466,25 @@ class MainWindowDocumentActionService:
             else resolve_save_as_path
         )
         target = active_canvas_for_window(window) if canvas is None else canvas
+        # Appending .cdxml can open a second overwrite prompt.
+        with keep_note_editor_during_dialog(target):
+            return self._prompt_save_as(
+                window, target, file_dialog, resolve_save_as_path, message_box
+            )
+
+    def _prompt_save_as(
+        self,
+        window: MainWindowLike,
+        target: CanvasView,
+        file_dialog,
+        resolve_save_as_path,
+        message_box,
+    ) -> bool:
         protected = (
             target.runtime_state.document_metadata_state.protected_import_source_path
         )
         try:
+            finish_bond_length_edit_for_window(window, target)
             target.services.tool_controller.prepare_for_document_edit()
         except Exception as exc:
             message_box.warning(window, "Save Error", f"Failed to save file:\n{exc}")
@@ -447,7 +492,7 @@ class MainWindowDocumentActionService:
         dialog_path, selected_filter = file_dialog.getSaveFileName(
             window,
             "Save Drawing As",
-            self.default_save_dialog_path(window, canvas=canvas),
+            self.default_save_dialog_path(window, canvas=target),
             "ChemDraw XML (*.cdxml);;All Files (*)",
             **_new_file_dialog_options(bool(protected)),
         )
@@ -503,8 +548,26 @@ class MainWindowDocumentActionService:
         message_box = QMessageBox if message_box is None else message_box
         dialog_parent = window if dialog_parent is None else dialog_parent
 
-        report = _drop_status if status_sink is None else status_sink
+        with keep_note_editor_during_dialog(active_canvas_for_window(window)):
+            self._export_mol(
+                window,
+                file_dialog=file_dialog,
+                message_box=message_box,
+                selected_only=selected_only,
+                dialog_parent=dialog_parent,
+                report=_drop_status if status_sink is None else status_sink,
+            )
 
+    def _export_mol(
+        self,
+        window: MainWindowLike,
+        *,
+        file_dialog,
+        message_box,
+        selected_only: bool,
+        dialog_parent,
+        report,
+    ) -> None:
         if selected_only:
             try:
                 selected_structure_ids_for(
@@ -566,8 +629,16 @@ class MainWindowDocumentActionService:
     def export_figure(
         self, window: MainWindowLike, *, file_dialog=None, message_box=None
     ) -> None:
-        file_dialog = QFileDialog if file_dialog is None else file_dialog
-        message_box = QMessageBox if message_box is None else message_box
+        with keep_note_editor_during_dialog(active_canvas_for_window(window)):
+            self._export_figure(
+                window,
+                file_dialog=QFileDialog if file_dialog is None else file_dialog,
+                message_box=QMessageBox if message_box is None else message_box,
+            )
+
+    def _export_figure(
+        self, window: MainWindowLike, *, file_dialog, message_box
+    ) -> None:
         options = prompt_export_options(window)
         if options is None:
             return
@@ -684,13 +755,26 @@ class MainWindowDocumentActionService:
         resolve_load_path=None,
         target_provider=None,
     ) -> bool:
+        # The modal picker can take the canvas's pending mouse release,
+        # even if the user cancels Open or the file opens in another window.
+        canvas = active_canvas_or_none_for_window(window)
+        if canvas is not None:
+            try:
+                canvas.services.tool_controller.prepare_for_document_edit()
+            except Exception as exc:
+                message_box = QMessageBox if message_box is None else message_box
+                message_box.warning(
+                    window, "Open Error", f"Failed to open file:\n{exc}"
+                )
+                return False
         file_dialog = QFileDialog if file_dialog is None else file_dialog
-        dialog_path, _ = file_dialog.getOpenFileName(
-            window,
-            "Open Drawing",
-            _default_directory(),
-            "CDXML / MDL Molfile (*.cdxml *.mol);;ChemDraw XML (*.cdxml);;MDL Molfile (*.mol);;All Files (*)",
-        )
+        with keep_note_editor_during_dialog(canvas):
+            dialog_path, _ = file_dialog.getOpenFileName(
+                window,
+                "Open Drawing",
+                _default_directory(),
+                "CDXML / MDL Molfile (*.cdxml *.mol);;ChemDraw XML (*.cdxml);;MDL Molfile (*.mol);;All Files (*)",
+            )
         path = (
             resolve_load_path(dialog_path)
             if resolve_load_path is not None
@@ -896,6 +980,14 @@ class MainWindowDocumentActionService:
         settings = dict(template_state["settings"])
         bond_length = float(settings["bond_length_px"])
         fit_molfile_model(model, bond_length=bond_length)
+        # MOL has no explicit-label setting. An isolated carbon needs its
+        # symbol even when it carries a charge or a radical.
+        for atom_id in orphaned_atom_ids(
+            model.bonds,
+            candidate_atom_ids=model.atoms,
+            keeps_visible=lambda key: atom_shows_itself(model.atoms[key]),
+        ):
+            model.atoms[atom_id].explicit_label = True
         return {
             "model": serialize_model_state(model),
             "ring_fills": [],
@@ -938,6 +1030,7 @@ class MainWindowDocumentActionService:
         return True
 
     def confirm_close_window(self, window: MainWindowLike) -> bool:
+        finish_bond_length_edit_for_window(window)
         for canvas in list(window.tab_references.all_canvases()):
             index = window.tab_references.active_canvas_tab_index(canvas)
             if index >= 0:
@@ -963,17 +1056,18 @@ class MainWindowDocumentActionService:
         name = documents.display_name(canvas)
         window.raise_()
         window.activateWindow()
-        choice = message_box.question(
-            window,
-            "Save Changes",
-            f"Save changes to {name} before closing?",
-            (
-                QMessageBox.StandardButton.Save
-                | QMessageBox.StandardButton.Discard
-                | QMessageBox.StandardButton.Cancel
-            ),
-            QMessageBox.StandardButton.Save,
-        )
+        with keep_note_editor_during_dialog(canvas):
+            choice = message_box.question(
+                window,
+                "Save Changes",
+                f"Save changes to {name} before closing?",
+                (
+                    QMessageBox.StandardButton.Save
+                    | QMessageBox.StandardButton.Discard
+                    | QMessageBox.StandardButton.Cancel
+                ),
+                QMessageBox.StandardButton.Save,
+            )
         if choice == QMessageBox.StandardButton.Save:
             return self.save_canvas(window, canvas=canvas)
         if choice == QMessageBox.StandardButton.Discard:

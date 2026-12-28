@@ -31,7 +31,9 @@ def window_title(display_name: str) -> str:
     when clean. Unlike a tab, the title bar has this native affordance, so no
     ``●`` prefix is added here — the dot lives on the tab only.
     """
-    return f"{display_name} — {APP_TITLE_SUFFIX}[*]"
+    # Qt treats each unpaired [*] as the modified flag, even within a name.
+    literal_name = display_name.replace("[*]", "[*][*]")
+    return f"{literal_name} — {APP_TITLE_SUFFIX}[*]"
 
 
 __all__ = [

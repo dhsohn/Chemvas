@@ -218,6 +218,7 @@ class _FakeCanvas:
         ] = []
         self.services = canvas_runtime_services(
             history_service=self.history_service,
+            tool_controller=SimpleNamespace(active=SimpleNamespace(name="select")),
             scene_item_controller=_FakeSceneItemController(self),
             graph_service=SimpleNamespace(
                 connected_components=self.connected_components,
@@ -276,6 +277,9 @@ class _FakeCanvas:
                 record_additions=self._record_additions
             ),
             selection=SimpleNamespace(
+                outline_service=SimpleNamespace(
+                    current_selection_frame_rect=lambda: None
+                ),
                 clear_note_selection=self.clear_note_selection,
                 select_note=self.select_note,
                 update_selection_outline=self.refresh_selection_outline,
@@ -302,10 +306,12 @@ class _FakeCanvas:
         selection_owner = SelectionController(
             self, graph_service=None, hit_testing_service=None
         )
+        self.services.selection.clear = selection_owner.clear
         self.services.selection.clear_scene_selection = (
             selection_owner.clear_scene_selection
         )
         self.services.selection.set_items_selected = selection_owner.set_items_selected
+        self.services.selection.restore_ids = selection_owner.restore_ids
 
     def devicePixelRatioF(self) -> float:
         return 1.0
@@ -664,6 +670,7 @@ class _FakeCanvas:
         added_scene_items: list | None = None,
         added_groups=None,
         source_command=None,
+        pasted_atom_ids=None,
     ) -> None:
         self.record_additions_calls.append(
             (

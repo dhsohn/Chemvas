@@ -6,7 +6,7 @@ from tests.document_file_helpers import read_payload
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt
+from PyQt6.QtCore import QMimeData, QPoint, QPointF, QRectF, Qt, QTimer
 from PyQt6.QtGui import (
     QColor,
     QDragEnterEvent,
@@ -19,18 +19,20 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QToolButton
+from PyQt6.QtWidgets import QApplication, QDialog, QFileDialog, QMessageBox, QToolButton
 
 from chemvas.ui.annotations.materialize import create_note_item_from_state
 from chemvas.ui.annotations.state import note_state_dict
 from chemvas.ui.canvas.canvas_text_style_state import set_text_style_for
+from chemvas.ui.window import main_window_document_action_service
+from chemvas.ui.window.main_window_document_dialogs import FigureExportOptions
 from chemvas.ui.window.main_window_ports import (
     copy_selection_for_window,
     history_service_for_window,
     paste_selection_for_window,
     set_zoom_percent_for_window,
 )
-from tests.gui_workflow_support import _click, _key, _redo, _saved_note, _tool
+from tests.gui_workflow_support import _click, _key, _redo, _saved_note, _tool, activate
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import drawing as drawing
 
@@ -749,6 +751,255 @@ def test_empty_new_note_leaves_no_undo_or_dirty_marker(drawing):
     assert not history_service_for_window(window).can_undo()
     assert not window.services.canvas_document_service.is_dirty(canvas)
     assert not window.isWindowModified()
+
+
+def test_saving_an_empty_new_note_keeps_the_editor_but_not_a_blank_note(
+    drawing, tmp_path
+):
+    window, canvas = drawing
+    path = tmp_path / "drawing.cdxml"
+    _tool(window, "bond")
+    _click(canvas, QPointF(-70, -40))
+    set_text_style_for(canvas, "note_box_enabled", True)
+    actions = window.services.document_action_service
+    assert actions.save_canvas_to_path(window, str(path))
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    _tool(window, "note")
+    _click(canvas, QPointF(20, 35))
+    note = canvas.runtime_state.note_items()[0]
+    assert not window.services.canvas_document_service.is_dirty(canvas)
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert read_payload(path.read_bytes())["state"]["notes"] == []
+    assert b"<embeddedobject" not in path.read_bytes()
+    assert note.hasFocus()
+    QTest.keyClicks(canvas, "reagent")
+    assert window.isWindowModified()
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert not window.isWindowModified()
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    _redo(canvas)
+    assert note.toPlainText() == "reagent"
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    _key(canvas, Qt.Key.Key_Escape)
+    assert not canvas.runtime_state.note_items()
+    assert not window.services.canvas_document_service.is_dirty(canvas)
+    assert not window.isWindowModified()
+    history.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize(
+    "prompt", ["cancel", "error", "overwrite", "figure", "mol", "open", "open_error"]
+)
+def test_save_dialog_returns_to_live_note(drawing, tmp_path, monkeypatch, prompt):
+    window, canvas = drawing
+    note = _saved_note(drawing, tmp_path)
+    before = note.toPlainText()
+    QTest.keyClicks(canvas, " Pd/C")
+    _key(canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+    position = note.textCursor().position()
+    assert note.textCursor().selectedText() == "C"
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    dialogs = []
+
+    def dismiss(parent, title, *args, **kwargs):
+        dialogs.append(title)
+        # Exercise modal focus changes without opening a native file picker.
+        dialog = QDialog(parent)
+        QTimer.singleShot(60, dialog.reject)
+        dialog.exec()
+        return "", ""
+
+    actions = window.services.document_action_service
+    if prompt == "cancel":
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", dismiss)
+        assert not actions.save_canvas_as(window)
+    elif prompt == "open":
+        monkeypatch.setattr(QFileDialog, "getOpenFileName", dismiss)
+        assert not actions.load_canvas(window)
+    elif prompt == "open_error":
+        path = tmp_path / "interrupted.cdxml"
+        path.write_text("<CDXML><page>", encoding="utf-8")
+        monkeypatch.setattr(QMessageBox, "warning", dismiss)
+        assert not actions.load_canvas_from_path(window, str(path))
+        assert dialogs == ["Open Error"]
+    elif prompt == "figure":
+        options = FigureExportOptions(
+            fmt="png", sizing="col1", scope="canvas", dpi=300, background="transparent"
+        )
+        monkeypatch.setattr(
+            main_window_document_action_service,
+            "prompt_export_options",
+            lambda w: options,
+        )
+        path = tmp_path / "figure.png"
+
+        def choose_png(*args, **kwargs):
+            dismiss(*args, **kwargs)
+            return str(path), "PNG (*.png)"
+
+        monkeypatch.setattr(QFileDialog, "getSaveFileName", choose_png)
+        actions.export_figure(window)
+        assert not QImage(str(path)).isNull()
+    elif prompt == "mol":
+        monkeypatch.setattr(QMessageBox, "warning", dismiss)
+        actions.export_mol(window, selected_only=True)
+        assert dialogs == ["Export Error"]
+    elif prompt == "overwrite":
+        path = tmp_path / "existing.cdxml"
+        path.write_bytes(b"unchanged")
+
+        def cancel_overwrite(box):
+            dialogs.append(box.windowTitle())
+            QTimer.singleShot(60, box.reject)
+            return QDialog.exec(box)
+
+        monkeypatch.setattr(QMessageBox, "exec", cancel_overwrite)
+        monkeypatch.setattr(
+            QFileDialog,
+            "getSaveFileName",
+            lambda *a, **kw: (str(path.with_suffix("")), "ChemDraw XML (*.cdxml)"),
+        )
+        assert not actions.save_canvas_as(window)
+        assert path.read_bytes() == b"unchanged"
+    else:
+
+        def fail_save(*args, **kwargs):
+            raise OSError("write failed")
+
+        monkeypatch.setattr(QMessageBox, "warning", dismiss)
+        monkeypatch.setattr(
+            canvas.services.canvas_document_session_service, "save_to_file", fail_save
+        )
+        assert not actions.save_canvas(window)
+
+    activate(window)
+    QApplication.processEvents()
+    assert len(dialogs) == 1
+    assert note.hasFocus() and not note.format_popup_open
+    assert note.textCursor().position() == position
+    assert note.textCursor().selectedText() == "C"
+    history.verify_stack_snapshot(stacks)
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus() and note.toPlainText() == before
+    assert not window.isWindowModified()
+
+
+def test_dialog_owned_by_another_window_still_ends_note_editing(drawing):
+    window, canvas = drawing
+    _tool(window, "note")
+    _click(canvas, QPointF(-80, 35))
+    QTest.keyClicks(canvas, "EtOH")
+    note = canvas.runtime_state.note_items()[0]
+    assert note.hasFocus()
+    other = QDialog()
+    dialog = QDialog(other)
+    QTimer.singleShot(60, dialog.reject)
+    dialog.exec()
+    activate(window)
+    assert not note.hasFocus()
+    assert note.textInteractionFlags() == Qt.TextInteractionFlag.NoTextInteraction
+    assert history_service_for_window(window).can_undo()
+
+
+@pytest.mark.parametrize("choose_save", [False, True])
+def test_cancel_close_returns_to_selected_note_text(drawing, monkeypatch, choose_save):
+    window, canvas = drawing
+    _tool(window, "note")
+    _click(canvas, QPointF(-80, 35))
+    QTest.keyClicks(canvas, "Pd/C 10%")
+    note = canvas.runtime_state.note_items()[0]
+    for _ in range(3):
+        _key(canvas, Qt.Key.Key_Left, Qt.KeyboardModifier.ShiftModifier)
+    assert note.textCursor().selectedText() == "10%"
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    dialogs = []
+
+    def cancel_dialog(parent, title, *args, **kwargs):
+        dialogs.append(title)
+        dialog = QDialog(parent)
+        QTimer.singleShot(60, dialog.reject)
+        dialog.exec()
+        return "", ""
+
+    def confirm(*args, **kwargs):
+        cancel_dialog(*args, **kwargs)
+        return (
+            QMessageBox.StandardButton.Save
+            if choose_save
+            else QMessageBox.StandardButton.Cancel
+        )
+
+    monkeypatch.setattr(QMessageBox, "question", confirm)
+    monkeypatch.setattr(QFileDialog, "getSaveFileName", cancel_dialog)
+    assert not window.close()
+    assert len(dialogs) == (2 if choose_save else 1)
+    assert window.isVisible() and window.isWindowModified()
+    history.verify_stack_snapshot(stacks)
+    activate(window)
+    assert note.hasFocus() and not note.format_popup_open
+    assert note.textCursor().selectedText() == "10%"
+    QTest.keyClicks(canvas, "5%")
+    assert note.toPlainText() == "Pd/C 5%"
+    _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.toPlainText() == "Pd/C 10%"
+    history.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize("blank", [False, True])
+@pytest.mark.parametrize("fail_render", [False, True])
+def test_orbital_save_preserves_live_note_and_text_history(
+    drawing, tmp_path, monkeypatch, blank, fail_render
+):
+    window, canvas = drawing
+    _tool(window, "orbital")
+    _click(canvas, QPointF(-80, 0))
+    path = tmp_path / "orbital.cdxml"
+    assert window.services.document_action_service.save_canvas_to_path(
+        window, str(path)
+    )
+    original = path.read_bytes()
+    assert b"<embeddedobject" in original
+    history = history_service_for_window(window)
+    stacks = history.capture_stack_snapshot()
+    _tool(window, "note")
+    _click(canvas, QPointF(40, 40))
+    note = canvas.runtime_state.note_items()[0]
+    QTest.keyClicks(canvas, "reagent")
+    if blank:
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    if fail_render:
+        note.setOpacity(0.625)
+
+        def fail(*args, **kwargs):
+            assert note.hasFocus() and note.effectiveOpacity() == 0
+            raise RuntimeError("orbital rendering failed")
+
+        monkeypatch.setattr(canvas.scene(), "render", fail)
+
+    # Check the renderer's cleanup before a modal warning can take focus.
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *args: warnings.append(args[2]))
+    _key(canvas, Qt.Key.Key_S, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus()
+    assert note.opacity() == (0.625 if fail_render else 1.0)
+    history.verify_stack_snapshot(stacks)
+    if fail_render:
+        assert len(warnings) == 1 and "orbital rendering failed" in warnings[0]
+        assert path.read_bytes() == original
+    else:
+        assert not warnings
+        notes = read_payload(path.read_bytes())["state"]["notes"]
+        assert [n["text"] for n in notes] == ([] if blank else ["reagent"])
+    if blank:
+        _redo(canvas)
+    else:
+        _key(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert note.hasFocus()
+    assert note.toPlainText() == ("reagent" if blank else "")
+    history.verify_stack_snapshot(stacks)
 
 
 def test_tool_switch_deletes_empty_existing_note_and_undo_restores_it(

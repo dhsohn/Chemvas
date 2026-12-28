@@ -128,11 +128,22 @@ class SceneRenderState:
             "AnnotationCollection[Any]", getattr(self, DOCUMENT_COLLECTION_STATES[name])
         )
 
-    def scene_items(self, name: str) -> list[Any]:
+    def saved_order(self, name: str) -> list[int]:
+        # The empty text editor stays live for typing and native Redo. Omit
+        # it from the saved note array and every index into that array.
+        order = self.document_collection(name).order
+        if name == "note_items":
+            return [
+                key for key in order if not self.note_state.records[key].empty_draft
+            ]
+        return order
+
+    def scene_items(self, name: str, *, saved: bool = False) -> list[Any]:
         views = getattr(self.scene_items_state, name)
-        return [
-            views.get(record_id) for record_id in self.document_collection(name).order
-        ]
+        order = (
+            self.saved_order(name) if saved else self.document_collection(name).order
+        )
+        return [views.get(record_id) for record_id in order]
 
     def append_scene_item(self, name: str, item: Any) -> None:
         record_id = require_scene_record_id(item)

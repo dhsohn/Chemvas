@@ -44,7 +44,7 @@ from chemvas.ui.transactions.scene_runtime_restore import restore_absolute_snaps
 
 class HistorySceneItemOperations(Protocol):
     def apply_scene_item_state(self, item_id: int, state: dict) -> None: ...
-    def clear_handles_for_target(self, item_id: int) -> None: ...
+    def refresh_visible_handles(self) -> None: ...
     def refresh_selection_outline(self) -> None: ...
     def capture_scene_runtime(self) -> SceneRuntimeSnapshot: ...
 
@@ -65,7 +65,9 @@ class HistorySceneCollectionOperations(Protocol):
         *,
         after_mutation: Callable[[], None] | None = None,
     ) -> None: ...
-    def remove_scene_items(self, item_ids: list[int], states: list[dict]) -> None: ...
+    def remove_scene_items(
+        self, item_ids: list[int], states: list[dict], *, capture_selection: bool
+    ) -> None: ...
 
 
 class HistoryGroupOperations(Protocol):
@@ -326,8 +328,8 @@ class UpdateSceneItemCommand(HistoryCommand):
         scene_rect_snapshot = capture_scene_rect_snapshot(runtime_snapshot.scene)
         try:
             operations.apply_scene_item_state(self.item_id, state)
-            operations.clear_handles_for_target(self.item_id)
             operations.refresh_selection_outline()
+            operations.refresh_visible_handles()
             release_scene_rect_snapshot(scene_rect_snapshot)
         except Exception as original_error:
             run_rollback_step(
@@ -395,8 +397,9 @@ class SetSceneGeometryCommand(HistoryCommand):
             for item_command in item_commands:
                 state = item_command.before_state if undo else item_command.after_state
                 operations.apply_scene_item_state(item_command.item_id, state)
-                operations.clear_handles_for_target(item_command.item_id)
         operations.refresh_selection_outline()
+        if self.item_commands:
+            operations.refresh_visible_handles()
 
     def _apply(
         self, operations: HistorySelectionGeometryOperations, *, undo: bool
@@ -456,7 +459,14 @@ class _SceneItemsCommand(HistoryCommand):
             [require_scene_record_id(item) for item in items],
         )
 
-    def _apply(self, operations, *, restore: bool, after_mutation=None) -> None:
+    def _apply(
+        self,
+        operations,
+        *,
+        restore: bool,
+        after_mutation=None,
+        capture_selection: bool = False,
+    ) -> None:
         transaction = capture_history_transaction_for_command(operations)
         previous_ids = list(self.item_ids)
         try:
@@ -468,7 +478,9 @@ class _SceneItemsCommand(HistoryCommand):
                         self.item_ids, self.item_states, after_mutation=after_mutation
                     )
             else:
-                operations.remove_scene_items(self.item_ids, self.item_states)
+                operations.remove_scene_items(
+                    self.item_ids, self.item_states, capture_selection=capture_selection
+                )
             release_history_transaction_for_command(transaction)
         except Exception as original_error:
             self.item_ids[:] = previous_ids
@@ -483,7 +495,9 @@ class AddSceneItemsCommand(_SceneItemsCommand):
 
     @override
     def undo(self, operations: HistorySceneCollectionOperations) -> None:
-        self._apply(operations, restore=False)
+        # Paste selects the new items after recording them. Capture that selection
+        # here. A Delete command already knows the original selection at capture.
+        self._apply(operations, restore=False, capture_selection=True)
 
 
 @dataclass
@@ -493,9 +507,66 @@ class DeletedSceneItemOrder:
     collections: dict[str, list[tuple[int, int]]]
     siblings: list[list[tuple[str, int, int]]]
     mark_bindings: dict[int, list[tuple[int, int]]] = field(default_factory=dict)
+    selected_note_ids: list[int] = field(default_factory=list)
 
     def restore(self, operations) -> None:
         operations.restore_scene_item_order(self)
+
+
+class ClearSelectionOnDeleteUndoCommand(HistoryCommand):
+    """Discard selections made after Delete before restoring the deleted items."""
+
+    history_transaction_snapshot_covers_state = True
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        operations.clear_selection_for_delete_undo()
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        pass
+
+
+@dataclass
+class RestoreDeletedStructureSelectionCommand(HistoryCommand):
+    """Restore the user's selection before deletion expanded to orphaned atoms."""
+
+    history_transaction_snapshot_covers_state = True
+    atom_ids: set[int]
+    bond_ids: set[int]
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        operations.restore_structure_selection(self.atom_ids, self.bond_ids)
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        # The following deletion removes the selected graphics.
+        pass
+
+
+@dataclass
+class RestorePastedSelectionCommand(HistoryCommand):
+    """Keep the selected part of a paste across undo without retaining views."""
+
+    history_transaction_snapshot_covers_state = True
+    atom_ids: set[int]
+    bond_ids: set[int]
+    item_ids: list[int]
+    _selection: tuple[set[int], set[int], list[int]] | None = field(
+        default=None, init=False
+    )
+
+    @override
+    def undo(self, operations: CanvasHistoryOperations) -> None:
+        self._selection = operations.capture_pasted_selection(
+            self.atom_ids, self.bond_ids, self.item_ids
+        )
+
+    @override
+    def redo(self, operations: CanvasHistoryOperations) -> None:
+        if self._selection is not None:
+            operations.restore_pasted_selection(*self._selection)
 
 
 @dataclass
@@ -723,6 +794,7 @@ class ChangeAtomLabelCommand(HistoryCommand):
 __all__ = [
     "AddSceneItemsCommand",
     "ChangeAtomLabelCommand",
+    "ClearSelectionOnDeleteUndoCommand",
     "DeleteSceneItemsCommand",
     "GroupSceneItemsCommand",
     "HistoryAtomAnnotationOperations",
@@ -733,6 +805,8 @@ __all__ = [
     "HistorySceneItemOperations",
     "HistorySelectionGeometryOperations",
     "RestoreAddedBondStackingCommand",
+    "RestoreDeletedStructureSelectionCommand",
+    "RestorePastedSelectionCommand",
     "SetAnnotationSettingsCommand",
     "SetAtomAnnotationCommand",
     "SetNoteTextCommand",

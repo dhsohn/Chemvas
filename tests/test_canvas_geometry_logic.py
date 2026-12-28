@@ -10,11 +10,54 @@ from chemvas.ui.canvas.canvas_geometry_logic import (
     line_rect_clip_t,
     ray_rect_exit_distance,
     segment_intersection_t,
+    shortcut_mark_offset,
 )
 from tests.subprocess_support import CHILD_TIMEOUT
 
 
 class CanvasGeometryLogicTest(unittest.TestCase):
+    def test_crowded_marks_keep_the_preferred_point_unless_occupied(self) -> None:
+        def place(obstacles, **options):
+            return shortcut_mark_offset(
+                (0, 0),
+                (-1, -1, 1, 1),
+                obstacles,
+                bond_length=20,
+                click_offset=lambda x, y: (8 * x, 8 * y),
+                **options,
+            )
+
+        self.assertEqual(place([]), (8, -8))
+        self.assertEqual(place([], preferred=(4, -6)), (4, -6))
+        self.assertEqual(
+            place([], preferred=(4, -6), blocked=lambda x, y: True), (4, -6)
+        )
+        self.assertEqual(
+            place([(3, -7, 5, -5)], preferred=(4, -6), blocked=lambda x, y: True),
+            (8, -8),
+        )
+
+    def test_full_compass_uses_nearby_space_away_from_other_ink(self) -> None:
+        occupied = [
+            (x - 1, y - 1, x + 1, y + 1)
+            for x in (-8, 0, 8)
+            for y in (-8, 0, 8)
+            if x or y
+        ]
+        # A distant mark should not push the next one further away.
+        occupied.append((99, 99, 101, 101))
+        dx, dy = shortcut_mark_offset(
+            (0, 0),
+            (-1, -1, 1, 1),
+            occupied,
+            bond_length=20,
+            click_offset=lambda x, y: (8 * x, 8 * y),
+            blocked=lambda x, y: x != 0 or y <= 0,
+        )
+        self.assertEqual(dx, 0)
+        self.assertGreater(dy, 10)
+        self.assertLess(dy, 20)
+
     def test_line_rect_clip_t_handles_crossing_parallel_and_disjoint_cases(
         self,
     ) -> None:

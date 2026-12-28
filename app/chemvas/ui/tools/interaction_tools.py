@@ -4,6 +4,7 @@ from typing import override
 
 from PyQt6.QtCore import Qt
 
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.scene.mark_item_access import find_atom_for_mark_for
 from chemvas.ui.scene.scene_decoration_access import add_mark_for, add_mark_for_atom_for
 from chemvas.ui.tools.tool_base import Tool
@@ -25,6 +26,9 @@ class MarkTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         pos = self.context.scene_pos_from_event(event)
+        item = self.context.item_at_event(event)
+        if is_caption_at(item, pos):
+            return True
         atom_id = find_atom_for_mark_for(self.canvas, pos)
         if atom_id is not None:
             add_mark_for_atom_for(self.canvas, atom_id, pos)

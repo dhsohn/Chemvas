@@ -24,7 +24,7 @@ import hashlib
 import re
 import xml.etree.ElementTree as ET
 from copy import deepcopy
-from typing import TYPE_CHECKING, cast
+from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.domain.document import MAX_DOCUMENT_BYTES
 from chemvas.domain.document.cdxml_source import (
@@ -32,6 +32,8 @@ from chemvas.domain.document.cdxml_source import (
     parse_native_xml,
     reject_unsafe_cdxml_declarations,
 )
+from chemvas.domain.document.sheet import sheet_dimensions_points
+from chemvas.features.cdxml_document import bound_snapshot_state
 from chemvas.features.cdxml_reference_policy import REFERENCE_KEYS
 
 if TYPE_CHECKING:
@@ -145,7 +147,7 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
         raise ValueError(
             f"Edited CDXML page is not a single-page native document: {exc}"
         ) from exc
-    _take_page_source(edited_root, raw, index)
+    provenance = _take_page_source(edited_root, raw, index)
     original = pages[index]
     replacement = edited_root.find("page")
     assert replacement is not None
@@ -169,6 +171,7 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
         index,
         identified=original.get("id") is not None,
     )
+    _restore_legacy_page_size(edited, original, replacement, provenance)
     position = list(root).index(original)
     replacement.tail = original.tail
     root.remove(original)
@@ -189,6 +192,49 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
     return result
 
 
+def apply_extracted_page_size(page: ET.Element, state: dict[str, Any]) -> None:
+    """Write only a deliberate sheet resize, keeping the drawing origin fixed."""
+
+    def dimensions(settings: dict[str, Any]) -> tuple[float, float]:
+        return sheet_dimensions_points(
+            settings["sheet_size"],
+            settings["sheet_orientation"],
+            settings.get("sheet_custom_size_mm"),
+        )
+
+    source = state["cdxml_source"]
+    width, height = dimensions(state["settings"])
+    if (width, height) == dimensions(source["baseline"]["settings"]):
+        return
+    x, y = source["offset"]
+    bounds = x - width / 2, y - height / 2, x + width / 2, y + height / 2
+    page.set("Width", str(width))
+    page.set("Height", str(height))
+    page.set("BoundingBox", " ".join(map(str, bounds)))
+
+
+def _restore_legacy_page_size(
+    edited: bytes, original: ET.Element, replacement: ET.Element, provenance: str
+) -> None:
+    # Earlier saves recorded a resize only in the editing snapshot. Preserve
+    # native edits and never carry a snapshot into the merged document.
+    if any(
+        original.get(key) != replacement.get(key)
+        for key in ("Width", "Height", "BoundingBox")
+    ):
+        return
+    try:
+        state = bound_snapshot_state(edited)
+    except (ValueError, ArithmeticError, RecursionError):
+        # Replacement has always accepted native pages without a usable snapshot.
+        return
+    if state is None or "cdxml_source" not in state:
+        return
+    source = ET.fromstring(state["cdxml_source"]["xml"])
+    if source.get(PAGE_SOURCE_ATTRIBUTE) == provenance:
+        apply_extracted_page_size(replacement, state)
+
+
 def _page_attributes(root: ET.Element, digest: str, number: int) -> dict[str, str]:
     return {**root.attrib, PAGE_SOURCE_ATTRIBUTE: f"{digest}:{number}"}
 
@@ -206,7 +252,7 @@ def _reject_page_source(root: ET.Element, what: str) -> None:
         )
 
 
-def _take_page_source(edited_root: ET.Element, raw: bytes, index: int) -> None:
+def _take_page_source(edited_root: ET.Element, raw: bytes, index: int) -> str:
     """Remove the edited page's provenance after checking it names this page.
 
     The edit must come from page ``index`` of exactly ``raw``. An edit of an
@@ -237,6 +283,7 @@ def _take_page_source(edited_root: ET.Element, raw: bytes, index: int) -> None:
             f"Edited CDXML page was extracted from page {match[2]}, not page "
             f"{number}. The document was not changed."
         )
+    return value
 
 
 def _parse_document(raw: bytes, what: str) -> ET.Element:
@@ -565,6 +612,7 @@ __all__ = [
     "MAX_NESTING_DEPTH",
     "MAX_PAGES",
     "PAGE_SOURCE_ATTRIBUTE",
+    "apply_extracted_page_size",
     "replace_page",
     "split_pages",
 ]

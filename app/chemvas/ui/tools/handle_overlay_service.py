@@ -4,6 +4,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QPointF
 
+from chemvas.domain.document import VALID_ARROW_KINDS, VALID_CURVED_ARROW_KINDS
 from chemvas.ui.annotations.records import require_shape_record_for, shape_rect_of
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items
 from chemvas.ui.scene.scene_item_access import add_item_to_canvas_scene
@@ -30,6 +31,31 @@ from chemvas.ui.tools.handle_state import (
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+def show_handles_for(canvas: CanvasView, item) -> None:
+    """Show the item's handles at its current geometry."""
+    overlay = canvas.services.handle_overlay_service
+    kind = item.data(0)
+    if kind == "orbital":
+        overlay.show_orbital_handles(item)
+    elif kind == "shape":
+        overlay.show_shape_handles(item)
+    elif kind in VALID_CURVED_ARROW_KINDS:
+        overlay.show_curved_handles(item)
+    elif kind in VALID_ARROW_KINDS:
+        overlay.show_endpoint_handles(item)
+
+
+def refresh_visible_handles_for(canvas: CanvasView) -> None:
+    """After selection refresh, rebuild only the handles still on display.
+
+    Wait for the whole transform so snapped endpoints see their neighbours'
+    final positions. Lightweight history canvases have no handle state.
+    """
+    handles = getattr(getattr(canvas, "runtime_state", None), "handle_state", None)
+    if handles is not None and handles.target is not None and handles.active_handles:
+        show_handles_for(canvas, handles.target)
 
 
 class HandleOverlayService:
@@ -124,4 +150,4 @@ class HandleOverlayService:
         return add_item_to_canvas_scene(self.canvas, handle)
 
 
-__all__ = ["HandleOverlayService"]
+__all__ = ["HandleOverlayService", "refresh_visible_handles_for", "show_handles_for"]

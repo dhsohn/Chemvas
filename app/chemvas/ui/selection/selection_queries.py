@@ -241,6 +241,10 @@ def selection_items_for_copy_for(canvas) -> list:
             items, seen, item, excluded_kinds=COPY_SELECTION_EXCLUDED_KINDS
         ):
             return
+        # The orbital measures all its lobes. The export scope expands them
+        # for painting, so their rotated hit rectangles need not be copied.
+        if item.data(0) == "orbital":
+            return
         child_items = getattr(item, "childItems", None)
         if not callable(child_items):
             return

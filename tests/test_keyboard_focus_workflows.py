@@ -12,7 +12,7 @@ from chemvas.ui.window.main_window_ports import (
     set_zoom_percent_for_window,
 )
 from chemvas.ui.window.main_window_status_service import _ZoomPercentButton
-from tests.gui_workflow_support import _click, _tool
+from tests.gui_workflow_support import _click, _tool, activate
 from tests.gui_workflow_support import app as app
 from tests.gui_workflow_support import fresh_window as fresh_window
 from tests.gui_workflow_support import qt_errors as qt_errors
@@ -212,6 +212,48 @@ def test_zoom_dialog_accepts_enter_from_its_text_field(fresh_window):
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
 
 
+@pytest.mark.parametrize("accept", [False, True])
+def test_zoom_dialog_keeps_the_live_note_selection_and_text_undo(fresh_window, accept):
+    window, canvas = fresh_window
+    _tool(window, "note")
+    _click(canvas, QPointF(0, 0))
+    QTest.keyClicks(canvas, "Pd/C")
+    control = Qt.KeyboardModifier.ControlModifier
+    QTest.keyClick(canvas, Qt.Key.Key_A, control)
+    note = canvas.runtime_state.note_items()[0]
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    before = current_zoom_percent_for_window(window)
+    seen = []
+
+    def finish():
+        dialog = QApplication.activeModalWidget()
+        seen.append(dialog.windowTitle())
+        if accept:
+            dialog.findChild(QSpinBox, "zoomPercentSpin").setValue(172)
+            dialog.accept()
+        else:
+            dialog.reject()
+
+    button = window.findChild(_ZoomPercentButton)
+    QTimer.singleShot(80, finish)
+    QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
+    QApplication.processEvents()
+    assert seen == ["Set Zoom"]
+    assert current_zoom_percent_for_window(window) == (172 if accept else before)
+    assert note.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+    history.verify_stack_snapshot(stacks)
+    # Offscreen may leave the application inactive after the modal closes.
+    activate(window)
+    QApplication.processEvents()
+    assert note.hasFocus() and note.textCursor().selectedText() == "Pd/C"
+    QTest.keyClicks(canvas, "EtOH")
+    assert note.toPlainText() == "EtOH"
+    QTest.keyClick(canvas, Qt.Key.Key_Z, control)
+    assert note.toPlainText() == "Pd/C"
+    history.verify_stack_snapshot(stacks)
+
+
 def test_zoom_percent_mouse_single_double_contract_is_unchanged(app):
     calls = []
     button = _ZoomPercentButton(
@@ -227,6 +269,49 @@ def test_zoom_percent_mouse_single_double_contract_is_unchanged(app):
     button._emit_single()
     assert calls == ["single", "double"]
     button.close()
+
+
+def test_zoom_percent_click_after_dialog_took_release_still_resets(app):
+    calls = []
+    button = _ZoomPercentButton(
+        lambda: calls.append("single"), lambda: calls.append("double")
+    )
+    button.show()
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    QTest.mouseDClick(button, Qt.MouseButton.LeftButton)
+    # Set Zoom opens on the second press and can take the release.
+    QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+    button._emit_single()
+    assert calls == ["double", "single"]
+    button.close()
+
+
+def test_zoom_percent_dragging_off_the_button_cancels_the_click(app):
+    calls = []
+    button = _ZoomPercentButton(
+        lambda: calls.append("single"), lambda: calls.append("double")
+    )
+    button.show()
+    outside = button.rect().topRight() * 2
+    QTest.mousePress(button, Qt.MouseButton.LeftButton)
+    QTest.mouseMove(button, outside)
+    QTest.mouseRelease(button, Qt.MouseButton.LeftButton, pos=outside)
+    button._emit_single()
+    assert not calls
+    button.close()
+
+
+def test_fit_overrides_pending_zoom_percent_reset(fresh_window):
+    window, canvas = fresh_window
+    set_zoom_percent_for_window(window, 175)
+    status = window.services.status_service
+    QTest.mouseClick(status.zoom_label, Qt.MouseButton.LeftButton)
+    QTest.mouseClick(status.zoom_fit_button, Qt.MouseButton.LeftButton)
+    fitted = current_zoom_percent_for_window(window)
+    assert canvas.runtime_state.input_view_state.sheet_fit_limit is not None
+    status.zoom_label._emit_single()
+    assert current_zoom_percent_for_window(window) == fitted
+    assert canvas.runtime_state.input_view_state.sheet_fit_limit is not None
 
 
 def test_zoom_percent_cpp_click_invokes_single_once(app):

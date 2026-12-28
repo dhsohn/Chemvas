@@ -1926,6 +1926,78 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
             "Unsupported file type. Open a .cdxml or .mol file.",
         )
 
+    def test_mol_round_trips_keep_unbonded_ions_at_the_same_distance(self) -> None:
+        source = MoleculeModel()
+        source.add_atom("Na", -2.25, -0.75)
+        source.add_atom("Cl", 2.25, 0.75)
+        charges = {0: {"formal_charge": 1}, 1: {"formal_charge": -1}}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "salt.mol"
+            path.write_text(write_molfile(source, atom_annotations=charges))
+            for index in range(3):
+                self.assertTrue(
+                    self.service.load_canvas_from_path(
+                        self.window, str(path), target_provider=lambda: self.window
+                    )
+                )
+                canvas = active_canvas_for_window(self.window)
+                length = canvas.renderer.style.bond_length_px
+                a, b = canvas.model.atoms.values()
+                self.assertAlmostEqual(b.x - a.x, 3 * length)
+                self.assertAlmostEqual(b.y - a.y, length)
+                canvas.services.selection.select_all()
+                path = Path(temp_dir) / f"salt-{index}.mol"
+                messages = self._export_mol_through_dialog(path, selected_only=True)
+                messages.warning.assert_not_called()
+                exported = parse_molfile(path.read_text())
+                self.assertEqual(exported.atom_annotations, charges)
+                self.assertEqual(exported.bonds, [])
+                a, b = exported.atoms.values()
+                self.assertAlmostEqual(b.x - a.x, 4.5)
+                self.assertAlmostEqual(b.y - a.y, 1.5)
+
+    def test_mol_isolated_carbon_is_visible_and_exportable(self) -> None:
+        source = MoleculeModel()
+        source.add_atom("C", 0.0, 0.0)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "carbon.mol"
+            path.write_text(write_molfile(source))
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window, str(path), target_provider=lambda: self.window
+                )
+            )
+            canvas = active_canvas_for_window(self.window)
+            self.assertIn(0, canvas.runtime_state.atom_graphics_state.atom_items)
+            canvas.services.selection.select_all()
+            svg = path.with_suffix(".svg")
+            canvas.services.canvas_document_session_service.export_figure(
+                str(svg), fmt="svg", scope="selection"
+            )
+            self.assertIn("<svg", svg.read_text(encoding="utf-8"))
+
+    def test_mol_shows_annotated_isolated_carbons_and_keeps_bonded_carbons_implicit(
+        self,
+    ) -> None:
+        source = MoleculeModel()
+        for x in range(4):
+            source.add_atom("C", x * 30.0, 0.0)
+        source.add_bond(1, 2)
+        annotations = {0: {"formal_charge": -1}, 3: {"radical_electrons": 2}}
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "mixed.mol"
+            path.write_text(write_molfile(source, atom_annotations=annotations))
+            self.assertTrue(
+                self.service.load_canvas_from_path(
+                    self.window, str(path), target_provider=lambda: self.window
+                )
+            )
+            canvas = active_canvas_for_window(self.window)
+            self.assertEqual(
+                set(canvas.runtime_state.atom_graphics_state.atom_items), {0, 3}
+            )
+            self.assertEqual(canvas.model.atom_annotations, annotations)
+
     def test_load_canvas_from_path_imports_mol_as_untitled_document(self) -> None:
         source = MoleculeModel()
         a = source.add_atom("C", 0.0, 0.0)

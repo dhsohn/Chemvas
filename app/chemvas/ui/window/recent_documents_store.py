@@ -31,6 +31,17 @@ def _target(path: Path | None) -> Path:
     return path if path is not None else recent_documents_file()
 
 
+def _recent_path_key(path: str) -> str:
+    """Group hard-link aliases without persisting an identity across saves."""
+    with contextlib.suppress(OSError):
+        info = os.stat(path)
+        if info.st_nlink > 1 and info.st_ino:
+            return f"{info.st_dev}:{info.st_ino}"
+    # Keep path-based comparison for missing files and volumes that do not
+    # expose a usable file number.
+    return normalized_path_key(path)
+
+
 def load_recent(*, path: Path | None = None) -> list[str]:
     target = _target(path)
     try:
@@ -38,7 +49,7 @@ def load_recent(*, path: Path | None = None) -> list[str]:
     except (OSError, ValueError):
         return []
     supported = [entry for entry in from_json(data) if is_recent_document_path(entry)]
-    return prune_missing(supported, exists=os.path.exists, path_key=normalized_path_key)
+    return prune_missing(supported, exists=os.path.isfile, path_key=_recent_path_key)
 
 
 def save_recent(paths: list[str], *, path: Path | None = None) -> None:
@@ -55,7 +66,7 @@ def record_recent(new_path: str, *, path: Path | None = None) -> list[str]:
     updated = add_recent(
         load_recent(path=target),
         absolute_document_path(new_path),
-        path_key=normalized_path_key,
+        path_key=_recent_path_key,
     )
     save_recent(updated, path=target)
     return updated

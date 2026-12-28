@@ -1,7 +1,9 @@
 """Selection transforms stay in sync across the Edit menu and Select page."""
 
-from PyQt6.QtCore import QPointF
-from PyQt6.QtWidgets import QMenuBar, QSpinBox, QToolButton
+import pytest
+from PyQt6.QtCore import QPointF, Qt
+from PyQt6.QtTest import QTest
+from PyQt6.QtWidgets import QApplication, QMenuBar, QSpinBox, QToolButton
 
 from chemvas.ui.window.main_window_ports import active_tool_name_for_window
 from tests.gui_workflow_support import _click, populate
@@ -47,3 +49,68 @@ def test_edit_rotate_switches_the_canvas_to_the_select_tool(drawing):
     assert rotate_button.isVisibleTo(window)
     _click(canvas, QPointF(160, 100))
     assert_transforms_enabled(False)
+
+
+@pytest.mark.parametrize("tool", ["bond", "select"])
+def test_rotate_menu_takes_an_angle_without_sending_digits_to_the_drawing(
+    drawing, tool
+):
+    window, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool(tool)
+    populate(canvas, "bond")
+    canvas.services.selection.select_all()
+    canvas.setFocus()
+    history = canvas.services.history_service.state.history
+    size = len(history)
+
+    def positions():
+        return [(atom.x, atom.y) for atom in canvas.model.atoms.values()]
+
+    before = positions()
+    _menu_action(window, "Edit", "Rotate...").trigger()
+    QApplication.processEvents()
+    angle = window.findChild(QSpinBox, "rotateAngleInput")
+    assert angle.hasFocus()
+    QTest.keyClicks(QApplication.focusWidget(), "90")
+    assert angle.value() == 90
+    assert positions() == before
+    assert len(history) == size
+    QTest.keyClick(QApplication.focusWidget(), Qt.Key.Key_Return)
+    QApplication.processEvents()
+    assert canvas.hasFocus()
+    assert len(history) == size + 1
+    assert len(canvas.model.bonds) == 1
+    (x0, y0), (x1, y1) = positions()
+    (u0, v0), (u1, v1) = before
+    assert abs(x1 - x0) == pytest.approx(abs(v1 - v0))
+    assert abs(y1 - y0) == pytest.approx(abs(u1 - u0))
+    QTest.keyClick(canvas, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert positions() == before
+
+
+@pytest.mark.parametrize("finish", ["cancel", "button"])
+def test_leaving_angle_input_returns_shortcuts_to_the_canvas(drawing, finish):
+    window, canvas = drawing
+    populate(canvas, "bond")
+    canvas.services.selection.select_all()
+    _menu_action(window, "Edit", "Rotate...").trigger()
+    QApplication.processEvents()
+    angle = window.findChild(QSpinBox, "rotateAngleInput")
+    history = canvas.services.history_service.state.history
+    size = len(history)
+    QTest.keyClicks(angle, "60")
+    if finish == "cancel":
+        QTest.keyClick(angle, Qt.Key.Key_Escape)
+    else:
+        button = window.findChild(QToolButton, "rotateApplyButton")
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert len(history) == size + 1
+    QApplication.processEvents()
+    assert canvas.hasFocus()
+    if finish == "button":
+        QTest.keyClick(
+            QApplication.focusWidget(),
+            Qt.Key.Key_Z,
+            Qt.KeyboardModifier.ControlModifier,
+        )
+    assert len(history) == size

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from chemvas.ui.molecule.structure_geometry_logic import compute_dimethyl_endpoints
 from chemvas.ui.molecule.structure_growth_build_service import (
     StructureGrowthBuildActions,
 )
@@ -9,6 +10,12 @@ def structure_growth_build_actions_for(service) -> StructureGrowthBuildActions:
     return StructureGrowthBuildActions(
         atom_point=service.atom_point,
         sprout_bond_endpoint=service.sprout_bond_endpoint,
+        dimethyl_endpoints=lambda atom_id, preferred: compute_dimethyl_endpoints(
+            atom_id,
+            (preferred.x(), preferred.y()),
+            atoms=service.canvas.model.atoms,
+            bonds=service.canvas.model.bonds,
+        ),
         add_bond_between_points=service.add_bond_between_points,
         add_benzene_ring=service.add_benzene_ring,
         has_atom=service.has_atom,

@@ -19,11 +19,10 @@ from chemvas.features.insertion import (
 )
 from chemvas.features.selection import choose_mark_atom
 from chemvas.ui.annotations.state import mark_state_dict_for, scene_item_history_state
-from chemvas.ui.canvas.canvas_geometry_logic import shortcut_mark_offset
 from chemvas.ui.canvas.canvas_hit_testing_service import scene_items_in_rect_for_canvas
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
-from chemvas.ui.canvas.graphics_items import AtomLabelItem
+from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     ChangeAtomLabelCommand,
@@ -101,7 +100,6 @@ class CanvasMarkSceneService:
                     )
                     if item is None:
                         raise RuntimeError("Failed to create the charge mark.")
-                    self._place_shortcut_mark(atom_id, item)
                     self.sync_marks_for_atom(atom_id)
                     command = AddSceneItemsCommand.from_items(
                         item_states=[mark_state_dict_for(self.canvas, item)],
@@ -161,53 +159,19 @@ class CanvasMarkSceneService:
                 commands.append(command)
         return commands
 
-    @staticmethod
-    def _mark_ink_rect(item) -> QRectF:
-        if isinstance(item, AtomLabelItem):
-            return item.mapToScene(item.glyph_path()).boundingRect()
-        return item.sceneBoundingRect()
-
-    def _place_shortcut_mark(self, atom_id: int, item) -> None:
-        atom = self.canvas.model.atom_for_id(atom_id)
-        if atom is None:
-            return
-        origin = QPointF(atom.x, atom.y)
-        center = self.canvas.services.scene_decoration_build_service.mark_center(item)
-        local_ink = self._mark_ink_rect(item).translated(-center)
-
-        def bounds(rect):
-            return rect.left(), rect.top(), rect.right(), rect.bottom()
-
-        def tuple_offset(x, y):
-            offset = self.mark_offset_from_click(
-                atom_id, QPointF(x, y), kind=item.data(1)["kind"]
-            )
-            return offset.x(), offset.y()
-
-        dx, dy = shortcut_mark_offset(
-            (atom.x, atom.y),
-            bounds(local_ink),
-            [
-                bounds(self._mark_ink_rect(other))
-                for other in self.marks.get_for_atom(atom_id) or []
-                if other is not item
-            ],
-            bond_length=self.canvas.renderer.style.bond_length_px,
-            click_offset=tuple_offset,
+    def _new_mark_offset(self, atom_id: int, pos: QPointF, kind: str) -> QPointF:
+        """Use the same free position for hover, click and shortcut additions."""
+        preferred = self.mark_offset_from_click(atom_id, pos, kind=kind)
+        if len(self.canvas.model.atoms) == 1 and not self.marks.get_for_atom(atom_id):
+            return preferred
+        return self.canvas.render_context.geometry.free_mark_offset(
+            atom_id, preferred, kind=kind
         )
-        offset = QPointF(dx, dy)
-        center = origin + offset
-        self.canvas.services.scene_decoration_build_service.set_mark_center(
-            item, center
-        )
-        data = dict(item.data(1))
-        data.update(dx=offset.x(), dy=offset.y())
-        item.setData(1, data)
 
     def find_atom_for_mark(
         self, pos: QPointF, *, kind: str | None = None
     ) -> int | None:
-        """Bind on a label or its own mark-placement corridor, not blank space."""
+        """A visible bound sign identifies its atom even nearer another label."""
         base_radius = self.canvas.renderer.style.bond_length_px * 0.35
         tolerance = max(
             self.canvas.renderer.style.bond_length_px * 0.05,
@@ -223,6 +187,13 @@ class CanvasMarkSceneService:
                 base_radius * 2,
             ),
         ):
+            if item.data(0) == "mark" and item_export_bounds(item).contains(pos):
+                owner = item.data(1).get("atom_id")
+                if (
+                    owner is not None
+                    and self.canvas.model.atom_for_id(owner) is not None
+                ):
+                    return owner
             if item.data(0) != "atom":
                 continue
             atom_id = item.data(1)
@@ -290,7 +261,7 @@ class CanvasMarkSceneService:
         if atom is None:
             return None
         kind = kind or self.canvas.runtime_state.tool_settings_state.mark_kind
-        offset = self.mark_offset_from_click(atom_id, click_pos, kind=kind)
+        offset = self._new_mark_offset(atom_id, click_pos, kind)
         center = QPointF(atom.x + offset.x(), atom.y + offset.y())
         if self.scene_decoration_service is None:
             return None
@@ -408,7 +379,8 @@ class CanvasMarkSceneService:
         atom = self.canvas.model.atom_for_id(atom_id)
         if atom is None:
             return QPointF(pos)
-        offset = self.mark_offset_from_click(atom_id, pos, kind=kind)
+        mark_kind = kind or self.canvas.runtime_state.tool_settings_state.mark_kind
+        offset = self._new_mark_offset(atom_id, pos, mark_kind)
         return QPointF(atom.x + offset.x(), atom.y + offset.y())
 
 

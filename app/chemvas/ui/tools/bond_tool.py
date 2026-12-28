@@ -8,7 +8,9 @@ from PyQt6.QtGui import QColor, QFont, QPainterPath, QPen
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsSimpleTextItem
 
 from chemvas.shell.palette import PALETTE
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items
 from chemvas.ui.molecule.bond_preview_access import (
     add_bond_preview_items_for,
@@ -188,6 +190,8 @@ class BondTool(Tool):
         label = QGraphicsPathItem(path)
         label.setPen(QPen(QColor(PALETTE["checked_border"]), 0.75))
         label.setBrush(QColor(PALETTE["checked_bg"]))
+        label.setData(0, "bond_preview")
+        text.setData(0, "bond_preview")
         text.setParentItem(label)
         text.setPos(rect.center() - text_rect.center())
         label.setFlag(QGraphicsItem.GraphicsItemFlag.ItemIgnoresTransformations)
@@ -237,13 +241,11 @@ class BondTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         self._clear_existing_selection()
-        press_pos = self.context.scene_pos_from_event(event)
-        atom_id = self.context.find_atom_near(
-            press_pos.x(),
-            press_pos.y(),
-            self.canvas.renderer.style.bond_length_px * BOND_PICK_RADIUS_RATIO,
-        )
-        item = self.context.item_at_event(event)
+        press_pos = self._drag_scene_pos(event, press=True)
+        target = self._pointer_target(press_pos)
+        if target is None:
+            return True
+        item, atom_id = target
         if item is None:
             item = self.context.preferred_structure_item_at_scene_pos(press_pos)
         nearby_bond_id = None
@@ -263,29 +265,48 @@ class BondTool(Tool):
             return self._apply_active_style_to_bond(press_bond_id)
         self._press_scene_pos = press_pos
         self._previewed_chain = None
-        self._start_pos = self._snap_to_atom(self._press_scene_pos)
+        self._start_pos = self._snap_to_atom(press_pos, atom_id)
         self._chain_anchor = chain_anchor_neighbor(
             self.canvas.model, self._start_atom_id
         )
         self._set_preview_items(self._start_pos, self._start_pos)
         return True
 
+    def _click_endpoint(self, pos: QPointF) -> QPointF | None:
+        if self._start_pos is None or not is_short_bond_gesture(
+            (self._press_scene_pos.x(), self._press_scene_pos.y())
+            if self._press_scene_pos is not None
+            else None,
+            (pos.x(), pos.y()),
+            self.canvas.renderer.style.bond_length_px,
+        ):
+            return None
+        return default_bond_endpoint_for(
+            self.canvas, self._start_pos, self._start_atom_id
+        )
+
     @override
     def on_mouse_move(self, event) -> bool:
         if self._start_pos is None:
             return False
-        if self._chain_mode(event):
-            chain = self._zigzag_chain(self.context.scene_pos_from_event(event))
+        pos = self._drag_scene_pos(event)
+        target = self._pointer_target(pos)
+        if target is None:
+            self._clear_preview_items()
+            self._previewed_chain = None
+            return True
+        _, atom_id = target
+        click_end = self._click_endpoint(pos)
+        if click_end is None and self._chain_mode(event):
+            chain = self._zigzag_chain(pos)
             if chain is not None:
                 self._set_chain_preview(chain)
                 self._previewed_chain = True
                 self.canvas.viewport().update()
                 return True
-        current_pos = self._snap_to_atom(
-            self.context.scene_pos_from_event(event),
-            ignore_start=True,
+        snapped = (
+            click_end if click_end is not None else self._drag_endpoint(pos, atom_id)
         )
-        snapped = self._snap_endpoint(self._start_pos, current_pos)
         # Atom targets keep their exact geometry; they are not angle snaps.
         target_atom = self.context.find_atom_near(
             snapped.x(),
@@ -293,7 +314,9 @@ class BondTool(Tool):
             bond_endpoint_tolerance(self.canvas),
         )
         self._set_preview_items(self._start_pos, snapped, target_atom)
-        self._previewed_chain = False
+        # A tiny movement has not established a drag mode. A fast Shift-drag
+        # can still end far away without another move event.
+        self._previewed_chain = None if click_end is not None else False
         self._angle_guide = (
             ((self._start_pos.x(), self._start_pos.y()), (snapped.x(), snapped.y()))
             if target_atom is None and snapped != self._start_pos
@@ -310,14 +333,14 @@ class BondTool(Tool):
             # Only the left release that began the gesture ends it; another
             # button released mid-drag must not commit the unfinished bond.
             return False
-        release_pos = self.context.scene_pos_from_event(event)
-        short_gesture = is_short_bond_gesture(
-            (self._press_scene_pos.x(), self._press_scene_pos.y())
-            if self._press_scene_pos is not None
-            else None,
-            (release_pos.x(), release_pos.y()),
-            self.canvas.renderer.style.bond_length_px,
-        )
+        release_pos = self._drag_scene_pos(event)
+        target = self._pointer_target(release_pos)
+        if target is None:
+            self._clear_preview_items()
+            self._reset_gesture()
+            return True
+        _, atom_id = target
+        end_pos = self._click_endpoint(release_pos)
         # Commit what the last preview showed: Shift may change after the final
         # move (no event follows), and the release's modifiers must not win.
         commit_chain = (
@@ -325,18 +348,14 @@ class BondTool(Tool):
             if self._previewed_chain is not None
             else self._chain_mode(event)
         )
-        if not short_gesture and commit_chain:
+        if end_pos is None and commit_chain:
             try:
                 self._commit_chain(release_pos)
             finally:
                 self._reset_gesture()
             return True
-        end_pos = self._snap_to_atom(release_pos, ignore_start=True)
-        end_pos = self._snap_endpoint(self._start_pos, end_pos)
-        if short_gesture:
-            end_pos = default_bond_endpoint_for(
-                self.canvas, self._start_pos, self._start_atom_id
-            )
+        if end_pos is None:
+            end_pos = self._drag_endpoint(release_pos, atom_id)
         self._clear_preview_items()
         settings = self.canvas.runtime_state.tool_settings_state
         add_bond_between_points_for(
@@ -349,12 +368,31 @@ class BondTool(Tool):
         self._reset_gesture()
         return True
 
-    def _snap_to_atom(self, pos, ignore_start: bool = False):
-        atom_id = self.context.find_atom_near(
+    def _pointer_target(
+        self, pos: QPointF
+    ) -> tuple[QGraphicsItem | None, int | None] | None:
+        # A label can extend past the atom's pick radius and even into a
+        # nearby bond's. Use the same visible label hit as hover.
+        item = self.context.item_at_scene_pos(pos)
+        if is_caption_at(item, pos):
+            return None
+        if isinstance(item, AtomLabelItem) and item.data(0) == "atom":
+            atom_id = item.data(1)
+            if isinstance(atom_id, int) and atom_id in self.canvas.model.atoms:
+                return item, atom_id
+        return item, self.context.find_atom_near(
             pos.x(),
             pos.y(),
             self.canvas.renderer.style.bond_length_px * BOND_PICK_RADIUS_RATIO,
         )
+
+    def _drag_endpoint(self, pos: QPointF, atom_id: int | None) -> QPointF:
+        end = self._snap_to_atom(pos, atom_id, ignore_start=True)
+        return self._snap_endpoint(self._start_pos, end)
+
+    def _snap_to_atom(
+        self, pos: QPointF, atom_id: int | None, *, ignore_start: bool = False
+    ) -> QPointF:
         bond_id = None
         if atom_id is None:
             bond_id = self.context.find_bond_near(

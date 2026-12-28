@@ -14,6 +14,7 @@ from chemvas.ui.window.main_window_ports import (
     cut_selection_for_window,
     group_selection_for_window,
     paste_selection_for_window,
+    set_zoom_percent_for_window,
 )
 from tests.document_file_helpers import read_document
 from tests.gui_workflow_support import app as app
@@ -370,6 +371,102 @@ def test_other_keyboard_document_edits_do_not_keep_stale_gesture(
     assert canvas.services.canvas_document_session_service.snapshot_state() == expected
 
 
+@pytest.mark.parametrize(
+    "kind", ["line", "shape", "move", "perspective", "delete", "bond"]
+)
+def test_middle_click_during_left_drag_keeps_edit_pending(drawing, qt_errors, kind):
+    _window, canvas = drawing
+    point, item = populate(canvas, kind)
+    history = canvas.services.history_service
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    initial = snapshot()
+    stacks = history.capture_stack_snapshot()
+    end = start_drag(canvas, kind, point, item)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.MiddleButton, pos=end)
+    try:
+        assert tool.has_active_gesture
+        history.verify_stack_snapshot(stacks)
+    finally:
+        release(canvas, canvas.mapFromScene(QPointF(-15, 75)))
+    assert not qt_errors
+    assert not tool.has_active_gesture
+    finished = snapshot()
+    assert finished != initial
+    history.undo()
+    assert snapshot() == initial
+    history.redo()
+    assert snapshot() == finished
+
+
+@pytest.mark.parametrize("kind", ["arrow", "line", "shape", "ts_bracket", "bond"])
+def test_zoom_before_stationary_release_preserves_the_drawn_geometry(
+    drawing, qt_errors, kind
+):
+    window, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool(kind)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    results = []
+    view = canvas.viewport()
+    for zoom in (False, True):
+        set_zoom_percent_for_window(window, 285)
+        canvas.centerOn(0, 0)
+        start = canvas.mapFromScene(QPointF(40, -18))
+        end = canvas.mapFromScene(QPointF(48, 20))
+        QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(view, end)
+        if zoom:
+            preview_point = canvas.mapToScene(end)
+            QTest.keyClick(canvas, Qt.Key.Key_F5)
+            assert canvas.mapToScene(end) != preview_point
+        QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+        assert not qt_errors
+        results.append(snapshot())
+        assert results[-1] != before
+        canvas.services.history_service.undo()
+        assert snapshot() == before
+    assert results[1] == results[0]
+
+
+@pytest.mark.parametrize("kind", ["line_bold", "arc_180_left"])
+def test_shift_updates_a_stationary_drawing_preview(drawing, qt_errors, kind):
+    _window, canvas = drawing
+    tools = canvas.services.tool_mode_controller
+    if kind == "line_bold":
+        tools.set_line_kind(kind)
+    else:
+        tools.set_arrow_type(kind)
+    tool = canvas.services.tool_controller.active
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    start = canvas.mapFromScene(QPointF(-60, 0))
+    end = canvas.mapFromScene(QPointF(60, 10))
+    left = Qt.MouseButton.LeftButton
+    QTest.mousePress(canvas.viewport(), left, pos=start)
+    QTest.mouseMove(canvas.viewport(), end)
+    record = canvas.services.arrow_build_service.record
+    raw = record(tool._preview_item)
+    QTest.keyPress(canvas, Qt.Key.Key_Shift)
+    locked = record(tool._preview_item)
+    QTest.keyRelease(canvas, Qt.Key.Key_Shift)
+    unlocked = record(tool._preview_item)
+    history.verify_stack_snapshot(stacks)
+    QTest.mouseRelease(canvas.viewport(), left, pos=end)
+    assert not qt_errors
+    assert raw.kind == kind and raw.end[1] != raw.start[1]
+    if kind == "line_bold":
+        assert locked.end[1] == pytest.approx(locked.start[1])
+    else:
+        assert locked.kind == "arc_180_right"
+    assert unlocked == raw
+    (item,) = canvas.runtime_state.arrow_items()
+    assert record(item) == unlocked
+    history.undo()
+    assert not canvas.runtime_state.arrow_items()
+
+
 def test_shift_modifier_does_not_cancel_active_rotation(drawing, qt_errors):
     _window, canvas = drawing
     point, item = populate(canvas, "molecule")
@@ -460,6 +557,61 @@ def test_save_action_during_gesture_does_not_write_when_cancel_fails(
     canvas.services.history_service.verify_stack_snapshot(stacks)
     assert session.snapshot_state() != original
     release(canvas, end)
+
+
+def test_open_dialog_ends_drag_before_it_can_take_the_mouse_release(drawing, qt_errors):
+    window, canvas = drawing
+    point, _item = populate(canvas, "molecule")
+    session = canvas.services.canvas_document_session_service
+    original = session.snapshot_state()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    start_drag(canvas, "molecule", point)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    assert session.snapshot_state() != original
+    file_dialog = mock.Mock()
+
+    def cancel_open(*_args):
+        # The modal file picker receives the release instead of the canvas.
+        QTest.mouseRelease(window, Qt.MouseButton.LeftButton)
+        return "", ""
+
+    file_dialog.getOpenFileName.side_effect = cancel_open
+    actions = window.services.document_action_service
+    try:
+        assert not actions.load_canvas(window, file_dialog=file_dialog)
+        file_dialog.getOpenFileName.assert_called_once()
+        QTest.mouseMove(
+            canvas.viewport(), canvas.mapFromScene(QPointF(85, 20)), delay=20
+        )
+        assert not qt_errors
+        assert session.snapshot_state() == original
+        assert not tool.has_active_gesture
+        history.verify_stack_snapshot(stacks)
+    finally:
+        QTest.keyClick(canvas, Qt.Key.Key_Escape)
+
+
+def test_open_does_not_show_dialog_if_gesture_cancellation_fails(drawing):
+    window, canvas = drawing
+    point, _item = populate(canvas, "molecule")
+    end = start_drag(canvas, "molecule", point)
+    file_dialog = mock.Mock()
+    file_dialog.getOpenFileName.return_value = ("", "")
+    message_box = mock.Mock()
+    with mock.patch.object(
+        canvas.services.tool_controller.active,
+        "deactivate",
+        side_effect=RuntimeError("gesture cancellation failed"),
+    ):
+        assert not window.services.document_action_service.load_canvas(
+            window, file_dialog=file_dialog, message_box=message_box
+        )
+    release(canvas, end)
+    file_dialog.getOpenFileName.assert_not_called()
+    message_box.warning.assert_called_once()
+    assert message_box.warning.call_args.args[1] == "Open Error"
 
 
 def test_save_as_opens_dialog_after_gesture_cancelled(drawing, qt_errors, tmp_path):
@@ -612,3 +764,33 @@ def test_confirm_close_canvas_refuses_close_when_gesture_cancel_fails(
     canvas.services.history_service.verify_stack_snapshot(stacks)
     assert session.snapshot_state() != original
     release(canvas, end)
+
+
+@pytest.mark.parametrize("start_x", [0, -80, -150])
+def test_eraser_release_consumes_final_point_once(drawing, qt_errors, start_x):
+    _, canvas = drawing
+    canvas.services.structure_build_service.add_bond_between_points(
+        QPointF(), QPointF(20, 0), style="single", order=1
+    )
+    notes = canvas.services.note_controller
+    notes.create_text_note(QPointF(-5, -8), "End")
+    if start_x == -80:
+        notes.create_text_note(QPointF(-85, -8), "Start")
+    canvas.services.tool_mode_controller.set_tool("delete")
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    view = canvas.viewport()
+    button = Qt.MouseButton.LeftButton
+    QTest.mousePress(view, button, pos=canvas.mapFromScene(QPointF(start_x, 0)))
+    # A fast stroke can reach the endpoint without an intervening move.
+    QTest.mouseRelease(view, button, pos=canvas.mapFromScene(QPointF()))
+    after = snapshot()
+    assert after["notes"] == []
+    assert after["model"] == before["model"]
+    assert len(history.state.history) == count + 1
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after

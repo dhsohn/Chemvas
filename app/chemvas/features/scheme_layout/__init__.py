@@ -1,5 +1,6 @@
 """Explicit scheme layout and scoped presentation request contracts."""
 
+from .projections import retain_layout_artwork
 from .service import (
     MAX_LAYOUT_BLOCKS,
     MAX_LAYOUT_REFERENCES,
@@ -22,6 +23,7 @@ __all__ = [
     "LayoutRow",
     "is_plus_connector_note",
     "merged_layout_groups",
+    "retain_layout_artwork",
     "validate_layout_request",
     "wrap_layout_row",
 ]

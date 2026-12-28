@@ -30,6 +30,7 @@ from chemvas.ui.canvas.canvas_geometry_logic import (
     mark_clearance,
     mark_click_offset,
     mark_target_distance,
+    shortcut_mark_offset,
 )
 from chemvas.ui.canvas.canvas_geometry_logic import (
     line_rect_clip_t as line_rect_clip_t_helper,
@@ -369,7 +370,7 @@ class SceneGeometry:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return QPointF(0.0, 0.0)
-        return QPointF(
+        offset = QPointF(
             *mark_click_offset(
                 (atom.x, atom.y),
                 _xy(click_pos),
@@ -377,6 +378,84 @@ class SceneGeometry:
                 target_distance=lambda dx, dy: self.mark_target_distance_for_atom(
                     atom_id, dx, dy, kind
                 ),
+            )
+        )
+        label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
+        if not isinstance(label, AtomLabelItem):
+            return offset
+        ink = label.export_scene_bounding_rect()
+        if ink.isEmpty():
+            return offset
+        if kind in {"plus", "minus", "radical"}:
+            # Preserve compact spacing when the actual glyphs fit, even if
+            # their rectangles overlap. The pick halo is not painted.
+            center = QPointF(atom.x, atom.y) + offset
+            symbol = self.context.decorations.plain_mark_ink(kind).translated(center)
+            if not symbol.intersects(label.mapToScene(label.glyph_path())):
+                return offset
+            shift = mark_clearance_shift(
+                ink.adjusted(-1, -1, 1, 1),
+                symbol.boundingRect(),
+                offset.x(),
+                offset.y(),
+            )
+            return offset + QPointF(*shift)
+        if kind not in {"circled_plus", "circled_minus"}:
+            return offset
+        # The usual fractional clearance can put the circle through the label.
+        # Using the offset as the ray vector gives the scale needed to clear it.
+        scale = mark_target_distance(
+            (atom.x, atom.y),
+            _bounds(ink),
+            self.mark_clearance_for_kind(kind),
+            offset.x(),
+            offset.y(),
+        )
+        return offset * max(1.0, scale)
+
+    def free_mark_offset(
+        self, atom_id: int, preferred: QPointF, *, kind: str
+    ) -> QPointF:
+        """Try the new sign's preferred position before searching for clear ink."""
+        from chemvas.ui.export.export_scope import item_export_bounds
+
+        context = self.context
+        atom = context.model.atoms[atom_id]
+        existing = context.state.mark_registry.get_for_atom(atom_id) or []
+        local_ink = context.decorations.mark_footprint(kind)
+
+        def blocked(dx: float, dy: float) -> bool:
+            ink = local_ink.translated(atom.x + dx, atom.y + dy)
+            for other in context.scene.items(ink):
+                if other.data(0) == "bond":
+                    return True
+                if (
+                    other.data(0) == "mark"
+                    and other.data(1).get("atom_id") not in (None, atom_id)
+                    and ink.intersects(item_export_bounds(other))
+                ):
+                    return True
+                if (
+                    other.data(0) == "atom"
+                    and other.data(1) != atom_id
+                    and isinstance(other, AtomLabelItem)
+                    and ink.intersects(other.mapToScene(other.glyph_path()))
+                ):
+                    return True
+            return False
+
+        def tuple_offset(x: float, y: float) -> tuple[float, float]:
+            return _xy(self.mark_offset_from_click(atom_id, QPointF(x, y), kind=kind))
+
+        return QPointF(
+            *shortcut_mark_offset(
+                (atom.x, atom.y),
+                _bounds(local_ink.boundingRect()),
+                [_bounds(item_export_bounds(other)) for other in existing],
+                bond_length=context.renderer.style.bond_length_px,
+                click_offset=tuple_offset,
+                preferred=_xy(preferred),
+                blocked=blocked,
             )
         )
 

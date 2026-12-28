@@ -4,6 +4,8 @@ from typing import override
 
 from PyQt6.QtCore import Qt
 
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
+from chemvas.ui.selection.selection_queries import selected_scene_notes_for
 from chemvas.ui.tools.perspective_drag_logic import resolve_perspective_drag_update
 from chemvas.ui.tools.perspective_tool_controller import PerspectiveToolController
 from chemvas.ui.tools.tool_base import Tool
@@ -18,7 +20,7 @@ class PerspectiveTool(Tool):
         super().__init__("perspective", canvas, context=context)
         self._last_pos = None
         self._rotating = False
-        self._axis_lock = None
+        self._axis_lock: str | None = None
 
     @property
     @override
@@ -68,10 +70,23 @@ class PerspectiveTool(Tool):
             # click begins a fresh gesture.
             self._commit_active_rotation()
             return True
+        item = self.context.item_at_event(event)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
-            item = self.context.item_at_event(event)
             if self.context.toggle_item_selection(item):
                 return True
+        if item is not None and is_caption_at(
+            item, self.context.scene_pos_from_event(event)
+        ):
+            # A selection outline may extend behind a foreground caption.
+            # Consume the press so Qt cannot also select the atom below it.
+            selected = (
+                item in selected_scene_notes_for(self.canvas)
+                if item.data(0) == "note"
+                else item.isSelected()
+            )
+            if not selected:
+                self.context.selection_controller.select_structure_for_item(item)
+            return True
         self._rotating = _perspective_tool_controller_for(
             self.canvas, context=self.context
         ).begin_selection_rotation(event)
@@ -91,6 +106,10 @@ class PerspectiveTool(Tool):
             # Rotation is a left-button drag; never rotate from plain hovering
             # after a delayed release event.
             return False
+        self._update_rotation(event)
+        return True
+
+    def _update_rotation(self, event) -> None:
         current = event.position()
         delta = current - self._last_pos
         update = resolve_perspective_drag_update(
@@ -102,7 +121,7 @@ class PerspectiveTool(Tool):
         )
         if not update.should_update:
             self._axis_lock = update.axis_lock
-            return True
+            return
         self.context.update_selection_3d_rotation(update.delta_x, update.delta_y)
         # Publish both local drag cursors only after the controller confirms
         # the preview update. A mutate-then-raise controller rolls its own
@@ -110,11 +129,17 @@ class PerspectiveTool(Tool):
         # exact same delta and axis-lock decision.
         self._axis_lock = update.axis_lock
         self._last_pos = current
-        return True
 
     @override
     def on_mouse_release(self, event) -> bool:
         was_rotating = self._rotating
+        if was_rotating:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return False
+            # Qt can coalesce the last move. Do not replay an already shown
+            # rotation if only the Shift key changed at release.
+            if self._last_pos is not None and event.position() != self._last_pos:
+                self._update_rotation(event)
         self._commit_active_rotation()
         # A release that ends no rotation belongs to the base view: this
         # tool's empty-canvas presses start a rubber-band marquee there, and

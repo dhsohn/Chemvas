@@ -182,7 +182,9 @@ class _TextCanvas:
 
     def __init__(self) -> None:
         self.drag_mode = None
-        self.renderer = SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0))
+        self.renderer = SimpleNamespace(
+            style=SimpleNamespace(bond_length_px=20.0, bond_line_width=1.0)
+        )
         self.item = None
         self.bond_near = None
         self.find_atom_result = None
@@ -1047,6 +1049,22 @@ class ToolsAdditionalTest(unittest.TestCase):
         tool.on_mouse_release(_Event(QPointF(3.0, 3.0)))
         self.assertEqual(canvas.deleted_atoms, [(1, False), (2, False), (3, False)])
 
+    def test_eraser_secondary_release_does_not_consume_or_finish_stroke(self):
+        canvas = _DeleteCanvas()
+        tool = DeleteTool(canvas, context=_tool_context_for(canvas))
+        canvas.item = None
+        tool.on_mouse_press(_Event(QPointF()))
+        canvas.item = _DataItem("atom", 5, scene_obj=canvas.scene())
+        end = QPointF(10, 0)
+        self.assertFalse(
+            tool.on_mouse_release(_Event(end, button=Qt.MouseButton.RightButton))
+        )
+        self.assertTrue(tool.has_active_gesture)
+        self.assertEqual(canvas.deleted_atoms, [])
+        self.assertTrue(tool.on_mouse_release(_Event(end)))
+        self.assertEqual(canvas.deleted_atoms, [(5, False)])
+        self.assertEqual(canvas.pushed_commands, ["atom-5"])
+
     def test_delete_tool_preserves_session_when_rollback_stays_active(self) -> None:
         canvas = _DeleteCanvas()
 
@@ -1347,6 +1365,8 @@ class ToolsAdditionalTest(unittest.TestCase):
         self.assertEqual(canvas.update_calls[-1], (2.0, 3.0))
         self.assertIsNone(tool._axis_lock)
         self.assertTrue(tool.on_mouse_release(_Event(QPointF())))
+        self.assertEqual(canvas.update_calls[-1], (-10.0, -7.0))
+        updates_after_release = list(canvas.update_calls)
         self.assertEqual(canvas.end_calls, 1)
         self.assertFalse(tool._rotating)
         self.assertIsNone(tool._last_pos)
@@ -1374,7 +1394,7 @@ class ToolsAdditionalTest(unittest.TestCase):
                 _Event(QPointF(3.0, 3.0), modifiers=Qt.KeyboardModifier.ShiftModifier)
             )
         )
-        self.assertEqual(canvas.update_calls[-1], (2.0, 3.0))
+        self.assertEqual(canvas.update_calls, updates_after_release)
 
         tool.deactivate()
         self.assertFalse(tool._rotating)

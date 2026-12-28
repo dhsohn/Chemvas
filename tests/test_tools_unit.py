@@ -443,8 +443,8 @@ class _FakeSelectCanvas:
         self.history_service.state.redo_stack.clear()
         self.pushed_commands.append(command)
 
-    def update_handle_drag(self, handle, pos, pressed_state) -> None:
-        self.handle_drags.append((handle, pos, pressed_state))
+    def update_handle_drag(self, handle, pos, pressed_state, *, press_pos) -> None:
+        self.handle_drags.append((handle, pos, pressed_state, press_pos))
 
     def refresh_selection_outline(self) -> None:
         self.updated_outline += 1
@@ -487,7 +487,7 @@ class _FakeBondCanvas:
             ),
             hit_testing_service=SimpleNamespace(
                 scene_pos_from_event=self.scene_pos_from_event,
-                item_at_event=self.item_at_event,
+                item_at_scene_pos=self.item_at_scene_pos,
                 find_atom_near=self.find_atom_near,
                 find_bond_near=self.find_bond_near,
             ),
@@ -535,7 +535,7 @@ class _FakeBondCanvas:
     def find_atom_near(self, x, y, radius):
         return self.atom_near
 
-    def item_at_event(self, event):
+    def item_at_scene_pos(self, pos):
         return self.item
 
     def preferred_structure_item_at_scene_pos(self, pos):
@@ -985,6 +985,7 @@ class ToolsUnitTest(unittest.TestCase):
         tool._active_handle = handle
         tool._handle_target = target
         tool._handle_before_state = before_state
+        tool._handle_press_pos = QPointF(30.0, 0.0)
         arrows = canvas.render_context.arrows
         arrows.set_record(target, replace(arrows.record(target), end=(40.0, 10.0)))
         self.assertTrue(tool.on_mouse_release(_FakeEvent(QPointF(0.0, 0.0))))
@@ -1015,13 +1016,14 @@ class ToolsUnitTest(unittest.TestCase):
         tool._begin_drag_transaction()
         tool._active_handle = handle
         tool._handle_before_state = {"state": 1}
+        tool._handle_press_pos = QPointF(1.0, 2.0)
         event = _FakeEvent(QPointF(5.0, 6.0))
         self.assertTrue(tool.on_mouse_move(event))
         # Every frame gets the press-time state, not the previous frame's.
         self.assertTrue(tool.on_mouse_move(_FakeEvent(QPointF(7.0, 8.0))))
         self.assertEqual(
-            [(drag[0], drag[2]) for drag in canvas.handle_drags],
-            [(handle, {"state": 1}), (handle, {"state": 1})],
+            [(drag[0], drag[2], drag[3]) for drag in canvas.handle_drags],
+            [(handle, {"state": 1}, QPointF(1.0, 2.0))] * 2,
         )
 
         tool._cancel_handle_drag()
@@ -1049,7 +1051,8 @@ class ToolsUnitTest(unittest.TestCase):
             "monotonic",
             return_value=100.0 + tool._drag_interval * 2.0,
         ):
-            self.assertTrue(tool.on_mouse_move(_FakeEvent(QPointF(4.0, 5.0))))
+            position = QPointF(1.0 + QApplication.startDragDistance(), 5.0)
+            self.assertTrue(tool.on_mouse_move(_FakeEvent(position)))
         self.assertTrue(canvas.shift_calls)
         self.assertIsNone(tool._pending_arrow_handle_item)
 
@@ -1801,16 +1804,20 @@ class ToolsUnitTest(unittest.TestCase):
         self.assertEqual(tool._preview_signature, "single:1")
 
         canvas.atom_near = 1
-        snapped = tool._snap_to_atom(QPointF(2.0, 3.0))
+        pos = QPointF(2.0, 3.0)
+        _, atom_id = tool._pointer_target(pos)
+        snapped = tool._snap_to_atom(pos, atom_id)
         self.assertEqual((snapped.x(), snapped.y()), (10.0, 0.0))
         self.assertEqual(tool._start_atom_id, 1)
 
-        unsnapped = tool._snap_to_atom(QPointF(2.0, 3.0), ignore_start=True)
+        unsnapped = tool._snap_to_atom(pos, atom_id, ignore_start=True)
         self.assertEqual((unsnapped.x(), unsnapped.y()), (2.0, 3.0))
 
         canvas.atom_near = None
         canvas.bond_near = 0
-        bond_snap = tool._snap_to_atom(QPointF(8.0, 1.0))
+        pos = QPointF(8.0, 1.0)
+        _, atom_id = tool._pointer_target(pos)
+        bond_snap = tool._snap_to_atom(pos, atom_id)
         self.assertEqual((bond_snap.x(), bond_snap.y()), (10.0, 0.0))
         endpoint = tool._snap_endpoint(QPointF(0.0, 0.0), QPointF(8.0, 4.0))
         self.assertAlmostEqual(endpoint.x(), 17.320508075688775)

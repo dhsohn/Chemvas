@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from chemvas.domain.document import arrow_from_state
+from chemvas.domain.document import arrow_from_state, orbital_from_state
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -33,23 +33,38 @@ class CanvasHandleController:
         self.handle_mutation_service = handle_mutation_service
 
     def update_handle_drag(
-        self, handle, scene_pos: QPointF, pressed_state: Mapping[str, object]
+        self,
+        handle,
+        scene_pos: QPointF,
+        pressed_state: Mapping[str, object],
+        *,
+        press_pos: QPointF | None = None,
     ) -> None:
         """Apply one frame of a handle drag.
 
-        ``pressed_state`` is the target's state when the drag began. Endpoint
-        handles compute each frame from it; other handles apply the pointer to
-        the current record.
+        Endpoint and orbital handles compute each frame from the press-time
+        geometry. The orbital grips stay fixed as the orbital changes, so
+        their gestures also need the pointer's starting position.
         """
         handle_type = handle.data(1)
         target = handle.data(2)
         if target is None:
             return
         if handle_type == "orbital_scale":
-            self.handle_mutation_service.update_orbital_scale(target, scene_pos)
+            self.handle_mutation_service.update_orbital_scale(
+                target,
+                scene_pos,
+                press_pos=press_pos,
+                initial_scale=orbital_from_state(pressed_state).scale,
+            )
             self.handle_overlay_service.show_orbital_handles(target)
         elif handle_type == "orbital_rotate":
-            self.handle_mutation_service.update_orbital_rotate(target, scene_pos)
+            self.handle_mutation_service.update_orbital_rotate(
+                target,
+                scene_pos,
+                press_pos=press_pos,
+                initial_rotation=orbital_from_state(pressed_state).rotation,
+            )
             self.handle_overlay_service.show_orbital_handles(target)
         elif handle_type == "curved_control":
             self.handle_mutation_service.update_curved_control(target, scene_pos)

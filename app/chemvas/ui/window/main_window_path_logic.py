@@ -2,7 +2,11 @@ from __future__ import annotations
 
 from pathlib import Path
 
-CANONICAL_SAVED_DOCUMENT_SUFFIX = ".cdxml"
+from chemvas.features.cdxml_copy_paths import (
+    CANONICAL_SAVED_DOCUMENT_SUFFIX,
+    suggested_cdxml_copy_path,
+)
+
 DESKTOP_DOCUMENT_SUFFIXES = frozenset((".mol", ".cdxml"))
 RECENT_DOCUMENT_SUFFIXES = frozenset((".cdxml",))
 
@@ -33,14 +37,7 @@ def resolve_save_path(current_path: str | None) -> str | None:
 
 
 def suggested_partial_import_copy_path(source_path: str) -> str:
-    path = Path(source_path)
-    base = f"{path.stem} (Chemvas copy)"
-    candidate = path.with_name(base + CANONICAL_SAVED_DOCUMENT_SUFFIX)
-    index = 2
-    while candidate.exists() or candidate.is_symlink():
-        candidate = path.with_name(f"{base} {index}{CANONICAL_SAVED_DOCUMENT_SUFFIX}")
-        index += 1
-    return str(candidate)
+    return suggested_cdxml_copy_path(source_path, "(Chemvas copy)")
 
 
 def resolve_save_as_path(dialog_path: str | None) -> str | None:

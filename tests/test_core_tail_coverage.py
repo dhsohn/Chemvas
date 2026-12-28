@@ -253,7 +253,9 @@ class _SelectCanvas:
 
 class _TextCanvas:
     def __init__(self) -> None:
-        self.renderer = SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0))
+        self.renderer = SimpleNamespace(
+            style=SimpleNamespace(bond_length_px=20.0, bond_line_width=1.0)
+        )
         self.runtime_state = SimpleNamespace(hover_preview_state=HoverState())
         self.item = _Item("atom", "not-an-int")
         self.nearby_bond_calls = []
@@ -358,6 +360,9 @@ class ToolsTailCoverageTest(unittest.TestCase):
         tool._active_handle = handle
         tool._handle_target = target
         tool._handle_before_state = {"state": 1}
+        # This synthetic drag already previewed the release position.
+        tool._handle_press_pos = QPointF(1.0, 1.0)
+        tool._handle_last_pos = QPointF(2.0, 2.0)
         self.assertTrue(tool.on_mouse_release(_Event(QPointF(2.0, 2.0))))
         self.assertEqual(canvas.pushed_commands, [])
 

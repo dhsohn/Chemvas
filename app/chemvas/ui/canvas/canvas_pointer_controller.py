@@ -2,7 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QEvent, Qt
+from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtWidgets import QMenu
 
 from chemvas.domain.document import VALID_ARROW_KINDS
@@ -14,7 +14,9 @@ from chemvas.features.rendering import (
     style_for_double_position,
 )
 from chemvas.features.selection import DIRECT_SELECT_OBJECT_KINDS
+from chemvas.ui.canvas.canvas_hit_testing_service import arrow_label_side_at
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.input_view_access import (
     reset_view_transform_for,
     scroll_view_by_for,
@@ -53,6 +55,16 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_transform_controller import SceneTransformController
     from chemvas.ui.tools.hover import HoverController
     from chemvas.ui.tools.tool_controller import ToolController
+
+
+def _direct_context_target(item) -> bool:
+    # A visible label has its own commands. An implicit carbon dot still
+    # lets a right-click at a double-bond endpoint reach the bond menu.
+    return item is not None and (
+        isinstance(item, AtomLabelItem)
+        or item.data(0) in DIRECT_SELECT_OBJECT_KINDS
+        or item.data(0) in VALID_ARROW_KINDS
+    )
 
 
 class CanvasPointerController:
@@ -123,6 +135,20 @@ class CanvasPointerController:
     def _outside_sheet(self, scene_pos) -> bool:
         return not scene_pos_in_sheet_for(self.canvas, scene_pos)
 
+    def _drag_scene_pos(self, event) -> QPointF:
+        # Check the same target the drawing tool will use. Zoom or scroll
+        # can move the sheet away from a stationary pointer during a drag.
+        tool = self.tool_controller.active
+        if (
+            tool is not None
+            and self._tool_draws_on_sheet(tool)
+            and tool.has_active_gesture
+        ):
+            target = tool.cached_drag_position(event.position().toPoint())
+            if target is not None:
+                return target
+        return self.hit_testing_service.scene_pos_from_event(event)
+
     def _notify_offsheet_gesture(self) -> None:
         if not self._offsheet_gesture_notified:
             notify_error_for(self.canvas, OFF_SHEET_EDIT_GUIDANCE)
@@ -180,6 +206,12 @@ class CanvasPointerController:
                 self._notify_offsheet_gesture()
                 self._accept_event(event)
                 return
+            if active_tool.name in {"bond", "text"}:
+                # These tools use the hovered atom or bond as an edit target.
+                # The press can arrive before a move at the new position.
+                hover = self.canvas.runtime_state.hover_preview_state
+                if hover.atom_id is not None or hover.bond_id is not None:
+                    self.hover.update_hover_highlight(scene_pos)
         if active_tool and (allow_select_tool or active_tool.name != "select"):
             clear_before_press = getattr(active_tool, "name", None) == "perspective"
             if clear_before_press:
@@ -331,15 +363,20 @@ class CanvasPointerController:
             event, self.hit_testing_service.item_at_event(event)
         )
         menu = menu_factory(self.canvas)
-        self._add_edit_commands(menu)
+        pos = self.hit_testing_service.scene_pos_from_event(event)
+        self._add_edit_commands(
+            menu, paste_at=None if self._outside_sheet(pos) else (pos.x(), pos.y())
+        )
         self._run_context_menu(menu, event)
         self._accept_event(event)
         return True
 
-    def _add_edit_commands(self, menu) -> None:
+    def _add_edit_commands(
+        self, menu, *, paste_at: tuple[float, float] | None = None
+    ) -> None:
         add_commands = self.canvas.runtime_state.callback_state.context_menu
         assert add_commands is not None
-        add_commands(menu)
+        add_commands(menu, paste_at)
 
     def _select_for_context_menu(self, event, item) -> None:
         """Point the selection at what was clicked, as a left click would.
@@ -355,12 +392,17 @@ class CanvasPointerController:
             return
         scene_pos = self.hit_testing_service.scene_pos_from_event(event)
         snapshot = selection_snapshot_for(self.canvas)
-        if snapshot is not None and (
-            item in snapshot.selection_items
-            if kind in DIRECT_SELECT_OBJECT_KINDS or kind in VALID_ARROW_KINDS
-            else selection.selection_hit_test(scene_pos, snapshot=snapshot)
-        ):
-            return
+        if snapshot is not None:
+            if kind == "bond":
+                # Drag hit testing includes shared endpoints. Menu commands
+                # must not act on an adjacent bond just because it shares one.
+                selected = item.data(1) in snapshot.selected_bond_ids
+            elif _direct_context_target(item):
+                selected = item in snapshot.selection_items
+            else:
+                selected = selection.selection_hit_test(scene_pos, snapshot=snapshot)
+            if selected:
+                return
         self.canvas.services.handle_overlay_service.clear_handles()
         if kind == "note":
             selection.clear_scene_selection()
@@ -379,10 +421,7 @@ class CanvasPointerController:
             bond_id = item.data(1)
             if isinstance(bond_id, int):
                 return bond_id
-        if item is not None and (
-            item.data(0) in DIRECT_SELECT_OBJECT_KINDS
-            or item.data(0) in VALID_ARROW_KINDS
-        ):
+        if _direct_context_target(item):
             # The object under the pointer, not a bond that happens to be near.
             return None
         return self.hit_testing_service.bond_id_from_event(event)
@@ -401,7 +440,11 @@ class CanvasPointerController:
         item = self.hit_testing_service.item_at_event(event)
         if item is None or item.data(0) not in VALID_ARROW_KINDS:
             return False
-        self.canvas.services.scene_decoration_service.edit_arrow_labels(item)
+        pos = self.hit_testing_service.scene_pos_from_event(event)
+        initial_side = arrow_label_side_at(item, pos) or "above"
+        self.canvas.services.scene_decoration_service.edit_arrow_labels(
+            item, initial_side=initial_side
+        )
         return True
 
     def mouse_double_click_event(self, event, *, base_mouse_double_click_event) -> None:
@@ -418,10 +461,12 @@ class CanvasPointerController:
         )
 
     def mouse_move_event(self, event, *, base_mouse_move_event) -> None:
-        scene_pos = self.hit_testing_service.scene_pos_from_event(event)
         if event.buttons() == Qt.MouseButton.NoButton:
+            scene_pos = self.hit_testing_service.scene_pos_from_event(event)
             # A held button keeps the cursor its press showed.
             self._update_cursor(event, scene_pos)
+        else:
+            scene_pos = self._drag_scene_pos(event)
         if self._outside_sheet(scene_pos):
             if self.insert_state.template_active:
                 self._clear_insert_preview("template")
@@ -453,24 +498,40 @@ class CanvasPointerController:
 
     def mouse_release_event(self, event, *, base_mouse_release_event) -> None:
         active_tool = getattr(self.tool_controller, "active", None)
+        if (
+            event.button() != Qt.MouseButton.LeftButton
+            and event.buttons() & Qt.MouseButton.LeftButton
+            and active_tool
+            and active_tool.has_active_gesture
+        ):
+            # A secondary click must neither finish the left drag nor cancel
+            # it as an off-sheet release. Qt still owns the secondary click.
+            base_mouse_release_event(event)
+            return
         if active_tool and self._tool_draws_on_sheet(active_tool):
-            scene_pos = self.hit_testing_service.scene_pos_from_event(event)
+            scene_pos = self._drag_scene_pos(event)
             if self._outside_sheet(scene_pos):
                 self._cancel_offsheet_drawing(active_tool, event.button())
                 self.hover.clear_hover_highlight()
                 self.hover.refresh()
                 self._accept_event(event)
                 return
-        if active_tool and active_tool.on_mouse_release(event):
-            self.hover.refresh()
-        else:
+        if not (active_tool and active_tool.on_mouse_release(event)):
+            marquee = (
+                event.button() == Qt.MouseButton.LeftButton
+                and not self.canvas.rubberBandRect().isEmpty()
+            )
             base_mouse_release_event(event)
-            self.hover.refresh()
+            if marquee:
+                self.canvas.services.selection.finish_note_group_selection()
+        self.hover.refresh()
         if event.buttons() == Qt.MouseButton.NoButton:
             self._update_cursor(event)
 
     def viewport_event(self, event, *, single_shot, base_viewport_event) -> bool:
         if event.type() in {QEvent.Type.Leave, QEvent.Type.Hide}:
+            if self.insert_state.template_active:
+                self._clear_insert_preview("template")
             self.hover.clear_hover_highlight()
         elif event.type() == QEvent.Type.Enter:
             single_shot(0, self.hover.refresh)

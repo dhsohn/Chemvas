@@ -3,7 +3,7 @@ import os
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QPointF, Qt, QTimer
+from PyQt6.QtCore import QPointF, QRectF, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -66,6 +66,38 @@ def test_document_arrow_style_restyles_existing_items_and_undo(drawing, kind):
     expected = [(i.path(), i.pen()) for i in canvas.runtime_state.arrow_items()]
     canvas.services.canvas_document_session_service.apply_state(state)
     assert [(i.path(), i.pen()) for i in canvas.runtime_state.arrow_items()] == expected
+
+
+def test_one_outline_click_undoes_and_redoes_all_selected_shapes(drawing):
+    window, canvas, controller = drawing
+    decorations = canvas.services.scene_decoration_service
+    shapes = [
+        decorations.add_shape(QRectF(x, 0, 30, 30), stroke_style=style)
+        for x, style in ((-60, "solid"), (0, "dashed"), (60, "dotted"))
+    ]
+    line = decorations.add_arrow(QPointF(-60, 60), QPointF(90, 60), "line_wavy")
+    for item in [*shapes, line]:
+        item.setSelected(True)
+    controller.set_tool("shape")
+    dotted = next(
+        button
+        for button in window.findChildren(QToolButton)
+        if button.toolTip() == "Dotted outline"
+    )
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    history = canvas.services.history_service
+    before = snapshot()
+    count = len(history.state.history)
+    QTest.mouseClick(dotted, Qt.MouseButton.LeftButton)
+    after = snapshot()
+    assert [shape["stroke_style"] for shape in after["shapes"]] == ["dotted"] * 3
+    assert after["arrows"] == before["arrows"]
+    QTest.mouseClick(dotted, Qt.MouseButton.LeftButton)
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after
+    assert len(history.state.history) == count + 1
 
 
 @pytest.mark.parametrize("kind", ["p", "sp", "mo_bonding", "mo_antibonding"])

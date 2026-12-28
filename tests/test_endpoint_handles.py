@@ -411,11 +411,56 @@ class EndpointHandleTest(unittest.TestCase):
             UpdateSceneItemCommand(require_scene_record_id(item), before, after)
         )
 
+        handles = self.canvas.runtime_state.handle_state
+        stale = list(handles.active_handles)
         history.undo()
 
         self.assertEqual(arrow_state_dict_for(self.canvas, item)["end"], (40.0, 0.0))
-        self.assertEqual(self.canvas.runtime_state.handle_state.active_handles, [])
-        self.assertIsNone(self.canvas.runtime_state.handle_state.target)
+        self.assertTrue(all(handle.scene() is None for handle in stale))
+        self.assertIs(handles.target, item)
+        self.assertEqual(
+            [h.scenePos() for h in handles.active_handles],
+            [QPointF(-40, 0), QPointF(40, 0)],
+        )
+        history.redo()
+        self.assertEqual(
+            [h.scenePos() for h in handles.active_handles],
+            [QPointF(-40, 0), QPointF(90, 0)],
+        )
+
+    def test_failed_handle_rebuild_restores_the_edited_line_and_handles(self) -> None:
+        item = self._add("line", QPointF(-40, 0), QPointF(40, 0))
+        self._click(QPointF())
+        self._drag_handle("arrow_end", [QPointF(90, 0)], back=False)
+        handles = self.canvas.runtime_state.handle_state
+        original = list(handles.active_handles)
+        overlay = self._handles().handle_overlay_service
+        create = overlay.create_handle
+
+        def fail_second(pos, kind, target):
+            if kind == "arrow_end":
+                raise RuntimeError("cannot draw second handle")
+            return create(pos, kind, target)
+
+        history = self.canvas.services.history_service
+        with (
+            mock.patch.object(overlay, "create_handle", side_effect=fail_second),
+            self.assertRaisesRegex(RuntimeError, "cannot draw second handle"),
+        ):
+            history.undo()
+
+        self.assertEqual(arrow_state_dict_for(self.canvas, item)["end"], (90, 0))
+        self.assertIs(handles.target, item)
+        self.assertEqual(handles.active_handles, original)
+        self.assertCountEqual(
+            [h for h in self.canvas.scene().items() if h.data(2) is item], original
+        )
+        # The failed relative command is discarded. Its original handles
+        # must still work for the next edit and its undo.
+        self._drag_handle("arrow_end", [QPointF(70, 0)], back=False)
+        self.assertEqual(arrow_state_dict_for(self.canvas, item)["end"], (70, 0))
+        history.undo()
+        self.assertEqual(arrow_state_dict_for(self.canvas, item)["end"], (90, 0))
 
     def _show_curved_handles_by_clicking(self, item) -> None:
         item.setSelected(True)

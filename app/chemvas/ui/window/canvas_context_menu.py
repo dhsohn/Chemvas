@@ -5,9 +5,11 @@ from __future__ import annotations
 from functools import partial
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import QPointF
 from PyQt6.QtGui import QKeySequence
 
 from chemvas.domain.document import VALID_ARROW_KINDS
+from chemvas.ui.canvas.canvas_hit_testing_service import arrow_label_side_at
 from chemvas.ui.scene.image_actions import image_properties_for_window
 from chemvas.ui.scene.scene_group_operations import selection_forms_group_for
 from chemvas.ui.scene.stacking_actions import stack_selection_for_window
@@ -52,13 +54,22 @@ def _add(
     action.triggered.connect(lambda _checked=False: run())
 
 
-def add_edit_commands(menu: QMenu, window: MainWindowLike) -> None:
+def add_edit_commands(
+    menu: QMenu, window: MainWindowLike, *, paste_at: tuple[float, float] | None = None
+) -> None:
     """Append the commands that apply to what is selected right now."""
     if not menu.isEmpty():
         menu.addSeparator()
     items = selected_scene_items_for_window(window, excluded_kinds=set())
     if not items:
-        _add(menu, "Paste", lambda: paste_selection_for_window(window), _Key.Paste)
+        if paste_at is None:
+            _add(menu, "Paste", lambda: paste_selection_for_window(window), _Key.Paste)
+        else:
+            _add(
+                menu,
+                "Paste Here",
+                lambda: paste_selection_for_window(window, center=paste_at),
+            )
         _add(menu, "Select All", lambda: select_all_for_window(window), _Key.SelectAll)
         menu.addSeparator()
         _add(menu, "Fit to Window", lambda: fit_canvas_to_view_for_window(window))
@@ -75,7 +86,18 @@ def add_edit_commands(menu: QMenu, window: MainWindowLike) -> None:
     menu.addSeparator()
     if len(items) == 1 and items[0].data(0) in VALID_ARROW_KINDS:
         decorations = canvas.services.scene_decoration_service
-        _add(menu, "Arrow Labels...", lambda: decorations.edit_arrow_labels(items[0]))
+        side = (
+            arrow_label_side_at(items[0], QPointF(*paste_at))
+            if paste_at is not None
+            else None
+        )
+        _add(
+            menu,
+            "Arrow Labels...",
+            lambda: decorations.edit_arrow_labels(
+                items[0], initial_side=side or "above"
+            ),
+        )
     if available.image_properties:
         _add(menu, "Image Properties...", lambda: image_properties_for_window(window))
     if selection_forms_group_for(canvas):

@@ -124,8 +124,17 @@ def normalize_document_paint_order(
             fragments[-1] if fragments else element,
         )
 
+    # New marks have no retained paint order, even on an imported page.
+    # Existing source graphics keep their independent native blocks.
+    new_marks = {
+        identity
+        for (kind, _), identity in objects.items()
+        if kind == "marks" and identity not in original_leaves
+    }
     if original.get("ChemvasClipboard") == "yes":
         _group_charge_marks(painters, byid)
+    elif new_marks:
+        _group_charge_marks(painters, byid, new_marks)
 
     hidden: list[ET.Element] = []
     for leaf in leaves:
@@ -219,13 +228,17 @@ def _valid_dependent_z(
 
 
 def _group_charge_marks(
-    painters: dict[ET.Element, _PaintObject], byid: dict[str | None, ET.Element]
+    painters: dict[ET.Element, _PaintObject],
+    byid: dict[str | None, ET.Element],
+    mark_ids: set[str] | None = None,
 ) -> None:
     # Reopening a pasted structure can place its charge mark between
     # the bonds and the atom text. Keep that order within the same
     # fragment while retaining an independent Z for the glyph.
     for element, painter in painters.items():
         if element.tag != "graphic" or element.get("GraphicType") != "Symbol":
+            continue
+        if mark_ids is not None and element.get("id") not in mark_ids:
             continue
         reference = element.find("represent[@attribute='Charge']")
         if reference is not None:

@@ -103,6 +103,9 @@ def resolve_projection(canvas, record_id: int, state: dict | None = None):
         item.record_id = record_id
     bind_scene_record(item, document, record_id)
     if state.get("kind") == "mark" and "item_pos" in state:
+        # Materialization uses atom + offset. Force Qt to accept the exact
+        # saved translation even when only the last bit differs.
+        item.setPos(0.0, 0.0)
         item.setPos(*state["item_pos"])
     # Materialization drew under the temporary ID; the retained native
     # presentation is keyed by the record's own ID, as at document load.

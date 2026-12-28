@@ -376,8 +376,30 @@ def slider_dropdown_button(icon, tooltip: str, slider: QSlider) -> QToolButton:
     return button
 
 
-def atom_symbol_input(current_symbol: str, set_symbol) -> QLineEdit:
-    input_box = QLineEdit()
+class AtomSymbolInput(QLineEdit):
+    """Keep the last accepted symbol while typed changes update the tool live."""
+
+    def __init__(self) -> None:
+        super().__init__()
+        self._baseline = ""
+        self.editingFinished.connect(self._remember_symbol)
+
+    @override
+    def setText(self, text: str | None) -> None:
+        # Preset buttons and canvas switches replace the choice directly,
+        # including while the field's signals are blocked.
+        super().setText(text)
+        self._remember_symbol()
+
+    def _remember_symbol(self) -> None:
+        self._baseline = self.text()
+
+    def restore_baseline(self) -> None:
+        self.setText(self._baseline)
+
+
+def atom_symbol_input(current_symbol: str, set_symbol) -> AtomSymbolInput:
+    input_box = AtomSymbolInput()
     input_box.setObjectName("atomInput")
     input_box.setPlaceholderText(str(ATOM_INPUT_SPEC["placeholder"]))
     input_box.setMinimumWidth(int(ATOM_INPUT_SPEC["min_width"]))
@@ -599,6 +621,7 @@ def color_swatch_button(label: str, hex_value: str, tooltip_prefix: str) -> QToo
 
 __all__ = [
     "GROUP_GAP",
+    "AtomSymbolInput",
     "BondLengthSpinBox",
     "ColorSwatchButton",
     "action_button",

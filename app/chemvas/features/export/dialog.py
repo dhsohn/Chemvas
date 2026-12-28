@@ -137,7 +137,15 @@ def default_export_path(current_file_path: str | None, fmt: str) -> str:
 
 def export_error_message(error: Exception) -> str:
     """Describe failed export limits using the controls available in the dialog."""
+    # Both controls accept hundredths. If the measured value rounds to the
+    # rejected limit, show which side it falls on and the next usable setting.
     if isinstance(error, MaximumHeightError):
+        if round(error.height_mm, 2) == error.maximum_mm:
+            return (
+                f"The exported figure is just over {error.maximum_mm:g} mm high.\n\n"
+                "Reduce the export width or set Maximum height to at least "
+                f"{error.maximum_mm + 0.01:.2f} mm. No file was written or resized."
+            )
         return (
             f"The exported figure is {error.height_mm:.2f} mm high; "
             f"the maximum is {error.maximum_mm:g} mm.\n\n"
@@ -146,6 +154,17 @@ def export_error_message(error: Exception) -> str:
             "No file was written or resized."
         )
     if isinstance(error, MinimumFontSizeError):
+        if round(error.minimum_pt, 2) == error.required_pt:
+            adjustment = (
+                f"set Minimum font size to {error.required_pt - 0.01:.2f} pt or less"
+                if error.required_pt > 0.01
+                else "turn off Minimum font size"
+            )
+            return (
+                f"The smallest visible text is just below {error.required_pt:g} pt.\n\n"
+                "Increase the export width or the drawing's text size, or "
+                f"{adjustment}. No file was written or resized."
+            )
         return (
             f"The smallest visible text is {error.minimum_pt:.2f} pt; "
             f"the required minimum is {error.required_pt:g} pt.\n\n"

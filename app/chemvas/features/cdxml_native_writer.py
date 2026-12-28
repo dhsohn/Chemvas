@@ -32,6 +32,10 @@ from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_label_presentation import native_label_font
 from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_pages import (
+    PAGE_SOURCE_ATTRIBUTE,
+    apply_extracted_page_size,
+)
 from chemvas.features.cdxml_reference_policy import (
     PRUNABLE_STEP_KEYS,
     REFERENCE_KEYS,
@@ -942,6 +946,8 @@ class _NativeWriter:
                     )
 
     def build(self) -> tuple[ET.Element, dict[tuple[str, str | int], str]]:
+        if PAGE_SOURCE_ATTRIBUTE in self.root.attrib:
+            apply_extracted_page_size(self.page, self.state)
         self.update_atoms()
         self.add_atoms()
         self.update_charges()

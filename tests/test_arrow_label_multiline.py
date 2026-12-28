@@ -2,7 +2,7 @@
 
 import pytest
 from PyQt6.QtCore import QPointF, Qt, QTimer
-from PyQt6.QtGui import QImage, QTextCursor
+from PyQt6.QtGui import QImage, QKeySequence, QTextCursor
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -313,6 +313,73 @@ def test_new_multiline_edges_are_preserved_and_whitespace_only_removes_label(
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
 
 
+@pytest.mark.parametrize(
+    "side, end, nearby_bond",
+    [
+        ("above", QPointF(60, 0), False),
+        ("below", QPointF(60, 0), False),
+        ("below", QPointF(0, 60), False),
+        ("above", QPointF(-60, 0), True),
+        ("below", QPointF(60, 0), True),
+        ("below", QPointF(0, -60), True),
+    ],
+)
+def test_double_click_edit_replaces_only_the_clicked_label(
+    drawing, side, end, nearby_bond
+):
+    _window, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool("select")
+    service = canvas.services.scene_decoration_service
+    arrow = service.add_arrow(-end, end, "arrow")
+    labels = {"above": "K_{2}CO_{3} · Δ\nTHF, 25 °C", "below": "2 h, 87%\n± 1% ee"}
+    assert service.set_arrow_labels(arrow, labels)
+    child = next(item for item in arrow.childItems() if item.data(1) == side)
+    rect = child.sceneBoundingRect()
+    point = rect.center()
+    if nearby_bond:
+        # The bond's pick margin overlaps the caption, but its ink does not.
+        direction = 1 if point.y() > 0 else -1
+        y = (rect.bottom() if direction == 1 else rect.top()) + direction * 2
+        canvas.services.structure_build_service.add_bond_between_points(
+            QPointF(point.x() - 20, y),
+            QPointF(point.x() + 20, y),
+            style="single",
+            order=1,
+        )
+        point.setY(y - direction * 6)
+        assert child.contains(child.mapFromScene(point))
+        assert (
+            canvas.services.selection.preferred_structure_item_at_scene_pos(point)
+            is arrow
+        )
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    pos = canvas.mapFromScene(point)
+
+    def replace(dialog):
+        field = dialog.focusWidget()
+        assert isinstance(field, QTextEdit)
+        QTest.keySequence(field, QKeySequence(QKeySequence.StandardKey.SelectAll))
+        QTest.keyClicks(field, "4 h, 93%")
+        QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
+
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    _drive_modal(
+        lambda: QTest.mouseDClick(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos
+        ),
+        replace,
+    )
+    QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    after = snapshot()
+    assert after["arrows"][0]["labels"] == {**labels, side: "4 h, 93%"}
+    history = canvas.services.history_service
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after
+
+
 def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
     drawing, tmp_path
 ):
@@ -326,10 +393,11 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
     (arrow,) = canvas.runtime_state.arrow_items()
     canvas.services.tool_mode_controller.set_tool("select")
     before = canvas.services.canvas_document_session_service.snapshot_state()
+    expected = {"above": "K2CO3\n    DMSO", "below": "68%,   96% ee\nrt"}
 
     def drive(dialog):
         above, below = _fields(dialog)
-        above.setPlainText("K2CO3\nDMSO")
+        above.setPlainText(expected["above"])
         above.setFocus()
         subscript = dialog.findChild(QToolButton, "arrowLabelSubscript")
         for start in (1, 4):
@@ -339,7 +407,7 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
             above.setTextCursor(cursor)
             QTest.mouseClick(subscript, Qt.MouseButton.LeftButton)
         below.setFocus()
-        QTest.keyClicks(below, "68%, 96% ee")
+        QTest.keyClicks(below, "68%,   96% ee")
         QTest.keyClick(below, Qt.Key.Key_Return)
         QTest.keyClicks(below, "rt")
         QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
@@ -359,11 +427,11 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
         LabelRun("2", "sub"),
         LabelRun("CO", "normal"),
         LabelRun("3", "sub"),
-        LabelRun("\nDMSO", "normal"),
+        LabelRun("\n    DMSO", "normal"),
     )
-    assert labels["below"] == "68%, 96% ee\nrt"
+    assert labels["below"] == expected["below"]
     for child in arrow.childItems():
-        assert child.toPlainText().count("\n") == 1
+        assert child.toPlainText() == expected[child.data(1)]
         assert child.document().firstBlock().layout().lineCount() == 2
         if child.data(1) == "above":
             assert child.sceneBoundingRect().bottom() < 0
@@ -408,7 +476,56 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
     documents.apply_state(saved)
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
     (restored,) = canvas.runtime_state.arrow_items()
+    assert {
+        child.data(1): child.toPlainText() for child in restored.childItems()
+    } == expected
     assert all(
         child.document().firstBlock().layout().lineCount() == 2
         for child in restored.childItems()
     )
+
+
+def test_conditions_after_a_charge_survive_arrow_save_and_reopen(drawing, tmp_path):
+    _, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool("arrow")
+    view = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(-70, 0))
+    end = canvas.mapFromScene(QPointF(70, 0))
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    canvas.services.tool_mode_controller.set_tool("select")
+
+    def drive(dialog):
+        above, _ = _fields(dialog)
+        above.setFocus()
+        QTest.keyClicks(above, "SO42-")
+        QTest.mouseClick(
+            dialog.findChild(QToolButton, "arrowLabelFormula"),
+            Qt.MouseButton.LeftButton,
+        )
+        cursor = above.textCursor()
+        cursor.setPosition(3)
+        cursor.movePosition(
+            QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor
+        )
+        above.setTextCursor(cursor)
+        QTest.mouseClick(
+            dialog.findChild(QToolButton, "arrowLabelSuperscript"),
+            Qt.MouseButton.LeftButton,
+        )
+        QTest.keyClick(above, Qt.Key.Key_End)
+        QTest.keyClicks(above, ", rt")
+        QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
+
+    _drive_modal(
+        lambda: QTest.mouseDClick(
+            view, Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(QPointF())
+        ),
+        drive,
+    )
+    session = canvas.services.canvas_document_session_service
+    path = tmp_path / "sulfate.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    assert session.snapshot_state()["arrows"][0]["labels"]["above"] == "SO_{4}^{2-}, rt"

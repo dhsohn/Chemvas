@@ -1,8 +1,9 @@
 """The Help window that lists the keys."""
 
 from PyQt6.QtCore import QEvent, QSize, Qt
+from PyQt6.QtGui import QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication, QScrollArea
+from PyQt6.QtWidgets import QApplication, QLabel, QScrollArea
 
 from chemvas.ui.tools.chemdraw_text_shortcuts import ChemdrawTextShortcuts
 from chemvas.ui.window.main_window_config import SHIFT_TOOL_HOTKEYS, TOOL_HOTKEYS
@@ -60,6 +61,21 @@ def test_every_atom_and_bond_key_is_listed():
     # Shift+H draws the same hash bond as H.
     bond = {key_name(key) for key in ChemdrawTextShortcuts.BOND_HOTKEYS} - {"Shift+H"}
     assert _keys(BOND_SECTION) == bond
+
+
+def test_help_lists_native_note_shortcuts(drawing):
+    window, _canvas = drawing
+    _menu_action(window).trigger()
+    (dialog,) = _dialogs(window)
+    labels = dialog.findChildren(QLabel)
+    keys = {label.text() for label in labels if label.property("keyCap")}
+    for command in (QKeySequence.StandardKey.Bold, QKeySequence.StandardKey.Italic):
+        assert (
+            QKeySequence(command).toString(QKeySequence.SequenceFormat.NativeText)
+            in keys
+        )
+    assert any(label.text() == "Editing a note" for label in labels)
+    dialog.close()
 
 
 def test_the_help_menu_opens_one_list_that_leaves_the_drawing_usable(drawing):

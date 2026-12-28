@@ -21,12 +21,14 @@ from chemvas.core.history import (
 )
 from chemvas.domain.transactions import run_rollback_step
 from chemvas.ui.annotations.formula_script import subscript_formula_counts
+from chemvas.ui.annotations.items import NoteItem
 from chemvas.ui.annotations.state import note_state_dict_for
 from chemvas.ui.annotations.text import (
     apply_note_appearance,
     apply_note_style,
     update_note_box,
 )
+from chemvas.ui.annotations.text_selection import selected_text_blocks
 from chemvas.ui.canvas.canvas_note_snapshots import (
     _call_optional_rollback_method,
     _call_required_rollback_method,
@@ -76,6 +78,13 @@ if TYPE_CHECKING:
     from chemvas.ui.selection.selection_controller import SelectionController
 
 
+_NOTE_ALIGNMENTS = {
+    "left": Qt.AlignmentFlag.AlignLeft,
+    "center": Qt.AlignmentFlag.AlignHCenter,
+    "right": Qt.AlignmentFlag.AlignRight,
+}
+
+
 class CanvasNoteController:
     def __init__(
         self,
@@ -90,6 +99,8 @@ class CanvasNoteController:
 
     def create_text_note(self, pos: QPointF, text: str) -> QGraphicsTextItem:
         item = new_note_item_for(self.canvas)
+        if not text:
+            item.begin_draft()
         item.setPlainText(text)
         set_committed_note_text_for(item, text)
         item.setData(0, "note")
@@ -479,11 +490,14 @@ class CanvasNoteController:
         text = item.toPlainText().strip()
         committed_text = committed_note_text_for(item)
         committed_html = committed_note_html_for(item)
+        committed_blank = isinstance(item, NoteItem) and item.committed_blank
         html_changed = bool(committed_html) and item.toHtml() != committed_html
-        if not text or (text == committed_text.strip() and not html_changed):
+        if (not text and not committed_blank) or (
+            text == committed_text.strip() and not html_changed
+        ):
             return None
-        after_state = note_state_dict_for(self.canvas, item)
-        if not committed_text:
+        if not committed_text and not committed_blank:
+            after_state = note_state_dict_for(self.canvas, item)
             return AddSceneItemsCommand.from_items(
                 item_states=[after_state], items=[item]
             )
@@ -539,7 +553,7 @@ class CanvasNoteController:
         committed_text = committed_note_text_for(item)
         committed_html = committed_note_html_for(item)
         current_html = item.toHtml()
-        if text:
+        if text or (isinstance(item, NoteItem) and item.committed_blank):
             command = self._pending_note_edit_command(item)
             if command is not None:
 
@@ -675,8 +689,9 @@ class CanvasNoteController:
         cursor.select(QTextCursor.SelectionType.Document)
         return cursor
 
-    def text_format_state(self) -> dict[str, bool | float | None]:
-        """Only mark a format active when the entire current target shares it."""
+    def _target_formats(
+        self,
+    ) -> tuple[list[QTextCharFormat], list[float], list[Qt.AlignmentFlag]]:
         formats = []
         sizes = []
         alignments = []
@@ -687,12 +702,7 @@ class CanvasNoteController:
                 sizes.append(self._text_point_size(cursor.charFormat(), item))
                 alignments.append(cursor.blockFormat().alignment())
                 continue
-            start, end = cursor.selectionStart(), cursor.selectionEnd()
-            document = item.document()
-            if document is None:
-                continue
-            block = document.findBlock(start)
-            while block.isValid() and block.position() < end:
+            for block, start, end in selected_text_blocks(cursor):
                 alignments.append(block.blockFormat().alignment())
                 iterator = block.begin()
                 while not iterator.atEnd():
@@ -705,7 +715,11 @@ class CanvasNoteController:
                         formats.append(fragment.charFormat())
                         sizes.append(self._text_point_size(fragment.charFormat(), item))
                     iterator = iterator.__iadd__(1)
-                block = block.next()
+        return formats, sizes, alignments
+
+    def text_format_state(self) -> dict[str, bool | float | None]:
+        """Only mark a format active when the entire current target shares it."""
+        formats, sizes, alignments = self._target_formats()
         return {
             "size": sizes[0] if sizes and len(set(sizes)) == 1 else None,
             "bold": bool(formats)
@@ -725,21 +739,15 @@ class CanvasNoteController:
             ),
             **{
                 name: bool(alignments) and all(bool(a & flag) for a in alignments)
-                for name, flag in (
-                    ("left", Qt.AlignmentFlag.AlignLeft),
-                    ("center", Qt.AlignmentFlag.AlignHCenter),
-                    ("right", Qt.AlignmentFlag.AlignRight),
-                )
+                for name, flag in _NOTE_ALIGNMENTS.items()
             },
         }
 
-    def _merge_text_char_format(
-        self, mutate: Callable[[QTextCharFormat, QTextCharFormat], None]
-    ) -> None:
+    def _merge_text_char_format(self, fmt: QTextCharFormat) -> None:
+        # Resolve each toggle once from the toolbar's whole-selection state.
+        # The cursor's end character can have a different style from the rest.
         def apply(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
-            fmt = QTextCharFormat()
-            mutate(cursor.charFormat(), fmt)
             cursor.mergeCharFormat(fmt)
             if item is self._editing_note():
                 item.setTextCursor(cursor)
@@ -747,46 +755,50 @@ class CanvasNoteController:
         self._apply_to_target_notes(apply)
 
     def toggle_text_bold(self) -> None:
-        def mutate(current: QTextCharFormat, fmt: QTextCharFormat) -> None:
-            is_bold = current.fontWeight() > QFont.Weight.Normal
-            fmt.setFontWeight(QFont.Weight.Normal if is_bold else QFont.Weight.Bold)
-
-        self._merge_text_char_format(mutate)
+        fmt = QTextCharFormat()
+        fmt.setFontWeight(
+            QFont.Weight.Normal
+            if self.text_format_state()["bold"]
+            else QFont.Weight.Bold
+        )
+        self._merge_text_char_format(fmt)
 
     def toggle_text_italic(self) -> None:
-        self._merge_text_char_format(
-            lambda current, fmt: fmt.setFontItalic(not current.fontItalic())
-        )
+        fmt = QTextCharFormat()
+        fmt.setFontItalic(not self.text_format_state()["italic"])
+        self._merge_text_char_format(fmt)
 
     def toggle_text_superscript(self) -> None:
         self._toggle_vertical_alignment(
-            QTextCharFormat.VerticalAlignment.AlignSuperScript
+            "superscript", QTextCharFormat.VerticalAlignment.AlignSuperScript
         )
 
     def toggle_text_subscript(self) -> None:
         self._toggle_vertical_alignment(
-            QTextCharFormat.VerticalAlignment.AlignSubScript
+            "subscript", QTextCharFormat.VerticalAlignment.AlignSubScript
         )
 
     def subscript_formula_counts(self) -> None:
         def apply(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
             subscript_formula_counts(cursor)
-            if item is self._editing_note():
+            # Only a bare caret needs its typing format restored. Resetting
+            # a live selection forces Qt to lay out the note again.
+            if not cursor.hasSelection() and item is self._editing_note():
                 item.setTextCursor(cursor)
 
         self._apply_to_target_notes(apply)
 
     def _toggle_vertical_alignment(
-        self, alignment: QTextCharFormat.VerticalAlignment
+        self, style: str, alignment: QTextCharFormat.VerticalAlignment
     ) -> None:
-        def mutate(current: QTextCharFormat, fmt: QTextCharFormat) -> None:
-            if current.verticalAlignment() == alignment:
-                fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
-            else:
-                fmt.setVerticalAlignment(alignment)
-
-        self._merge_text_char_format(mutate)
+        fmt = QTextCharFormat()
+        fmt.setVerticalAlignment(
+            QTextCharFormat.VerticalAlignment.AlignNormal
+            if self.text_format_state()[style]
+            else alignment
+        )
+        self._merge_text_char_format(fmt)
 
     @staticmethod
     def _text_point_size(current: QTextCharFormat, item: QGraphicsTextItem) -> float:
@@ -802,27 +814,32 @@ class CanvasNoteController:
         low, high = TEXT_POINT_SIZE_RANGE
         if not low <= size <= high:
             raise ValueError(f"Font size must be between {low:g} and {high:g} pt.")
-        self._merge_text_char_format(lambda _current, fmt: fmt.setFontPointSize(size))
+        # Even an identical format merge replaces Qt's native text Redo.
+        # Check the whole target, since the caret can be in a mixed selection.
+        if self.text_format_state()["size"] == size:
+            return
+        fmt = QTextCharFormat()
+        fmt.setFontPointSize(size)
+        self._merge_text_char_format(fmt)
 
     def adjust_text_size(self, delta: int) -> None:
+        low, high = TEXT_POINT_SIZE_RANGE
+        limit = high if delta > 0 else low
+        if not delta or self.text_format_state()["size"] == limit:
+            return
+
         def apply(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
 
             def stepped_format(current: QTextCharFormat) -> QTextCharFormat:
                 size = self._text_point_size(current, item)
                 fmt = QTextCharFormat()
-                low, high = TEXT_POINT_SIZE_RANGE
                 fmt.setFontPointSize(max(low, min(high, size + delta)))
                 return fmt
 
             if cursor.hasSelection():
-                start, end = cursor.selectionStart(), cursor.selectionEnd()
                 runs: list[tuple[int, int, QTextCharFormat]] = []
-                document = cursor.document()
-                if document is None:
-                    raise RuntimeError("cannot format text without its document")
-                block = document.findBlock(start)
-                while block.isValid() and block.position() < end:
+                for block, start, end in selected_text_blocks(cursor):
                     fragments = block.begin()
                     while not fragments.atEnd():
                         fragment = fragments.fragment()
@@ -833,7 +850,6 @@ class CanvasNoteController:
                                 (first, last, stepped_format(fragment.charFormat()))
                             )
                         fragments.__iadd__(1)
-                    block = block.next()
                 # Capture every run before merging: format changes may coalesce
                 # adjacent QTextFragments. One click is one native text Undo.
                 work = QTextCursor(cursor)
@@ -853,19 +869,37 @@ class CanvasNoteController:
         self._apply_to_target_notes(apply)
 
     def set_text_font_family(self, family: str) -> None:
-        self._merge_text_char_format(
-            lambda _current, fmt: fmt.setFontFamilies([family])
-        )
+        formats, _, _ = self._target_formats()
+        if formats and all(fmt.fontFamilies() == [family] for fmt in formats):
+            return
+        fmt = QTextCharFormat()
+        fmt.setFontFamilies([family])
+        self._merge_text_char_format(fmt)
 
     def set_text_alignment(self, alignment: str) -> None:
-        qt_alignment = {
-            "left": Qt.AlignmentFlag.AlignLeft,
-            "center": Qt.AlignmentFlag.AlignHCenter,
-            "right": Qt.AlignmentFlag.AlignRight,
-        }.get(alignment, Qt.AlignmentFlag.AlignLeft)
+        if alignment not in _NOTE_ALIGNMENTS:
+            alignment = "left"
+        # A redundant merge consumes an undo step and discards text Redo.
+        if self.text_format_state()[alignment]:
+            return
+        qt_alignment = _NOTE_ALIGNMENTS[alignment]
 
         def mutate(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
+            # A line selected with Shift+Down ends at the next paragraph's
+            # start. Qt includes that paragraph in mergeBlockFormat. Shorten
+            # only the formatting cursor, leaving the visible selection intact.
+            # Qt already handles a rectangular cell selection directly.
+            if (
+                item is self._editing_note()
+                and cursor.hasSelection()
+                and not cursor.hasComplexSelection()
+            ):
+                end = cursor.selectionEnd()
+                document = cursor.document()
+                if document is not None and document.findBlock(end).position() == end:
+                    cursor.setPosition(cursor.selectionStart())
+                    cursor.setPosition(end - 1, QTextCursor.MoveMode.KeepAnchor)
             block_format = QTextBlockFormat()
             block_format.setAlignment(qt_alignment)
             cursor.mergeBlockFormat(block_format)

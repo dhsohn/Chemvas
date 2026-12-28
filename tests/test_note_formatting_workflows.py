@@ -2,7 +2,14 @@
 
 import pytest
 from PyQt6.QtCore import QPoint, QPointF, Qt, QTimer
-from PyQt6.QtGui import QColor, QFont, QKeySequence, QTextCharFormat, QTextCursor
+from PyQt6.QtGui import (
+    QColor,
+    QFont,
+    QInputMethodEvent,
+    QKeySequence,
+    QTextCharFormat,
+    QTextCursor,
+)
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
@@ -199,6 +206,35 @@ def test_actual_font_menu_preserves_selected_text_scope_and_editor(drawing):
     assert note.toHtml() == before
 
 
+def test_reselecting_the_font_keeps_redo_but_still_updates_mixed_text(
+    drawing, tmp_path
+):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "Pd/C")
+    _select(note, 0, 2)
+    _font_menu(window, "Courier New")
+    actions = window.services.document_action_service
+    assert actions.save_canvas_to_path(window, str(tmp_path / "catalyst.cdxml"))
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    QTest.keyClicks(canvas, " 5%")
+    _window_key(window, keys.Undo)
+    assert note.toPlainText() == "Pd/C" and note.document().isRedoAvailable()
+    _select(note, 2, 0)
+    _font_menu(window, "Courier New")
+    assert note.textCursor().selectedText() == "Pd" and not window.isWindowModified()
+    _window_key(window, keys.Redo)
+    assert note.toPlainText() == "Pd/C 5%"
+
+    # The cursor ends in the matching part, but the rest still needs formatting.
+    _select(note, 4, 0)
+    assert _char_format(note, 3).fontFamilies() != ["Courier New"]
+    _font_menu(window, "Courier New")
+    assert _char_format(note, 3).fontFamilies() == ["Courier New"]
+    _window_key(window, keys.Undo)
+    assert _char_format(note, 3).fontFamilies() != ["Courier New"]
+
+
 @pytest.mark.parametrize("exit_route", ["tool", "other-widget"])
 def test_font_popup_cancel_keeps_editor_until_a_real_focus_exit(drawing, exit_route):
     window, canvas = drawing
@@ -311,7 +347,7 @@ def test_real_font_menu_without_target_updates_only_future_note_default(drawing)
     assert note.font().family() == "Courier New"
 
 
-@pytest.mark.parametrize("selection", [(0, 0), (0, 10), (10, 0)])
+@pytest.mark.parametrize("selection", [(0, 0), (0, 6), (6, 0), (0, 10), (10, 0)])
 def test_alignment_changes_current_or_selected_paragraphs_only(drawing, selection):
     window, _canvas = drawing
     _controller, note = _note(drawing, "title\nbody\nfooter")
@@ -328,7 +364,7 @@ def test_alignment_changes_current_or_selected_paragraphs_only(drawing, selectio
         Qt.AlignmentFlag.AlignLeft,
         Qt.AlignmentFlag.AlignLeft,
     ]
-    if selection[0] != selection[1]:
+    if max(selection) > len("title\n"):
         expected[1] = Qt.AlignmentFlag.AlignHCenter
     assert alignments == expected
     assert (note.textCursor().anchor(), note.textCursor().position()) == selection
@@ -629,6 +665,229 @@ def test_text_option_highlights_follow_formatting_cursor_and_native_undo(drawing
     assert not service._text_buttons["subscript"].isChecked()
 
 
+def _window_key(window, command):
+    # Let Qt deliver keyboard input to the focused widget.
+    QTest.keySequence(window.windowHandle(), QKeySequence(command))
+    QApplication.processEvents()
+
+
+@pytest.mark.parametrize(
+    "style,tooltip",
+    [
+        ("bold", "Bold the selected text"),
+        ("italic", "Italicize the selected text"),
+        ("superscript", "Superscript the selected text"),
+        ("subscript", "Subscript the selected text"),
+    ],
+)
+def test_mixed_selection_ending_in_styled_text_applies_the_unchecked_style(
+    drawing, style, tooltip
+):
+    window, _canvas = drawing
+    _controller, note = _note(drawing, "C12")
+    _select(note, 2, 3)
+    _button(window, tooltip)
+    styled = _char_format(note, 2)
+    plain = _char_format(note, 0)
+    assert styled != plain
+    _select(note, 1, 3)
+    service = window.services.context_bar_service
+    service.reflect_text_state(window)
+    assert not service._text_buttons[style].isChecked()
+    before = note.toHtml()
+
+    _button(window, tooltip)
+
+    assert _char_format(note, 1) == _char_format(note, 2) == styled
+    assert _char_format(note, 0) == plain
+    assert note.textCursor().selectedText() == "12"
+    assert service._text_buttons[style].isChecked()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+
+
+def test_bold_applies_one_style_across_mixed_selected_notes(drawing):
+    window, canvas = drawing
+    controller, first = _note(drawing, "Route A")
+    _window_key(window, QKeySequence.StandardKey.Bold)
+    controller.finish_note_edit()
+    second = controller.create_text_note(QPointF(0, 50), "Route B")
+    canvas.services.selection.select_note(first, additive=False)
+    second.setSelected(True)
+    before = (first.toHtml(), second.toHtml())
+
+    _button(window, "Bold the selected text")
+
+    assert all(
+        _char_format(note, 0).fontWeight() == QFont.Weight.Bold
+        for note in (first, second)
+    )
+    canvas.services.history_service.undo()
+    assert (first.toHtml(), second.toHtml()) == before
+
+
+@pytest.mark.parametrize(
+    "size,button",
+    [(6, "Decrease font size"), (96, "Increase font size"), (18.5, None)],
+)
+def test_unchanged_font_size_keeps_text_redo_after_save(
+    drawing, tmp_path, size, button
+):
+    window, canvas = drawing
+    controller, note = _note(drawing, "Pd/C")
+    _select(note, 2, 0)
+    controller.set_text_size(size)
+    actions = window.services.document_action_service
+    assert actions.save_canvas_to_path(window, str(tmp_path / "catalyst.cdxml"))
+    saved = note.toHtml()
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    QTest.keyClicks(canvas, " 5 mol%")
+    _window_key(window, keys.Undo)
+    assert note.toHtml() == saved and note.document().isRedoAvailable()
+    steps = note.document().availableUndoSteps()
+    _select(note, 2, 0)
+    service = window.services.context_bar_service
+    service.reflect_text_state(window)
+    if button:
+        _button(window, button)
+    else:
+        popup = service._text_size_button
+        assert popup.size_input.value() == size
+
+        def accept_current_size():
+            QApplication.processEvents()
+            QTest.keyClick(popup.size_input, Qt.Key.Key_Return)
+            popup.menu().close()
+
+        QTimer.singleShot(0, accept_current_size)
+        QTest.mouseClick(popup, Qt.MouseButton.LeftButton)
+        QApplication.processEvents()
+
+    assert note.hasFocus() and note.textCursor().selectedText() == "Pd"
+    assert note.toHtml() == saved and not window.isWindowModified()
+    assert note.document().availableUndoSteps() == steps
+    _window_key(window, keys.Redo)
+    assert note.toPlainText() == "Pd/C 5 mol%" and window.isWindowModified()
+    _window_key(window, keys.Undo)
+    assert note.toHtml() == saved and not window.isWindowModified()
+
+
+@pytest.mark.parametrize("alignment", ["left", "center", "right"])
+def test_repeating_alignment_preserves_text_redo(drawing, alignment):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "HCl, 10 mL")
+    _button(window, f"Align {alignment}")
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    QTest.keyClicks(canvas, " (aq)")
+    _window_key(window, keys.Undo)
+    assert note.toPlainText() == "HCl, 10 mL" and note.document().isRedoAvailable()
+    if alignment != "right":
+        _window_key(window, keys.SelectAll)
+    before = note.toHtml()
+    steps = note.document().availableUndoSteps()
+    _button(window, f"Align {alignment}")
+    assert note.toHtml() == before and note.hasFocus()
+    assert note.document().availableUndoSteps() == steps
+    _window_key(window, keys.Redo)
+    assert note.toPlainText() == "HCl, 10 mL (aq)"
+
+
+def test_note_format_highlights_track_window_keys_and_partial_rich_paste(drawing):
+    window, _canvas = drawing
+    _controller, note = _note(drawing, "conditions\nH2O")
+    subscript = window.services.context_bar_service._text_buttons["subscript"]
+
+    keys = QKeySequence.StandardKey
+    _window_key(window, keys.MoveToEndOfDocument)
+    _window_key(window, keys.MoveToPreviousChar)
+    _window_key(window, keys.SelectPreviousChar)
+    assert note.textCursor().selectedText() == "2"
+    _button(window, "Subscript the selected text")
+    assert subscript.isChecked()
+    _window_key(window, keys.MoveToEndOfLine)
+    assert not subscript.isChecked()
+    _window_key(window, keys.SelectStartOfLine)
+    assert note.textCursor().selectedText() == "H2O"
+    _window_key(window, keys.Copy)
+    _window_key(window, keys.MoveToEndOfLine)
+    _window_key(window, keys.InsertParagraphSeparator)
+    _window_key(window, keys.Paste)
+    assert note.toPlainText() == "conditions\nH2O\nH2O"
+    assert not subscript.isChecked()
+    _window_key(window, keys.MoveToPreviousChar)
+    assert subscript.isChecked()
+    _window_key(window, keys.Undo)
+    assert note.hasFocus() and note.toPlainText() == "conditions\nH2O\n"
+    assert not subscript.isChecked()
+
+
+@pytest.mark.parametrize(
+    "command,style",
+    [
+        (QKeySequence.StandardKey.Bold, "bold"),
+        (QKeySequence.StandardKey.Italic, "italic"),
+    ],
+)
+def test_note_style_shortcut_formats_selection_and_future_typing(
+    drawing, command, style
+):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "H2O + EtOH")
+    history = canvas.services.history_service
+    stack = history.capture_stack_snapshot()
+    _select(note, 2, 1)
+    _button(window, "Subscript the selected text")
+    _select(note, 3, 0)
+    before = note.toHtml()
+
+    def styled(index):
+        fmt = _char_format(note, index)
+        return (
+            fmt.fontItalic()
+            if style == "italic"
+            else fmt.fontWeight() > QFont.Weight.Normal
+        )
+
+    _window_key(window, command)
+    assert note.hasFocus() and note.textCursor().selectedText() == "H2O"
+    assert all(styled(i) for i in range(3)) and not styled(4)
+    assert (
+        _char_format(note, 1).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    )
+    assert window.services.context_bar_service._text_buttons[style].isChecked()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _select(note, 10, 10)
+    _window_key(window, command)
+    assert note.toHtml() == before
+    QTest.keyClicks(canvas, "X")
+    _window_key(window, command)
+    QTest.keyClicks(canvas, "Y")
+    assert note.toPlainText() == "H2O + EtOHXY"
+    assert styled(10) and not styled(11)
+    history.verify_stack_snapshot(stack)
+
+
+def test_formula_formatting_keeps_the_live_selection(drawing, monkeypatch):
+    window, _canvas = drawing
+    _, note = _note(drawing, "K2CO3 H2O")
+    _select(note, 5, 0)
+    cursor = note.textCursor()
+    resets = []
+    monkeypatch.setattr(note, "setTextCursor", resets.append)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    assert not resets
+    assert note.textCursor().anchor() == cursor.anchor()
+    assert note.textCursor().position() == cursor.position()
+    assert note.textCursor().selectedText() == "K2CO3"
+    sub = QTextCharFormat.VerticalAlignment.AlignSubScript
+    assert _char_format(note, 4).verticalAlignment() == sub
+    assert _char_format(note, 7).verticalAlignment() != sub
+
+
 def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
     window, canvas = drawing
     _controller, note = _note(drawing, "K2CO3")
@@ -642,6 +901,133 @@ def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
     ]
     assert note.toPlainText() == "K2CO3X"
     assert roles == [False, True, False, False, True, False]
+
+
+@pytest.mark.parametrize("method", ["type", "paste", "ime"])
+def test_continuing_a_note_after_returning_to_a_formula(drawing, method):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "K2CO3")
+    _select(note, 5, 5)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
+    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
+    QApplication.processEvents()
+    subscript = window.services.context_bar_service._text_buttons["subscript"]
+    assert subscript.isChecked()
+    suffix = "를 첨가" if method == "ime" else ", 2 equiv"
+    if method == "ime":
+        QApplication.sendEvent(canvas, QInputMethodEvent("를", []))
+        event = QInputMethodEvent()
+        event.setCommitString(suffix)
+        QApplication.sendEvent(canvas, event)
+    elif method == "paste":
+        QApplication.clipboard().setText(suffix)
+        QTest.keySequence(
+            canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Paste)
+        )
+    else:
+        QTest.keyClicks(canvas.viewport(), suffix)
+    QApplication.processEvents()
+    assert not subscript.isChecked()
+    assert note.toPlainText() == "K2CO3" + suffix
+    assert [
+        i
+        for i in range(len(note.toPlainText()))
+        if _char_format(note, i).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    ] == [1, 4]
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toPlainText() == "K2CO3"
+
+
+@pytest.mark.parametrize("move_caret", [False, True])
+def test_pasted_conditions_after_an_extended_count_return_to_the_baseline(
+    drawing, move_caret
+):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "P4O1")
+    _select(note, 4, 4)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    if move_caret:
+        QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
+        QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
+    before = note.toHtml()
+    try:
+        QApplication.clipboard().setText("0, 2 equiv\nTHF, 20 min")
+        _window_key(window, QKeySequence.StandardKey.Paste)
+    finally:
+        QApplication.clipboard().clear()
+    assert note.toPlainText() == "P4O10, 2 equiv\nTHF, 20 min"
+    assert [
+        i
+        for i in range(len(note.toPlainText()))
+        if _char_format(note, i).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    ] == [1, 3, 4]
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
+    assert note.textCursor().position() == len(note.toPlainText())
+
+
+@pytest.mark.parametrize("method", ["type", "paste", "ime"])
+def test_replacing_a_note_formula_or_count_preserves_scripts_and_undo(drawing, method):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "K2CO3")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    before = note.toHtml()
+    if method == "type":
+        QTest.keySequence(
+            canvas.viewport(), QKeySequence(QKeySequence.StandardKey.SelectAll)
+        )
+        QTest.keyClicks(canvas.viewport(), "THF")
+        assert note.toPlainText() == "THF"
+        counts = []
+    else:
+        _select(note, 5, 4)
+        if method == "paste":
+            QApplication.clipboard().setText("2, 20 °C")
+            QTest.keySequence(
+                canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Paste)
+            )
+        else:
+            event = QInputMethodEvent()
+            event.setCommitString("2, 20 °C")
+            QApplication.sendEvent(canvas, event)
+        assert note.toPlainText() == "K2CO2, 20 °C"
+        counts = [1, 4]
+    assert [
+        i
+        for i in range(len(note.toPlainText()))
+        if _char_format(note, i).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    ] == counts
+    after = note.toHtml()
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toHtml() == before
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Redo))
+    assert note.toHtml() == after
+
+
+def test_undo_composed_replacement_restores_selected_note_formula(drawing):
+    window, canvas = drawing
+    _controller, note = _note(drawing, "Add H2O now")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    before = note.toHtml()
+    _select(note, 4, 7)
+    for text in ("ㅁ", "무"):
+        QApplication.sendEvent(canvas, QInputMethodEvent(text, []))
+    commit = QInputMethodEvent()
+    commit.setCommitString("물")
+    QApplication.sendEvent(canvas, commit)
+    assert note.toPlainText() == "Add 물 now"
+    after = note.toHtml()
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toHtml() == before
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Redo))
+    assert note.toHtml() == after
 
 
 def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
@@ -666,6 +1052,59 @@ def test_formula_button_formats_a_selected_note_in_one_undo_step(drawing):
 
     history.undo()
     assert note.toHtml() == before
+
+
+@pytest.mark.parametrize(
+    "action",
+    ["Increase font size", "Bold the selected text", "Align center"],
+)
+def test_table_controls_use_only_the_selected_column(drawing, action):
+    window, canvas = drawing
+    controller, note = _note(drawing)
+    note.setHtml(
+        '<table><tr><td>A</td><td rowspan="2">NaCl</td><td>D</td></tr>'
+        "<tr><td>B</td><td>E</td></tr>"
+        "<tr><td>C</td><td>KBr</td><td>F</td></tr></table>"
+    )
+    table = note.document().rootFrame().childFrames()[0]
+    _select(
+        note,
+        table.cellAt(0, 1).firstCursorPosition().position(),
+        table.cellAt(2, 1).firstCursorPosition().position(),
+    )
+    assert note.textCursor().selectedTableCells() == (0, 3, 1, 1)
+    before = note.toHtml()
+    original_size = controller.text_format_state()["size"]
+
+    _button(window, action)
+    after = note.toHtml()
+    assert note.textCursor().selectedTableCells() == (0, 3, 1, 1)
+    for row in range(3):
+        for column in range(3):
+            cursor = table.cellAt(row, column).firstCursorPosition()
+            fmt = _char_format(note, cursor.position())
+            if action == "Increase font size":
+                size = fmt.font().resolve(note.font()).pointSizeF()
+                assert size == original_size + (column == 1)
+            elif action == "Align center":
+                centered = (
+                    cursor.blockFormat().alignment() & Qt.AlignmentFlag.AlignHCenter
+                )
+                assert bool(centered) == (column == 1)
+            else:
+                assert (fmt.fontWeight() > QFont.Weight.Normal) == (column == 1)
+
+    state = controller.text_format_state()
+    if action == "Bold the selected text":
+        assert state["bold"]
+    elif action == "Align center":
+        assert state["center"]
+    else:
+        assert state["size"] == original_size + 1
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Undo))
+    assert note.toHtml() == before
+    QTest.keySequence(canvas.viewport(), QKeySequence(QKeySequence.StandardKey.Redo))
+    assert note.toHtml() == after
 
 
 def test_text_option_without_target_does_not_stay_checked(drawing):
@@ -820,3 +1259,161 @@ def test_size_popup_does_not_restore_an_inactive_or_disposed_editor(
         assert not note.format_popup_open
     if dismissal == "removed":
         scene.addItem(note)
+
+
+def test_extend_count_immediately_after_formula_button(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "C1")
+    _select(note, 2, 2)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    QTest.keyClicks(canvas.viewport(), "2H")
+    assert note.toPlainText() == "C12H"
+    assert (
+        _char_format(note, 2).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    )
+    assert (
+        _char_format(note, 3).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignNormal
+    )
+
+
+def test_fix_missing_element_in_a_formatted_note(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "C26")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    _select(note, 2, 2)
+    before = note.toHtml()
+    QTest.keyClicks(canvas.viewport(), "H")
+    assert note.toPlainText() == "C2H6"
+    alignment = QTextCharFormat.VerticalAlignment
+    assert [_char_format(note, i).verticalAlignment() for i in range(1, 4)] == [
+        alignment.AlignSubScript,
+        alignment.AlignNormal,
+        alignment.AlignSubScript,
+    ]
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
+
+
+def test_replace_note_charge_after_count(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "NH4+")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    _select(note, 3, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 4, 3)
+    before = note.toHtml()
+    QTest.keyClicks(canvas.viewport(), "-")
+    assert note.toPlainText() == "NH4-"
+    alignment = QTextCharFormat.VerticalAlignment
+    assert _char_format(note, 2).verticalAlignment() == alignment.AlignSubScript
+    assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+
+
+def test_composed_note_count_clears_preedit_before_new_line(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "P4O1")
+    _select(note, 4, 4)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    before = note.toHtml()
+    QApplication.sendEvent(canvas, QInputMethodEvent("0", []))
+    assert note.document().begin().layout().preeditAreaText() == "0"
+    commit = QInputMethodEvent()
+    commit.setCommitString("0, 실온\nTHF")
+    QApplication.sendEvent(canvas, commit)
+    assert not note.document().begin().layout().preeditAreaText()
+    assert note.toPlainText() == "P4O10, 실온\nTHF"
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
+
+
+def test_note_conditions_after_a_charge_return_to_normal(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "NH4+")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    _select(note, 3, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 4, 4)
+    before = note.toHtml()
+    QTest.keyClicks(canvas.viewport(), ", rt")
+    assert note.toPlainText() == "NH4+, rt"
+    alignment = QTextCharFormat.VerticalAlignment
+    assert _char_format(note, 2).verticalAlignment() == alignment.AlignSubScript
+    assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
+    assert _char_format(note, 4).verticalAlignment() == alignment.AlignNormal
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+
+
+@pytest.mark.parametrize("reverse", [False, True])
+def test_composed_charge_magnitude_in_note_keeps_selection_format(drawing, reverse):
+    window, canvas = drawing
+    _, note = _note(drawing, "Fe3+")
+    _select(note, 2, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 3 if reverse else 2, 2 if reverse else 3)
+    before = note.toHtml()
+    QApplication.sendEvent(canvas, QInputMethodEvent("2", []))
+    commit = QInputMethodEvent()
+    commit.setCommitString("2")
+    QApplication.sendEvent(canvas, commit)
+    assert note.toPlainText() == "Fe2+"
+    assert not note.document().begin().layout().preeditAreaText()
+    for i in (2, 3):
+        assert (
+            _char_format(note, i).verticalAlignment()
+            == QTextCharFormat.VerticalAlignment.AlignSuperScript
+        )
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
+
+
+@pytest.mark.parametrize("method", ["paste", "ime"])
+def test_restore_note_charge_sign_and_conditions(drawing, method):
+    window, canvas = drawing
+    _, note = _note(drawing, "Fe3+")
+    _select(note, 2, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 4, 4)
+    original = note.toHtml()
+    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Backspace)
+    deleted = note.toHtml()
+    assert note.toPlainText() == "Fe3"
+    text = "+, 실온\nTHF"
+    if method == "paste":
+        try:
+            QApplication.clipboard().setText(text)
+            _window_key(window, QKeySequence.StandardKey.Paste)
+        finally:
+            QApplication.clipboard().clear()
+    else:
+        QApplication.sendEvent(canvas, QInputMethodEvent("+", []))
+        event = QInputMethodEvent()
+        event.setCommitString(text)
+        QApplication.sendEvent(canvas, event)
+    assert note.toPlainText() == "Fe3" + text
+    assert not note.document().begin().layout().preeditAreaText()
+    alignment = QTextCharFormat.VerticalAlignment
+    assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
+    assert _char_format(note, 4).verticalAlignment() == alignment.AlignNormal
+    assert _char_format(note, 9).verticalAlignment() == alignment.AlignNormal
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == deleted
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == original
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after

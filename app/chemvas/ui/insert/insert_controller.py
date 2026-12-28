@@ -11,11 +11,9 @@ from chemvas.features.insertion import (
     plan_template_preview,
     plan_template_preview_update,
 )
-from chemvas.features.selection import (
-    StructureHit,
-)
 from chemvas.ui.canvas.canvas_hit_testing_service import (
     choose_preferred_structure_hit,
+    is_caption_at,
 )
 from chemvas.ui.canvas.sheet_setup_access import scene_pos_in_sheet_for
 from chemvas.ui.insert.insert_commit_service import InsertCommitService
@@ -39,6 +37,7 @@ from chemvas.ui.insert.template_geometry_resolver_service import (
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QGraphicsScene
 
+    from chemvas.features.selection import StructureHit
     from chemvas.ui.canvas.canvas_insert_state import CanvasInsertState
     from chemvas.ui.canvas.canvas_view import CanvasView
 
@@ -100,7 +99,10 @@ class InsertController:
         self.apply_insert_session_state(clear_insert_session())
 
     def template_insert_request(self, pos: QPointF) -> TemplateInsertRequest | None:
-        atom_id, bond_id = self._template_structure_target_ids(pos)
+        item = self._template_item_at(pos)
+        if is_caption_at(item, pos):
+            return None
+        atom_id, bond_id = self._template_structure_target_ids(pos, item)
         return build_template_insert_request(
             self.insert_session_state(),
             cursor_pos=(pos.x(), pos.y()),
@@ -109,15 +111,12 @@ class InsertController:
         )
 
     def _template_structure_target_ids(
-        self, pos: QPointF
+        self, pos: QPointF, item
     ) -> tuple[int | None, int | None]:
-        direct_hit = self._direct_structure_hit(pos)
-        if (
-            direct_hit is not None
-            and direct_hit.kind == "atom"
-            and isinstance(direct_hit.id, int)
-        ):
-            return direct_hit.id, None
+        if item is not None and item.data(0) == "atom":
+            atom_id = item.data(1)
+            if isinstance(atom_id, int):
+                return atom_id, None
 
         preferred_hit = self._preferred_nearby_structure_hit(pos)
         if preferred_hit is not None:
@@ -134,19 +133,9 @@ class InsertController:
             self.canvas.renderer.style.bond_length_px * TEMPLATE_BOND_GATE_RATIO,
         )
 
-    def _direct_structure_hit(self, pos: QPointF) -> StructureHit | None:
-        item_at_scene_pos = getattr(self.hit_testing_service, "item_at_scene_pos", None)
-        if not callable(item_at_scene_pos):
-            return None
-        item = item_at_scene_pos(pos)
-        if item is None:
-            return None
-        kind = item.data(0)
-        if kind == "atom":
-            atom_id = item.data(1)
-            if isinstance(atom_id, int):
-                return StructureHit(kind="atom", id=atom_id)
-        return None
+    def _template_item_at(self, pos: QPointF):
+        item_at = getattr(self.hit_testing_service, "item_at_scene_pos", None)
+        return item_at(pos) if callable(item_at) else None
 
     def _preferred_nearby_structure_hit(self, pos: QPointF) -> StructureHit | None:
         nearest_atom_hit = getattr(self.hit_testing_service, "nearest_atom_hit", None)
@@ -204,6 +193,10 @@ class InsertController:
             return
         request = self.template_insert_request(pos)
         if request is None:
+            item = self._template_item_at(pos)
+            if is_caption_at(item, pos):
+                self.clear_template_preview()
+                return
             self.cancel_template_insert()
             return
         plan = plan_template_commit(request)
@@ -213,14 +206,22 @@ class InsertController:
         resolution: TemplateInsertResolution | None = None
         if plan.generator != "benzene":
             resolution = self.template_geometry.resolve_insert(request, plan)
-        if not self.insert_commit_service.apply_template_commit(
+            # A free shape must have geometry. An attachment can instead be
+            # blocked at just this edge, e.g. by rings on both sides.
+            if (
+                plan.atom_id is None
+                and plan.bond_id is None
+                and (resolution is None or resolution.points is None)
+            ):
+                self.cancel_template_insert()
+                return
+        # A rejected placement leaves the selected ring ready for the next click.
+        self.insert_commit_service.apply_template_commit(
             pos,
             request=request,
             plan=plan,
             resolution=resolution,
-        ):
-            self.cancel_template_insert()
-            return
+        )
         self.clear_template_preview()
 
     def clear_template_preview(self) -> None:

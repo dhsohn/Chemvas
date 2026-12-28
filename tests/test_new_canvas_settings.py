@@ -2,16 +2,21 @@ from __future__ import annotations
 
 import pytest
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QAction, QColor
+from PyQt6.QtGui import QAction, QColor, QKeySequence
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QApplication
+from PyQt6.QtWidgets import QApplication, QMessageBox
 
 from chemvas.bootstrap.window_registry import open_new_window
 from chemvas.shell.window_registry import open_windows
 from chemvas.ui.canvas.canvas_text_style_state import set_text_style_for
 from chemvas.ui.canvas.canvas_tool_settings_state import set_tool_setting_for
 from chemvas.ui.canvas.sheet_setup_access import set_sheet_setup_for
-from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_for_window,
+    set_zoom_percent_for_window,
+)
+from tests.document_file_helpers import read_document
+from tests.gui_workflow_support import _tool, populate, release, start_drag
 
 
 @pytest.fixture(scope="module")
@@ -74,6 +79,98 @@ def _new_canvas(window):
     return created[0], active_canvas_for_window(created[0])
 
 
+@pytest.mark.parametrize(
+    "command",
+    [
+        QKeySequence.StandardKey.New,
+        QKeySequence.StandardKey.Save,
+        QKeySequence.StandardKey.Close,
+    ],
+)
+def test_document_shortcuts_finish_the_pending_bond_length(
+    source, tmp_path, monkeypatch, command
+):
+    window, canvas = source
+    _tool(window, "bond")
+    populate(canvas, "molecule")
+    path = tmp_path / "source.cdxml"
+    assert window.services.document_action_service.save_canvas_to_path(
+        window, str(path)
+    )
+    before = canvas.services.canvas_document_session_service.snapshot_state()
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    questions = []
+
+    def cancel(_parent, _title, message, *_args):
+        questions.append(message)
+        return QMessageBox.StandardButton.Cancel
+
+    monkeypatch.setattr(QMessageBox, "question", cancel)
+    field = window.services.context_bar_service._bond_length_spin
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "32")
+    assert field.hasFocus() and field.value() == 32
+    assert canvas.renderer.style.bond_length_px != 32
+    QTest.keySequence(field, QKeySequence(command))
+    QApplication.processEvents()
+
+    if command == QKeySequence.StandardKey.New:
+        (created,) = [item for item in open_windows() if item is not window]
+        new_canvas = active_canvas_for_window(created)
+        assert new_canvas.renderer.style.bond_length_px == 32
+        assert not created.isWindowModified() and not new_canvas.model.atoms
+    elif command == QKeySequence.StandardKey.Save:
+        assert read_document(path).state["settings"]["bond_length_px"] == 32
+    else:
+        assert len(questions) == 1 and window in open_windows()
+    assert window.isWindowModified() == (command != QKeySequence.StandardKey.Save)
+    assert canvas.renderer.style.bond_length_px == 32
+    assert len(history.state.history) == count + 1
+    history.undo()
+    assert canvas.services.canvas_document_session_service.snapshot_state() == before
+
+
+@pytest.mark.parametrize(("kind", "saved"), [("molecule", True), ("line", False)])
+def test_new_canvas_cancels_unfinished_drag_without_losing_redo(
+    source, tmp_path, kind, saved
+):
+    window, canvas = source
+    set_zoom_percent_for_window(window, 180)
+    canvas.centerOn(0, 0)
+    point, item = populate(canvas, kind)
+    if saved:
+        assert window.services.document_action_service.save_canvas_to_path(
+            window, str(tmp_path / "source.cdxml")
+        )
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    canvas.services.selection.select_all()
+    canvas.services.scene_delete_controller.delete_selected_items()
+    cleared = snapshot()
+    history.undo()
+    assert snapshot() == before and history.can_redo()
+    stacks = history.capture_stack_snapshot()
+
+    end = start_drag(canvas, kind, point, item)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    try:
+        created_window, created = _new_canvas(window)
+        assert not tool.has_active_gesture
+        assert not created_window.isWindowModified() and not created.model.atoms
+    finally:
+        release(canvas, end)
+
+    assert snapshot() == before
+    history.verify_stack_snapshot(stacks)
+    assert window.isWindowModified() == (not saved)
+    history.redo()
+    assert snapshot() == cleared
+
+
 def test_new_canvas_inherits_all_document_settings_without_content(source, tmp_path):
     window, canvas = source
     _customize(canvas)
@@ -101,8 +198,6 @@ def test_new_canvas_inherits_all_document_settings_without_content(source, tmp_p
     created_window.services.document_action_service.save_canvas_to_path(
         created_window, str(path)
     )
-    from tests.document_file_helpers import read_document
-
     assert read_document(path).state["settings"] == before["settings"]
 
 

@@ -10,6 +10,7 @@ from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.input_view_access import (
     fit_canvas_to_view_for,
     focused_scene_item_for,
+    follow_history_for,
     holds_whole_sheet_for,
     reset_view_transform_for,
     reset_zoom_for,
@@ -99,6 +100,19 @@ class CanvasInputController:
     def atom_labels(self):
         return self.canvas.services.atom_label_service
 
+    def handle_shift_preview(self, event: QKeyEvent, *, pressed: bool) -> bool:
+        if event.key() != Qt.Key.Key_Shift or event.isAutoRepeat():
+            return False
+        tool = self.canvas.services.tool_controller.active
+        if (
+            tool is None
+            or not tool.has_active_gesture
+            or not tool.on_shift_changed(pressed)
+        ):
+            return False
+        event.accept()
+        return True
+
     def key_press_event(self, event) -> None:
         if event.key() == Qt.Key.Key_Escape:
             self._cancel_interaction()
@@ -109,17 +123,30 @@ class CanvasInputController:
             focus_item.textInteractionFlags()
             & Qt.TextInteractionFlag.TextEditorInteraction
         ):
+            if focus_item.data(0) == "note" and (
+                focus_item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+            ):
+                if event.matches(QKeySequence.StandardKey.Bold):
+                    self.canvas.services.note_controller.toggle_text_bold()
+                    event.accept()
+                    return
+                if event.matches(QKeySequence.StandardKey.Italic):
+                    self.canvas.services.note_controller.toggle_text_italic()
+                    event.accept()
+                    return
             QGraphicsView.keyPressEvent(self.canvas, event)
+            return
+        if self.handle_shift_preview(event, pressed=True):
             return
         self.hover.refresh()
         if event.matches(QKeySequence.StandardKey.Undo):
             self._prepare_for_document_edit()
-            self.history.undo()
+            follow_history_for(self.canvas, self.history.undo)
             event.accept()
             return
         if event.matches(QKeySequence.StandardKey.Redo):
             self._prepare_for_document_edit()
-            self.history.redo()
+            follow_history_for(self.canvas, self.history.redo)
             event.accept()
             return
         if self.handle_view_key(event):
@@ -269,7 +296,10 @@ class CanvasInputController:
             self.chemdraw_shortcut_service, "handle_shortcut", None
         )
         if callable(handle_shortcut):
-            return bool(handle_shortcut(event))
+            handled = bool(handle_shortcut(event))
+            if handled and object_edit:
+                self.hover.refresh_after_geometry_change()
+            return handled
         return False
 
     def _is_offsheet_structure_edit(self, event) -> bool:

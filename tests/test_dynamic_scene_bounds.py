@@ -22,7 +22,11 @@ from chemvas.ui.export.export_scope import (
     export_item_closure,
 )
 from chemvas.ui.molecule.structure_mutation_access import add_bond_between_points_for
-from chemvas.ui.window.main_window_ports import active_canvas_for_window
+from chemvas.ui.window.main_window_ports import (
+    active_canvas_for_window,
+    redo_for_window,
+    undo_for_window,
+)
 
 
 @pytest.fixture(scope="module")
@@ -156,6 +160,71 @@ def test_real_drag_refreshes_only_after_release_and_history_restores_bounds(
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
     assert canvas.sceneRect() == expanded
     assert len(updates) == 3
+
+
+@pytest.mark.parametrize("wide", [False, True])
+def test_keyboard_nudge_follows_the_selection_without_losing_the_visible_end(
+    drawing, app, wide
+):
+    _window, canvas = drawing
+    if wide:
+        add_bond_between_points_for(canvas, QPointF(-250, 0), QPointF(-230, 0))
+        canvas.services.selection.select_all()
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(210, 0)
+    app.processEvents()
+    viewport = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(210, 0))
+    assert viewport.rect().contains(start)
+    for step in range(1, 13):
+        QTest.keyClick(viewport, Qt.Key.Key_Down, Qt.KeyboardModifier.ShiftModifier)
+        end = canvas.mapFromScene(QPointF(210, step * 10))
+        assert viewport.rect().contains(end)
+        assert end.x() == start.x()
+        if step == 1:
+            assert canvas.mapFromScene(QPointF(210, 0)) == start
+    assert {atom.y for atom in canvas.model.atoms.values()} == {120}
+    assert canvas.transform().m11() == 4
+    canvas.services.history_service.undo()
+    assert {atom.y for atom in canvas.model.atoms.values()} == {110}
+    canvas.services.history_service.redo()
+    assert {atom.y for atom in canvas.model.atoms.values()} == {120}
+
+
+@pytest.mark.parametrize("edit", ["move", "delete", "paste"])
+def test_undo_and_redo_reveal_only_a_changed_selection(drawing, app, edit):
+    window, canvas = drawing
+    set_zoom_for(canvas, 4)
+    viewport = canvas.viewport()
+    canvas.centerOn(-220, 0)
+    start = canvas.mapFromScene(QPointF(210, 0))
+    assert not viewport.rect().contains(start)
+    undo_for_window(window)
+    assert canvas.mapFromScene(QPointF(210, 0)) == start
+
+    if edit == "paste":
+        controller = canvas.services.scene_clipboard_controller
+        assert controller.copy_selection_to_clipboard()
+        try:
+            assert controller.paste_selection_from_clipboard()
+        finally:
+            app.clipboard().clear()
+        undo_for_window(window)
+        canvas.centerOn(-220, 0)
+        redo_for_window(window)
+        assert viewport.rect().contains(canvas.mapFromScene(QPointF(228, 18)))
+        return
+    if edit == "delete":
+        QTest.keyClick(viewport, Qt.Key.Key_Delete)
+    else:
+        assert canvas.services.scene_transform_controller.translate_selected_items(
+            0, 170
+        )
+    QTest.keyClick(viewport, Qt.Key.Key_Z, Qt.KeyboardModifier.ControlModifier)
+    assert viewport.rect().contains(canvas.mapFromScene(QPointF(210, 0)))
+    if edit == "move":
+        redo_for_window(window)
+        assert viewport.rect().contains(canvas.mapFromScene(QPointF(210, 170)))
 
 
 def test_real_nudge_delete_and_undo_shrink_and_restore_scroll_range(drawing, app):

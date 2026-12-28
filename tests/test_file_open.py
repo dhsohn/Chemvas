@@ -173,6 +173,32 @@ class OpenDocumentRoutingTest(unittest.TestCase):
                 window.close()
                 self.app.processEvents()
 
+    def test_recent_menu_keeps_ampersands_in_names_and_paths(self) -> None:
+        from PyQt6.QtWidgets import QWidget
+
+        from chemvas.ui.window.recent_menu import build_recent_menu
+
+        paths = [
+            "/lab/R&D.cdxml",
+            "/lab/R&&D.cdxml",
+            "/R&D/draw.cdxml",
+            "/a/draw.cdxml",
+        ]
+        opened = []
+        parent = QWidget()
+        menu = build_recent_menu(
+            parent, open_path=opened.append, load_recent_paths=lambda: paths
+        )
+        menu.aboutToShow.emit()
+        actions = menu.actions()[: len(paths)]
+        self.assertEqual(
+            [action.iconText() for action in actions],
+            ["R&D.cdxml", "R&&D.cdxml", "draw.cdxml — /R&D", "draw.cdxml — /a"],
+        )
+        for action in actions:
+            action.trigger()
+        self.assertEqual(opened, paths)
+
     def test_failed_menu_open_keeps_blank_document_and_redo_history(self) -> None:
         from PyQt6.QtWidgets import QFileDialog, QMessageBox
 

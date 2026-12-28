@@ -4,7 +4,9 @@ from contextlib import contextmanager
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QRectF, Qt
-from PyQt6.QtWidgets import QGraphicsPathItem
+from PyQt6.QtWidgets import QAbstractGraphicsShapeItem
+
+from chemvas.ui.annotations.items import NoteItem, OrbitalItem
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
@@ -27,16 +29,28 @@ def collect_export_items(scene: QGraphicsScene) -> list[QGraphicsItem]:
         role = item.data(0)
         if role is None or role in EXPORT_EXCLUDED_KINDS:
             continue
+        # A note's border/background is a child and can paint even when the
+        # initial text cursor has no content to save.
+        note = item.parentItem() if role == "note_box" else item
+        if isinstance(note, NoteItem) and note.empty_draft:
+            continue
         items.append(item)
     return items
 
 
 def item_export_bounds(item: QGraphicsItem) -> QRectF:
-    if item.data(0) == "shape" and isinstance(item, QGraphicsPathItem):
+    # Expanded export scopes also include the individual orbital lobes.
+    if item.data(0) is None and isinstance(parent := item.parentItem(), OrbitalItem):
+        return parent.lobe_export_bounds(item)
+    if item.data(0) in ("shape", "note_box") and isinstance(
+        item, QAbstractGraphicsShapeItem
+    ):
+        if not item.isVisible() or item.effectiveOpacity() == 0:
+            return QRectF()
         pen, brush = item.pen(), item.brush()
         has_stroke = pen.style() != Qt.PenStyle.NoPen and pen.color().alpha() > 0
         has_fill = brush.style() != Qt.BrushStyle.NoBrush and brush.color().alpha() > 0
-        if item.effectiveOpacity() == 0 or not (has_stroke or has_fill):
+        if not (has_stroke or has_fill):
             return QRectF()
     bounds_getter = getattr(item, "export_scene_bounding_rect", None)
     if callable(bounds_getter):
@@ -108,15 +122,28 @@ def exported_scene(
 ) -> Iterator[None]:
     expanded_export_items = export_item_closure(export_items)
     export_set = set(expanded_export_items)
-    hidden = [
-        item for item in scene.items() if item.isVisible() and item not in export_set
-    ]
+    editor = scene.focusItem()
+    hidden = []
+    muted = {}
+    for item in scene.items():
+        if not item.isVisible() or item in export_set:
+            continue
+        # Qt deselects hidden items and ends a focused note's edit. Suppress
+        # their paint while rendering another object's CDXML preview.
+        if item.isSelected() or (item is editor and isinstance(item, NoteItem)):
+            muted[item] = item.opacity()
+        else:
+            hidden.append(item)
     outlined = set_label_outline_mode(expanded_export_items, True)
-    for item in hidden:
-        item.setVisible(False)
     try:
+        for item in muted:
+            item.setOpacity(0.0)
+        for item in hidden:
+            item.setVisible(False)
         yield
     finally:
+        for item, opacity in muted.items():
+            item.setOpacity(opacity)
         for item in hidden:
             item.setVisible(True)
         set_label_outline_mode(outlined, False)

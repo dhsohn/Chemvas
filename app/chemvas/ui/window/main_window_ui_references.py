@@ -5,7 +5,7 @@ from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
     from PyQt6.QtGui import QAction
-    from PyQt6.QtWidgets import QLineEdit, QToolButton
+    from PyQt6.QtWidgets import QLineEdit, QSpinBox, QToolButton
 
     from chemvas.shell.icon_factory import MainWindowIconFactory
     from chemvas.ui.window.main_window_menu_bar import MainWindowMenuBarAssembly
@@ -19,6 +19,7 @@ class MainWindowUiReferences:
     icon_factory: MainWindowIconFactory | None = None
     tool_actions: dict[str, QAction] = field(default_factory=dict)
     atom_input: QLineEdit | None = None
+    rotate_angle_input: QSpinBox | None = None
     undo_action: QAction | None = None
     redo_action: QAction | None = None
     grid_snap_action: QAction | None = None

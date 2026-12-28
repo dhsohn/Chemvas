@@ -40,6 +40,7 @@ from chemvas.ui.molecule.native_edit_guard import (
 from chemvas.ui.scene.scene_decoration_build_access import show_connect_mark_for
 from chemvas.ui.selection.selection_queries import independent_selection_items
 from chemvas.ui.tools.endpoint_snap_access import connection_for
+from chemvas.ui.tools.handle_overlay_service import refresh_visible_handles_for
 from chemvas.ui.tools.tool_overlay_logic import clear_temporary_tool_overlay
 from chemvas.ui.transactions.document import DocumentSavepoint, MoveGestureScope
 
@@ -97,6 +98,7 @@ class SelectionDragMixin:
         self._drag_affected_ring_items: tuple[object, ...] | None = None
         self._suspended_outline = False
         self._selection_outline_was_suspended = False
+        self._drag_origin: QPointF | None = None
         self._start_pos: QPointF | None = None
         self._moved: bool = False
         self._total_delta: QPointF = QPointF(0.0, 0.0)
@@ -111,7 +113,7 @@ class SelectionDragMixin:
         """The items whose ends this drag may connect to another's."""
         return list(self._selection_items) if self._drag_selection else []
 
-    def _apply_drag_delta_with_connect(self, delta: QPointF) -> None:
+    def _move_drag_to(self, scene_pos: QPointF) -> None:
         """Apply a drag frame, holding a moved end on the end it can meet.
 
         Last frame's correction is taken back before the pointer's own
@@ -119,14 +121,27 @@ class SelectionDragMixin:
         whatever the current connection needs; carrying on past the
         target leaves nothing behind.
         """
+        if self._start_pos is None:
+            return
+        delta = scene_pos - self._start_pos
         if not self._drag_delta_is_effective(delta):
             # Qt delivers a move at the exact press coordinate. A gesture
             # that has not moved must not connect, or clicking an item that
             # happens to sit near another's end would move it.
             return
-        self._apply_drag_delta(delta - self._connect_offset)
+        returning = scene_pos == self._drag_origin
+        self._apply_drag_delta(
+            -self._total_delta if returning else delta - self._connect_offset
+        )
+        self._start_pos = scene_pos
         self._connect_offset = QPointF(0.0, 0.0)
         self._clear_connect_mark()
+        if returning:
+            # At the press point the original geometry wins over any nearby
+            # endpoint. A zero total makes release restore the exact savepoint,
+            # including any roundoff too small to move the preview.
+            self._total_delta = QPointF()
+            return
         connection = connection_for(self.canvas, self._connectable_items())
         if connection is None:
             return
@@ -337,6 +352,7 @@ class SelectionDragMixin:
             else None
         )
         self._selection_outline_was_suspended = outline_was_suspended
+        self._drag_origin = start_pos
         self._start_pos = start_pos
         self._last_drag_time = 0.0
         self._total_delta = QPointF(0.0, 0.0)
@@ -567,6 +583,7 @@ class SelectionDragMixin:
                 self._suspended_outline = False
             if self._moved and self._drag_has_net_movement():
                 self.canvas.services.selection.update_selection_outline()
+                refresh_visible_handles_for(self.canvas)
                 command = self._build_move_command()
                 if command is not None:
                     self._push_drag_history(owner, command)

@@ -86,6 +86,117 @@ class GuiHandleInteractionTest(unittest.TestCase):
             )
             self.assertTrue(orbital.isSelected())
 
+    def _select_p_orbital(self):
+        canvas = active_canvas_for_window(self.window)
+        canvas.services.tool_mode_controller.set_tool("select")
+        set_tool_setting_for(canvas, "active_orbital_type", "p")
+        orbital = canvas.services.scene_decoration_service.add_orbital(QPointF(0, 0))
+        set_zoom_for(canvas, 4.0)
+        canvas.centerOn(0, 0)
+        point = orbital.childItems()[0].sceneBoundingRect().center()
+        QTest.mouseClick(
+            canvas.viewport(), Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(point)
+        )
+        return canvas, orbital
+
+    def _drag_orbital_grip(self, canvas, kind, offset, delta):
+        handle = next(
+            h
+            for h in canvas.runtime_state.handle_state.active_handles
+            if h.data(1) == kind
+        )
+        start = handle.scenePos() + offset
+        left = Qt.MouseButton.LeftButton
+        view = canvas.viewport()
+        QTest.mousePress(view, left, pos=canvas.mapFromScene(start))
+        QTest.mouseMove(view, canvas.mapFromScene(start + delta / 2))
+        QTest.mouseRelease(view, left, pos=canvas.mapFromScene(start + delta))
+
+    def test_dragging_scale_grip_outward_twice_keeps_growing_orbital(self):
+        canvas, orbital = self._select_p_orbital()
+        radius = orbital.base_handle_dist
+        self._drag_orbital_grip(canvas, "orbital_scale", QPointF(), QPointF(radius, 0))
+        self.assertAlmostEqual(orbital.scale(), 2.0)
+        self._drag_orbital_grip(canvas, "orbital_scale", QPointF(1, 0), QPointF(2, 0))
+        self.assertAlmostEqual(orbital.scale(), 2.0 * (radius + 3) / (radius + 1))
+        self.assertEqual(orbital.rotation(), 0.0)
+        after = orbital.orbital_state()
+        canvas.services.history_service.undo()
+        self.assertAlmostEqual(orbital.scale(), 2.0)
+        canvas.services.history_service.redo()
+        self.assertEqual(orbital.orbital_state(), after)
+
+    def test_orbital_resize_after_undo_and_redo_keeps_the_center_fixed(self):
+        canvas, orbital = self._select_p_orbital()
+        delta = QPointF(orbital.base_handle_dist / 2, 0)
+        self._drag_orbital_grip(canvas, "orbital_scale", QPointF(), delta)
+        history = canvas.services.history_service
+        for action in (history.undo, history.redo):
+            action()
+            self.assertEqual(
+                [h.data(1) for h in canvas.runtime_state.handle_state.active_handles],
+                ["orbital_scale", "orbital_rotate"],
+            )
+        self._drag_orbital_grip(canvas, "orbital_scale", QPointF(), delta)
+        self.assertAlmostEqual(orbital.scale(), 2.25)
+        self.assertEqual(orbital.orbital_state()["center"], (0.0, 0.0))
+
+        canvas.services.handle_overlay_service.clear_handles()
+        history.undo()
+        history.redo()
+        self.assertTrue(orbital.isSelected())
+        self.assertEqual(canvas.runtime_state.handle_state.active_handles, [])
+
+    def test_rotation_grip_adds_the_sweep_to_the_existing_orbital_angle(self):
+        canvas, orbital = self._select_p_orbital()
+        radius = orbital.base_handle_dist
+        for expected in (90.0, 180.0):
+            self._drag_orbital_grip(
+                canvas,
+                "orbital_rotate",
+                QPointF(0, -1),
+                QPointF(radius + 1, radius + 1),
+            )
+            self.assertAlmostEqual(orbital.rotation(), expected)
+            self.assertAlmostEqual(orbital.scale(), 1.0)
+        canvas.services.history_service.undo()
+        self.assertAlmostEqual(orbital.rotation(), 90.0)
+        canvas.services.history_service.redo()
+        self.assertAlmostEqual(orbital.rotation(), 180.0)
+
+    def test_orbital_frame_tracks_resize_and_rotation_before_and_after_release(self):
+        canvas, orbital = self._select_p_orbital()
+        radius = orbital.base_handle_dist
+        view = canvas.viewport()
+        left = Qt.MouseButton.LeftButton
+        for kind, delta in (
+            ("orbital_scale", QPointF(radius, 0)),
+            ("orbital_rotate", QPointF(radius, radius)),
+        ):
+            start = next(
+                handle.scenePos()
+                for handle in canvas.runtime_state.handle_state.active_handles
+                if handle.data(1) == kind
+            )
+            QTest.mousePress(view, left, pos=canvas.mapFromScene(start))
+            QTest.mouseMove(view, canvas.mapFromScene(start + delta / 2))
+            for released in (False, True):
+                if released:
+                    QTest.mouseRelease(
+                        view, left, pos=canvas.mapFromScene(start + delta)
+                    )
+                with self.subTest(kind=kind, released=released):
+                    (frame,) = (
+                        item
+                        for item in canvas.scene().items()
+                        if item.data(0) == "selection_outline"
+                        and item.data(2) == {"kind": "frame"}
+                    )
+                    self.assertEqual(
+                        frame.mapRectToScene(frame.path().boundingRect()),
+                        canvas.services.selection.outline_service.current_selection_frame_rect(),
+                    )
+
     def test_orbital_options_include_molecular_orbital_kinds(self):
         canvas = active_canvas_for_window(self.window)
         canvas.services.tool_mode_controller.set_tool("orbital")

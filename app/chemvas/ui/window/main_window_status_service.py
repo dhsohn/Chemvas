@@ -30,7 +30,10 @@ from chemvas.ui.selection.selection_queries import (
 )
 from chemvas.ui.session.session_recovery_service import recover_unsaved_work_for_window
 from chemvas.ui.window.main_window_config import ROTATION_HANDLE_TYPE, TOOL_HINTS
-from chemvas.ui.window.main_window_document_dialogs import prompt_zoom_percent
+from chemvas.ui.window.main_window_document_dialogs import (
+    keep_note_editor_during_dialog,
+    prompt_zoom_percent,
+)
 from chemvas.ui.window.main_window_ports import (
     active_canvas_or_none_for_window,
     active_tool_name_for_window,
@@ -68,23 +71,31 @@ class _ZoomPercentButton(QToolButton):
         self._on_single = on_single
         self._on_double = on_double
         self._pending_single = False
-        self._suppress_release = False
         self._in_mouse_release = False
         self._timer = QTimer(self)
         self._timer.setSingleShot(True)
         self._timer.timeout.connect(self._emit_single)
-        self.clicked.connect(self._on_accessibility_activate)
+        self.clicked.connect(self._on_click)
+
+    def cancel_pending_reset(self) -> None:
+        self._timer.stop()
+        self._pending_single = False
 
     def _emit_single(self) -> None:
         if self._pending_single:
             self._pending_single = False
             self._on_single()
 
-    def _on_accessibility_activate(self, _checked: bool = False) -> None:
-        if self._in_mouse_release or not self.isEnabled():
+    def _on_click(self, _checked: bool = False) -> None:
+        if not self.isEnabled():
             return
-        self._timer.stop()
-        self._pending_single = False
+        if self._in_mouse_release:
+            # Let Qt distinguish a click from dragging off the button.
+            self._pending_single = True
+            self._timer.start(QApplication.doubleClickInterval())
+            return
+        # Accessibility activations do not have a double-click delay.
+        self.cancel_pending_reset()
         self._on_single()
 
     @override
@@ -94,8 +105,7 @@ class _ZoomPercentButton(QToolButton):
             Qt.Key.Key_Return,
             Qt.Key.Key_Enter,
         ):
-            self._timer.stop()
-            self._pending_single = False
+            self.cancel_pending_reset()
             if not event.isAutoRepeat():
                 if event.key() == Qt.Key.Key_Space:
                     self._on_single()
@@ -112,19 +122,13 @@ class _ZoomPercentButton(QToolButton):
             super().mouseReleaseEvent(event)
         finally:
             self._in_mouse_release = False
-        if self._suppress_release:
-            self._suppress_release = False
-            return
-        if event.button() == Qt.MouseButton.LeftButton:
-            self._pending_single = True
-            self._timer.start(QApplication.doubleClickInterval())
 
     @override
     def mouseDoubleClickEvent(self, event) -> None:
-        self._timer.stop()
-        self._pending_single = False
-        self._suppress_release = True
         if event.button() == Qt.MouseButton.LeftButton:
+            self.cancel_pending_reset()
+            # End this press now. The dialog can take the matching release.
+            self.setDown(False)
             self._on_double()
 
 
@@ -213,7 +217,7 @@ class MainWindowStatusService:
         self.zoom_out_button: QToolButton | None = None
         self.zoom_in_button: QToolButton | None = None
         self.zoom_fit_button: QToolButton | None = None
-        self.zoom_label: QToolButton | None = None
+        self.zoom_label: _ZoomPercentButton | None = None
         self.grid_button: QToolButton | None = None
         self._grid_actions: dict[str, QAction] = {}
         self._grid_opacity_actions: dict[int, QAction] = {}
@@ -472,7 +476,8 @@ class MainWindowStatusService:
 
     def _prompt_zoom(self, window: MainWindowLike) -> None:
         current = current_zoom_percent_for_window(window)
-        selected = prompt_zoom_percent(window, current)
+        with keep_note_editor_during_dialog(active_canvas_or_none_for_window(window)):
+            selected = prompt_zoom_percent(window, current)
         if selected is not None:
             self.update_zoom_label(set_zoom_percent_for_window(window, selected))
 
@@ -523,6 +528,8 @@ class MainWindowStatusService:
     def update_zoom_label(self, zoom_percent: int) -> None:
         if self.zoom_label is None:
             return
+        # A newer zoom (including Fit) supersedes a delayed single click.
+        self.zoom_label.cancel_pending_reset()
         self.zoom_label.setText(f"{zoom_percent}%")
         hint = (
             f"Zoom: {zoom_percent}% · Click or Space to reset to 100% · "

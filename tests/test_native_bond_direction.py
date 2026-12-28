@@ -353,6 +353,8 @@ def test_click_double_over_auto_requests_explicit_left(views):
 
 
 def test_angle_snap_near_but_outside_commit_radius(views, monkeypatch):
+    from types import SimpleNamespace
+
     from PyQt6.QtCore import QPointF
 
     from chemvas.ui.tools.bond_tool import BondTool
@@ -366,10 +368,12 @@ def test_angle_snap_near_but_outside_commit_radius(views, monkeypatch):
     start, end = builder.atom_point(1), builder.atom_point(0)
     tool = BondTool(source, context=source.services.tool_controller.context)
     tool._start_pos = start
+    tool._press_scene_pos = start
     tool._start_atom_id = 1
     snapped = end + QPointF(source.renderer.style.bond_length_px * 0.18, 0)
     monkeypatch.setattr(tool.context, "scene_pos_from_event", lambda _: snapped)
     monkeypatch.setattr(tool, "_snap_endpoint", lambda *_: snapped)
-    assert tool.on_mouse_move(None)
+    event = SimpleNamespace(position=lambda: QPointF(source.mapFromScene(snapped)))
+    assert tool.on_mouse_move(event)
     assert tool.angle_guide is not None
     tool._clear_preview_items()

@@ -161,6 +161,54 @@ def test_selection_move_properties_delete_and_history(canvas):
     assert "images" not in snapshot_canvas_document_state(canvas)
 
 
+@pytest.mark.parametrize("x", [200, 11000])
+def test_zero_opacity_image_keeps_native_copy_without_padding_raster(canvas, x):
+    add_item = canvas.services.scene_item_controller.create_scene_item_from_state
+    add_item(image_state_from_bytes(image_bytes()))
+    clipboard = canvas.services.scene_clipboard_controller
+    assert canvas.services.selection.select_all()
+    assert clipboard.copy_selection_to_clipboard()
+    original = QApplication.clipboard().image()
+    assert not original.isNull()
+
+    add_item(image_state_from_bytes(image_bytes(), x=x, opacity=0.0))
+    assert canvas.services.selection.select_all()
+    assert clipboard.copy_selection_to_clipboard(
+        payload_provider=clipboard.selection_payload_for_clipboard
+    )
+    assert QApplication.clipboard().image() == original
+    payload, _ = clipboard.clipboard_selection_payload()
+    assert sorted(item["opacity"] for item in payload["scene_items"]) == [0, 1]
+
+
+def test_zero_opacity_image_alone_can_still_be_copied(canvas):
+    canvas.services.scene_item_controller.create_scene_item_from_state(
+        image_state_from_bytes(image_bytes(), opacity=0.0)
+    )
+    assert canvas.services.selection.select_all()
+    clipboard = canvas.services.scene_clipboard_controller
+    assert clipboard.copy_selection_to_clipboard()
+    payload, _ = clipboard.clipboard_selection_payload()
+    assert payload["scene_items"][0]["opacity"] == 0
+
+
+def test_redo_external_image_paste_replaces_temporary_selection(canvas, app):
+    add_bond_between_points_for(canvas, QPointF(-90, 0), QPointF(-50, 0))
+    original = snapshot_canvas_document_state(canvas)
+    app.clipboard().setImage(QImage.fromData(image_bytes()))
+    assert canvas.services.scene_clipboard_controller.paste_selection_from_clipboard()
+    (image,) = canvas.runtime_state.image_items()
+    assert image.isSelected()
+    history = canvas.services.history_service
+    history.undo()
+    assert canvas.services.selection.select_all()
+    assert canvas.scene().selectedItems()
+    history.redo()
+    assert canvas.scene().selectedItems() == [image]
+    assert canvas.services.scene_delete_controller.delete_selected_items()
+    assert snapshot_canvas_document_state(canvas) == original
+
+
 def test_native_selection_copy_paste_keeps_images_and_groups(canvas):
     first = canvas.services.scene_item_controller.create_scene_item_from_state(
         image_state_from_bytes(image_bytes())
@@ -360,3 +408,32 @@ def test_pointer_drag_and_keyboard_delete_use_native_history(canvas, app, tool):
     history.undo()
     assert canvas.runtime_state.image_items() == [item]
     assert (item.image_state()["x"], item.image_state()["y"]) == (70.0, 70.0)
+
+
+def test_repeated_external_paste_offsets_images_and_reuses_undone_position(canvas, app):
+    clipboard = app.clipboard()
+    clipboard.setImage(QImage.fromData(image_bytes()))
+    controller = canvas.services.scene_clipboard_controller
+    history = canvas.services.history_service
+    positions = []
+    try:
+        for _ in range(3):
+            assert controller.paste_selection_from_clipboard()
+            (image,) = canvas.scene().selectedItems()
+            point = image.sceneBoundingRect().center()
+            assert point not in positions
+            positions.append(point)
+        pasted = snapshot_canvas_document_state(canvas)
+        history.undo()
+        assert len(canvas.runtime_state.image_items()) == 2
+        history.redo()
+        assert snapshot_canvas_document_state(canvas) == pasted
+        history.undo()
+        assert controller.paste_selection_from_clipboard()
+        (image,) = canvas.scene().selectedItems()
+        assert image.sceneBoundingRect().center() == positions[-1]
+        assert controller.paste_selection_from_clipboard(center=(0, 0))
+        (image,) = canvas.scene().selectedItems()
+        assert image.sceneBoundingRect().center() == QPointF(0, 0)
+    finally:
+        clipboard.clear()

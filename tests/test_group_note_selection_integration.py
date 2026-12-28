@@ -19,7 +19,10 @@ from PyQt6.QtWidgets import (
 from chemvas.ui.canvas.canvas_document_state import snapshot_canvas_document_state
 from chemvas.ui.canvas.canvas_lifecycle import schedule_canvas_deletion_for
 from chemvas.ui.molecule.structure_mutation_access import add_bond_for
-from chemvas.ui.scene.scene_group_operations import group_selection_for
+from chemvas.ui.scene.scene_group_operations import (
+    group_selection_for,
+    selected_group_rects_for,
+)
 from chemvas.ui.selection.selection_queries import (
     selection_snapshot_for,
     selection_status_count_for,
@@ -94,6 +97,31 @@ class GroupedNoteSelectionIntegrationTest(unittest.TestCase):
         self.assertEqual(selection_status_count_for(canvas), 2)
         selection.toggle_item_selection(atom_item)
         self.assertEqual(selection_status_count_for(canvas), 0)
+
+    def test_pasted_group_box_includes_the_arrows_labels_after_rotation(self):
+        canvas = build_canvas_view()
+        self.addCleanup(self._dispose_canvas, canvas)
+        service = canvas.services.scene_decoration_service
+        arrow = service.add_arrow(QPointF(0, 0), QPointF(40, 0), "arrow")
+        service.set_arrow_labels(arrow, {"above": "K_{2}CO_{3}, DMSO", "below": "rt"})
+        canvas.services.note_controller.create_text_note(QPointF(5, 50), "1a")
+        canvas.services.selection.select_all()
+        self.assertTrue(group_selection_for(canvas))
+        clipboard = canvas.services.scene_clipboard_controller
+        payload = clipboard.selection_payload_for_clipboard()
+        self.assertTrue(
+            clipboard.paste_selection_from_clipboard(
+                payload_provider=lambda: (payload, json.dumps(payload))
+            )
+        )
+        copied = canvas.runtime_state.arrow_items()[-1]
+        for turn in (0, 15):
+            if turn:
+                canvas.services.scene_transform_controller.rotate_selected_items(turn)
+            (box,) = selected_group_rects_for(canvas)
+            self.assertEqual(len(copied.childItems()), 2)
+            for label in copied.childItems():
+                self.assertTrue(box.contains(label.sceneBoundingRect()))
 
     def test_grouped_note_follows_shift_click_and_drag(self) -> None:
         canvas = build_canvas_view()

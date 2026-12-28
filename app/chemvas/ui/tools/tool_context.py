@@ -192,9 +192,16 @@ class ToolContext:
         self.set_drag_mode(mode)
 
     def update_handle_drag(
-        self, handle, scene_pos: QPointF, pressed_state: Mapping[str, object]
+        self,
+        handle,
+        scene_pos: QPointF,
+        pressed_state: Mapping[str, object],
+        *,
+        press_pos: QPointF,
     ) -> None:
-        self.handle_controller.update_handle_drag(handle, scene_pos, pressed_state)
+        self.handle_controller.update_handle_drag(
+            handle, scene_pos, pressed_state, press_pos=press_pos
+        )
 
     def begin_rotation_drag(self, press_pos: QPointF):
         return self.scene_transform_controller.begin_rotation_drag(press_pos)

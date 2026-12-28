@@ -45,6 +45,57 @@ class ClipboardPastePlan:
         )
 
 
+def paste_origin(
+    center: tuple[float, float], width: float, height: float, sheet: QRectF
+) -> tuple[float, float]:
+    """Center a copy on the click, keeping each side on paper when possible."""
+
+    def origin(target: float, size: float, start: float, end: float) -> float:
+        if size > end - start:
+            return (start + end - size) / 2
+        return min(max(target - size / 2, start), end - size)
+
+    return (
+        origin(center[0], width, sheet.left(), sheet.right()),
+        origin(center[1], height, sheet.top(), sheet.bottom()),
+    )
+
+
+def keyboard_paste_origin(
+    frame: QRectF, sheet: QRectF, *, dx: float, dy: float, count: int
+) -> tuple[float, float]:
+    """Place an already offset copy within the available page margins."""
+
+    def origin(pos: float, offset: float, start: float, room: float) -> float:
+        if room <= 0:
+            return start + room / 2
+        # A copy from a larger page may start outside the destination.
+        # Anchor the cascade to the nearest usable edge before offsetting.
+        source = pos - offset
+        if source < start:
+            pos = start + offset
+        elif source > start + room:
+            pos = start + room + offset
+        if pos <= start + room:
+            return pos
+        # Reflect the cascade about the source if it fits on the other side.
+        reflected = pos - 2 * offset
+        if reflected >= start:
+            return min(reflected, start + room)
+        # Neither direction fits. Cycle through the free space, staggering
+        # by half a slot to avoid returning straight to the source position.
+        step = offset / count
+        slots = max(4, math.ceil(room / step))
+        source = pos - offset - start
+        shift = (count - 0.5) * room / slots
+        return start + (source + shift) % room
+
+    return (
+        origin(frame.left(), dx, sheet.left(), sheet.width() - frame.width()),
+        origin(frame.top(), dy, sheet.top(), sheet.height() - frame.height()),
+    )
+
+
 def build_clipboard_copy_plan(
     items: Sequence[QGraphicsItem],
     *,
@@ -199,7 +250,11 @@ def build_clipboard_paste_plan(
 def _copy_bounds_for_items(items: Sequence[QGraphicsItem]) -> QRectF | None:
     bounds = None
     for item in items:
-        rect = item.sceneBoundingRect()
+        export_bounds = getattr(item, "export_scene_bounding_rect", None)
+        if callable(export_bounds) and item.data(0) == "orbital":
+            rect = export_bounds()
+        else:
+            rect = item.sceneBoundingRect()
         if not rect.isValid():
             continue
         bounds = rect if bounds is None else bounds.united(rect)
@@ -213,6 +268,8 @@ __all__ = [
     "build_clipboard_paste_plan",
     "clipboard_copy_cache_values",
     "clipboard_paste_offset",
+    "keyboard_paste_origin",
+    "paste_origin",
     "selection_payload_json",
     "translated_point_value",
     "translated_scene_item_state",

@@ -192,6 +192,7 @@ def add_bond_preview_items(
             if brush.style() != Qt.BrushStyle.NoBrush:
                 brush.setColor(preview_color)
                 brush_item.setBrush(brush)
+        item.setData(0, "bond_preview")
         item.setOpacity(opacity)
         item.setZValue(z_value)
         scene.addItem(item)

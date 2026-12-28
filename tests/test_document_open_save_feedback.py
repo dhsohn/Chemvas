@@ -10,7 +10,8 @@ from unittest import mock
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
-from PyQt6.QtCore import QPointF
+from PyQt6 import sip
+from PyQt6.QtCore import QEvent, QPointF
 from PyQt6.QtWidgets import QApplication, QComboBox, QDialog, QLabel, QMessageBox
 
 from chemvas.bootstrap.main_window import build_main_window
@@ -30,8 +31,7 @@ from chemvas.ui.window.recent_documents_store import record_recent
 
 
 @pytest.fixture
-def window(tmp_path, monkeypatch):
-    app = QApplication.instance() or QApplication([])
+def window(tmp_path, monkeypatch, qt_application):
     documents = tmp_path / "Documents"
     documents.mkdir()
     monkeypatch.setattr(
@@ -43,8 +43,11 @@ def window(tmp_path, monkeypatch):
     yield window
     for canvas in window.tab_references.all_canvases():
         window.services.canvas_document_service.mark_clean(canvas)
-    window.close()
-    app.processEvents()
+    assert window.close()
+    # Drain WA_DeleteOnClose while this window still owns its menu callbacks.
+    qt_application.sendPostedEvents(window, QEvent.Type.DeferredDelete)
+    assert sip.isdeleted(window)
+    qt_application.processEvents()
 
 
 def _draw(window) -> None:
@@ -108,6 +111,49 @@ def test_untitled_drawing_suggests_its_name_in_documents_then_recent_folder(
 
     assert _suggestions(window, monkeypatch) == expected(str(recent))
     assert _open_folder(window) == str(recent)
+
+
+@pytest.mark.parametrize(
+    ("name", "stem"),
+    [
+        ("실험 2.0.mol (교정).MOL", "실험 2.0.mol (교정)"),
+        ("sample.cdxml v2.mol", "sample.cdxml v2"),
+        ("draft.mol v2.CDXML (recovered copy)", "draft.mol v2 (recovered copy)"),
+    ],
+)
+def test_save_and_export_keep_extensions_inside_the_name(
+    window, monkeypatch, name, stem
+):
+    _draw(window)
+    window.services.canvas_document_service.set_display_name(
+        active_canvas_for_window(window), name
+    )
+    assert [Path(path).name for path in _suggestions(window, monkeypatch)] == [
+        stem + suffix for suffix in (".cdxml", ".svg", ".mol")
+    ]
+
+
+def test_recovered_copy_keeps_its_label_when_the_stem_fills_the_byte_limit(
+    window, tmp_path, monkeypatch
+):
+    stem = "R&D (1) " + "대조" * 32  # 200 UTF-8 bytes
+    original = tmp_path / f"{stem}.cdxml"
+    original.touch()
+    record_recent(str(original))
+    _draw(window)
+    window.services.canvas_document_service.set_display_name(
+        active_canvas_for_window(window), f"{original.name} (recovered copy)"
+    )
+
+    paths = [Path(path) for path in _suggestions(window, monkeypatch)]
+
+    assert paths[0] != original
+    assert [path.name for path in paths] == [
+        f"{stem} (recovered copy){suffix}" for suffix in (".cdxml", ".svg", ".mol")
+    ]
+    paths[0].touch()
+    next_save = window.services.document_action_service.default_save_dialog_path(window)
+    assert Path(next_save).name == f"{stem} (recovered copy) 2.cdxml"
 
 
 @pytest.mark.parametrize("protected", [False, True])

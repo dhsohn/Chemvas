@@ -21,6 +21,7 @@ from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
     GroupSceneItemsCommand,
     RestoreAddedBondStackingCommand,
+    RestorePastedSelectionCommand,
 )
 from chemvas.ui.scene.scene_group_operations import (
     group_extensions_for_added_bonds,
@@ -88,6 +89,7 @@ class CanvasHistoryRecordingService:
         added_scene_items: list | None = None,
         added_groups: list[GroupSceneItemsCommand] | None = None,
         source_command: HistoryCommand | None = None,
+        pasted_atom_ids: set[int] | None = None,
     ) -> None:
         commands: list[HistoryCommand] = []
         after_next_atom_id = int(self.canvas.model.next_atom_id)
@@ -130,6 +132,7 @@ class CanvasHistoryRecordingService:
                 )
                 for bond_id, state in bond_states.items()
             )
+        item_ids: list[int] = []
         if added_scene_items:
             states = [
                 scene_item_state_for(self.canvas, item)
@@ -137,11 +140,11 @@ class CanvasHistoryRecordingService:
                 if item is not None
             ]
             if states:
-                commands.append(
-                    AddSceneItemsCommand.from_items(
-                        item_states=states, items=list(added_scene_items)
-                    )
+                additions = AddSceneItemsCommand.from_items(
+                    item_states=states, items=list(added_scene_items)
                 )
+                commands.append(additions)
+                item_ids = additions.item_ids
         if added_groups:
             commands.extend(added_groups)
         if source_command is not None:
@@ -159,6 +162,14 @@ class CanvasHistoryRecordingService:
                 commands.append(RestoreAddedBondStackingCommand(siblings))
         if not commands:
             return
+        if pasted_atom_ids is not None:
+            # Undo captures before removal. Redo selects after groups and
+            # projections have been restored.
+            commands.append(
+                RestorePastedSelectionCommand(
+                    set(pasted_atom_ids), set(bond_states), list(item_ids)
+                )
+            )
         command = commands[0] if len(commands) == 1 else CompositeCommand(commands)
         self._push_history(
             command,

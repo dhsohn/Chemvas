@@ -26,6 +26,93 @@ from tests.native_canvas_support import app as app
 from tests.native_canvas_support import canvas as canvas
 
 
+@pytest.mark.parametrize("size", [3, 4, 5, 6, 7, 8])
+def test_dimethyl_shortcut_places_two_distinct_outward_branches(canvas, size):
+    ids, _ = _plain_ring(canvas, size=size, angle=0.37)
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()["model"]
+    pivot = canvas.model.atoms[ids[0]]
+    canvas.services.structure_build_service.sprout_dimethyl_from_atom(ids[0])
+
+    after = snapshot()["model"]
+    assert len(history.state.history) == count + 1
+    a, b = [atom for key, atom in canvas.model.atoms.items() if key not in ids]
+    length = canvas.renderer.style.bond_length_px
+    assert math.hypot(a.x - b.x, a.y - b.y) >= 0.9 * length
+    for end in (a, b):
+        dx, dy = end.x - pivot.x, end.y - pivot.y
+        assert math.hypot(dx, dy) == pytest.approx(length)
+        assert dx * pivot.x + dy * pivot.y > 0.0
+    history.undo()
+    assert snapshot()["model"] == before
+    history.redo()
+    assert snapshot()["model"] == after
+
+
+@pytest.mark.parametrize("size", [3, 4, 5])
+@pytest.mark.parametrize(
+    "cyclic,style", [(False, "single"), (True, "single"), (False, "wedge")]
+)
+def test_repeated_sprout_leaves_existing_branch_in_place(canvas, size, cyclic, style):
+    ids, _ = _plain_ring(canvas, size=size)
+    build = canvas.services.structure_build_service
+    build.sprout_bond_from_atom(ids[0], style="single", order=1)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()["model"]
+    existing = {key: (atom.x, atom.y) for key, atom in canvas.model.atoms.items()}
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    build.sprout_bond_from_atom(ids[0], style=style, order=1, cyclic=cyclic)
+    assert len(canvas.model.atoms) == size + 2
+    assert canvas.model.bonds[-2].style == "single"
+    assert canvas.model.bonds[-1].style == style
+    assert len(history.state.history) == count + 1
+    for key, point in existing.items():
+        atom = canvas.model.atoms[key]
+        assert (atom.x, atom.y) == point
+    (new_id,) = set(canvas.model.atoms) - existing.keys()
+    end = canvas.model.atoms[new_id]
+    assert end.x > existing[ids[0]][0]
+    assert min(math.dist((end.x, end.y), p) for p in existing.values()) > 10
+    after = snapshot()["model"]
+    history.undo()
+    assert snapshot()["model"] == before
+    history.redo()
+    assert snapshot()["model"] == after
+
+
+@pytest.mark.parametrize("blocked", [False, True])
+def test_dimethyl_avoids_existing_atoms_or_leaves_no_partial_edit(canvas, blocked):
+    ids, _ = _plain_ring(canvas, size=4)
+    pivot = canvas.model.atoms[ids[0]]
+    length = canvas.renderer.style.bond_length_px
+    obstacles = []
+    for angle in (-60, -30, 0, 30, 60) if blocked else (-30,):
+        x = pivot.x + length * math.cos(math.radians(angle))
+        y = pivot.y + length * math.sin(math.radians(angle))
+        obstacles.append((x, y))
+        canvas.services.canvas_atom_mutation_service.add_atom("C", x, y)
+    original = set(canvas.model.atoms)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()["model"]
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    canvas.services.structure_build_service.sprout_dimethyl_from_atom(ids[0])
+    if blocked:
+        assert snapshot()["model"] == before
+        assert len(history.state.history) == count
+        return
+    added = set(canvas.model.atoms) - original
+    assert len(added) == 2
+    for key in added:
+        atom = canvas.model.atoms[key]
+        assert math.dist((atom.x, atom.y), obstacles[0]) >= 0.5 * length
+    history.undo()
+    assert snapshot()["model"] == before
+
+
 @pytest.mark.parametrize("kind", ["line", "arrow"])
 @pytest.mark.parametrize("zoom", [0.5, 1.0, 2.0])
 @pytest.mark.parametrize("pixels", [1, 3])

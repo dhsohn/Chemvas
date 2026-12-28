@@ -15,6 +15,13 @@ class Note:
     # Detached native captions retain their baseline offset, justification and
     # source rotation independently of a document's retained CDXML bindings.
     native_caption: tuple[float, float, str, float] | None = None
+    # New editors and cleared notes awaiting removal on blur are drafts.
+    # Loaded records can be blank. Never serialize editor bookkeeping.
+    draft: bool = False
+
+    @property
+    def empty_draft(self) -> bool:
+        return self.draft and not self.text.strip()
 
 
 def note_to_document_state(note: Note) -> dict[str, object]:

@@ -51,6 +51,7 @@ from .label_layout import (
 from .note_html import MAX_NOTE_HTML_CHARS, SAFE_NOTE_HTML_TAGS, sanitize_note_html
 from .orbitals import orbital_geometry
 from .transforms import (
+    arrow_labels_for_endpoints,
     flip_annotation,
     mirrored_box_position,
     orbited_box_position,
@@ -74,6 +75,7 @@ __all__ = [
     "arrow_label_html",
     "arrow_label_normal",
     "arrow_label_position",
+    "arrow_labels_for_endpoints",
     "atom_label_baseline_offset",
     "atom_label_presentation",
     "attachment_anchor_token",

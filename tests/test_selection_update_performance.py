@@ -308,7 +308,42 @@ def test_forward_paste_builds_one_outline_and_keeps_exact_history(canvas, note_c
     history.verify_stack_snapshot(stacks, redo_stack=(after_stacks.history[-1],))
     history.redo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == pasted
+    assert selected_ids_for(canvas)[0] == set(canvas.model.atoms) - original_atoms
+    assert len(canvas.runtime_state.selection_state.selected_notes) == note_count
     history.verify_stack_snapshot(after_stacks)
+
+
+def test_failed_paste_reselection_restores_original_selection_and_allows_retry(canvas):
+    controller, provider, original_atoms, _ = _paste_fixture(canvas, 1)
+    history = canvas.services.history_service
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    original = snapshot()
+    assert controller.paste_selection_from_clipboard(payload_provider=provider)
+    history.undo()
+    canvas.services.selection.select_all()
+    before = set(canvas.scene().selectedItems())
+    stacks = history.capture_stack_snapshot()
+    select = controller.select_pasted_content
+
+    def fail_after_select(*args):
+        select(*args)
+        raise RuntimeError("paste reselection failed")
+
+    with mock.patch.object(controller, "select_pasted_content", fail_after_select):
+        with pytest.raises(RuntimeError, match="paste reselection failed"):
+            history.redo()
+    assert snapshot() == original
+    assert set(canvas.scene().selectedItems()) == before
+    history.verify_stack_snapshot(stacks)
+    history.redo()
+    assert selected_ids_for(canvas)[0] == set(canvas.model.atoms) - original_atoms
+
+    canvas.services.selection.clear_scene_selection()
+    canvas.services.selection.clear_note_selection()
+    history.undo()
+    history.redo()
+    assert not canvas.scene().selectedItems()
+    assert not canvas.runtime_state.selection_state.selected_notes
 
 
 @pytest.mark.parametrize("blocked", [False, True])

@@ -757,6 +757,34 @@ def test_failed_save_leaves_destination_bytes_intact(tmp_path, canvas):
     assert snapshot(canvas) == before_snap
 
 
+def test_new_plus_on_bonded_nitrogen_survives_repeated_native_save(tmp_path, canvas):
+    raw = (
+        _FONT + _PAGE + b'<fragment id="2"><n id="27" p="50 60" Element="7">'
+        b'<t><s font="3" size="10" face="96">N</s></t></n>'
+        b'<n id="28" p="70 60"/><b id="29" B="27" E="28"/></fragment>' + _PAGE_END
+    )
+    session = canvas.services.canvas_document_session_service
+    session.apply_state(imported(raw))
+    path = tmp_path / "bonded-n.cdxml"
+    session.save_to_file(str(path))
+    session.apply_state(read_cdxml_document(path).state)
+    atom = canvas.model.atoms[0]
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(atom.x, atom.y)
+    canvas.services.tool_mode_controller.set_mark_kind("plus")
+    click(canvas, QPointF(atom.x, atom.y))
+    for _ in range(2):
+        session.save_to_file(str(path))
+        root = ET.fromstring(path.read_bytes())
+        assert root.find('.//n[@id="27"]').get("Charge") == "1"
+        (symbol,) = root.findall('.//graphic[@SymbolType="Plus"]')
+        assert symbol.find("represent").get("object") == "27"
+        session.apply_state(read_cdxml_document(path).state)
+        assert snapshot(canvas)["model"]["atom_annotations"] == {
+            0: {"formal_charge": 1}
+        }
+
+
 def test_canvas_delete_native_charge_glyph_undo_redo_and_save(tmp_path, canvas):
     raw = charge_document()
     path = tmp_path / "canvas_charge.cdxml"

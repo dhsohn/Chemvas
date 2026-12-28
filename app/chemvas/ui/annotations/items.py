@@ -10,6 +10,7 @@ from PyQt6.QtGui import (
     QBrush,
     QColor,
     QImage,
+    QInputMethodEvent,
     QKeySequence,
     QPainter,
     QPen,
@@ -18,8 +19,10 @@ from PyQt6.QtGui import (
     QTextCursor,
 )
 from PyQt6.QtWidgets import (
+    QApplication,
     QGraphicsItem,
     QGraphicsItemGroup,
+    QGraphicsPathItem,
     QGraphicsRectItem,
     QStyleOptionGraphicsItem,
     QWidget,
@@ -34,7 +37,12 @@ from chemvas.domain.document.notes import Note, note_to_state
 from chemvas.domain.document.orbitals import orbital_from_state, orbital_to_state
 from chemvas.domain.document.ring_fills import RingFill, ring_fill_to_state
 from chemvas.features.annotations import sanitize_note_html
+from chemvas.ui.annotations.formula_script import (
+    insert_formula_text,
+    reset_formula_typing,
+)
 from chemvas.ui.annotations.text import refresh_note_box_geometry
+from chemvas.ui.annotations.text_input import TextInputMethod
 from chemvas.ui.canvas.graphics_items import (
     RING_FILL_Z_VALUE,
     ExportTextItem,
@@ -126,6 +134,7 @@ class NoteItem(ExportTextItem):
         on_focus_out: Callable[[NoteItem], None] | None = None,
     ) -> None:
         super().__init__()
+        self._text_input = TextInputMethod()
         self.notes = notes
         self.record_id = new_scene_record_id()
         notes.records[self.record_id] = Note()
@@ -149,6 +158,28 @@ class NoteItem(ExportTextItem):
     def note_state(self) -> dict[str, object]:
         return note_to_state(self.notes.records[self.record_id])
 
+    def begin_draft(self) -> None:
+        self.notes.records[self.record_id] = replace(
+            self.notes.records[self.record_id], draft=True
+        )
+
+    @property
+    def empty_draft(self) -> bool:
+        record = self.notes.records.get(self.record_id)
+        return record is not None and record.empty_draft
+
+    @property
+    def committed_blank(self) -> bool:
+        # Restored blank records have a formatted baseline. A new editor can
+        # have the same styling, but remains a draft until its first commit.
+        record = self.notes.records.get(self.record_id)
+        return (
+            not self._last_text.strip()
+            and bool(self._last_html)
+            and record is not None
+            and not record.draft
+        )
+
     def set_native_caption(self, placement: tuple[float, float, str, float]) -> None:
         from chemvas.ui.canvas.native_document_layout import place_native_caption
 
@@ -162,10 +193,17 @@ class NoteItem(ExportTextItem):
         # Document reset can dispose an editor after its record has gone.
         current = self.notes.records.get(self.record_id)
         if current is not None:
+            text = self.toPlainText()
+            draft = current.draft
+            if self._last_text.strip() and self.hasFocus():
+                # Clearing an existing note deletes it on blur. Stage that
+                # deletion now while keeping the live editor for text Undo.
+                draft = not text.strip()
             updated = replace(
                 current,
-                text=self.toPlainText(),
+                text=text,
                 html=sanitize_note_html(self.toHtml()) or "",
+                draft=draft,
             )
             if updated != current:
                 self.notes.records[self.record_id] = updated
@@ -306,12 +344,31 @@ class NoteItem(ExportTextItem):
             event.matches(QKeySequence.StandardKey.Paste)
             and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
         ):
+            clipboard = QApplication.clipboard()
+            mime = clipboard.mimeData() if clipboard is not None else None
 
             def paste() -> None:
+                if mime is not None and not mime.hasHtml():
+                    if insert_formula_text(cursor, mime):
+                        self.setTextCursor(cursor)
+                        event.accept()
+                        return
+                    if reset_formula_typing(cursor, mime):
+                        self.setTextCursor(cursor)
                 super(NoteItem, self).keyPressEvent(event)
 
             self._keep_line_height(paste)
             return
+        if (
+            event is not None
+            and self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+            and insert_formula_text(cursor, event)
+        ):
+            self.setTextCursor(cursor)
+            event.accept()
+            return
+        if reset_formula_typing(cursor, event):
+            self.setTextCursor(cursor)
         if (
             event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter)
             and not event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
@@ -329,6 +386,18 @@ class NoteItem(ExportTextItem):
         super().keyPressEvent(event)
 
     @override
+    def inputMethodEvent(self, event: QInputMethodEvent | None) -> None:
+        if (
+            event is None
+            or not self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable
+        ):
+            super().inputMethodEvent(event)
+            return
+        self._text_input.apply(
+            event, self.textCursor(), self.setTextCursor, super().inputMethodEvent
+        )
+
+    @override
     def dropEvent(self, event) -> None:
         if self.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable:
 
@@ -344,6 +413,9 @@ class NoteItem(ExportTextItem):
 
     def set_committed_text(self, text: str) -> None:
         self._last_text = str(text)
+        record = self.notes.records.get(self.record_id)
+        if record is not None and record.draft and self._last_text:
+            self.notes.records[self.record_id] = replace(record, draft=False)
 
     def committed_html(self) -> str:
         return self._last_html
@@ -351,15 +423,23 @@ class NoteItem(ExportTextItem):
     def set_committed_html(self, html: str) -> None:
         self._last_html = str(html)
 
+    def _canvas_owns_modal_dialog(self) -> bool:
+        dialog = QApplication.activeModalWidget()
+        parent = dialog.parentWidget() if dialog is not None else None
+        scene = self.scene()
+        if parent is None or scene is None:
+            return False
+        return any(view.window() is parent.window() for view in scene.views())
+
     @override
     def focusOutEvent(self, event) -> None:
         super().focusOutEvent(event)
         if event.reason() == Qt.FocusReason.PopupFocusReason or (
-            self.format_popup_open
-            and event.reason() == Qt.FocusReason.ActiveWindowFocusReason
+            event.reason() == Qt.FocusReason.ActiveWindowFocusReason
+            and (self.format_popup_open or self._canvas_owns_modal_dialog())
         ):
-            # A font/menu popup temporarily borrows focus from the editor.
-            # Keep its cursor and native text Undo until a real editor exit.
+            # A dialog for this drawing borrows focus. Switching to another
+            # drawing still commits the edit. Native pickers may have no Qt widget.
             return
         if self._on_focus_out is not None:
             self._on_focus_out(self)
@@ -480,6 +560,9 @@ class OrbitalItem(QGraphicsItemGroup):
         base_handle_dist: float,
     ) -> None:
         super().__init__()
+        # The children paint the orbital. Qt's group would add a selection
+        # rectangle even in figure exports, outside our selection overlays.
+        self.setFlag(self.GraphicsItemFlag.ItemHasNoContents, True)
         for lobe in lobes:
             self.addToGroup(lobe)
         record = orbital_from_state(state)
@@ -515,6 +598,25 @@ class OrbitalItem(QGraphicsItemGroup):
 
     def orbital_state(self) -> dict[str, object]:
         return orbital_to_state(self.document.records[self.record_id])
+
+    def export_scene_bounding_rect(self) -> QRectF:
+        # Rotating the group's enclosing rectangle would include empty corners.
+        bounds = QRectF()
+        for child in self.childItems():
+            bounds = bounds.united(self.lobe_export_bounds(child))
+        return bounds
+
+    def lobe_export_bounds(self, child: QGraphicsItem) -> QRectF:
+        if not child.isVisible() or child.effectiveOpacity() == 0:
+            return QRectF()
+        if isinstance(child, QGraphicsPathItem):
+            # The round pen extends equally in every direction. Measuring the
+            # curve first avoids Qt's coarser stroked hit path at large scales.
+            rect = child.mapToScene(child.path()).boundingRect()
+            radius = abs(self.scale()) * child.pen().widthF() / 2
+            return rect.adjusted(-radius, -radius, radius, radius)
+        # The antibonding orbital also has a nodal line with round caps.
+        return child.mapToScene(child.shape()).boundingRect()
 
     def apply_orbital_state(self, state: Mapping[str, object]) -> None:
         record = orbital_from_state({**self.orbital_state(), **state})

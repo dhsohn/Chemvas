@@ -205,6 +205,24 @@ class CdxmlPageFilesTest(unittest.TestCase):
         self.assertEqual(Path(replaced).name, "set (edited).cdxml")
         self.assertNotEqual(replaced, source)
 
+    @unittest.skipUnless(os.name == "posix", "POSIX byte filename limits")
+    def test_long_multipage_name_keeps_page_and_copy_numbers(self) -> None:
+        source = self.directory / ("가" * 81 + ".cdxml")
+        source.write_bytes(MULTIPAGE)
+        for suggest, label in (
+            (lambda path: suggested_extracted_page_path(path, 1), " - page 2"),
+            (suggested_replaced_document_path, " (edited)"),
+        ):
+            with self.subTest(label=label):
+                first = Path(suggest(str(source)))
+                self.assertTrue(first.name.endswith(f"{label}.cdxml"))
+                write_new_document(first, b"keep")
+                second = Path(suggest(str(source)))
+                self.assertTrue(second.name.endswith(f"{label} 2.cdxml"))
+                write_new_document(second, b"new")
+                self.assertEqual(first.read_bytes(), b"keep")
+                self.assertEqual(source.read_bytes(), MULTIPAGE)
+
     def test_page_choice_labels_name_every_page(self) -> None:
         labels = page_choice_labels([b"a" * 10, b"b" * 2048])
 

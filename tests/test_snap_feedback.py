@@ -173,6 +173,40 @@ class SnapFeedbackTest(unittest.TestCase):
             for handle in self.canvas.runtime_state.handle_state.active_handles
         ]
 
+    def _select_connector(self, start, kind="line"):
+        self.canvas.services.tool_mode_controller.set_tool("select")
+        add = self.canvas.services.scene_decoration_service.add_arrow
+        add(QPointF(-120, 0), QPointF(-60, 0), "arrow")
+        line = add(QPointF(start, 0), QPointF(start + 80, 0), kind)
+        pos = self.canvas.mapFromScene(line.path().pointAtPercent(0.25))
+        QTest.mouseClick(self.canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+        self.app.processEvents()
+        return line
+
+    def test_moving_a_line_onto_and_off_an_endpoint_updates_the_fill(self) -> None:
+        line = self._select_connector(-20)
+        self.assertEqual(self._handle_fills(), ["#ffffff", "#ffffff"])
+        self._drag(QPointF(20, 0), QPointF(-18, 0))
+        self.assertEqual(arrow_state_dict_for(self.canvas, line)["start"], (-60, 0))
+        self.assertEqual(self._handle_fills(), [HANDLE_ACCENT_COLOR, "#ffffff"])
+        self._drag(QPointF(-20, 0), QPointF(20, 0))
+        self.assertEqual(arrow_state_dict_for(self.canvas, line)["start"], (-20, 0))
+        self.assertEqual(self._handle_fills(), ["#ffffff", "#ffffff"])
+        self.canvas.services.history_service.undo()
+        self.assertEqual(self._handle_fills(), [HANDLE_ACCENT_COLOR, "#ffffff"])
+        self.canvas.services.history_service.redo()
+        self.assertEqual(self._handle_fills(), ["#ffffff", "#ffffff"])
+
+    def test_nudging_a_curve_keeps_only_coincident_endpoints_filled(self) -> None:
+        self._select_connector(-60, "curved_single")
+        connected = [HANDLE_ACCENT_COLOR, "#ffffff", "#ffffff"]
+        self.assertEqual(self._handle_fills(), connected)
+        move = self.canvas.services.scene_transform_controller.translate_selected_items
+        self.assertTrue(move(10, 0))
+        self.assertEqual(self._handle_fills(), ["#ffffff"] * 3)
+        self.assertTrue(move(-10, 0))
+        self.assertEqual(self._handle_fills(), connected)
+
     def test_snapped_points_among_reports_only_points_on_an_endpoint(self) -> None:
         level = self.canvas.services.scene_decoration_service.add_arrow(
             QPointF(-60.0, 0.0), QPointF(-20.0, 0.0), "line_bold"

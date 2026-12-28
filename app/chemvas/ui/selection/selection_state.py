@@ -8,9 +8,19 @@ The leaf lookup avoids importing the controller into its own Qt collaborators.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Any
+from typing import TYPE_CHECKING, Any
 
 from PyQt6.QtGui import QColor
+
+if TYPE_CHECKING:
+    from PyQt6.QtCore import QPointF
+
+
+@dataclass(frozen=True, slots=True)
+class RotationPivot:
+    atom_ids: frozenset[int]
+    item_ids: frozenset[int]
+    center: QPointF
 
 
 @dataclass(slots=True)
@@ -19,6 +29,7 @@ class SelectionState:
     color: QColor = field(default_factory=lambda: QColor("#0d9488"))
     suspend_outline: bool = False
     outlines: list[Any] = field(default_factory=list)
+    rotation_pivot: RotationPivot | None = None
 
     def add_selected_note(self, note: Any) -> None:
         if note not in self.selected_notes:
@@ -40,6 +51,9 @@ class SelectionState:
 def set_selection_outlines_for(canvas: Any, outlines: list[Any]) -> None:
     state = canvas.runtime_state.selection_state
     state.outlines = outlines
+    # Rebuilding the selection after picking, editing, or undoing ends the
+    # previous rotation sequence, even if the same objects are selected again.
+    state.rotation_pivot = None
 
 
 def append_selection_outline_for(canvas: Any, outline: Any) -> None:

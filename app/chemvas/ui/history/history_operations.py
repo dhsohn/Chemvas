@@ -47,6 +47,12 @@ from chemvas.ui.scene.scene_item_access import (
 )
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
 from chemvas.ui.selection.selection_info_access import emit_selection_info_for
+from chemvas.ui.selection.selection_queries import (
+    selected_ids_from_items_for,
+    selected_scene_items_for,
+    selected_scene_notes_for,
+)
+from chemvas.ui.tools.handle_overlay_service import refresh_visible_handles_for
 from chemvas.ui.transactions.document import DocumentSavepoint
 from chemvas.ui.transactions.scene_runtime import capture_scene_runtime
 from chemvas.ui.transactions.scene_runtime_restore import (
@@ -298,18 +304,8 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         item = restore_active_projection(self.__canvas, item_id, state)
         self.__canvas.services.scene_item_controller.apply_scene_item_state(item, state)
 
-    def clear_handles_for_target(self, item_id: int) -> None:
-        """Drop handles placed from the geometry this command replaced.
-
-        A lightweight canvas without a runtime container has no handles.
-        """
-        runtime_state = getattr(self.__canvas, "runtime_state", None)
-        handle_state = getattr(runtime_state, "handle_state", None)
-        if handle_state is None or getattr(
-            handle_state, "target", None
-        ) is not find_projection(self.__canvas, item_id):
-            return
-        self.__canvas.services.handle_overlay_service.clear_handles()
+    def refresh_visible_handles(self) -> None:
+        refresh_visible_handles_for(self.__canvas)
 
     def refresh_selection_outline(self) -> None:
         self.__canvas.services.selection.update_selection_outline()
@@ -344,7 +340,15 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
         }
         items = [find_projection(self.__canvas, key) for key in item_ids]
         siblings = self._capture_stacking(items)
-        return DeletedSceneItemOrder(collections, siblings, mark_bindings)
+        # Notes can be selected without a Qt selection flag.
+        selected_note_ids = [
+            key
+            for note in selected_scene_notes_for(self.__canvas)
+            if (key := require_scene_record_id(note)) in ids
+        ]
+        return DeletedSceneItemOrder(
+            collections, siblings, mark_bindings, selected_note_ids
+        )
 
     def capture_added_bond_stacking(
         self, bond_ids: list[int]
@@ -427,6 +431,47 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
                 ],
             )
         self.restore_stacking(order.siblings)
+        for key in order.selected_note_ids:
+            self.__canvas.services.selection.select_note(
+                resolve_projection(self.__canvas, key), additive=True
+            )
+
+    def clear_selection_for_delete_undo(self) -> None:
+        self.__canvas.services.selection.clear()
+
+    def restore_structure_selection(
+        self, atom_ids: set[int], bond_ids: set[int]
+    ) -> None:
+        # Annotation replay has already selected the restored scene items.
+        self.__canvas.services.selection.restore_ids(atom_ids, bond_ids, additive=True)
+
+    def capture_pasted_selection(
+        self, atom_ids: set[int], bond_ids: set[int], item_ids: list[int]
+    ) -> tuple[set[int], set[int], list[int]]:
+        selected = set(selected_scene_items_for(self.__canvas, excluded_kinds=set()))
+        atoms, bonds = selected_ids_from_items_for(self.__canvas, selected)
+        return (
+            atom_ids & atoms,
+            bond_ids & bonds,
+            [
+                key
+                for key in item_ids
+                if find_projection(self.__canvas, key) in selected
+            ],
+        )
+
+    def restore_pasted_selection(
+        self, atom_ids: set[int], bond_ids: set[int], item_ids: list[int]
+    ) -> None:
+        if atom_ids or bond_ids or item_ids:
+            items = [resolve_projection(self.__canvas, key) for key in item_ids]
+            # A directly selected bond can have several strokes and no selected atoms.
+            graphics = self.__canvas.runtime_state.bond_graphics_state.bond_items
+            for bond_id in bond_ids:
+                items.extend(graphics.get(bond_id, []))
+            self.__canvas.services.scene_clipboard_controller.select_pasted_content(
+                atom_ids, items
+            )
 
     def restore_stacking(self, bands: list[list[tuple[str, int, int]]]) -> None:
         structure = dict(self._structure_stacking_items())
@@ -545,14 +590,21 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             after_mutation=restore_runtime,
         )
 
-    def remove_scene_items(self, item_ids: list[int], states: list[dict]) -> None:
+    def remove_scene_items(
+        self,
+        item_ids: list[int],
+        states: list[dict],
+        *,
+        capture_selection: bool = False,
+    ) -> None:
         items = [
             resolve_projection(self.__canvas, key, state)
             for key, state in zip(item_ids, states, strict=True)
         ]
         selection = [
-            item.isSelected() if isinstance(item, QGraphicsItem) else None
-            for item in items
+            (state, item.isSelected())
+            for state, item in zip(states, items, strict=True)
+            if capture_selection and isinstance(item, QGraphicsItem)
         ]
         mutate_existing_scene_items_atomically(
             self.__canvas,
@@ -560,9 +612,8 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             remove_scene_item,
             unknown_was_attached=True,
         )
-        for state, selected in zip(states, selection, strict=True):
-            if selected is not None:
-                state["_selected"] = selected
+        for state, selected in selection:
+            state["_selected"] = selected
 
     def restore_note_text(self, item_id: int, state: NoteTextState) -> None:
         state.apply(restore_active_projection(self.__canvas, item_id))

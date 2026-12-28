@@ -162,6 +162,22 @@ class HandleInteractionLogicTest(unittest.TestCase):
             45.0,
         )
 
+    def test_orbital_drag_keeps_minimum_scale_and_snaps_final_orientation(self):
+        center = QPointF(5, 10)
+        self.assertEqual(orbital_scale_factor(center, center, 16, initial_scale=3), 0.2)
+        for point, expected in [(center, 12), (QPointF(21, 10), 105)]:
+            self.assertAlmostEqual(
+                orbital_rotation_angle(
+                    center,
+                    point,
+                    snap_enabled=True,
+                    snap_step=15,
+                    press_pos=QPointF(5, -6),
+                    initial_rotation=12,
+                ),
+                expected,
+            )
+
     def test_curved_helpers_round_trip_control_and_midpoint(self) -> None:
         start = QPointF(-20.0, 0.0)
         end = QPointF(20.0, 0.0)

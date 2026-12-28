@@ -5,7 +5,7 @@ from unittest import mock
 
 import pytest
 from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
-from PyQt6.QtGui import QKeyEvent
+from PyQt6.QtGui import QKeyEvent, QPainterPath, QPainterPathStroker
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
@@ -132,6 +132,87 @@ def test_bond_shortcut_changes_order_without_sprouting_acetyl(canvas):
     assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
+def test_new_bond_press_away_from_hover_keeps_the_previous_double_bond(canvas):
+    load(canvas, "O")
+    canvas.services.tool_mode_controller.set_tool("bond")
+    midpoint = QPointF(10, 0)
+    shortcut(canvas, "2", pos=midpoint)
+    assert canvas.model.bonds[1].order == 2
+    assert canvas.runtime_state.hover_preview_state.bond_id == 1
+    before = snapshot(canvas)
+
+    # The next press can arrive without a move clearing the previous hover.
+    viewport = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(50, 30))
+    end = canvas.mapFromScene(QPointF(70, 30))
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+
+    assert canvas.model.bonds[1].order == 2
+    assert len(canvas.model.atoms) == 5
+    assert canvas.model.bonds[2].order == 1
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+    canvas.services.hover.update_hover_highlight(midpoint)
+    click(canvas, midpoint)
+    assert canvas.model.bonds[1].order == 1
+
+
+@pytest.mark.parametrize(
+    ("hover", "old_hit", "press", "target"),
+    [
+        (QPointF(-20, 0), (0, None), QPointF(20, 0), 2),
+        (QPointF(10, 0), (None, 1), QPointF(50, 30), 3),
+    ],
+)
+def test_atom_label_press_uses_the_new_endpoint_or_empty_space(
+    canvas, hover, old_hit, press, target
+):
+    load(canvas, "C")
+    tools = canvas.services.tool_mode_controller
+    tools.set_tool("text")
+    tools.set_atom_symbol("O")
+    canvas.services.hover.update_hover_highlight(hover)
+    state = canvas.runtime_state.hover_preview_state
+    assert (state.atom_id, state.bond_id) == old_hit
+    before = snapshot(canvas)
+
+    click(canvas, press)
+
+    oxygen = [i for i, atom in canvas.model.atoms.items() if atom.element == "O"]
+    assert oxygen == [target]
+    atom = canvas.model.atoms[target]
+    assert QPointF(atom.x, atom.y) == press
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
+@pytest.mark.parametrize("label", ["", "C", "CO2Me"])
+def test_accepting_unchanged_atom_prompt_preserves_label_and_redo(canvas, label):
+    load(canvas, label or "C")
+    if label == "C":
+        shortcut(canvas, "c")
+    before = snapshot(canvas)
+    shortcut(canvas, "o")
+    oxygen = snapshot(canvas)
+    history = canvas.services.history_service
+    history.undo()
+    assert snapshot(canvas) == before
+
+    tools = canvas.services.tool_mode_controller
+    tools.set_tool("text")
+    tools.set_atom_symbol("")
+    with mock.patch(
+        "chemvas.ui.tools.text_tool.prompt_atom_symbol",
+        side_effect=lambda _parent, initial: initial,
+    ) as prompt:
+        click(canvas, QPointF(20, 0))
+    prompt.assert_called_once_with(canvas, label)
+    assert snapshot(canvas) == before
+    history.redo()
+    assert snapshot(canvas) == oxygen
+
+
 @pytest.mark.parametrize("element", ["CO2Me", "NH2", "NH2-stacked", "Cl"])
 def test_full_label_ink_stays_pickable_without_changing_export_geometry(
     canvas, element
@@ -151,6 +232,90 @@ def test_full_label_ink_stays_pickable_without_changing_export_geometry(
         )
         assert picked is item
     assert (item.export_scene_bounding_rect(), item.glyph_path()) == before
+
+
+@pytest.mark.parametrize(("element", "quick"), [("NH2", False), ("CO2Me", True)])
+@pytest.mark.parametrize("inward", [False, True])
+def test_bond_drag_connects_at_label_edge_beside_another_bond(
+    canvas, tmp_path, element, quick, inward
+):
+    label_id = canvas.model.add_atom(element, 0, 0)
+    builder = canvas.services.structure_build_service
+    builder.render_model()
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    QApplication.processEvents()
+    label = canvas.runtime_state.atom_graphics_state.atom_items[label_id]
+    ink = label.mapToScene(label.glyph_path()).boundingRect()
+    edge = canvas.mapFromScene(QPointF(ink.right(), ink.center().y())) - QPoint(2, 0)
+    pos = canvas.mapToScene(edge)
+    assert pos.x() > 7
+
+    # Within the bond tool's pick radius of a separate double bond, but
+    # outside the radius of every atom center.
+    a = canvas.model.add_atom("C", pos.x() + 5, pos.y() - 10)
+    b = canvas.model.add_atom("C", pos.x() + 5, pos.y() + 10)
+    canvas.model.add_bond(a, b, 2)
+    builder.render_model()
+    canvas.services.tool_mode_controller.set_tool("bond")
+    canvas.services.hover.update_hover_highlight(pos)
+    assert canvas.runtime_state.hover_preview_state.atom_id == label_id
+    before = snapshot(canvas)
+    free = canvas.mapFromScene(QPointF(-25, -35))
+    start, end = (free, edge) if inward else (edge, free)
+    viewport = canvas.viewport()
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    if not quick:
+        QTest.mouseMove(viewport, end, delay=30)
+        if inward:
+            assert canvas.services.tool_controller.active.angle_guide is None
+    QTest.mouseRelease(viewport, Qt.MouseButton.LeftButton, pos=end)
+    QApplication.processEvents()
+
+    assert canvas.model.bonds[0].order == 2
+    assert len(canvas.model.atoms) == 4
+    assert len(canvas.model.bonds) == 2
+    bond = canvas.model.bonds[1]
+    assert (bond.a, bond.b) == ((3, label_id) if inward else (label_id, 3))
+    after = snapshot(canvas)
+    assert_one_step_undo(canvas, before, after)
+    session = canvas.services.canvas_document_session_service
+    path = tmp_path / "attached.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    assert snapshot(canvas)["model"] == after["model"]
+
+
+@pytest.mark.parametrize("tool", ["select", "delete", "color", "context"])
+@pytest.mark.parametrize("zoom", [1, 4])
+def test_picking_upper_minus_ignores_padding_of_lower_minus(canvas, tool, zoom):
+    load(canvas, "C", zoom=zoom)
+    upper = add_mark_for_atom_for(canvas, 2, QPointF(23, -3), kind="minus")
+    lower = add_mark_for_atom_for(canvas, 2, QPointF(23, 3), kind="minus")
+    pos = canvas.services.scene_decoration_build_service.mark_center(upper)
+    before = snapshot(canvas)
+    if tool == "context":
+        hit = canvas.services.hit_testing_service.item_at_scene_pos(
+            pos, prefer_marks=True
+        )
+        assert hit is upper
+        return
+    canvas.services.tool_mode_controller.set_tool(tool)
+    if tool == "color":
+        canvas.services.tool_controller.tools["color"].set_color("#336699")
+    click(canvas, pos)
+    assert len(canvas.model.atoms) == 3
+    assert canvas.model.atoms[2].color == "#000000"
+    if tool == "select":
+        assert canvas.scene().selectedItems() == [upper]
+        return
+    if tool == "delete":
+        assert canvas.runtime_state.mark_items() == [lower]
+        assert canvas.model.atom_annotations[2] == {"formal_charge": -1}
+    else:
+        assert upper.data(1)["color"] == "#336699"
+        assert not lower.data(1).get("color")
+    assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
 @pytest.mark.parametrize("element", ["C", "N"])
@@ -173,6 +338,138 @@ def test_bound_charge_can_be_picked_without_editing_its_atom(canvas, element, to
         assert not canvas.runtime_state.mark_items()
         assert canvas.model.atom_annotations == {}
         assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
+@pytest.mark.parametrize(
+    "element,kinds,annotation",
+    [
+        ("N", ["plus"] * 2, {"formal_charge": 2}),
+        ("C", ["minus"] * 2, {"formal_charge": -2}),
+        ("N", ["circled_plus"] * 2, {"formal_charge": 2}),
+        ("O", ["radical"] * 2, {"radical_electrons": 2}),
+        ("N", ["plus", "radical"], {"formal_charge": 1, "radical_electrons": 1}),
+        ("NH2", ["plus"] * 6, {"formal_charge": 6}),
+    ],
+)
+def test_repeated_mark_clicks_preview_and_add_separate_symbols(
+    canvas, element, kinds, annotation
+):
+    load(canvas, element)
+    pos = QPointF(20, 0)
+    for kind in kinds:
+        canvas.services.tool_mode_controller.set_mark_kind(kind)
+        before = snapshot(canvas)
+        canvas.services.hover.update_hover_highlight(pos)
+        preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+        click(canvas, pos)
+        after = snapshot(canvas)
+        assert after["marks"][:-1] == before["marks"]
+        assert canvas.runtime_state.mark_items()[-1].scenePos() == preview
+        assert_one_step_undo(canvas, before, after)
+    assert canvas.model.atom_annotations[2] == annotation
+    boxes = [
+        item.export_scene_bounding_rect() for item in canvas.runtime_state.mark_items()
+    ]
+    assert len(boxes) == len(kinds)
+    assert all(not a.intersects(b) for a, b in combinations(boxes, 2))
+
+
+@pytest.mark.parametrize("kind", ["plus", "radical", "circled_minus", "shortcut"])
+@pytest.mark.parametrize("obstacle", ["bond", "atom"])
+def test_new_mark_avoids_nearby_ink(canvas, kind, obstacle):
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "N", "x": 0, "y": 0},
+                {
+                    "id": 1,
+                    "element": "C" if obstacle == "bond" else "O",
+                    "x": 12,
+                    "y": -12,
+                },
+            ],
+            "bonds": [{"a": 0, "b": 1, "order": 1}] if obstacle == "bond" else [],
+        }
+    )
+    canvas.services.canvas_document_session_service.apply_state(state)
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    QApplication.processEvents()
+    pos = QPointF()
+    before = snapshot(canvas)
+    if kind == "shortcut":
+        shortcut(canvas, "+", pos=pos)
+    else:
+        canvas.services.tool_mode_controller.set_mark_kind(kind)
+        canvas.services.hover.update_hover_highlight(pos)
+        preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+        click(canvas, pos)
+        assert canvas.runtime_state.mark_items()[-1].scenePos() == preview
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 0
+    if kind == "radical":
+        glyph = QPainterPath()
+        glyph.addEllipse(mark.rect())
+    elif kind == "circled_minus":
+        glyph = QPainterPathStroker(mark.pen()).createStroke(mark.path())
+    else:
+        glyph = mark.glyph_path()
+    ink = mark.mapToScene(glyph)
+    if obstacle == "bond":
+        for stroke in canvas.runtime_state.bond_graphics_state.bond_items[0]:
+            assert not ink.intersects(stroke.mapToScene(stroke.shape()))
+    else:
+        label = canvas.runtime_state.atom_graphics_state.atom_items[1]
+        assert not ink.intersects(label.mapToScene(label.glyph_path()))
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
+@pytest.mark.parametrize("zoom", [0.5, 4])
+@pytest.mark.parametrize("target", ["neighbour", "symbol"])
+def test_circled_mark_ownership_and_clearance_between_atoms(canvas, zoom, target):
+    state = compose_document_state(
+        {
+            "format": "chemvas-document-composition",
+            "version": 1,
+            "atoms": [
+                {"id": 0, "element": "N", "x": -10, "y": 0},
+                {"id": 1, "element": "N", "x": 10, "y": 0},
+                {"id": 2, "element": "C", "x": 20, "y": -17.32},
+                {"id": 3, "element": "C", "x": 20, "y": 17.32},
+            ],
+            "bonds": [{"a": 1, "b": i, "order": 1} for i in (0, 2, 3)],
+        }
+    )
+    canvas.services.canvas_document_session_service.apply_state(state)
+    set_zoom_for(canvas, zoom)
+    canvas.centerOn(0, 0)
+    QApplication.processEvents()
+    canvas.services.tool_mode_controller.set_mark_kind("circled_plus")
+    click(canvas, QPointF(-10, 0))
+    (first,) = canvas.runtime_state.mark_items()
+    assert first.data(1)["atom_id"] == 0
+    before = snapshot(canvas)
+    if target == "neighbour":
+        canvas.services.tool_mode_controller.set_mark_kind("circled_minus")
+        position = QPointF(10, 0)
+        expected = {0: {"formal_charge": 1}, 1: {"formal_charge": -1}}
+    else:
+        position = first.scenePos()
+        expected = {0: {"formal_charge": 2}}
+    cursor = canvas.mapToScene(canvas.mapFromScene(position))
+    canvas.services.hover.update_hover_highlight(cursor)
+    preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+    click(canvas, cursor)
+    _, second = canvas.runtime_state.mark_items()
+    assert second.scenePos() == preview
+    assert canvas.model.atom_annotations == expected
+    assert not first.export_scene_bounding_rect().intersects(
+        second.export_scene_bounding_rect()
+    )
+    assert snapshot(canvas)["marks"][0] == before["marks"][0]
+    assert_one_step_undo(canvas, before, snapshot(canvas))
 
 
 @pytest.mark.parametrize("text", ["++++++", "------", "+-", "-+"])
@@ -292,6 +589,68 @@ def test_mark_preview_and_click_bind_at_own_charge_position_but_keep_free_symbol
     assert canvas.runtime_state.mark_items()[-1].data(1)["atom_id"] is None
 
 
+@pytest.mark.parametrize(
+    "element,kind,x,y",
+    [
+        ("N", "circled_plus", 0, 0),
+        ("O", "circled_minus", 2, 0),
+        ("NH2", "circled_plus", 0, -2),
+    ],
+)
+def test_circled_charge_preview_and_click_clear_label_on_chosen_ray(
+    canvas, element, kind, x, y
+):
+    load(canvas, element)
+    pos = QPointF(20 + x, y)
+    canvas.services.tool_mode_controller.set_mark_kind(kind)
+    canvas.services.hover.update_hover_highlight(pos)
+    preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+    before = snapshot(canvas)
+    click(canvas, pos)
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 2
+    assert mark.scenePos() == preview
+    offset = mark.scenePos() - QPointF(20, 0)
+    if not (x or y):
+        x, y = 1, -1
+    assert offset.x() * y == pytest.approx(offset.y() * x)
+    assert offset.x() * x + offset.y() * y > 0
+    label = canvas.runtime_state.atom_graphics_state.atom_items[2]
+    stroke = QPainterPathStroker(mark.pen()).createStroke(mark.path())
+    assert not mark.mapToScene(stroke).intersects(label.mapToScene(label.glyph_path()))
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
+@pytest.mark.parametrize(
+    "element,kind,x,y",
+    [
+        ("Cl", "plus", 0, 0),
+        ("N", "minus", 3, 0),
+        ("N", "radical", 3, -3),
+        ("NH2", "radical", 3, 0),
+    ],
+)
+def test_new_mark_ink_is_clear_of_its_label(canvas, element, kind, x, y):
+    load(canvas, element)
+    pos = QPointF(20 + x, y)
+    canvas.services.tool_mode_controller.set_mark_kind(kind)
+    canvas.services.hover.update_hover_highlight(pos)
+    preview = canvas.runtime_state.hover_preview_state.items[-1].scenePos()
+    before = snapshot(canvas)
+    click(canvas, pos)
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 2
+    assert mark.scenePos() == preview
+    if kind == "radical":
+        path = QPainterPath()
+        path.addEllipse(mark.rect())
+    else:
+        path = mark.glyph_path()
+    label = canvas.runtime_state.atom_graphics_state.atom_items[2]
+    assert not mark.mapToScene(path).intersects(label.mapToScene(label.glyph_path()))
+    assert_one_step_undo(canvas, before, snapshot(canvas))
+
+
 @pytest.mark.parametrize("kind,text", [("circled_minus", "+"), ("circled_plus", "-")])
 def test_shortcut_cancels_circled_charge_in_one_undoable_step(canvas, kind, text):
     load(canvas)
@@ -363,3 +722,30 @@ def test_charge_shortcut_rejects_disabled_history_and_restores_exact_state(
     assert snapshot(canvas) == before
     assert canvas.runtime_state.mark_items() == items
     history.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize("kind", ["plus", "circled_minus", "radical"])
+def test_mark_tool_does_not_change_atom_under_foreground_note(canvas, kind):
+    load(canvas)
+    note = canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    canvas.services.tool_mode_controller.set_mark_kind(kind)
+    point = QPointF()
+    assert canvas.services.selection.item_at_scene_pos(point) is note
+    before = snapshot(canvas)
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    visible = QPointF(-20, 0)
+    canvas.services.hover.update_hover_highlight(visible)
+    assert canvas.runtime_state.hover_preview_state.atom_id == 0
+    canvas.services.hover.update_hover_highlight(point)
+    assert not canvas.runtime_state.hover_preview_state.items
+    assert canvas.runtime_state.hover_preview_state.atom_id is None
+    click(canvas, point)
+    assert snapshot(canvas) == before
+    assert history.capture_stack_snapshot() == stacks
+    canvas.services.hover.update_hover_highlight(visible)
+    assert canvas.runtime_state.hover_preview_state.atom_id == 0
+    click(canvas, visible)
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 0
+    assert_one_step_undo(canvas, before, snapshot(canvas))

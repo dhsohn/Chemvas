@@ -261,7 +261,10 @@ class ArrowRenderer:
             child.setData(1, side)
             child.setFont(font)
             child.setDefaultTextColor(QColor(record.color or style.text_color))
-            child.setHtml(arrow_label_html(text))
+            # Keep indentation and repeated spaces as typed in the label editor.
+            child.setHtml(
+                f'<span style="white-space:pre-wrap">{arrow_label_html(text)}</span>'
+            )
             rect = child.boundingRect()
             top_left = QPointF(
                 *arrow_label_position(

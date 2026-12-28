@@ -66,7 +66,7 @@ def _label_format_controls(
 
     def insert_symbol(symbol: str) -> None:
         field = active_field()
-        field.insertPlainText(symbol)
+        field.insert_symbol(symbol)
         field.setFocus(Qt.FocusReason.OtherFocusReason)
 
     for glyph, role, key in (
@@ -170,7 +170,9 @@ def _label_input(
     return field
 
 
-def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | None:
+def prompt_arrow_labels(
+    parent, *, above: str, below: str, initial_side: str = "above"
+) -> dict[str, str] | None:
     dialog = QDialog(parent)
     dialog.setWindowTitle("Arrow Labels")
     dialog.setStyleSheet(parent.window().styleSheet())
@@ -181,7 +183,7 @@ def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | N
 
     above_input = _label_input(layout, "Above", "arrowLabelAboveInput", above)
     below_input = _label_input(layout, "Below", "arrowLabelBelowInput", below)
-    active_input = above_input
+    active_input = below_input if initial_side == "below" else above_input
 
     def activate(field: ArrowLabelEditor) -> None:
         nonlocal active_input
@@ -219,7 +221,7 @@ def prompt_arrow_labels(parent, *, above: str, below: str) -> dict[str, str] | N
     above_input.textChanged.connect(update_acceptance)
     below_input.textChanged.connect(update_acceptance)
     update_acceptance()
-    above_input.setFocus()
+    active_input.setFocus()
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None

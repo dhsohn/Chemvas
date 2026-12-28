@@ -5,12 +5,11 @@ from typing import TYPE_CHECKING
 
 from PyQt6 import sip
 from PyQt6.QtCore import Qt, QTimer
-from PyQt6.QtGui import QColor, QKeySequence
+from PyQt6.QtGui import QColor, QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QApplication,
     QButtonGroup,
     QColorDialog,
-    QLineEdit,
     QSlider,
     QToolButton,
     QWidget,
@@ -47,6 +46,7 @@ from chemvas.ui.window.main_window_config import (
 )
 from chemvas.ui.window.main_window_context_bar_widgets import (
     GROUP_GAP,
+    AtomSymbolInput,
     BondLengthSpinBox,
     KindMenuButton,
     SegmentedButtonGroup,
@@ -136,7 +136,7 @@ class TemplateContextPage:
 @dataclass(frozen=True)
 class AtomContextPage:
     page: QWidget
-    atom_input: QLineEdit
+    atom_input: AtomSymbolInput
     buttons: dict[str, QToolButton]
     reflect: Callable[[], None]
 
@@ -176,6 +176,7 @@ def build_select_page(
     *,
     flip_selection,
     rotate_selection,
+    focus_canvas,
     align_selection,
     distribute_selection,
 ) -> QWidget:
@@ -202,10 +203,12 @@ def build_select_page(
 
     layout.addWidget(divider())
     angle_frame, angle_input = rotate_angle_input()
+    window.ui_references.rotate_angle_input = angle_input
     layout.addWidget(angle_frame)
 
     def apply_rotation() -> None:
         rotate_selection(window, float(angle_input.value()))
+        focus_canvas()
 
     apply_button = action_button("Rotate", "Rotate the selection by the entered angle")
     apply_button.setObjectName("rotateApplyButton")
@@ -214,6 +217,9 @@ def build_select_page(
     line_edit = angle_input.lineEdit()
     if line_edit is not None:
         line_edit.returnPressed.connect(apply_button.click)
+    cancel = QShortcut(QKeySequence(Qt.Key.Key_Escape), angle_input)
+    cancel.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+    cancel.activated.connect(focus_canvas)
     layout.addWidget(apply_button)
 
     layout.addWidget(divider())

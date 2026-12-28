@@ -209,7 +209,7 @@ def build_canvas_services(
         insert_controller=insert_controller,
         scene_decoration_build_service=scene_decoration_build_service,
         mark_scene_service=canvas_mark_scene_service,
-        active_tool_name_provider=active_tool_reference.active_tool_name,
+        active_tool_name_provider=tool_controller.hover_tool_name,
     )
 
     tool_mode_controller = CanvasToolModeController(

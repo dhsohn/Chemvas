@@ -122,14 +122,17 @@ class SelectionController:
         for item in items:
             item.setSelected(selected)
 
-    def restore_ids(self, atom_ids: set[int], bond_ids: set[int]) -> None:
+    def restore_ids(
+        self, atom_ids: set[int], bond_ids: set[int], *, additive: bool = False
+    ) -> None:
         if selection_scene_for(self.canvas, strict=True) is None:
             return
         atom_items = self.canvas.runtime_state.atom_graphics_state.atom_items
         atom_dots = self.canvas.runtime_state.atom_graphics_state.atom_dots
         bond_items = self.canvas.runtime_state.bond_graphics_state.bond_items
         with batch_selection_updates(self.canvas):
-            self.clear_scene_selection()
+            if not additive:
+                self.clear_scene_selection()
             for atom_id in atom_ids:
                 item = atom_items.get(atom_id) or atom_dots.get(atom_id)
                 if item is not None:
@@ -208,9 +211,37 @@ class SelectionController:
         scene_obj.setSelectionArea(
             path, operation, mode, self.canvas.viewportTransform()
         )
-        self.expand_selection_to_groups()
-        self.update_selection_outline()
+        with batch_selection_updates(self.canvas):
+            self.expand_selection_to_groups()
+            self.finish_note_group_selection()
         return True
+
+    def finish_note_group_selection(self) -> None:
+        """Expand notes-only groups once the marquee or lasso has settled.
+
+        A moving marquee must be able to shrink off a note without leaving
+        its companions selected through the separate note selection.
+        """
+        groups = self.canvas.runtime_state.group_state.groups
+        if not groups:
+            return
+        hits = [
+            item
+            for item in scene_selected_items_for(self.canvas)
+            if item.data(0) == "note"
+        ]
+        if not hits:
+            return
+        members = [
+            item
+            for group_id in group_ids_for_members_for(self.canvas, set(), hits)
+            if not _group_has_scene_members(self.canvas, groups[group_id])
+            for item in group_projections(self.canvas, groups[group_id].item_ids)
+        ]
+        if members:
+            with batch_selection_updates(self.canvas):
+                self.apply_group_note_toggle(members, True)
+                self.set_items_selected(members, True)
 
     def select_single_structure_item(self, item) -> bool:
         targets = self.selection_targets_for_item(item)
@@ -301,7 +332,9 @@ class SelectionController:
     def preferred_structure_hit_at_scene_pos(self, pos: QPointF) -> StructureHit | None:
         item = self.item_at_scene_pos(pos)
         item_hit, _, _ = self.structure_hit_from_item(item)
-        if item is not None and item.data(0) == "mark":
+        if item is not None and (
+            item.data(0) in {"mark", "note"} or item.data(0) in VALID_ARROW_KINDS
+        ):
             return item_hit
         if item_hit is not None and item_hit.kind == "atom":
             return item_hit

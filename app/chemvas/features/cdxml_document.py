@@ -57,6 +57,22 @@ def embed_document(raw: bytes, state: dict[str, Any]) -> bytes:
     return result
 
 
+def bound_snapshot_state(raw: bytes) -> dict[str, Any] | None:
+    """Read a validated snapshot from bounded, already checked single-page XML."""
+    match = _MARKER.search(raw)
+    if (
+        not match
+        or hashlib.sha256(raw[: match.start()]).hexdigest().encode() != match[1]
+    ):
+        return None
+    payload = strict_json_loads(
+        base64.b64decode(match[2], validate=True).decode("utf-8")
+    )
+    state = normalize_json_numbers(extract_document_state(payload))
+    assert isinstance(state, dict)
+    return state
+
+
 def read_cdxml_document(path: str | Path) -> CdxmlDocument:
     with Path(path).open("rb") as stream:
         raw = stream.read(MAX_DOCUMENT_BYTES + 1)
@@ -86,22 +102,16 @@ def parse_cdxml_document(
 
     if root.tag != "CDXML" or len(root.findall("page")) != 1:
         raise ValueError("CDXML editing requires exactly one page")
-    match = _MARKER.search(raw)
-    if match and hashlib.sha256(raw[: match.start()]).hexdigest().encode() == match[1]:
-        payload = strict_json_loads(
-            base64.b64decode(match[2], validate=True).decode("utf-8")
-        )
-        extract_document_state(payload)
-        normalized = normalize_json_numbers(payload)
-        assert isinstance(normalized, dict)
+    state = bound_snapshot_state(raw)
+    if state is not None:
         from chemvas.features.cdxml_editable_arrows import promote_snapshot_arrows
 
-        promote_snapshot_arrows(normalized["state"])
-        build_document_payload(normalized["state"], CANVAS_FILE_VERSION)
-        return CdxmlDocument(normalized["state"], digest, has_snapshot=True)
+        promote_snapshot_arrows(state)
+        build_document_payload(state, CANVAS_FILE_VERSION)
+        return CdxmlDocument(state, digest, has_snapshot=True)
     from chemvas.features.cdxml_preservation import PreservingImporter
 
-    if preprocess_for_render and not match:
+    if preprocess_for_render and not _MARKER.search(raw):
         from chemvas.features.cdxml_render_preprocessing import (
             maybe_preprocess_external_cdxml,
         )

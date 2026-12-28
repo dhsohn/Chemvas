@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from PyQt6.QtCore import QBuffer, QIODevice, QMimeData
+from PyQt6.QtCore import QBuffer, QIODevice, QMimeData, QRectF, QSignalBlocker
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -15,6 +16,7 @@ from PyQt6.QtWidgets import (
     QMessageBox,
 )
 
+from chemvas.core.history import CompositeCommand
 from chemvas.domain.document import (
     MAX_IMAGE_BYTES,
     MAX_IMAGE_PIXELS,
@@ -39,9 +41,15 @@ from chemvas.ui.dialogs.dialog_layout import (
 )
 from chemvas.ui.history.history_commands import (
     AddSceneItemsCommand,
+    RestorePastedSelectionCommand,
     UpdateSceneItemCommand,
 )
 from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
+from chemvas.ui.scene.scene_clipboard_transaction_logic import (
+    clipboard_paste_offset,
+    keyboard_paste_origin,
+    paste_origin,
+)
 from chemvas.ui.window.main_window_config import IMAGE_PROPERTIES_SPEC
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 
@@ -82,19 +90,39 @@ def image_bytes_from_mime(mime: QMimeData) -> bytes | None:
         buffer.close()
 
 
-def insert_image_bytes(canvas, data: bytes) -> ImageItem | None:
+def insert_image_bytes(
+    canvas,
+    data: bytes,
+    *,
+    center: tuple[float, float] | None = None,
+    from_clipboard: bool = False,
+) -> ImageItem | None:
     """Insert an image; None when a native document could not save it."""
     state = image_state_from_bytes(data)
     viewport = canvas.viewport()
     visible = canvas.mapToScene(viewport.rect()).boundingRect()
+    sheet = sheet_rect_for(canvas)
     x, y, width, height = inserted_image_box(
         float(cast("float", state["width"])),
         float(cast("float", state["height"])),
         visible.getRect(),
-        sheet_rect_for(canvas).getRect(),
+        sheet.getRect(),
     )
-    state.update(width=width, height=height, x=x, y=y)
     existing = canvas.runtime_state.image_state.snapshot(image_to_state)
+    if center is not None:
+        x, y = paste_origin(center, width, height, sheet)
+    elif from_clipboard and existing:
+        # Use live positions so Undo and moving an image free its old spot.
+        occupied = {(round(item["x"], 3), round(item["y"], 3)) for item in existing}
+        frame = QRectF(x, y, width, height)
+        for count in range(1, len(occupied) + 1):
+            if (round(x, 3), round(y, 3)) not in occupied:
+                break
+            dx, dy = clipboard_paste_offset(count, canvas.renderer.style.bond_length_px)
+            x, y = keyboard_paste_origin(
+                frame.translated(dx, dy), sheet, dx=dx, dy=dy, count=count
+            )
+    state.update(width=width, height=height, x=x, y=y)
     # Incoming bytes were validated above; existing live sources were validated
     # when their ImageItems were constructed and cannot be replaced in-place.
     validate_image_collection_budget([*existing, state])
@@ -109,7 +137,8 @@ def insert_image_bytes(canvas, data: bytes) -> ImageItem | None:
         canvas.services.selection.clear_scene_selection()
         canvas.services.selection.set_items_selected([item], True, block_signals=False)
         canvas.services.selection.update_selection_outline()
-        history.push(command)
+        selection = RestorePastedSelectionCommand(set(), set(), list(command.item_ids))
+        history.push(CompositeCommand([command, selection]))
     if edit.refused:
         return None
     canvas.services.tool_mode_controller.set_tool("select")
@@ -152,7 +181,7 @@ class ImagePropertiesDialog(QDialog):
         spec = IMAGE_PROPERTIES_SPEC
         self.setWindowTitle(spec["title"])
         self._state = dict(state)
-        self._ratio = state["pixel_width"] / state["pixel_height"]
+        self._dimensions = {key: state[key] for key in ("width", "height")}
         column = dialog_column(self)
         column.addWidget(
             secondary_label(
@@ -175,6 +204,9 @@ class ImagePropertiesDialog(QDialog):
                 else spec["coordinate_minimum"],
                 spec["maximum"],
             )
+            if key in self._dimensions:
+                # Apply both limits to a completed number, not to each keystroke.
+                spin.setKeyboardTracking(False)
             spin.setValue(state[key])
             self.fields[key] = spin
             self._initial_values[key] = spin.value()
@@ -190,13 +222,14 @@ class ImagePropertiesDialog(QDialog):
             lambda _value: self._sync_size("height")
         )
         self.lock_aspect.toggled.connect(
-            lambda checked: self._sync_size("width") if checked else None
+            lambda checked: self._sync_size("width", relock=True) if checked else None
         )
         self.opacity = TrimmedDoubleSpinBox(self)
         self.opacity.setRange(0, 100)
         self.opacity.setDecimals(spec["opacity_decimals"])
         self.opacity.setSuffix(spec["opacity_suffix"])
         self.opacity.setValue(state["opacity"] * 100)
+        self._initial_values["opacity"] = self.opacity.value()
         layout.addRow(spec["opacity"], self.opacity)
         buttons = QDialogButtonBox(
             QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
@@ -207,26 +240,45 @@ class ImagePropertiesDialog(QDialog):
         column.addWidget(buttons)
         focus_for_typing(self.fields["x"])
 
-    def _sync_size(self, changed: str) -> None:
+    def _sync_size(self, changed: str, *, relock: bool = False) -> None:
+        field = self.fields[changed]
+        if not relock:
+            self._dimensions[changed] = (
+                self._state[changed]
+                if field.value() == self._initial_values[changed]
+                else field.value()
+            )
         if not self.lock_aspect.isChecked():
             return
         other = "height" if changed == "width" else "width"
-        value = self.fields[changed].value()
-        value = value / self._ratio if changed == "width" else value * self._ratio
-        blocked = self.fields[other].blockSignals(True)
-        self.fields[other].setValue(value)
-        self.fields[other].blockSignals(blocked)
+        peer = self.fields[other]
+        # Keep full precision in the document. The two spin boxes round
+        # independently, so their displayed ratio is only approximate.
+        ratio = self._state["pixel_" + other] / self._state["pixel_" + changed]
+        value = self._dimensions[changed]
+        paired = value * ratio
+        if value == self._state[changed] and math.isclose(
+            paired, self._state[other], rel_tol=1e-14
+        ):
+            paired = self._state[other]
+        elif not peer.minimum() <= paired <= peer.maximum():
+            paired = min(max(paired, peer.minimum()), peer.maximum())
+            value = paired / ratio
+        self._dimensions.update({changed: value, other: paired})
+        with QSignalBlocker(field), QSignalBlocker(peer):
+            field.setValue(value)
+            peer.setValue(paired)
 
     def image_state(self) -> dict:
         state = dict(self._state)
-        for key, spin in self.fields.items():
+        state.update(self._dimensions)
+        for key in ("x", "y"):
+            spin = self.fields[key]
             # Opening and accepting the dialog is an exact no-op despite display rounding.
             if spin.value() != self._initial_values[key]:
                 state[key] = spin.value()
         state["lock_aspect"] = self.lock_aspect.isChecked()
-        if self.opacity.value() != round(
-            self._state["opacity"] * 100, IMAGE_PROPERTIES_SPEC["opacity_decimals"]
-        ):
+        if self.opacity.value() != self._initial_values["opacity"]:
             state["opacity"] = self.opacity.value() / 100
         return state
 
@@ -281,7 +333,18 @@ def image_properties_for_window(window: MainWindowLike) -> None:
     dialog = ImagePropertiesDialog(item.image_state(), window)
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return
+    before = item.sceneBoundingRect()
     try:
-        update_image_properties(canvas, item, dialog.image_state())
+        if not update_image_properties(canvas, item, dialog.image_state()):
+            return
     except ValueError as error:
         QMessageBox.warning(window, IMAGE_PROPERTIES_SPEC["title"], str(error))
+        return
+    # Follow the edited panel even if its group still spans the viewport.
+    # Leave the view alone while part of a large image remains visible.
+    bounds = item.sceneBoundingRect()
+    viewport = canvas.viewport()
+    if bounds != before and viewport is not None:
+        visible = canvas.mapToScene(viewport.rect()).boundingRect()
+        if not visible.intersects(bounds):
+            canvas.ensureVisible(item)

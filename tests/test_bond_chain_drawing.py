@@ -251,6 +251,9 @@ class _Event:
     def button(self):
         return self._button
 
+    def position(self):
+        return self.pos
+
     def modifiers(self):
         return self._modifiers
 
@@ -275,7 +278,7 @@ def _tool(style: str = "single", order: int = 1):
         scene_pos_from_event=lambda event: QPointF(event.pos),
         find_atom_near=lambda *_args: None,
         find_bond_near=lambda *_args: None,
-        item_at_event=lambda _event: None,
+        item_at_scene_pos=lambda _pos: None,
         preferred_structure_item_at_scene_pos=lambda _pos: None,
     )
     return BondTool(canvas, context=context), scene
@@ -416,6 +419,17 @@ def test_releasing_shift_mid_drag_returns_to_a_single_bond(patched_tool) -> None
 
     patched_tool.add_chain.assert_not_called()
     patched_tool.add_one.assert_called_once()
+
+
+def test_shift_drag_can_finish_after_only_a_click_sized_move(patched_tool) -> None:
+    tool, scene = _tool()
+    tool.on_mouse_press(_Event(0.0, 0.0, shift=True))
+    tool.on_mouse_move(_Event(0.0, 0.5, shift=True))
+    assert _labels(scene) == []
+    tool.on_mouse_release(_Event(100.0, 0.0, shift=True))
+    patched_tool.add_chain.assert_called_once()
+    patched_tool.add_one.assert_not_called()
+    assert scene.items() == []
 
 
 def test_shift_click_and_non_single_styles_keep_the_bond_behaviour(

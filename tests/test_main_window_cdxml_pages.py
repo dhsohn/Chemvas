@@ -18,6 +18,8 @@ from PyQt6.QtWidgets import (
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.features import cdxml_page_files, cdxml_pages
+from chemvas.shell.window_registry import register_window
+from chemvas.ui.canvas.canvas_document_metadata_state import set_document_file_path_for
 from chemvas.ui.window import (
     main_window_cdxml_pages_actions as pages_actions,
 )
@@ -30,6 +32,7 @@ from chemvas.ui.window.main_window_cdxml_pages_actions import (
     offer_multipage_open,
     replace_page_for_window,
 )
+from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from tests.confirm_helpers import patch_confirmations
 from tests.test_cdxml_page_files import (
     MULTIPAGE,
@@ -164,6 +167,30 @@ class ExtractPageTest(_PageActionTestCase):
         self.assertEqual(self.source.read_bytes(), MULTIPAGE)
         self.open_path.assert_not_called()
         self.assertEqual(len(self.warnings()), 1)
+
+    def test_extract_never_reuses_the_path_of_a_moved_open_page(self) -> None:
+        register_window(self.window)
+        target = self.directory / "set - page 2.cdxml"
+        target.write_bytes(SINGLE)
+        set_document_file_path_for(active_canvas_for_window(self.window), str(target))
+        target.rename(self.directory / "archive.cdxml")
+        self.pick_open(self.source)
+        self.pick_save(target.with_suffix(""))
+
+        self.assertFalse(self.extract(self.choose(1)))
+
+        self.assertFalse(target.exists())
+        self.open_path.assert_not_called()
+        self.assertIn("open Chemvas document", self.warnings()[0])
+
+    def test_extract_reports_a_missing_output_folder(self) -> None:
+        self.pick_open(self.source)
+        self.pick_save(self.directory / "missing" / "page.cdxml")
+
+        self.assertFalse(self.extract(self.choose(0)))
+
+        self.open_path.assert_not_called()
+        self.assertIn("page.cdxml", self.warnings()[0])
 
     def test_requires_the_cdxml_extension_but_completes_a_missing_one(self) -> None:
         self.pick_open(self.source)
@@ -392,6 +419,19 @@ class ReplacePageTest(_PageActionTestCase):
 
         self.message_box.assert_not_called()
         self.open_url.assert_not_called()
+
+    def test_replace_never_reuses_a_missing_protected_import_source(self) -> None:
+        register_window(self.window)
+        metadata = active_canvas_for_window(
+            self.window
+        ).runtime_state.document_metadata_state
+        metadata.protected_import_source_path = str(self.result)
+
+        self.assertFalse(self.replace_successfully())
+
+        self.assertFalse(self.result.exists())
+        self.message_box.assert_not_called()
+        self.assertIn("import source", self.warnings()[0])
 
     def test_refuses_to_overwrite_an_existing_file(self) -> None:
         self.pick_open(self.source, self.edited)

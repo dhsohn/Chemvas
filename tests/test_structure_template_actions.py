@@ -392,6 +392,42 @@ def test_search_box_keys_move_through_results_and_accept():
     dialog.close()
 
 
+def test_search_arrows_skip_headings_and_insert_the_next_category_result():
+    dialog = StructureTemplateDialog()
+    dialog.show()
+    QTest.keyClicks(dialog.search, "pyridine")
+    for key, expected in [
+        (Qt.Key.Key_Down, "bipyridine"),
+        (Qt.Key.Key_Up, "pyridine"),
+        (Qt.Key.Key_Up, "pyridine"),
+        (Qt.Key.Key_Down, "bipyridine"),
+    ]:
+        QTest.keyClick(dialog.search, key)
+        assert dialog.selected_template() == structure_template(expected)
+        assert dialog.preview.template() == dialog.selected_template()
+    assert dialog.search.text() == "pyridine"
+    QTest.keyClick(dialog.search, Qt.Key.Key_Return)
+    assert dialog.result() == QDialog.DialogCode.Accepted
+    assert dialog.selected_template() == structure_template("bipyridine")
+    dialog.close()
+
+
+def test_search_navigation_skips_folded_categories_and_stops_at_the_first_row():
+    dialog = StructureTemplateDialog()
+    dialog.show()
+    first = _category(dialog, "Aromatic heterocycles")
+    first.setExpanded(False)
+    QTest.keyClick(dialog.search, Qt.Key.Key_Down)
+    expected = _category(dialog, "Saturated heterocycles").child(0)
+    assert dialog.tree.currentItem() is expected
+    QTest.keyClick(dialog.search, Qt.Key.Key_PageUp)
+    assert dialog.tree.currentItem() is expected
+    assert dialog.selected_template() is not None
+    assert not first.isExpanded()
+    QTest.keyClick(dialog.search, Qt.Key.Key_Escape)
+    assert not dialog.isVisible() and dialog.result() == QDialog.DialogCode.Rejected
+
+
 def _window_for(canvas):
     return SimpleNamespace(
         tab_references=SimpleNamespace(active_canvas_or_none=lambda _index: canvas),

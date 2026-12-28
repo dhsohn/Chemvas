@@ -23,6 +23,7 @@ from chemvas.features.selection import (
 from chemvas.features.selection import (
     choose_preferred_structure_hit as choose_hit_from_candidates,
 )
+from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.canvas.graphics_items import AtomDotItem
 from chemvas.ui.canvas.pick_radius_access import (
     STRUCTURE_BOND_PICK_RADIUS_RATIO,
@@ -37,6 +38,27 @@ from chemvas.ui.canvas.spatial_index_state import (
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+def arrow_label_side_at(item, pos: QPointF) -> str | None:
+    """Recover the clicked field from its parent, including reversed arrows."""
+    if item is None or item.data(0) not in VALID_ARROW_KINDS:
+        return None
+    for child in item.childItems():
+        if (
+            child.data(0) == ARROW_LABEL_ROLE
+            and child.isVisible()
+            and child.contains(child.mapFromScene(pos))
+        ):
+            return child.data(1)
+    return None
+
+
+def is_caption_at(item, pos: QPointF) -> bool:
+    """Return whether the pointer hit a note or an arrow label."""
+    return item is not None and (
+        item.data(0) == "note" or arrow_label_side_at(item, pos) is not None
+    )
 
 
 def choose_preferred_structure_hit(
@@ -74,6 +96,17 @@ def scene_items_in_rect_for_canvas(canvas, rect):
     )
 
 
+def _mark_hit_distance(item, pos: QPointF) -> float:
+    """Distance to the painted bounds, excluding the extra picking margin."""
+    rect = item.export_scene_bounding_rect()
+    if rect.isEmpty():
+        return math.inf
+    return math.hypot(
+        max(rect.left() - pos.x(), pos.x() - rect.right(), 0.0),
+        max(rect.top() - pos.y(), pos.y() - rect.bottom(), 0.0),
+    )
+
+
 class CanvasHitTestingService:
     def __init__(
         self, canvas: CanvasView, *, viewport_transform, scene_pos_mapper=None
@@ -96,14 +129,17 @@ class CanvasHitTestingService:
         bond_item = None
         ring_item = None
         other_item = None
-        foreground_note = None
+        foreground_caption = None
         for item in scene_items_at_pos_for_canvas(self.canvas, pos):
+            if item in self.canvas.runtime_state.hover_preview_state.items:
+                continue
             kind = item.data(0)
-            if kind == "selection_outline":
+            if kind in {"selection_outline", "template_preview", "bond_preview"}:
                 continue
             if kind in {"note_box", "note_select"}:
                 continue
-            if kind == "arrow_label":
+            is_caption = kind in {"note", ARROW_LABEL_ROLE}
+            if kind == ARROW_LABEL_ROLE:
                 # A label is part of its arrow: picking it picks the arrow.
                 parent = item.parentItem()
                 if parent is None:
@@ -121,8 +157,13 @@ class CanvasHitTestingService:
             if kind == "atom" and atom_item is None:
                 atom_item = item
                 continue
-            if kind == "mark" and mark_item is None:
-                mark_item = item
+            if kind == "mark":
+                # Pick the nearest symbol before comparing it to the atom.
+                # Descending scene order still resolves ties on visible ink.
+                if mark_item is None or _mark_hit_distance(
+                    item, pos
+                ) < _mark_hit_distance(mark_item, pos):
+                    mark_item = item
                 continue
             if kind == "bond" and bond_item is None:
                 bond_item = item
@@ -131,7 +172,7 @@ class CanvasHitTestingService:
                 ring_item = item
                 continue
             if (
-                kind == "note"
+                is_caption
                 and all(
                     candidate is None
                     for candidate in (mark_item, bond_item, other_item)
@@ -144,7 +185,7 @@ class CanvasHitTestingService:
                     )
                 )
             ):
-                foreground_note = item
+                foreground_caption = item
             if other_item is None:
                 other_item = item
         handle_item = self._handle_at(handle_items, pos) if handle_items else None
@@ -154,11 +195,11 @@ class CanvasHitTestingService:
             # priority below outrank them makes arrow endpoints and resize
             # grips unreachable wherever they touch the structure.
             return handle_item
-        if foreground_note is not None:
-            # The descending Qt stack puts this note above any structure ink
+        if foreground_caption is not None:
+            # The descending Qt stack puts this caption above any structure ink
             # at the pointer. Invisible carbon hit targets and nearby-bond
             # margins must not let an edit reach through the visible caption.
-            return foreground_note
+            return foreground_caption
         if mark_item is not None:
             # Explicit mark actions must still reach a glyph placed exactly
             # on an atom. Ordinary selection keeps its distance-based choice.
@@ -174,25 +215,34 @@ class CanvasHitTestingService:
                 return mark_item
         if atom_item is not None:
             return atom_item
+        # A direct stroke hit wins over the extra pick margin of a bond.
+        if (
+            bond_item is None
+            and ring_item is None
+            and other_item is not None
+            and other_item.data(0) in VALID_ARROW_KINDS
+        ):
+            return other_item
         if bond_item is None:
-            nearby_bond_id = self.find_bond_near(
-                pos,
-                self.canvas.renderer.style.bond_length_px
-                * STRUCTURE_BOND_PICK_RADIUS_RATIO,
-            )
-            if nearby_bond_id is not None:
-                nearby_items = (
-                    self.canvas.runtime_state.bond_graphics_state.bond_items.get(
-                        nearby_bond_id, []
-                    )
-                )
-                if nearby_items:
-                    return nearby_items[0]
+            bond_item = self._nearby_bond_item(pos)
         if bond_item is not None or ring_item is not None:
             return bond_item or ring_item
         if other_item is None or other_item.data(0) == "shape":
             return self._arrow_near(pos, stop_at=other_item) or other_item
         return other_item
+
+    def _nearby_bond_item(self, pos: QPointF):
+        bond_id = self.find_bond_near(
+            pos,
+            self.canvas.renderer.style.bond_length_px
+            * STRUCTURE_BOND_PICK_RADIUS_RATIO,
+        )
+        if bond_id is None:
+            return None
+        items = self.canvas.runtime_state.bond_graphics_state.bond_items.get(
+            bond_id, []
+        )
+        return items[0] if items else None
 
     def _handle_at(self, handles: list, pos: QPointF):
         """The nearest handle, or None where the middle of its item is nearer.
@@ -399,18 +449,12 @@ class CanvasHitTestingService:
         return bond_id, dist
 
     def bond_id_from_event(self, event) -> int | None:
-        hover_bond_id = self.canvas.runtime_state.hover_preview_state.bond_id
-        if hover_bond_id is not None:
-            return hover_bond_id
-        pos = self.scene_pos_from_event(event)
+        # A context click can precede the move that would refresh hover.
         return self.find_bond_near(
-            pos,
-            max(
-                self.canvas.renderer.style.bond_length_px * 0.35,
-                self.canvas.renderer.style.bond_length_px
-                * STRUCTURE_BOND_PICK_RADIUS_RATIO,
-            ),
+            self.scene_pos_from_event(event),
+            self.canvas.renderer.style.bond_length_px
+            * STRUCTURE_BOND_PICK_RADIUS_RATIO,
         )
 
 
-__all__ = ["CanvasHitTestingService"]
+__all__ = ["CanvasHitTestingService", "arrow_label_side_at", "is_caption_at"]

@@ -192,6 +192,12 @@ def populate_document_scene(
                 QPointF(float(item_state["x"]), float(item_state["y"])),
                 kind=item_state["kind"],
             )
+            if not state.get("cdxml_source"):
+                # MOL supplies no mark positions. Native CDXML has its own
+                # rendering pass below and saved offsets bypass both.
+                offset = context.geometry.free_mark_offset(
+                    atom_id, offset, kind=item_state["kind"]
+                )
             mark.update(
                 dx=offset.x(),
                 dy=offset.y(),
@@ -209,18 +215,9 @@ def populate_document_scene(
                 item_state["atom_id"]
             )
             if label is not None and (mark["dx"] or mark["dy"]):
-                ink = label.export_scene_bounding_rect()
-                symbol = item.export_scene_bounding_rect()
-                if not ink.isEmpty() and not symbol.isEmpty():
-                    box = ink.adjusted(-1, -1, 1, 1)
-                    dx, dy = mark["dx"], mark["dy"]
-                    shift = mark_clearance_shift(box, symbol, dx, dy)
-                    if dx and dy < 0 and len(label.toPlainText()) == 1:
-                        beside = superscript_shift(box, ink, symbol, dx)
-                        # A multiple bond can reach up beside the letter.
-                        if mark_is_clear_at(item, label, beside):
-                            shift = beside
-                    item.moveBy(*shift)
+                _place_imported_mark(
+                    item, label, item_state["kind"], mark["dx"], mark["dy"]
+                )
     from chemvas.ui.annotations.native_arrows import native_arrow_styles
 
     styles = native_arrow_styles(state)
@@ -242,3 +239,28 @@ def populate_document_scene(
             "orbital_items",
         )
     restore_native_paint_order(context, state)
+
+
+def _place_imported_mark(item, label, kind: str, dx: float, dy: float) -> None:
+    ink = label.export_scene_bounding_rect()
+    symbol = item.export_scene_bounding_rect()
+    if ink.isEmpty() or symbol.isEmpty():
+        return
+    box = ink.adjusted(-1, -1, 1, 1)
+    # Even when every candidate is blocked, keep the mark off its own label.
+    radial = mark_clearance_shift(box, symbol, dx, dy)
+    if dx and dy < 0 and len(label.toPlainText()) == 1:
+        candidates = [superscript_shift(box, ink, symbol, dx)]
+        if kind in {"plus", "minus"}:
+            # A triple bond can block both the superscript and the diagonal.
+            # The opposite side may have its own bond.
+            candidates.append(radial)
+            candidates.append(superscript_shift(box, ink, symbol, -dx))
+            candidates.append(
+                (ink.center().x() - symbol.center().x(), box.top() - symbol.bottom())
+            )
+        for shift in candidates:
+            if mark_is_clear_at(item, label, shift):
+                item.moveBy(*shift)
+                return
+    item.moveBy(*radial)

@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import math
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QPointF, QRectF
@@ -11,6 +11,7 @@ from chemvas.core.model_commands import SetAtomPositionsCommand
 from chemvas.domain.document import VALID_EQUILIBRIUM_KINDS
 from chemvas.features.rendering import refresh_bond_graphics
 from chemvas.features.selection import rotated_atom_positions, rotation_drag_angle
+from chemvas.ui.annotations.items import NoteItem, OrbitalItem
 from chemvas.ui.annotations.state import (
     bond_state_dict,
     scene_item_history_state,
@@ -20,6 +21,9 @@ from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import ArrowLabelItem, ArrowPathItem
+from chemvas.ui.canvas.input_view_access import reveal_selection_for
+from chemvas.ui.export.export_scope import item_export_bounds
 from chemvas.ui.history.history_commands import (
     SetSceneGeometryCommand,
     UpdateSceneItemCommand,
@@ -70,6 +74,8 @@ from chemvas.ui.selection.selection_queries import (
     selected_atom_ids_for_transform_for,
     selected_items_for_transform_for,
 )
+from chemvas.ui.selection.selection_state import RotationPivot
+from chemvas.ui.tools.handle_overlay_service import refresh_visible_handles_for
 
 if TYPE_CHECKING:
     from collections.abc import Iterator
@@ -96,6 +102,10 @@ class RotationDragSession:
     item_states: tuple[tuple[QGraphicsItem, dict], ...]
     before_coords_3d: dict[int, tuple[float, float, float]]
     angle_degrees: float = 0.0
+    last_pos: QPointF = field(init=False)
+
+    def __post_init__(self) -> None:
+        self.last_pos = QPointF(self.press_pos)
 
 
 class SceneTransformController:
@@ -341,6 +351,10 @@ class SceneTransformController:
             or selected_items_for_transform_for(self.canvas)
         )
 
+    def _refresh_transformed_selection(self) -> None:
+        self.canvas.services.selection.update_selection_outline()
+        refresh_visible_handles_for(self.canvas)
+
     def flip_selected_items(self, horizontal: bool) -> None:
         items = selected_items_for_transform_for(self.canvas)
         atom_ids = selected_atom_ids_for_transform_for(self.canvas)
@@ -446,7 +460,7 @@ class SceneTransformController:
 
             if not atom_commands and not item_commands:
                 return
-            self.canvas.services.selection.update_selection_outline()
+            self._refresh_transformed_selection()
             geometry_command = SetSceneGeometryCommand(atom_commands, item_commands)
             self.history.push(geometry_command)
 
@@ -461,8 +475,10 @@ class SceneTransformController:
             return False
         with self._guarded_transform("move") as edit:
             command = self.translate_geometry(atom_ids, items, dx, dy)
-            self.canvas.services.selection.update_selection_outline()
+            self._refresh_transformed_selection()
             self.history.push(command)
+        if not edit.refused:
+            reveal_selection_for(self.canvas)
         return not edit.refused
 
     def _object_rect(self, atom_ids: set[int], items: list) -> QRectF | None:
@@ -478,15 +494,25 @@ class SceneTransformController:
                 atom_rect = QRectF(atom.x, atom.y, 0.0, 0.0)
             rect = atom_rect if rect is None else rect.united(atom_rect)
         for item in items:
-            item_rect = item.sceneBoundingRect()
+            if isinstance(item, OrbitalItem):
+                item_rect = item.export_scene_bounding_rect()
+            else:
+                item_rect = item.sceneBoundingRect()
+                if isinstance(item, ArrowPathItem):
+                    # The shaft excludes its labels. Space neighbouring objects
+                    # by the painted text, without the editor's empty margins.
+                    for child in item.childItems():
+                        if isinstance(child, ArrowLabelItem):
+                            item_rect = item_rect.united(item_export_bounds(child))
+                elif isinstance(item, NoteItem) and (box := item.data(20)) is not None:
+                    # The note's own rectangle excludes padding and border.
+                    # A hidden or fully transparent box contributes no bounds.
+                    item_rect = item_rect.united(item_export_bounds(box))
             rect = item_rect if rect is None else rect.united(item_rect)
         return rect
 
     def alignment_objects(self) -> list[_AlignObject]:
         selected_atoms = selected_atom_ids_for_transform_for(self.canvas)
-        items = independent_selection_items(
-            selected_items_for_transform_for(self.canvas), selected_atoms
-        )
         # A structure moves whole even when only part of it is selected, so
         # Align never stretches a bond: expand each selected atom to its full
         # molecule rather than to the component of the selected atoms only.
@@ -497,6 +523,12 @@ class SceneTransformController:
             )
             if component & selected_atoms
         ]
+        # A selected mark travels with its owner even when the selection
+        # only touches a different part of the same molecule.
+        moving_atoms = {atom_id for structure in structures for atom_id in structure}
+        items = independent_selection_items(
+            selected_items_for_transform_for(self.canvas), moving_atoms
+        )
         return alignment_objects(
             structures,
             items,
@@ -518,7 +550,7 @@ class SceneTransformController:
             )
         if not commands:
             return False
-        self.canvas.services.selection.update_selection_outline()
+        self._refresh_transformed_selection()
         command = SetSceneGeometryCommand(
             atom_commands=[
                 atom_command
@@ -573,9 +605,17 @@ class SceneTransformController:
         # mark on the same side of the atom. Rotate them explicitly like flip.
         if not atom_ids and not transform_items:
             return
-        center = self._rotation_center(atom_ids, items)
-        if center is None:
-            return
+        # The bounding box of an asymmetric group shifts as it turns. Keep
+        # one pivot across successive angle entries and keyboard rotations.
+        selection = self.canvas.runtime_state.selection_state
+        pivot = selection.rotation_pivot
+        item_ids = frozenset(require_scene_record_id(item) for item in items)
+        if pivot is None or pivot.atom_ids != atom_ids or pivot.item_ids != item_ids:
+            center = self._rotation_center(atom_ids, items)
+            if center is None:
+                return
+            pivot = RotationPivot(frozenset(atom_ids), item_ids, center)
+        center = pivot.center
         with self._guarded_transform("rotation"):
             before_positions: dict[int, tuple[float, float]] = {}
             before_coords = self._atom_coords_3d(atom_ids)
@@ -622,12 +662,13 @@ class SceneTransformController:
                 )
             if atom_command is None and not item_commands:
                 return
-            self.canvas.services.selection.update_selection_outline()
+            self._refresh_transformed_selection()
             self.history.push(
                 SetSceneGeometryCommand(
                     [atom_command] if atom_command else [], item_commands
                 )
             )
+            selection.rotation_pivot = pivot
 
     def begin_rotation_drag(self, press_pos: QPointF) -> RotationDragSession | None:
         """Capture what a rotation-handle drag turns, or ``None`` if nothing."""
@@ -666,6 +707,7 @@ class SceneTransformController:
         angle = rotation_drag_angle(
             session.center, session.press_pos, pos, snap_step=snap_step
         )
+        session.last_pos = QPointF(pos)
         if angle == session.angle_degrees:
             return
         session.angle_degrees = angle
@@ -686,7 +728,7 @@ class SceneTransformController:
             ]
         for item, _before_state, after_state in item_updates:
             self._apply_scene_item_state(item, after_state)
-        self.canvas.services.selection.update_selection_outline()
+        self._refresh_transformed_selection()
 
     def rotation_drag_command(
         self, session: RotationDragSession

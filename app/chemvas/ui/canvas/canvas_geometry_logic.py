@@ -246,26 +246,52 @@ def shortcut_mark_offset(
     *,
     bond_length: float,
     click_offset: Callable[[float, float], Point],
+    preferred: Point | None = None,
+    blocked: Callable[[float, float], bool] | None = None,
 ) -> Point:
-    """Place the native charge shortcut in the first unoccupied compass direction."""
+    """Keep the chosen direction when clear, otherwise try open compass points."""
     gap = max(0.5, bond_length * 0.04)
     expanded = [
         (ol - gap, ot - gap, oright + gap, ob + gap) for ol, ot, oright, ob in obstacles
     ]
     left, top, right, bottom = local_ink
-    for x, y in ((1, -1), (-1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)):
-        dx, dy = click_offset(atom[0] + x, atom[1] + y)
+
+    def fits(dx: float, dy: float) -> bool:
         cx, cy = atom[0] + dx, atom[1] + dy
-        if not any(
+        return not any(
             left + cx < oright
             and right + cx > ol
             and top + cy < ob
             and bottom + cy > ot
             for ol, ot, oright, ob in expanded
-        ):
-            return dx, dy
-    # An occupied compass is not a four-direction cycle: place the
-    # next symbol outside existing ink, without moving saved marks.
+        )
+
+    fallback = None
+    if preferred is not None and fits(*preferred):
+        if blocked is None or not blocked(*preferred):
+            return preferred
+        fallback = preferred
+    compass = []
+    for x, y in ((1, -1), (-1, -1), (1, 1), (-1, 1), (0, -1), (0, 1), (1, 0), (-1, 0)):
+        dx, dy = click_offset(atom[0] + x, atom[1] + y)
+        compass.append((x, y, dx, dy))
+        if fits(dx, dy):
+            if blocked is None or not blocked(dx, dy):
+                return dx, dy
+            if fallback is None:
+                fallback = dx, dy
+    # A crowded structure can block every direction. In that case keep
+    # the first position that separates the marks on this atom.
+    if fallback is not None:
+        return fallback
+    # All eight positions are occupied by this atom's marks. Check two
+    # more rows near the label before stepping beyond the farthest mark.
+    pitch = max(right - left, bottom - top) + 2 * gap
+    for step in (pitch, 2 * pitch):
+        row = [(dx + x * step, dy + y * step) for x, y, dx, dy in compass]
+        for dx, dy in sorted(row, key=lambda point: math.hypot(*point)):
+            if fits(dx, dy) and (blocked is None or not blocked(dx, dy)):
+                return dx, dy
     extent = max(
         (
             math.hypot(x - atom[0], y - atom[1])

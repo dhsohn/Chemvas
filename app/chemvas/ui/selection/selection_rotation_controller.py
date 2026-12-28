@@ -50,6 +50,9 @@ if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
 
 
+_ANGLE_EPSILON = 1e-9
+
+
 class SelectionRotationController:
     def __init__(
         self,
@@ -251,7 +254,7 @@ class SelectionRotationController:
             return
         if state.mode == "rigid":
             angle_x, angle_y = rigid_rotation_angles_from_drag(delta_x, delta_y)
-            if abs(angle_x) < 1e-9 and abs(angle_y) < 1e-9:
+            if abs(angle_x) < _ANGLE_EPSILON and abs(angle_y) < _ANGLE_EPSILON:
                 return
             center = state.center_3d
             if center is None:
@@ -281,7 +284,7 @@ class SelectionRotationController:
         if state.axis_atoms is None:
             return
         angle_delta = dominant_axis_angle_from_drag(delta_x, delta_y)
-        if abs(angle_delta) < 1e-9:
+        if abs(angle_delta) < _ANGLE_EPSILON:
             return
         axis_a, axis_b = state.axis_atoms
         axis_start = state.base_coords.get(axis_a)
@@ -350,11 +353,13 @@ class SelectionRotationController:
             after_projection_center_3d = state.projection_center_3d
             after_projection_anchor_2d = state.projection_anchor_2d
             after_positions = self.atom_positions(set(before_positions))
-            if (
-                before_positions == after_positions
-                and state.total_angle == 0.0
-                and state.free_angle_x == 0.0
-                and state.free_angle_y == 0.0
+            # Returning to zero through several mouse deltas can leave
+            # rounding noise in both the angles and projected positions.
+            # Use the same angular tolerance as the preview, then restore
+            # the original depth cache and camera without touching Redo.
+            if all(
+                abs(angle) < _ANGLE_EPSILON
+                for angle in (state.total_angle, state.free_angle_x, state.free_angle_y)
             ):
                 preview_restore_attempted = True
                 preview.restore()

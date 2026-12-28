@@ -19,6 +19,7 @@ from chemvas.ui.canvas.canvas_group_state import (
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import ArrowPathItem
 from chemvas.ui.history.history_commands import (
     GroupSceneItemsCommand,
     UngroupSceneItemsCommand,
@@ -360,6 +361,11 @@ def selected_group_rects_for(canvas) -> list:
             rect = atom_rect if rect is None else rect.united(atom_rect)
         for member in group_projections(canvas, group.item_ids):
             member_rect = member.sceneBoundingRect()
+            if isinstance(member, ArrowPathItem):
+                # Match the rotation frame, including the label's hit area.
+                member_rect = member_rect.united(
+                    member.mapRectToScene(member.childrenBoundingRect())
+                )
             rect = member_rect if rect is None else rect.united(member_rect)
         if rect is not None:
             rects.append(rect.adjusted(-pad, -pad, pad, pad))

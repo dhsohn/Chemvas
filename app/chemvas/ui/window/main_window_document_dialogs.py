@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from PyQt6.QtCore import QSignalBlocker
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -10,6 +12,7 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QGraphicsView,
     QHBoxLayout,
     QPushButton,
     QSizePolicy,
@@ -33,6 +36,7 @@ from chemvas.features.export import (
     is_dpi_relevant,
     supports_minimum_font_check,
 )
+from chemvas.ui.annotations.items import NoteItem
 from chemvas.ui.canvas.sheet_setup_logic import (
     SHEET_DIMENSION_DECIMALS,
     SHEET_DIMENSION_STEP_MM,
@@ -53,9 +57,30 @@ from chemvas.ui.dialogs.figure_export_preview import FigureExportPreview
 from chemvas.ui.window.main_window_ports import active_canvas_or_none_for_window
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Iterable, Iterator
 
     from chemvas.ui.window.main_window_like import MainWindowLike
+
+
+def focused_note_for_canvas(canvas: QGraphicsView | None) -> NoteItem | None:
+    scene = canvas.scene() if isinstance(canvas, QGraphicsView) else None
+    note = scene.focusItem() if scene is not None else None
+    return note if isinstance(note, NoteItem) else None
+
+
+@contextmanager
+def keep_note_editor_during_dialog(canvas: QGraphicsView | None) -> Iterator[None]:
+    """Modal dialogs temporarily borrow focus from the note editor."""
+    note = focused_note_for_canvas(canvas)
+    if note is None:
+        yield
+        return
+    previous = note.format_popup_open
+    note.format_popup_open = True
+    try:
+        yield
+    finally:
+        note.format_popup_open = previous
 
 
 @dataclass(frozen=True, kw_only=True)
@@ -71,22 +96,27 @@ class FigureExportOptions:
     cdxml_label_bindings_path: str | None = None
 
 
-@dataclass(frozen=True)
+@dataclass
 class _ExportLimitControls:
     width: QDoubleSpinBox
     height_check: QCheckBox
     height: QDoubleSpinBox
     font_check: QCheckBox
     font: QDoubleSpinBox
+    _font_requested: bool = False
 
     def sync(self, *, sizing: str, fmt: str, scope: str) -> None:
         self.width.setEnabled(sizing == "custom")
         self.height.setEnabled(self.height_check.isChecked())
         font_available = supports_minimum_font_check(fmt, scope)
+        # Keep the user's choice while previewing scopes or formats that
+        # cannot check the font size. The combo change refreshes the preview.
+        if self.font_check.isEnabled():
+            self._font_requested = self.font_check.isChecked()
         self.font_check.setEnabled(font_available)
-        if not font_available:
-            self.font_check.setChecked(False)
-        self.font.setEnabled(font_available and self.font_check.isChecked())
+        with QSignalBlocker(self.font_check):
+            self.font_check.setChecked(font_available and self._font_requested)
+        self.font.setEnabled(self.font_check.isChecked())
 
 
 def _export_dimension_spin(
@@ -379,12 +409,48 @@ def prompt_sheet_setup(
     level_fields(rows)
     layout.addWidget(secondary_label(SHEET_SETUP_TEXT["explanation"]))
 
+    # A CDXML page can have more precision than the millimetre fields show.
+    # Keep its exact dimensions until the corresponding field actually changes.
+    custom_mm = None
+    if current_size == CUSTOM_SHEET_SIZE:
+        custom_mm = current_custom_size_mm or (297.0, 210.0)
+    other_orientation: int | None = None
+    displayed_custom: tuple[float, float] | None = None
+
+    def custom_dimensions() -> tuple[float, float]:
+        w, h = width.value(), height.value()
+        if custom_mm is not None and displayed_custom is not None:
+            if w == displayed_custom[0]:
+                w = custom_mm[0]
+            if h == displayed_custom[1]:
+                h = custom_mm[1]
+        return w, h
+
     def update_dimensions() -> None:
+        nonlocal custom_mm, other_orientation, displayed_custom
+        if displayed_custom is not None:
+            custom_mm = custom_dimensions()
         custom = size_combo.currentText() == CUSTOM_SHEET_SIZE
+        # Browsing presets must not change a custom sheet's disabled
+        # orientation. Keep the two choices separate when switching modes.
+        if custom != (displayed_custom is not None):
+            previous = orientation_combo.currentIndex()
+            if other_orientation is not None:
+                with QSignalBlocker(orientation_combo):
+                    orientation_combo.setCurrentIndex(other_orientation)
+            other_orientation = previous
         orientation_combo.setEnabled(not custom)
         width.setEnabled(custom)
         height.setEnabled(custom)
-        if not custom:
+        if custom:
+            # The first visit starts from the chosen preset. Later visits
+            # restore the custom values instead of overwriting them.
+            if custom_mm is not None:
+                width.setValue(custom_mm[0])
+                height.setValue(custom_mm[1])
+            displayed_custom = (width.value(), height.value())
+        else:
+            displayed_custom = None
             w, h = SHEET_SIZES_MM[size_combo.currentText()]
             if orientation_combo.currentData() == "landscape":
                 w, h = h, w
@@ -393,13 +459,7 @@ def prompt_sheet_setup(
 
     size_combo.currentIndexChanged.connect(update_dimensions)
     orientation_combo.currentIndexChanged.connect(update_dimensions)
-    if current_size == CUSTOM_SHEET_SIZE:
-        width.setValue(297)
-        height.setValue(210)
     update_dimensions()
-    if current_size == CUSTOM_SHEET_SIZE and current_custom_size_mm is not None:
-        width.setValue(current_custom_size_mm[0])
-        height.setValue(current_custom_size_mm[1])
     _add_action_row(dialog, layout, accept_label="OK")
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -407,15 +467,15 @@ def prompt_sheet_setup(
     return SheetSetupSelection(
         size=size_combo.currentText(),
         orientation=orientation_combo.currentData(),
-        custom_size_mm=(width.value(), height.value())
-        if size_combo.currentText() == CUSTOM_SHEET_SIZE
-        else None,
+        custom_size_mm=custom_dimensions() if displayed_custom is not None else None,
     )
 
 
 __all__ = [
     "FigureExportOptions",
     "SheetSetupSelection",
+    "focused_note_for_canvas",
+    "keep_note_editor_during_dialog",
     "prompt_export_options",
     "prompt_sheet_setup",
     "prompt_zoom_percent",

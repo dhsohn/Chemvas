@@ -211,6 +211,19 @@ def test_release_only_movement_of_selected_arrow_is_a_drag_not_a_click(drawing):
     assert not canvas.runtime_state.handle_state.active_handles
 
 
+def test_exact_drag_threshold_is_independent_of_press_position(drawing):
+    window, canvas = drawing
+    item = _add(canvas)
+    set_zoom_percent_for_window(window, 285)
+    distance = QApplication.startDragDistance()
+    for x in (-69, 0, 42):
+        start = canvas.mapFromScene(QPointF(x, 0))
+        before = _rendered_start(item)
+        _drag(canvas, start, start + QPoint(distance, 0))
+        assert (_rendered_start(item) - before).x() == pytest.approx(distance / 2.85)
+        canvas.services.history_service.undo()
+
+
 @pytest.mark.parametrize("zoom", [50, 400])
 def test_slow_drag_accumulates_and_keeps_subthreshold_frames_after_start(drawing, zoom):
     window, canvas = drawing

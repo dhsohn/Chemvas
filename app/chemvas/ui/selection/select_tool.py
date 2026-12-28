@@ -3,10 +3,10 @@ from __future__ import annotations
 import time
 from typing import override
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QPoint, QPointF, Qt
 from PyQt6.QtWidgets import QApplication, QGraphicsItem, QGraphicsView
 
-from chemvas.domain.document import VALID_ARROW_KINDS, VALID_CURVED_ARROW_KINDS
+from chemvas.domain.document import VALID_ARROW_KINDS
 from chemvas.features.selection import (
     DIRECT_SELECT_OBJECT_KINDS,
     ROTATION_SNAP_STEP_DEGREES,
@@ -19,6 +19,7 @@ from chemvas.ui.history.history_commands import UpdateSceneItemCommand
 from chemvas.ui.selection.selection_drag_tool import SelectionDragMixin
 from chemvas.ui.selection.selection_lasso import SelectionLasso
 from chemvas.ui.selection.selection_queries import selection_snapshot_for
+from chemvas.ui.tools.handle_overlay_service import show_handles_for
 from chemvas.ui.tools.tool_base import Tool
 from chemvas.ui.window.main_window_config import ROTATION_HANDLE_TYPE
 
@@ -27,9 +28,12 @@ class SelectTool(SelectionDragMixin, Tool):
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("select", canvas, context=context)
         self._drag_transaction = None
+        self._press_pixel: QPoint | None = None
         self._active_handle: QGraphicsItem | None = None
         self._handle_target = None
         self._handle_before_state: dict | None = None
+        self._handle_press_pos: QPointF | None = None
+        self._handle_last_pos: QPointF | None = None
         self._rotation_session = None
         self._pending_arrow_handle_item = None
         self._pending_arrow_handle_action: str | None = None
@@ -79,6 +83,8 @@ class SelectTool(SelectionDragMixin, Tool):
         self._active_handle = None
         self._handle_target = None
         self._handle_before_state = None
+        self._handle_press_pos = None
+        self._handle_last_pos = None
         self._reset_handle_toggle()
 
     def _reset_handle_toggle(self) -> None:
@@ -95,6 +101,23 @@ class SelectTool(SelectionDragMixin, Tool):
 
     def _reset_rotation_drag(self) -> None:
         self._rotation_session = None
+
+    def _update_rotation_drag(self, scene_pos, modifiers) -> None:
+        token = self._require_drag_token()
+        snap_step = (
+            ROTATION_SNAP_STEP_DEGREES
+            if modifiers & Qt.KeyboardModifier.ShiftModifier
+            else None
+        )
+        try:
+            self._prepare_drag_mutation(token)
+            self.context.update_rotation_drag(
+                self._rotation_session, scene_pos, snap_step=snap_step
+            )
+            self._ensure_drag_owner(token, phase="turning its selection")
+        except Exception as original_error:
+            self._cancel_drag(self._reset_rotation_drag, original_error, token=token)
+            raise
 
     def _commit_rotation_drag(self) -> None:
         session = self._rotation_session
@@ -178,6 +201,25 @@ class SelectTool(SelectionDragMixin, Tool):
             return
         self._clear_handle_drag_state()
 
+    def _update_handle_drag(self, scene_pos: QPointF) -> None:
+        if scene_pos == self._handle_last_pos:
+            return
+        pressed_state = self._handle_before_state
+        assert pressed_state is not None
+        press_pos = self._handle_press_pos
+        assert press_pos is not None
+        token = self._require_drag_token()
+        try:
+            self._prepare_drag_mutation(token)
+            self.context.update_handle_drag(
+                self._active_handle, scene_pos, pressed_state, press_pos=press_pos
+            )
+            self._ensure_drag_owner(token, phase="updating its active handle")
+            self._handle_last_pos = scene_pos
+        except Exception as original_error:
+            self._cancel_handle_drag(original_error, token=token)
+            raise
+
     def _commit_handle_drag(self) -> None:
         target = self._handle_target
         before_state = self._handle_before_state
@@ -199,19 +241,12 @@ class SelectTool(SelectionDragMixin, Tool):
 
         self._commit_drag_and_reset(commit, self._clear_handle_drag_state)
 
-    def _commit_pending_handle_toggle(self, item, action, *, arrow: bool) -> None:
+    def _commit_pending_handle_toggle(self, item, action) -> None:
         self._require_drag_token()
 
         def commit(owner) -> None:
             if action == "show":
-                if arrow:
-                    self._show_arrow_handles_for_item(self.canvas, item)
-                elif item.data(0) == "orbital":
-                    self.canvas.services.handle_overlay_service.show_orbital_handles(
-                        item
-                    )
-                else:
-                    self.canvas.services.handle_overlay_service.show_shape_handles(item)
+                show_handles_for(self.canvas, item)
             elif action == "hide":
                 self.canvas.services.handle_overlay_service.clear_handles()
             self._ensure_drag_owner(
@@ -276,15 +311,6 @@ class SelectTool(SelectionDragMixin, Tool):
             return None
         return item
 
-    @staticmethod
-    def _show_arrow_handles_for_item(canvas, item) -> None:
-        # A curved arrow also gets its control handle; every other arrow and
-        # line is defined by its two ends alone.
-        if item.data(0) in VALID_CURVED_ARROW_KINDS:
-            canvas.services.handle_overlay_service.show_curved_handles(item)
-        else:
-            canvas.services.handle_overlay_service.show_endpoint_handles(item)
-
     @override
     def on_mouse_press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
@@ -292,15 +318,15 @@ class SelectTool(SelectionDragMixin, Tool):
         # A failed release or an interrupted tool switch must not let this press
         # overwrite the only savepoint for the prior interaction.
         self._cancel_active_interaction()
+        self._press_pixel = event.position().toPoint()
+        press_pos = self._drag_scene_pos(event, press=True)
         if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
             item = self.context.item_at_event(event)
             if self.context.toggle_item_selection(item):
                 return True
         item = self.context.item_at_event(event)
         if item is not None and item.data(1) == ROTATION_HANDLE_TYPE:
-            session = self.context.begin_rotation_drag(
-                self.context.scene_pos_from_event(event)
-            )
+            session = self.context.begin_rotation_drag(press_pos)
             if session is None:
                 return False
             self._begin_drag_transaction()
@@ -316,8 +342,8 @@ class SelectTool(SelectionDragMixin, Tool):
             self._active_handle = item
             self._handle_target = handle_target
             self._handle_before_state = handle_before_state
+            self._handle_press_pos = self._handle_last_pos = press_pos
             return True
-        press_pos = self.context.scene_pos_from_event(event)
         snapshot = selection_snapshot_for(self.canvas)
         if (
             item is not None
@@ -412,49 +438,13 @@ class SelectTool(SelectionDragMixin, Tool):
     @override
     def on_mouse_move(self, event) -> bool:
         if self._lasso is not None:
-            self._lasso.extend(self.context.scene_pos_from_event(event))
+            self._lasso.extend(self._drag_scene_pos(event))
             return True
         if self._rotation_session is not None:
-            scene_pos = self.context.scene_pos_from_event(event)
-            token = self._require_drag_token()
-            snap_step = (
-                ROTATION_SNAP_STEP_DEGREES
-                if event.modifiers() & Qt.KeyboardModifier.ShiftModifier
-                else None
-            )
-            try:
-                self._prepare_drag_mutation(token)
-                self.context.update_rotation_drag(
-                    self._rotation_session, scene_pos, snap_step=snap_step
-                )
-                self._ensure_drag_owner(token, phase="turning its selection")
-            except Exception as original_error:
-                self._cancel_drag(
-                    self._reset_rotation_drag, original_error, token=token
-                )
-                raise
+            self._update_rotation_drag(self._drag_scene_pos(event), event.modifiers())
             return True
         if self._active_handle is not None:
-            # The press captures the target's state together with the handle.
-            pressed_state = self._handle_before_state
-            assert pressed_state is not None
-            scene_pos = self.context.scene_pos_from_event(event)
-            token = self._require_drag_token()
-            try:
-                self._prepare_drag_mutation(token)
-                self.context.update_handle_drag(
-                    self._active_handle, scene_pos, pressed_state
-                )
-                self._ensure_drag_owner(
-                    token,
-                    phase="updating its active handle",
-                )
-            except Exception as original_error:
-                self._cancel_handle_drag(
-                    original_error,
-                    token=token,
-                )
-                raise
+            self._update_handle_drag(self._drag_scene_pos(event))
             return True
         if self._start_pos is None:
             return False
@@ -463,32 +453,29 @@ class SelectTool(SelectionDragMixin, Tool):
             if now - self._last_drag_time < self._drag_interval:
                 return True
             self._last_drag_time = now
-        self._move_selection_to(self.context.scene_pos_from_event(event))
+        self._move_selection_to(event)
         return True
 
-    def _move_selection_to(self, scene_pos) -> None:
+    def _move_selection_to(self, event) -> None:
         if self._start_pos is None or not self._drag_selection:
             return
+        scene_pos = self._drag_scene_pos(event)
         delta = scene_pos - self._start_pos
         if not self._drag_delta_is_effective(delta):
             return
-        if not self._moved and any(
-            item.data(0) in VALID_ARROW_KINDS for item in self._selection_items
-        ):
-            transform = self.canvas.transform()
-            screen_delta = transform.map(scene_pos) - transform.map(self._start_pos)
+        if not self._moved and self._press_pixel is not None:
+            screen_delta = event.position().toPoint() - self._press_pixel
             if screen_delta.manhattanLength() < QApplication.startDragDistance():
                 # Keep the press position until the gesture starts: several
                 # small frames must accumulate, while click jitter stays inert.
                 return
         self._clear_pending_handle_toggle()
         try:
-            self._apply_drag_delta_with_connect(delta)
+            self._move_drag_to(scene_pos)
         except Exception:
             if self._drag_transaction is None:
                 self._clear_pending_handle_toggle()
             raise
-        self._start_pos = scene_pos
 
     @override
     def on_mouse_release(self, event) -> bool:
@@ -496,30 +483,44 @@ class SelectTool(SelectionDragMixin, Tool):
             # Other buttons pressed mid-lasso were never ours; only the left
             # release that began it closes the polygon.
             if event.button() == Qt.MouseButton.LeftButton:
-                self._finish_lasso(self.context.scene_pos_from_event(event))
+                self._finish_lasso(self._drag_scene_pos(event))
             return True
         if self._rotation_session is not None:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return True
+            # Qt can omit the final move. Keep a snapped preview if Shift
+            # alone was released after the pointer stopped.
+            scene_pos = self._drag_scene_pos(event)
+            if scene_pos != self._rotation_session.last_pos:
+                self._update_rotation_drag(scene_pos, event.modifiers())
             self._commit_rotation_drag()
             return True
         if self._active_handle is not None:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return True
+            scene_pos = self._drag_scene_pos(event)
+            if scene_pos == self._handle_press_pos:
+                # The press may be off centre or near a snap target. Restore
+                # the exact geometry instead of snapping a click or round trip.
+                self._cancel_handle_drag()
+                return True
+            self._update_handle_drag(scene_pos)
             self._commit_handle_drag()
             return True
         # The final pointer position matters even when Qt coalesces every move
         # frame. Resolve it before deciding whether this was a handle click.
-        self._move_selection_to(self.context.scene_pos_from_event(event))
+        self._move_selection_to(event)
         if not self._moved:
             if self._pending_arrow_handle_item is not None:
                 self._commit_pending_handle_toggle(
                     self._pending_arrow_handle_item,
                     self._pending_arrow_handle_action,
-                    arrow=True,
                 )
                 return True
             if self._pending_object_handle_item is not None:
                 self._commit_pending_handle_toggle(
                     self._pending_object_handle_item,
                     self._pending_object_handle_action,
-                    arrow=False,
                 )
                 return True
         if self._start_pos is None and not self._drag_selection:

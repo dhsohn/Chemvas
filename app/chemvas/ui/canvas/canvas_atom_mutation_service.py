@@ -4,7 +4,7 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtGui import QColor
 
-from chemvas.domain.document import Atom
+from chemvas.domain.document import Atom, is_hex_color
 from chemvas.ui.canvas.canvas_atom_graphics_state import (
     pop_atom_dot_for,
     pop_atom_item_for,
@@ -125,7 +125,12 @@ class CanvasAtomMutationService:
         color_value = color if isinstance(color, QColor) else QColor(color)
         if not color_value.isValid():
             return
-        atom.color = color_value.name()
+        # Undo must restore the exact saved hex string, including case and #rgb.
+        atom.color = (
+            color
+            if isinstance(color, str) and is_hex_color(color)
+            else color_value.name()
+        )
         label_item = self.canvas.runtime_state.atom_graphics_state.atom_items.get(
             atom_id
         )

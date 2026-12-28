@@ -21,7 +21,10 @@ from chemvas.domain.document import (
     build_normalized_document_payload,
 )
 from chemvas.features.document_files import read_exact_document
-from chemvas.features.scheme_layout import validate_layout_request
+from chemvas.features.scheme_layout import (
+    retain_layout_artwork,
+    validate_layout_request,
+)
 
 MAX_LAYOUT_BYTES = 1024 * 1024
 
@@ -36,7 +39,8 @@ def run(argv: list[str]) -> int:
             Path(validate_output_path_text(args.output)),
         )
         _validate_paths(source, layout, output)
-        document = read_exact_document(source, max_bytes=MAX_DOCUMENT_BYTES).document
+        read = read_exact_document(source, max_bytes=MAX_DOCUMENT_BYTES)
+        document = read.document
         source_sha256 = cast("str", document.source_sha256)
         layout_bytes, raw_request = read_json_request(
             layout,
@@ -58,12 +62,35 @@ def run(argv: list[str]) -> int:
         ):
             from chemvas.ui.dialogs.scheme_layout_service import arrange_canvas
 
+            local = None
+            arrow_indices: dict[str, int] = {}
+            if (
+                not document.bare_external
+                and "cdxml_source" not in state
+                and request.arrow_color is None
+                and any(arrow.get("labels") for arrow in state.get("arrows", []))
+                and b"<embeddedobject " in read.source_bytes
+            ):
+                from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+                from chemvas.ui.export.cdxml_working_document import (
+                    serialize_working_document,
+                )
+
+                local = serialize_working_document(
+                    canvas.render_context,
+                    sheet_rect_for(canvas),
+                    arrow_indices=arrow_indices,
+                )
             candidate, analysis = arrange_canvas(canvas, state, request)
         version = int(document.payload["version"])
         payload = build_normalized_document_payload(candidate, version)
         output_bytes = encode_cli_document(
             payload, max_bytes=MAX_DOCUMENT_BYTES, description="laid-out document"
         )
+        if local is not None and arrow_indices:
+            output_bytes = retain_layout_artwork(
+                read.source_bytes, local, output_bytes, payload["state"], arrow_indices
+            )
         atomic_create_bytes(output, output_bytes)
         sys.stdout.write(
             json_text(

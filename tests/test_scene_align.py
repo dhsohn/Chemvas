@@ -198,6 +198,115 @@ class AlignGuiTest(unittest.TestCase):
         )
         self.assertEqual(arrow_state_dict_for(canvas, far)["start"], (200.0, 100.0))
 
+    def test_align_and_distribute_use_rotated_orbital_outlines(self) -> None:
+        canvas = self.canvas
+        canvas.services.tool_mode_controller.set_orbital_type("s")
+        add = canvas.services.scene_decoration_service.add_orbital
+        left = add(QPointF(-80, -24))
+        middle = add(QPointF(-32, 12))
+        right = add(QPointF(70, 31))
+        controller = canvas.services.scene_transform_controller
+        self._select(right)
+        controller.rotate_selected_items(45)
+        before = [item.orbital_state() for item in (left, middle, right)]
+        self._select(left, middle, right)
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertTrue(controller.distribute_selected_items("horizontal"))
+
+        def check_layout():
+            rects = [i.export_scene_bounding_rect() for i in (left, middle, right)]
+            a, b, c = rects
+            self.assertAlmostEqual(a.top(), c.top(), places=6)
+            self.assertAlmostEqual(b.left() - a.right(), c.left() - b.right(), places=6)
+
+        check_layout()
+        self.assertFalse(controller.align_selected_items("top"))
+        self.assertFalse(controller.distribute_selected_items("horizontal"))
+        history = canvas.runtime_state.history_service
+        history.undo()
+        history.undo()
+        self.assertEqual([i.orbital_state() for i in (left, middle, right)], before)
+        history.redo()
+        history.redo()
+        check_layout()
+
+    def test_align_group_uses_rotated_orbital_outline(self) -> None:
+        canvas = self.canvas
+        canvas.services.tool_mode_controller.set_orbital_type("s")
+        add = canvas.services.scene_decoration_service.add_orbital
+        left = add(QPointF(-80, -24))
+        top = add(QPointF(70, 31))
+        bottom = add(QPointF(70, 61))
+        controller = canvas.services.scene_transform_controller
+        self._select(top)
+        controller.rotate_selected_items(45)
+        self._select(top, bottom)
+        self.assertTrue(group_selection_for(canvas))
+        self._select(left, top, bottom)
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertAlmostEqual(
+            left.export_scene_bounding_rect().top(),
+            top.export_scene_bounding_rect().top(),
+            places=6,
+        )
+        self.assertAlmostEqual(
+            bottom.orbital_state()["center"][1] - top.orbital_state()["center"][1], 30
+        )
+
+    def test_note_frame_aligns_and_distributes_by_its_visible_edges(self) -> None:
+        canvas = self.canvas
+        note = canvas.services.scene_item_controller.create_scene_item_from_state(
+            {"kind": "note", "text": "EtOH", "x": -102, "y": -33}
+        )
+        canvas.services.style_controller.set_note_appearance(
+            {
+                "note_border_enabled": True,
+                "note_padding": 11.5,
+                "note_border_width": 1.0,
+            }
+        )
+        frame = note.data(20)
+        add = canvas.services.scene_decoration_service.add_arrow
+        middle = add(QPointF(-18, 20), QPointF(2, 20), "line")
+        right = add(QPointF(80, 3), QPointF(110, 3), "line")
+        self._select(note, middle, right)
+        controller = canvas.services.scene_transform_controller
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertTrue(controller.distribute_selected_items("horizontal"))
+        a, b, c = [item.sceneBoundingRect() for item in (frame, middle, right)]
+        self.assertAlmostEqual(a.top(), b.top())
+        self.assertAlmostEqual(a.top(), c.top())
+        self.assertAlmostEqual(b.left() - a.right(), c.left() - b.right())
+        self.assertFalse(controller.align_selected_items("top"))
+        self.assertFalse(controller.distribute_selected_items("horizontal"))
+
+    def test_note_fill_counts_for_group_alignment_only_while_visible(self) -> None:
+        canvas = self.canvas
+        note = canvas.services.scene_item_controller.create_scene_item_from_state(
+            {"kind": "note", "text": "EtOH", "x": -102, "y": -33}
+        )
+        line = canvas.services.scene_decoration_service.add_arrow(
+            QPointF(-80, 20), QPointF(20, 20), "line"
+        )
+        self._select(note, line)
+        self.assertTrue(group_selection_for(canvas))
+        controller = canvas.services.scene_transform_controller
+        for enabled, alpha in [(True, 0.5), (True, 0.0), (False, 0.5)]:
+            with self.subTest(enabled=enabled, alpha=alpha):
+                canvas.services.style_controller.set_note_appearance(
+                    {
+                        "note_box_enabled": enabled,
+                        "note_box_alpha": alpha,
+                        "note_padding": 12.0,
+                    }
+                )
+                self._select(note, line)
+                (group,) = controller.alignment_objects()
+                expected = note.data(20) if enabled and alpha else note
+                self.assertAlmostEqual(
+                    group.rect.top(), expected.sceneBoundingRect().top()
+                )
+
     def test_distribute_spreads_three_arrows_evenly_and_ignores_pairs(self) -> None:
         canvas = self.canvas
         arrows = [
@@ -221,3 +330,45 @@ class AlignGuiTest(unittest.TestCase):
         self.assertAlmostEqual(gaps[0], gaps[1], places=6)
         self.assertEqual(starts[0], 0.0)
         self.assertEqual(starts[-1], 200.0)
+
+    def test_align_and_distribute_include_attached_reaction_conditions(self) -> None:
+        canvas = self.canvas
+        service = canvas.services.scene_decoration_service
+        left, middle, right = arrows = [
+            service.add_arrow(QPointF(x, 0), QPointF(x + 50, 0), "arrow")
+            for x in (-240, 60, 200)
+        ]
+        service.set_arrow_labels(left, {"above": "K_{2}CO_{3}, 1 equiv in DMSO"})
+        service.set_arrow_labels(middle, {"above": "MeOH\nreflux"})
+        note = canvas.services.note_controller.create_text_note(QPointF(-235, 15), "1a")
+        self._select(left, note)
+        self.assertTrue(group_selection_for(canvas))
+        self._select(*arrows, note)
+        controller = canvas.services.scene_transform_controller
+        snapshot = canvas.services.canvas_document_session_service.snapshot_state
+        before = snapshot()
+        self.assertTrue(controller.align_selected_items("top"))
+        self.assertTrue(controller.distribute_selected_items("horizontal"))
+
+        def bounds(arrow):
+            (label,) = arrow.childItems()
+            return arrow.sceneBoundingRect().united(label.export_scene_bounding_rect())
+
+        a, b, c = (
+            bounds(left).united(note.sceneBoundingRect()),
+            bounds(middle),
+            right.sceneBoundingRect(),
+        )
+        self.assertAlmostEqual(a.top(), b.top())
+        self.assertAlmostEqual(a.top(), c.top())
+        self.assertAlmostEqual(b.left() - a.right(), c.left() - b.right())
+        self.assertFalse(controller.align_selected_items("top"))
+        self.assertFalse(controller.distribute_selected_items("horizontal"))
+        after = snapshot()
+        history = canvas.services.history_service
+        history.undo()
+        history.undo()
+        self.assertEqual(snapshot(), before)
+        history.redo()
+        history.redo()
+        self.assertEqual(snapshot(), after)

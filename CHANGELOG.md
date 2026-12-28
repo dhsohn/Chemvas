@@ -7,6 +7,359 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [0.36.0] - 2026-12-28
+
+### Added
+
+- Right-click a blank spot on the sheet and choose Paste Here to place
+  copied structures, annotations or images at that spot. Keyboard paste
+  keeps its usual offset where space permits and steps inward at the
+  right and bottom edges of the page. When neither direction has enough
+  room, repeated pastes cycle through the remaining space. Copies from
+  outside a smaller destination page step inward from its nearest edge.
+- While editing a note, use Ctrl+B for bold and Ctrl+I for italic
+  (Command+B and Command+I on Mac). With no text selected, the shortcut
+  changes the style of what you type next. Both commands appear in
+  Help ▸ Keyboard Shortcuts.
+
+### Fixed
+
+- Arrow Labels now focuses the clicked label when opened from the context menu.
+- Clicking an arrow shaft next to a bond now targets the arrow for copy
+  and delete, keeping the nearby bond intact.
+- Double-clicking an arrow label near a bond opens the clicked label
+  field without selecting the nearby bond.
+
+- Right-clicking a visible atom label now targets the atom even at a
+  double-bond endpoint or when a neighboring bond was selected.
+
+- Right-clicking an unselected bond now targets that bond for Cut and
+  Delete even when it shares an endpoint with a selected neighbor.
+
+- Right-clicking blank space or a different bond endpoint no longer
+  opens the menu for the last highlighted double bond.
+
+- Double-clicking a caption over an implicit carbon no longer selects
+  the carbon along with the text.
+- The bond direction tool ignores atom clicks, which could reverse an
+  unrelated wedge or hashed bond with the same numeric ID.
+
+- In Perspective, clicking a note selects the note and clicking an arrow
+  label selects the arrow. Dragging either caption no longer rotates a
+  nearby molecule, and Delete no longer removes it by accident.
+
+- Rotating back to the original orientation in Perspective restores the
+  exact starting coordinates and preserves Redo despite rounding errors.
+
+- Perspective rotation now includes the final drag distance even when Qt
+  skips a mouse move before release.
+
+- Fast eraser strokes include the release point when the last pointer move
+  is skipped. A stationary click still erases only the top item.
+
+- Foreground notes and arrow labels now protect nearby structures from atom
+  relabeling, bond clicks and drags, ring insertion, charge and radical marks,
+  and structure hover shortcuts.
+
+- Clicking blank space near a bond with the Atom tool now places a new
+  label without changing a nearby atom that was not highlighted.
+
+- Image Properties keeps the original aspect ratio at the size limits and
+  saves the calculated dimension without rounding it to the displayed value.
+  Returning to the original size no longer discards Redo through rounding.
+
+- Pasting an external image repeatedly offsets the copies instead of
+  stacking them at the same point. Paste Here still uses the chosen spot.
+
+- Replacing the 3 in Fe³⁺ keeps the new digit raised, while replacing the
+  whole ion starts on the baseline. The result is the same in either
+  selection direction, including when composing a replacement with an
+  input method in a note or reaction label.
+
+- Conditions typed or pasted after a superscript ionic charge return to the
+  baseline in notes and arrow labels. Pasting a replacement charge and
+  conditions together keeps just the charge raised, including when
+  restoring a deleted charge sign.
+
+- In notes and reaction labels, typing another digit immediately after
+  formatting a formula extends its subscript. Following letters return to
+  the baseline.
+
+- Inserting a missing element between two subscript digits now keeps the
+  element on the baseline, as when correcting C₂₆ to C₂H₆.
+
+- Replacing a selected superscript charge immediately after a formula count
+  keeps the charge raised in notes and reaction labels.
+
+- Committing a count and reaction conditions together through an input
+  method clears the composition preview, including across line breaks.
+
+- Editing long notes takes less work when many paragraphs share a style.
+  Chemvas reuses recent style checks during each document conversion.
+
+- Selecting a column in a note table and changing the font size or
+  alignment leaves the other columns alone. The text toolbar reflects
+  the selected cells so clicking Bold again turns it off.
+
+- The formula button in a note table formats only the selected cells,
+  including the last one. Formatting part of a long note skips unrelated
+  paragraphs and no longer rereads the text before every digit.
+
+- Open Recent keeps only the latest name for a drawing opened through
+  multiple hard links. A folder that replaced a drawing no longer
+  appears in the list.
+- Moving a line or arrow fills the handle where it meets another
+  endpoint and clears the fill when you move it away.
+- Undo and Redo keep visible editing handles on the selected line, arrow,
+  shape or orbital. You can adjust the same end again without moving
+  the whole item. Handles you hid stay hidden.
+- Replacing selected note or arrow-label text with an input method
+  such as a Korean keyboard now restores the original text and its
+  formatting in one Undo.
+- The selection frame and rotation knob follow an orbital as you resize
+  it or turn it using its handles.
+- Dragging an orbital handle starts from the current size and angle.
+  A small adjustment after resizing or rotating no longer resets the
+  size or turns the orbital by a quarter turn.
+- Extract Page and Replace Page ask for a different filename when an open
+  drawing or its import source has moved but still uses the chosen path.
+  This keeps a new extraction from opening an older drawing in its place.
+- When replacing a formula in a note or arrow label, the new text
+  starts on the baseline. Replacing just a subscript count with
+  another number keeps it subscripted in either selection direction.
+- The formula button in notes and arrow labels leaves ionic charges
+  alone after a coefficient or before Korean text, as in `2Fe3+` and
+  `SO42−와`. The oxygen count in sulfate still becomes a subscript.
+- Align and Distribute keep charges and radical dots beside their atoms
+  when you select a mark and a different part of the same molecule.
+- Pressing Shift during a bond or chain drag no longer shows a second
+  bond at the pointer. The preview still changes when you move the mouse.
+- Zooming or scrolling the sheet away from a stationary pointer during
+  a drag now keeps the drawing shown in the preview. Moving the pointer
+  off the sheet still cancels the drag.
+- Save As and Export keep the `(recovered copy)` label on long drawing
+  names. If a recovered CDXML copy already exists, Chemvas suggests a
+  numbered copy so you can keep both.
+- Ring previews now follow Undo and Redo under a stationary pointer.
+  After removing or restoring a bond, the next click places the ring
+  where the preview shows it.
+- Double-clicking a label below a reaction arrow now focuses the Below
+  field, so typing immediately edits the label you clicked.
+- Export Figure shows an unmarked carbon as C when the selection
+  omits all of its bonds, just as Copy does.
+- The window title shows the active drawing's name immediately and keeps
+  literal `[*]` in filenames separate from the unsaved indicator.
+- Save As and Export keep `.mol` and `.cdxml` inside imported and recovered
+  drawing names, so a name such as `sample.mol (reviewed).mol` keeps its
+  full stem when you save it as `sample.mol (reviewed).cdxml`.
+- Repeated charge and radical marks now stay closer to their atom when
+  the nearest positions fill up. Existing marks stay in place.
+- Opening a MOL file now places charges and radical dots clear of nearby
+  labels, bonds and other marks when space permits. A ninth charge sign
+  no longer lands on top of the first one.
+- With Select active, the highlight under a stationary pointer now follows
+  the current atom or bond after keyboard moves, flips, rotations, Undo
+  and Redo. Moving a structure away no longer leaves a circle behind.
+- Copy and Cut show a C in the pasted fragment and clipboard image when
+  an unmarked carbon loses all of its bonds in the selection.
+- Opening a MOL file shows the C symbol on isolated carbon atoms so they
+  remain visible on the canvas and in exported figures.
+- Unbonded atoms and ions keep their spacing when you export a MOL file
+  and reopen it at the same bond length.
+- Moving or resizing an image in Image Properties scrolls it back into
+  view if it would disappear offscreen, including within a group.
+- Accepting Image Properties without edits preserves the original opacity
+  and Redo history even when the displayed percentage is rounded.
+- Export Figure now explains when rounding hides a height or font size
+  limit violation and suggests a setting that fits the drawing.
+- Export MOL now keeps every bond between selected atoms, including
+  ring edges and stereobonds between separately selected bonds.
+- In Structure Template search, arrow and page keys skip category headings.
+  The preview stays visible and Enter inserts the highlighted structure.
+- A newly drawn or pasted charge next to an atom label in an imported
+  CDXML file no longer prevents saving the drawing after reopening it.
+- Save, Save As, New Canvas and Close now use the bond length you
+  just typed, even before you press Enter. Esc still cancels the edit.
+- Undo and Redo bring a restored or moved selection back into view,
+  even after panning away from the original edit.
+- Nudging a selection with Shift+Arrow scrolls it into view without
+  jumping across a drawing wider or taller than the window.
+- Replace Page now keeps the canvas size you saved on an extracted
+  CDXML page, including pages saved by earlier versions of Chemvas.
+  Resizing leaves the drawing coordinates and other pages unchanged.
+- Extract Page and Replace Page now open the save dialog for multipage
+  CDXML files with long names. The suggested names keep the page number
+  or edited label and avoid existing files.
+- Esc in the bond length or atom field cancels the edit and returns
+  keyboard shortcuts to the drawing. Changing tools after Esc no longer
+  rescales the drawing or appends a shortcut key to the atom symbol.
+- Recoloring one or more shapes keeps each fill’s opacity, so objects
+  behind translucent shapes stay visible.
+- Changing the outline style of several selected shapes now takes one
+  Undo or Redo for the whole selection.
+- Pasting into a zoomed or panned canvas scrolls to the new selection
+  when it falls outside the view. The paste position and zoom stay the same.
+- Placing charges on neighbouring atoms avoids existing signs when there
+  is space. Clicking a bound sign with the Mark tool targets its own atom.
+- Clicking a charge sign next to another now targets the visible sign.
+  Erasing it no longer removes the atom behind the two click areas.
+- Editing handles now follow lines, arrows, shapes and orbitals when
+  rotating or flipping a selection. Dragging a rotated endpoint edits
+  that end without moving the rest of the selection.
+- Save and Save As now open for partially imported CDXML drawings with
+  long file names. Chemvas shortens the suggested name as needed to fit
+  the copy label, number and extension.
+- When a plain-text paste extends a formula subscript in a note or arrow
+  label, only the leading digits stay subscripted. The rest of the pasted
+  text returns to the baseline, including any further lines.
+- When a bond or a neighbouring atom label would obscure a new charge
+  or radical, Chemvas now looks for a clear direction around the atom.
+- Adding several charge signs or radical dots at the same point on an
+  atom now previews and places each symbol separately.
+- Newly placed plus signs, minus signs and radical dots move clear of
+  the atom label when their ink overlaps a letter.
+- Clicking an atom to add a circled charge now places the circle clear
+  of the atom label in the chosen direction. Saved positions stay intact.
+- Export Figure no longer adds extra whitespace around circled charges.
+  Both Selection only and Whole canvas use the visible edge of the circle
+  when fitting a figure to a fixed width.
+- Opening a new canvas during a drag now cancels the unfinished edit.
+  Releasing the mouse leaves the original drawing and its Redo history intact.
+- Align and Distribute include the labels above and below reaction arrows.
+  The dashed group outline also encloses the labels after pasting or rotating.
+- Drawing a second branch at a small ring vertex now chooses an open
+  direction, keeping the first bond and its style intact.
+- Pressing 9 on a ring atom now places two separately editable methyl
+  branches outside the ring instead of drawing one over the other or inside.
+- Applying bold, italic, superscript or subscript to a mixed selection
+  now styles all selected text, even across several notes. Applying the
+  same style again turns it off.
+- Clicking where a ring cannot fit now leaves the Ring tool ready to
+  preview and place the same ring elsewhere.
+- Arrow labels keep indentation and repeated spaces on the canvas and in
+  exported figures, including when you edit multiline reaction conditions.
+- A slight movement during a bond click now previews the bond that will
+  actually be drawn, including when Shift is held.
+- Zooming or scrolling while the pointer stays still no longer changes
+  a selection or the end of a drawing when you release the mouse button.
+- Copying or cutting overlapping reaction arrows keeps the same arrow on
+  top when you paste them into the same drawing or another document.
+- Dragging a selection back to its starting point now restores its exact
+  position and keeps Redo, even near another arrow's endpoint.
+- Export Figure restores your minimum font size check when you return to
+  a whole-canvas PNG or SVG after previewing a selection, PDF or TIFF.
+- Accepting the Atom Label dialog without typing now leaves an unlabeled
+  carbon unchanged and keeps Redo available.
+- A slight wobble while selecting atoms, bonds, notes or shapes no longer
+  shifts the drawing or discards Redo. Drags at the system threshold now
+  work consistently at fractional zoom levels.
+- Pasting plain digits after a formula count in an arrow label now extends
+  the subscript. Copying a selection with superscripts or subscripts still
+  keeps its formatting.
+- Dragging a bond to or from the far end of a label such as NH₂ or CO₂Me
+  now connects to that atom without changing a nearby bond.
+- Releasing the wheel button during a left drag no longer finishes a
+  drawing, move, perspective rotation or eraser stroke early.
+- Line angles and arc arrow previews now update when you press or release
+  Shift during a drag, even while the pointer stays still.
+- Undoing a color change to atoms or bonds now clears the modified indicator
+  when the drawing matches the saved file. Reapplying the same color to
+  atoms, bonds or individually colored charge marks keeps Redo.
+- Drawing a bond or placing an atom label after moving the pointer quickly
+  no longer changes the atom or bond you previously hovered over.
+- Ring previews disappear when the pointer leaves the canvas. Choosing
+  another ring in the toolbar no longer leaves the old preview on the page.
+- Copying or cutting text between arrow labels in Chemvas keeps its
+  subscripts and superscripts, including across line breaks.
+- In arrow labels, inserting a symbol after a formula such as MnO₂ keeps
+  the symbol and the text that follows on the baseline.
+- Quick drags of arrow endpoints and shape handles now finish where you
+  release the mouse. Returning to the starting point leaves the drawing
+  and Undo history unchanged.
+- Successive Alt+Arrow and Edit ▸ Rotate commands keep the same center.
+  Turning an asymmetric selection back to its original angle also returns
+  it to its original position.
+- Choosing the current font or paragraph alignment again in a note keeps Redo.
+- Aligning a selected line in a note leaves the next paragraph alone when
+  the selection stops at the start of that paragraph.
+- Canvas Size keeps custom dimensions when you switch to another size and
+  back. Confirming the dialog no longer rounds unchanged dimensions in
+  imported CDXML files or marks an unchanged drawing as modified.
+- Quick drags of the rotation handle now turn the selection to the point
+  where you release the mouse. Returning to the starting point leaves
+  the drawing and Undo history unchanged.
+- In a note, confirming the current font size or pressing a size button
+  at the 6 or 96 pt limit no longer clears Redo.
+- A dialog belonging to the current drawing, such as Open Error or About,
+  keeps the note selection and text undo history when it takes focus.
+- Cancelling Close Window, including cancelling Save As from the close
+  prompt, keeps the selected text and undo history in the note being edited.
+- Changing the zoom percentage or cancelling the zoom dialog keeps the
+  current note selection and text Undo history.
+- The note formatting buttons now follow the cursor when you move with
+  the keyboard, paste rich text, undo an edit or use an input method.
+- Rotating an equilibrium arrow or dragging either endpoint keeps each
+  label beside the same reaction direction.
+- The first click on the zoom percentage after entering a value resets
+  to 100%. Dragging off the button cancels the click, and choosing Fit
+  right after clicking the percentage keeps the page fitted.
+- Saving CDXML previews keeps selected molecules and annotations selected,
+  including when the save fails.
+- Align and Distribute include a note's visible border and background
+  padding, even when the note belongs to a group.
+- Align and Distribute follow the outlines of rotated orbitals, including
+  those in groups. Rotating a round orbital no longer shifts it out of line.
+- Edit > Rotate now selects the angle field so typing a number cannot
+  change the molecule. Enter or Rotate applies the angle. Esc returns to
+  the drawing without rotating it. Undo works on the drawing after Rotate.
+- Cancelling Open or using Save As, Export Figure or Export MOL keeps
+  the active note's text selection, cursor and text undo history.
+- Rotated orbitals keep their usual margins when copied or exported.
+  Turning a circular orbital no longer shrinks it in a fixed-width figure.
+- Shapes with no outline or visible fill no longer add blank space to
+  copied images. They remain editable when pasted into Chemvas.
+- Opening a saved blank note and leaving it untouched now keeps it in
+  the drawing. Undoing text added to it also preserves its group.
+- Clearing a note and saving before leaving its editor no longer leaves
+  a blank note in the file or marks the drawing as changed on exit.
+- When you keep typing in a note after saving, Undo returns to the saved
+  text before undoing earlier edits.
+- File > Open cancels an unfinished drag. Returning to the drawing no
+  longer moves the selection with the mouse button up.
+- Redoing an image insertion or a paste from another app reselects the
+  image without also selecting artwork picked after Undo.
+- When rendering imported CDXML, Chemvas now checks for space on the
+  opposite side or above an atom if a triple bond blocks its charge sign.
+  Manually positioned charges keep their placement.
+- A lasso or marquee around one note in a group of notes selects the
+  whole group. Cut, Copy and Delete keep the notes together.
+- A fully transparent image no longer adds padding to a copied figure or
+  trips the image size limit when copied alongside visible artwork. The
+  original image stays editable when pasted into Chemvas.
+- Copy and Export Figure no longer add blank margins around notes after
+  turning off the border or setting the background to 0% opacity.
+- Saving a drawing with orbitals keeps the active note's cursor and its
+  Undo and Redo history.
+- Saving while a new note is empty keeps the text cursor ready without
+  saving a blank note. Leaving it empty no longer prompts to save changes.
+- Redo after a paste restores the selected atoms, individual bonds and
+  annotations of the copy. Deleting that selection leaves the original intact.
+- Undo after Delete or Cut restores the original selection, including atoms,
+  bonds, notes and arrows. A second Delete acts on the same set even after
+  selecting other objects between Delete and Undo.
+- Scheme layout keeps the original font names and labeled arrow previews
+  when a substitute system font changes their size. The first-scheme repair
+  example now passes its integrity check on Linux without Arial.
+- Open Recent displays ampersands in file and folder names so `R&D.cdxml`
+  and `RD.cdxml` are distinguishable.
+- In notes and arrow labels, continuing a formula such as H₂ with O or
+  adding conditions after MnO₂ returns to the baseline. This also works
+  with input methods and plain text paste. Extra count digits stay subscripted.
+- Pasting a Chemvas selection activates Select so the first drag moves the
+  copy. With Bond active, dragging a pasted atom used to add a bond.
+- A selected orbital no longer has a black rectangular border in exported
+  figures. Both Whole canvas and Selection only keep the orbital's outline.
+
 ## [0.35.1] - 2026-12-27
 
 ### Fixed
@@ -3887,7 +4240,8 @@ housekeeping.
   `.chemvas` document type (double-clicking a file opens it in Chemvas), and a
   Linux `.desktop` entry with an `application/x-chemvas` MIME type.
 
-[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.35.1...HEAD
+[Unreleased]: https://github.com/dhsohn/Chemvas/compare/v0.36.0...HEAD
+[0.36.0]: https://github.com/dhsohn/Chemvas/compare/v0.35.1...v0.36.0
 [0.35.1]: https://github.com/dhsohn/Chemvas/compare/v0.35.0...v0.35.1
 [0.35.0]: https://github.com/dhsohn/Chemvas/compare/v0.34.0...v0.35.0
 [0.34.0]: https://github.com/dhsohn/Chemvas/compare/v0.33.1...v0.34.0

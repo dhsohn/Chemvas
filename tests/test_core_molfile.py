@@ -405,6 +405,21 @@ class MolfileParserRoundTripTest(unittest.TestCase):
         self.assertAlmostEqual(center_x, 0.0, delta=0.01)
         self.assertAlmostEqual(center_y, 0.0, delta=0.01)
 
+    def test_fallback_bond_length_is_only_used_without_measurable_bonds(self) -> None:
+        model = MoleculeModel()
+        model.add_atom("Na", -48.0, 0.0)
+        model.add_atom("Cl", 48.0, 0.0)
+        for length in (20.0, 48.0):
+            parsed = parse_molfile(write_molfile(model, fallback_bond_length=length))
+            fit_molfile_model(parsed, bond_length=length)
+            self.assertAlmostEqual(parsed.atoms[1].x - parsed.atoms[0].x, 96.0)
+        with self.assertRaises(MolfileLimitError):
+            write_molfile(model, fallback_bond_length=0.0)
+        self.assertEqual(
+            write_molfile(_ethanol(), fallback_bond_length=48.0),
+            write_molfile(_ethanol()),
+        )
+
     def test_single_atom_without_bonds_lands_on_the_center(self) -> None:
         model = MoleculeModel()
         model.add_atom("Fe", 123.0, -456.0)

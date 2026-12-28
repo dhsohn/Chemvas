@@ -4,7 +4,9 @@ from types import SimpleNamespace
 from unittest import mock
 
 import pytest
-from PyQt6.QtCore import QCoreApplication, QEvent, QPointF
+from PyQt6.QtCore import QCoreApplication, QEvent, QPointF, Qt
+from PyQt6.QtGui import QCursor, QKeySequence
+from PyQt6.QtTest import QTest
 
 from chemvas.domain.document import Atom, Bond
 from chemvas.features.insertion import (
@@ -12,6 +14,7 @@ from chemvas.features.insertion import (
     TemplateInsertResolution,
     plan_template_preview,
 )
+from chemvas.ui.molecule.structure_mutation_access import add_bond_between_points_for
 from tests.canvas_factory import build_canvas_view
 from tests.test_insert_controller import _controller_for, _FakeCanvas
 
@@ -132,3 +135,122 @@ def test_ring_placement_repeats_with_undo_redo(
     for _ in range(2):
         history.redo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == after
+
+
+@pytest.mark.parametrize(
+    ("size", "style"),
+    [(6, "benzene"), (5, "regular"), (6, "chair"), (6, "chair_flip")],
+)
+def test_rejected_fusion_keeps_the_ring_ready_for_another_click(canvas, size, style):
+    controller = canvas.services.insert_controller
+    history = canvas.services.history_service
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    state = canvas.runtime_state.insert_state
+    canvas.services.tool_mode_controller.set_tool("benzene")
+    controller.commit_template_insert(QPointF(0, 0))
+    bond = canvas.model.bonds[1]
+    a, b = canvas.model.atoms[bond.a], canvas.model.atoms[bond.b]
+    midpoint = QPointF((a.x + b.x) / 2, (a.y + b.y) / 2)
+    controller.commit_template_insert(midpoint)
+    assert len(canvas.model.atoms) == 10
+    before = snapshot()
+    stack = history.capture_stack_snapshot()
+
+    # Both sides of the shared edge are now occupied. A quick click can
+    # still arrive while the preview shows a different, available position.
+    controller.begin_ring_template_insert(size, style)
+    free = QPointF(120, 0)
+    controller.render_template_preview(free)
+    assert len(state.template_preview_dots) == size
+    controller.commit_template_insert(midpoint)
+    assert snapshot() == before
+    history.verify_stack_snapshot(stack)
+    assert not state.template_preview_items
+    assert state.template_active
+    assert (state.template_ring_size, state.template_ring_style) == (size, style)
+
+    controller.render_template_preview(free)
+    assert len(state.template_preview_dots) == size
+    controller.commit_template_insert(free)
+    assert len(canvas.model.atoms) == 10 + size
+    after = snapshot()
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after
+
+
+@pytest.mark.parametrize(
+    "action,size,style,target,atom_count",
+    [
+        (QKeySequence.StandardKey.Undo, 6, "benzene", QPointF(0, 2), 6),
+        (QKeySequence.StandardKey.Redo, 5, "regular", QPointF(0, 2), 5),
+        (QKeySequence.StandardKey.Redo, 5, "regular", QPointF(10, 0), 6),
+    ],
+)
+def test_ring_preview_matches_placement_after_history_under_a_still_pointer(
+    canvas, monkeypatch, action, size, style, target, atom_count
+):
+    canvas.resize(800, 560)
+    canvas.show()
+    assert QTest.qWaitForWindowExposed(canvas)
+    canvas.centerOn(0, 0)
+    add_bond_between_points_for(canvas, QPointF(-10, 0), QPointF(10, 0))
+    redoing = action == QKeySequence.StandardKey.Redo
+    if redoing:
+        canvas.services.history_service.undo()
+    pos = canvas.mapFromScene(target)
+    cursor = canvas.viewport().mapToGlobal(pos)
+    monkeypatch.setattr(QCursor, "pos", staticmethod(lambda: cursor))
+    canvas.services.tool_mode_controller.set_tool("benzene")
+    controller = canvas.services.insert_controller
+    controller.begin_ring_template_insert(size, style)
+    controller.render_template_preview(canvas.mapToScene(pos))
+    state = canvas.runtime_state.insert_state
+    assert len(state.template_preview_dots) == size
+
+    # Removing or restoring the bond switches between free and attached rings.
+    QTest.keySequence(canvas, QKeySequence(action))
+    assert len(canvas.model.atoms) == (2 if redoing else 0)
+    preview = [dot.sceneBoundingRect().center() for dot in state.template_preview_dots]
+    assert len(preview) == size
+    QTest.mouseClick(canvas.viewport(), Qt.MouseButton.LeftButton, pos=pos)
+    assert len(canvas.model.atoms) == atom_count
+    for point in preview:
+        assert any(
+            (point - QPointF(atom.x, atom.y)).manhattanLength() < 1e-6
+            for atom in canvas.model.atoms.values()
+        )
+
+
+@pytest.mark.parametrize("event_type", [QEvent.Type.Leave, QEvent.Type.Hide])
+def test_leaving_canvas_clears_fusion_preview_but_keeps_ring_tool(canvas, event_type):
+    controller = canvas.services.insert_controller
+    history = canvas.services.history_service
+    state = canvas.runtime_state.insert_state
+    canvas.services.tool_mode_controller.set_tool("benzene")
+    controller.commit_template_insert(QPointF(0, 0))
+    bond = canvas.model.bonds[1]
+    a, b = canvas.model.atoms[bond.a], canvas.model.atoms[bond.b]
+    midpoint = QPointF((a.x + b.x) / 2, (a.y + b.y) / 2)
+    before = canvas.services.canvas_document_session_service.snapshot_state()
+    stack = history.capture_stack_snapshot()
+    controller.render_template_preview(midpoint)
+    preview = list(state.template_preview_items)
+    assert preview and len(state.template_preview_dots) == 6
+
+    QCoreApplication.sendEvent(canvas.viewport(), QEvent(event_type))
+
+    assert not state.template_preview_items
+    assert not state.template_preview_lines and not state.template_preview_dots
+    assert all(item.scene() is None for item in preview)
+    assert state.template_active and state.template_ring_style == "benzene"
+    assert canvas.services.canvas_document_session_service.snapshot_state() == before
+    history.verify_stack_snapshot(stack)
+    controller.begin_ring_template_insert(5)
+    controller.render_template_preview(midpoint)
+    assert len(state.template_preview_dots) == 5
+    controller.commit_template_insert(midpoint)
+    assert len(canvas.model.atoms) == 9
+    history.undo()
+    assert canvas.services.canvas_document_session_service.snapshot_state() == before
