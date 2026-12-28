@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.features.cdxml_document import parse_cdxml_document
-from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+from chemvas.ui.canvas.sheet_setup_access import set_sheet_setup_for, sheet_rect_for
 from chemvas.ui.molecule.native_atom_labels import NativeAtomLabelItem
 from tests.test_native_clipboard_attributes import _carbon_bond, _copy
 from tests.test_native_clipboard_attributes import views as views
@@ -161,3 +161,53 @@ def test_keyboard_paste_native_label_at_sheet_corner(views, tmp_path):
             assert actual == pytest.approx(expected, abs=0.01)
     finally:
         QApplication.clipboard().clear()
+
+
+@pytest.mark.parametrize("side", [-1, 1])
+@pytest.mark.parametrize("x,y", [(500, 350), (300, 225)])
+def test_repeat_paste_from_larger_sheet_keeps_copies_distinct(
+    views, tmp_path, side, x, y
+):
+    source, target = views
+    set_sheet_setup_for(source, "A3", "landscape")
+    set_sheet_setup_for(target, "A5", "landscape")
+    sheet = sheet_rect_for(target)
+    atoms = source.services.canvas_atom_mutation_service
+    first = atoms.add_atom("C", side * x, side * y)
+    second = atoms.add_atom("O", side * (x + 30), side * y)
+    source.services.canvas_bond_mutation_service.add_bond(first, second)
+    source.services.selection.select_all()
+    documents = target.services.canvas_document_session_service
+    history = target.services.history_service
+    previous = None
+    try:
+        assert source.services.scene_clipboard_controller.copy_selection_to_clipboard()
+        for _ in range(3):
+            before = documents.snapshot_state()
+            assert target.services.scene_clipboard_controller.paste_selection_from_clipboard()
+            frame = (
+                target.services.selection.outline_service.current_selection_frame_rect()
+            )
+            assert sheet.adjusted(-0.01, -0.01, 0.01, 0.01).contains(frame)
+            if previous is not None:
+                delta = frame.center() - previous
+                assert delta.x() == pytest.approx(-18 * side)
+                assert delta.y() == pytest.approx(-18 * side)
+            previous = frame.center()
+            pasted = documents.snapshot_state()
+            history.undo()
+            assert documents.snapshot_state() == before
+            history.redo()
+            assert documents.snapshot_state() == pasted
+    finally:
+        QApplication.clipboard().clear()
+    positions = sorted((atom.x, atom.y) for atom in target.model.atoms.values())
+    path = tmp_path / "small-sheet.cdxml"
+    assert not documents.save_to_file(str(path))
+    _open(target, path.read_bytes())
+    assert len(target.model.atoms) == 6
+    assert len(target.model.bonds) == 3
+    assert sheet_rect_for(target) == sheet
+    reopened = sorted((atom.x, atom.y) for atom in target.model.atoms.values())
+    for actual, expected in zip(reopened, positions, strict=True):
+        assert actual == pytest.approx(expected, abs=0.01)

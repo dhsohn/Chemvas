@@ -69,8 +69,15 @@ def keyboard_paste_origin(
     def origin(pos: float, offset: float, start: float, room: float) -> float:
         if room <= 0:
             return start + room / 2
+        # A copy from a larger page may start outside the destination.
+        # Anchor the cascade to the nearest usable edge before offsetting.
+        source = pos - offset
+        if source < start:
+            pos = start + offset
+        elif source > start + room:
+            pos = start + room + offset
         if pos <= start + room:
-            return max(start, pos)
+            return pos
         # Reflect the cascade about the source if it fits on the other side.
         reflected = pos - 2 * offset
         if reflected >= start:

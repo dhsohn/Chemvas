@@ -352,9 +352,9 @@ class SceneClipboardController:
             return
         sheet = sheet_rect_for(self.canvas)
         if center is None:
-            if sheet.contains(frame):
-                return
             x, y = keyboard_paste_origin(frame, sheet, plan)
+            if x == frame.left() and y == frame.top():
+                return
         else:
             x, y = paste_origin(center, frame.width(), frame.height(), sheet)
         self.canvas.services.scene_transform_controller.translate_geometry(

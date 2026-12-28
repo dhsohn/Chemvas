@@ -13,7 +13,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   copied structures, annotations or images at that spot. Keyboard paste
   keeps its usual offset where space permits and steps inward at the
   right and bottom edges of the page. When neither direction has enough
-  room, repeated pastes cycle through the remaining space.
+  room, repeated pastes cycle through the remaining space. Copies from
+  outside a smaller destination page step inward from its nearest edge.
 - While editing a note, use Ctrl+B for bold and Ctrl+I for italic
   (Command+B and Command+I on Mac). With no text selected, the shortcut
   changes the style of what you type next. Both commands appear in
