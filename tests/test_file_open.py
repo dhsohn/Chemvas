@@ -173,6 +173,37 @@ class OpenDocumentRoutingTest(unittest.TestCase):
                 window.close()
                 self.app.processEvents()
 
+    def test_recent_menu_fits_long_names_and_preserves_open_targets(self):
+        from PyQt6.QtWidgets import QWidget
+
+        from chemvas.ui.window.recent_menu import build_recent_menu
+
+        parent = QWidget()
+        name = "Reaction-" * 18 + "final.cdxml"
+        folder = "shared-" * 24
+        paths = [
+            str(Path("lab") / site / folder / group / name)
+            for site, group in (("east", "A"), ("east", "B"), ("west", "B"))
+        ]
+        opened = []
+        menu = build_recent_menu(
+            parent, open_path=opened.append, load_recent_paths=lambda: paths
+        )
+        menu.aboutToShow.emit()
+        actions = menu.actions()[: len(paths)]
+        self.assertTrue(menu.toolTipsVisible())
+        self.assertEqual(len({action.text() for action in actions}), len(paths))
+        self.assertLessEqual(
+            menu.sizeHint().width(), parent.screen().availableGeometry().width()
+        )
+        for action, path in zip(actions, paths, strict=True):
+            self.assertIn(".cdxml", action.text())
+            self.assertTrue(action.text().endswith(Path(path).parent.name))
+            self.assertEqual(action.toolTip(), path)
+            self.assertEqual(action.statusTip(), path)
+            action.trigger()
+        self.assertEqual(opened, paths)
+
     def test_recent_menu_keeps_ampersands_in_names_and_paths(self) -> None:
         from PyQt6.QtWidgets import QWidget
 

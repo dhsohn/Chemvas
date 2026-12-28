@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep long Open Recent entries on screen and show the full path on hover.
+  Matching filenames retain the end of their folder path.
+
 - Suggest an unused copy name when a new drawing would otherwise default
   to an existing CDXML file in the save folder.
 
