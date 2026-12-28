@@ -10,6 +10,7 @@ from PyQt6.QtWidgets import QApplication, QMenu
 
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
+from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
 from chemvas.ui.scene.scene_decoration_access import add_mark_for_atom_for
 from chemvas.ui.selection.selection_queries import (
     selected_ids_for,
@@ -523,4 +524,61 @@ def test_right_click_selected_bond_preserves_multi_selection(drawing):
     canvas.services.selection.select_all()
     selected = _kinds(canvas)
     assert "Outward" in _right_click(canvas, BOND)
+    assert _kinds(canvas) == selected
+
+
+@pytest.mark.parametrize("double, prior", [(False, True), (True, False), (True, True)])
+def test_copy_visible_atom_label_does_not_include_adjacent_bond(drawing, double, prior):
+    _, canvas = drawing
+    add_or_update_atom_label(canvas, 1, "O")
+    if double:
+        canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    canvas.services.selection.clear()
+    if prior:
+        _right_click(canvas, BOND)
+        assert selected_ids_for(canvas)[1] == {0}
+    before = _state(canvas)
+    try:
+        labels = _right_click(canvas, QPointF(20, -60), "Copy")
+        assert "Outward" not in labels
+        assert selected_ids_for(canvas) == ({1}, set())
+        _right_click(canvas, BLANK, "Paste Here")
+    finally:
+        QApplication.clipboard().clear()
+    assert sorted(atom.element for atom in canvas.model.atoms.values()) == [
+        "C",
+        "O",
+        "O",
+    ]
+    after = _state(canvas)
+    assert after["model"]["bonds"] == before["model"]["bonds"]
+    history = canvas.services.history_service
+    history.undo()
+    assert _state(canvas) == before
+    history.redo()
+    assert _state(canvas) == after
+
+
+def test_delete_visible_atom_label_after_bond_selection(drawing):
+    _, canvas = drawing
+    add_or_update_atom_label(canvas, 0, "N")
+    add_or_update_atom_label(canvas, 1, "O")
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    _right_click(canvas, BOND)
+    assert selected_ids_for(canvas)[1] == {0}
+    before = _state(canvas)
+    _right_click(canvas, QPointF(20, -60), "Delete")
+    assert [atom.element for atom in canvas.model.atoms.values()] == ["N"]
+    assert canvas.model.bond_for_id(0) is None
+    canvas.services.history_service.undo()
+    assert _state(canvas) == before
+
+
+def test_right_click_selected_label_preserves_multi_selection(drawing):
+    _, canvas = drawing
+    add_or_update_atom_label(canvas, 1, "O")
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    canvas.services.selection.select_all()
+    selected = _kinds(canvas)
+    assert "Outward" not in _right_click(canvas, QPointF(20, -60))
     assert _kinds(canvas) == selected

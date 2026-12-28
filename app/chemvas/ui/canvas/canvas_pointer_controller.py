@@ -16,6 +16,7 @@ from chemvas.features.rendering import (
 from chemvas.features.selection import DIRECT_SELECT_OBJECT_KINDS
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.input_view_access import (
     reset_view_transform_for,
     scroll_view_by_for,
@@ -54,6 +55,16 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_transform_controller import SceneTransformController
     from chemvas.ui.tools.hover import HoverController
     from chemvas.ui.tools.tool_controller import ToolController
+
+
+def _direct_context_target(item) -> bool:
+    # A visible label has its own commands. An implicit carbon dot still
+    # lets a right-click at a double-bond endpoint reach the bond menu.
+    return item is not None and (
+        isinstance(item, AtomLabelItem)
+        or item.data(0) in DIRECT_SELECT_OBJECT_KINDS
+        or item.data(0) in VALID_ARROW_KINDS
+    )
 
 
 class CanvasPointerController:
@@ -386,7 +397,7 @@ class CanvasPointerController:
                 # Drag hit testing includes shared endpoints. Menu commands
                 # must not act on an adjacent bond just because it shares one.
                 selected = item.data(1) in snapshot.selected_bond_ids
-            elif kind in DIRECT_SELECT_OBJECT_KINDS or kind in VALID_ARROW_KINDS:
+            elif _direct_context_target(item):
                 selected = item in snapshot.selection_items
             else:
                 selected = selection.selection_hit_test(scene_pos, snapshot=snapshot)
@@ -410,10 +421,7 @@ class CanvasPointerController:
             bond_id = item.data(1)
             if isinstance(bond_id, int):
                 return bond_id
-        if item is not None and (
-            item.data(0) in DIRECT_SELECT_OBJECT_KINDS
-            or item.data(0) in VALID_ARROW_KINDS
-        ):
+        if _direct_context_target(item):
             # The object under the pointer, not a bond that happens to be near.
             return None
         return self.hit_testing_service.bond_id_from_event(event)
