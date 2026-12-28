@@ -408,3 +408,32 @@ def test_pointer_drag_and_keyboard_delete_use_native_history(canvas, app, tool):
     history.undo()
     assert canvas.runtime_state.image_items() == [item]
     assert (item.image_state()["x"], item.image_state()["y"]) == (70.0, 70.0)
+
+
+def test_repeated_external_paste_offsets_images_and_reuses_undone_position(canvas, app):
+    clipboard = app.clipboard()
+    clipboard.setImage(QImage.fromData(image_bytes()))
+    controller = canvas.services.scene_clipboard_controller
+    history = canvas.services.history_service
+    positions = []
+    try:
+        for _ in range(3):
+            assert controller.paste_selection_from_clipboard()
+            (image,) = canvas.scene().selectedItems()
+            point = image.sceneBoundingRect().center()
+            assert point not in positions
+            positions.append(point)
+        pasted = snapshot_canvas_document_state(canvas)
+        history.undo()
+        assert len(canvas.runtime_state.image_items()) == 2
+        history.redo()
+        assert snapshot_canvas_document_state(canvas) == pasted
+        history.undo()
+        assert controller.paste_selection_from_clipboard()
+        (image,) = canvas.scene().selectedItems()
+        assert image.sceneBoundingRect().center() == positions[-1]
+        assert controller.paste_selection_from_clipboard(center=(0, 0))
+        (image,) = canvas.scene().selectedItems()
+        assert image.sceneBoundingRect().center() == QPointF(0, 0)
+    finally:
+        clipboard.clear()

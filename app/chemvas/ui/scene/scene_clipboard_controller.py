@@ -177,7 +177,9 @@ class SceneClipboardController:
                     data = image_bytes_from_mime(mime)
                     if data is not None:
                         return (
-                            insert_image_bytes(self.canvas, data, center=center)
+                            insert_image_bytes(
+                                self.canvas, data, center=center, from_clipboard=True
+                            )
                             is not None
                         )
                 except ValueError as error:
@@ -352,7 +354,9 @@ class SceneClipboardController:
             return
         sheet = sheet_rect_for(self.canvas)
         if center is None:
-            x, y = keyboard_paste_origin(frame, sheet, plan)
+            x, y = keyboard_paste_origin(
+                frame, sheet, dx=plan.dx, dy=plan.dy, count=plan.paste_count
+            )
             if x == frame.left() and y == frame.top():
                 return
         else:

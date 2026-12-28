@@ -3,7 +3,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from PyQt6.QtCore import QBuffer, QIODevice, QMimeData
+from PyQt6.QtCore import QBuffer, QIODevice, QMimeData, QRectF
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -44,7 +44,11 @@ from chemvas.ui.history.history_commands import (
     UpdateSceneItemCommand,
 )
 from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
-from chemvas.ui.scene.scene_clipboard_transaction_logic import paste_origin
+from chemvas.ui.scene.scene_clipboard_transaction_logic import (
+    clipboard_paste_offset,
+    keyboard_paste_origin,
+    paste_origin,
+)
 from chemvas.ui.window.main_window_config import IMAGE_PROPERTIES_SPEC
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 
@@ -86,7 +90,11 @@ def image_bytes_from_mime(mime: QMimeData) -> bytes | None:
 
 
 def insert_image_bytes(
-    canvas, data: bytes, *, center: tuple[float, float] | None = None
+    canvas,
+    data: bytes,
+    *,
+    center: tuple[float, float] | None = None,
+    from_clipboard: bool = False,
 ) -> ImageItem | None:
     """Insert an image; None when a native document could not save it."""
     state = image_state_from_bytes(data)
@@ -99,10 +107,21 @@ def insert_image_bytes(
         visible.getRect(),
         sheet.getRect(),
     )
+    existing = canvas.runtime_state.image_state.snapshot(image_to_state)
     if center is not None:
         x, y = paste_origin(center, width, height, sheet)
+    elif from_clipboard and existing:
+        # Use live positions so Undo and moving an image free its old spot.
+        occupied = {(round(item["x"], 3), round(item["y"], 3)) for item in existing}
+        frame = QRectF(x, y, width, height)
+        for count in range(1, len(occupied) + 1):
+            if (round(x, 3), round(y, 3)) not in occupied:
+                break
+            dx, dy = clipboard_paste_offset(count, canvas.renderer.style.bond_length_px)
+            x, y = keyboard_paste_origin(
+                frame.translated(dx, dy), sheet, dx=dx, dy=dy, count=count
+            )
     state.update(width=width, height=height, x=x, y=y)
-    existing = canvas.runtime_state.image_state.snapshot(image_to_state)
     # Incoming bytes were validated above; existing live sources were validated
     # when their ImageItems were constructed and cannot be replaced in-place.
     validate_image_collection_budget([*existing, state])

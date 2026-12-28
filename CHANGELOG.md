@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Pasting an external image repeatedly offsets the copies instead of
+  stacking them at the same point. Paste Here still uses the chosen spot.
+
 - Replacing the 3 in Fe³⁺ keeps the new digit raised, while replacing the
   whole ion starts on the baseline. The result is the same in either
   selection direction, including when composing a replacement with an

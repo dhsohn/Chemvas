@@ -62,7 +62,7 @@ def paste_origin(
 
 
 def keyboard_paste_origin(
-    frame: QRectF, sheet: QRectF, plan: ClipboardPastePlan
+    frame: QRectF, sheet: QRectF, *, dx: float, dy: float, count: int
 ) -> tuple[float, float]:
     """Place an already offset copy within the available page margins."""
 
@@ -84,15 +84,15 @@ def keyboard_paste_origin(
             return min(reflected, start + room)
         # Neither direction fits. Cycle through the free space, staggering
         # by half a slot to avoid returning straight to the source position.
-        step = offset / plan.paste_count
+        step = offset / count
         slots = max(4, math.ceil(room / step))
         source = pos - offset - start
-        shift = (plan.paste_count - 0.5) * room / slots
+        shift = (count - 0.5) * room / slots
         return start + (source + shift) % room
 
     return (
-        origin(frame.left(), plan.dx, sheet.left(), sheet.width() - frame.width()),
-        origin(frame.top(), plan.dy, sheet.top(), sheet.height() - frame.height()),
+        origin(frame.left(), dx, sheet.left(), sheet.width() - frame.width()),
+        origin(frame.top(), dy, sheet.top(), sheet.height() - frame.height()),
     )
 
 
