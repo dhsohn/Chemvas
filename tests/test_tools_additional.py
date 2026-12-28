@@ -1365,6 +1365,8 @@ class ToolsAdditionalTest(unittest.TestCase):
         self.assertEqual(canvas.update_calls[-1], (2.0, 3.0))
         self.assertIsNone(tool._axis_lock)
         self.assertTrue(tool.on_mouse_release(_Event(QPointF())))
+        self.assertEqual(canvas.update_calls[-1], (-10.0, -7.0))
+        updates_after_release = list(canvas.update_calls)
         self.assertEqual(canvas.end_calls, 1)
         self.assertFalse(tool._rotating)
         self.assertIsNone(tool._last_pos)
@@ -1392,7 +1394,7 @@ class ToolsAdditionalTest(unittest.TestCase):
                 _Event(QPointF(3.0, 3.0), modifiers=Qt.KeyboardModifier.ShiftModifier)
             )
         )
-        self.assertEqual(canvas.update_calls[-1], (2.0, 3.0))
+        self.assertEqual(canvas.update_calls, updates_after_release)
 
         tool.deactivate()
         self.assertFalse(tool._rotating)
