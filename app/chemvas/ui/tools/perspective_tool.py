@@ -91,6 +91,10 @@ class PerspectiveTool(Tool):
             # Rotation is a left-button drag; never rotate from plain hovering
             # after a delayed release event.
             return False
+        self._update_rotation(event)
+        return True
+
+    def _update_rotation(self, event) -> None:
         current = event.position()
         delta = current - self._last_pos
         update = resolve_perspective_drag_update(
@@ -102,7 +106,7 @@ class PerspectiveTool(Tool):
         )
         if not update.should_update:
             self._axis_lock = update.axis_lock
-            return True
+            return
         self.context.update_selection_3d_rotation(update.delta_x, update.delta_y)
         # Publish both local drag cursors only after the controller confirms
         # the preview update. A mutate-then-raise controller rolls its own
@@ -110,11 +114,17 @@ class PerspectiveTool(Tool):
         # exact same delta and axis-lock decision.
         self._axis_lock = update.axis_lock
         self._last_pos = current
-        return True
 
     @override
     def on_mouse_release(self, event) -> bool:
         was_rotating = self._rotating
+        if was_rotating:
+            if event.button() != Qt.MouseButton.LeftButton:
+                return False
+            # Qt can coalesce the last move. Do not replay an already shown
+            # rotation if only the Shift key changed at release.
+            if self._last_pos is not None and event.position() != self._last_pos:
+                self._update_rotation(event)
         self._commit_active_rotation()
         # A release that ends no rotation belongs to the base view: this
         # tool's empty-canvas presses start a rubber-band marquee there, and

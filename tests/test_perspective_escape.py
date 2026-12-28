@@ -31,7 +31,7 @@ def canvas(app):
     app.processEvents()
 
 
-def _start_drag(canvas, app, *, cached, axis):
+def _start_drag(canvas, app, *, cached, axis, moves=True):
     ids = [
         canvas.services.canvas_atom_mutation_service.add_atom("C", x, y)
         for x, y in ((0.0, 0.0), (20.0, 0.0), (30.0, 17.0), (50.0, 17.0))
@@ -67,11 +67,15 @@ def _start_drag(canvas, app, *, cached, axis):
     start = canvas.mapFromScene(start_scene)
     end = start + QPoint(65, 20)
     QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
-    QTest.mouseMove(canvas.viewport(), start + QPoint(30, 10))
-    QTest.mouseMove(canvas.viewport(), end)
+    if moves:
+        QTest.mouseMove(canvas.viewport(), start + QPoint(30, 10))
+        QTest.mouseMove(canvas.viewport(), end)
     app.processEvents()
     assert rotation.rotation.mode == ("bond" if axis else "rigid")
-    assert canvas.services.canvas_document_session_service.snapshot_state() != before
+    if moves:
+        assert (
+            canvas.services.canvas_document_session_service.snapshot_state() != before
+        )
     return before, coords, stacks, selected, end
 
 
@@ -159,3 +163,33 @@ def test_perspective_cancel_failure_does_not_later_commit(canvas, app):
     app.processEvents()
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
     canvas.services.history_service.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize("axis", [False, True])
+@pytest.mark.parametrize("partial", [False, True])
+def test_release_applies_only_missing_rotation_delta(canvas, app, axis, partial):
+    before, _, _, _, end = _start_drag(
+        canvas, app, cached=False, axis=axis, moves=False
+    )
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    controller = canvas.services.selection_rotation_controller
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    remaining = QPoint(35, 10) if partial else QPoint(65, 20)
+    if partial:
+        QTest.mouseMove(canvas.viewport(), end - remaining)
+    preview = snapshot()
+    with mock.patch.object(
+        controller,
+        "update_selection_3d_rotation",
+        wraps=controller.update_selection_3d_rotation,
+    ) as update:
+        QTest.mouseRelease(canvas.viewport(), Qt.MouseButton.LeftButton, pos=end)
+        update.assert_called_once_with(remaining.x(), remaining.y())
+    after = snapshot()
+    assert after != preview
+    assert len(history.state.history) == count + 1
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after

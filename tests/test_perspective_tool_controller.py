@@ -304,6 +304,24 @@ class PerspectiveToolControllerTest(unittest.TestCase):
 
 
 class PerspectiveToolWrapperContractTest(unittest.TestCase):
+    def test_release_preserves_shift_preview_and_ignores_secondary_button(self):
+        canvas = _PerspectiveCanvas()
+        context = mock.Mock()
+        tool = PerspectiveTool(canvas, context=context)
+        tool._rotating = True
+        tool._last_pos = QPointF(2, 3)
+        end = QPointF(12, 6)
+        tool.on_mouse_move(_Event(end, modifiers=Qt.KeyboardModifier.ShiftModifier))
+        self.assertFalse(
+            tool.on_mouse_release(_Event(end, button=Qt.MouseButton.RightButton))
+        )
+        context.end_selection_3d_rotation.assert_not_called()
+        self.assertTrue(
+            tool.on_mouse_release(_Event(end, buttons=Qt.MouseButton.NoButton))
+        )
+        context.update_selection_3d_rotation.assert_called_once_with(10, 0)
+        context.end_selection_3d_rotation.assert_called_once_with()
+
     def test_on_mouse_press_delegates_rotation_entry_and_tracks_local_state(
         self,
     ) -> None:

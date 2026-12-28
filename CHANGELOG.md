@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Perspective rotation now includes the final drag distance even when Qt
+  skips a mouse move before release.
+
 - Fast eraser strokes include the release point when the last pointer move
   is skipped. A stationary click still erases only the top item.
 
