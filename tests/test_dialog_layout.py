@@ -3,17 +3,19 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QLocale, Qt, QTimer
+from PyQt6.QtCore import QLocale, QRect, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QProxyStyle,
+    QScrollArea,
     QSpinBox,
     QStyle,
     QWidget,
@@ -307,3 +309,29 @@ def test_atom_prompt_shows_the_selected_label_within_screen(window):
             _drive(lambda initial=initial: prompt_atom_symbol(window, initial), inspect)
             == initial
         )
+
+
+def test_note_actions_remain_reachable_on_short_screen(window, monkeypatch):
+    class ShortScreen:
+        def availableGeometry(self):
+            return QRect(0, 0, 640, 360)
+
+    monkeypatch.setattr(NoteAppearanceDialog, "screen", lambda self: ShortScreen())
+    dialog = NoteAppearanceDialog(NOTE_VALUES, window)
+
+    def inspect(shown):
+        scroll = shown.findChild(QScrollArea)
+        buttons = shown.findChild(QDialogButtonBox)
+        assert shown.height() <= 360
+        assert scroll.verticalScrollBar().maximum() > 0
+        assert shown.rect().contains(buttons.geometry())
+        assert not scroll.isAncestorOf(buttons)
+        padding = dialog.numbers["note_padding"]
+        padding.setFocus()
+        QTest.keyClick(padding, Qt.Key.Key_Tab)
+        QApplication.processEvents()
+        assert scroll.verticalScrollBar().value() > 0
+        buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+
+    assert _drive(dialog.exec, inspect) == QDialog.DialogCode.Accepted
+    assert dialog.appearance_values() == NOTE_VALUES

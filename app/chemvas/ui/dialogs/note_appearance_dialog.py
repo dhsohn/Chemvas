@@ -5,7 +5,7 @@ from __future__ import annotations
 from functools import partial
 from typing import cast
 
-from PyQt6.QtCore import QSize
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QColor
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -14,7 +14,11 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QPushButton,
+    QScrollArea,
+    QVBoxLayout,
+    QWidget,
 )
 
 from chemvas.ui.dialogs.dialog_layout import (
@@ -46,7 +50,11 @@ class NoteAppearanceDialog(QDialog):
         self.numbers: dict[str, QDoubleSpinBox] = {}
         self.colors: dict[str, QPushButton] = {}
         layout = dialog_column(self)
-        layout.addWidget(
+        body = QWidget(self)
+        contents = QVBoxLayout(body)
+        contents.setContentsMargins(0, 0, 0, 0)
+        contents.setSpacing(layout.spacing())
+        contents.addWidget(
             secondary_label(
                 "Applies to every note in this document, including new notes. "
                 "Character formatting is unchanged. Lengths are in canvas units.",
@@ -54,7 +62,7 @@ class NoteAppearanceDialog(QDialog):
             )
         )
         rows = form_rows()
-        layout.addLayout(rows)
+        contents.addLayout(rows)
         self._add_check(rows, "note_box_enabled", "Background fill")
         self._add_color(rows, "note_box_color", "Fill color")
         self._add_number(rows, "note_box_alpha", "Fill opacity", (0.0, 100.0), 5.0)
@@ -83,7 +91,38 @@ class NoteAppearanceDialog(QDialog):
         )
         buttons.accepted.connect(self.accept)
         buttons.rejected.connect(self.reject)
+        # Keep the action row reachable even when large fonts fill the screen.
+        self.ensurePolished()
+        screen = self.screen()
+        margins = layout.contentsMargins()
+        if screen is not None:
+            available = screen.availableGeometry().size() - QSize(32, 60)
+            available -= QSize(
+                margins.left() + margins.right(),
+                margins.top()
+                + margins.bottom()
+                + layout.spacing()
+                + buttons.sizeHint().height(),
+            )
+        else:
+            available = body.sizeHint()
+        needs_scroll = available.boundedTo(body.sizeHint()) != body.sizeHint()
+        if not needs_scroll:
+            layout.addWidget(body)
+        else:
+            scroll = QScrollArea(self)
+            scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+            scroll.setFrameShape(QFrame.Shape.NoFrame)
+            scroll.setWidgetResizable(True)
+            scroll.setWidget(body)
+            bar = scroll.verticalScrollBar()
+            extra_width = bar.sizeHint().width() if bar is not None else 0
+            preferred = body.sizeHint() + QSize(extra_width, 0)
+            scroll.setMinimumSize(available.boundedTo(preferred))
+            layout.addWidget(scroll)
         layout.addWidget(buttons)
+        if needs_scroll:
+            self.resize(self.minimumSizeHint())
 
     def _add_check(self, rows: QFormLayout, name: str, label: str) -> None:
         check = QCheckBox(label, self)
