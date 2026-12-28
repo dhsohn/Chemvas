@@ -18,7 +18,7 @@ class PerspectiveTool(Tool):
         super().__init__("perspective", canvas, context=context)
         self._last_pos = None
         self._rotating = False
-        self._axis_lock = None
+        self._axis_lock: str | None = None
 
     @property
     @override
