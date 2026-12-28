@@ -87,11 +87,17 @@ def _after_ionic_charge(
             prefix.setPosition(end + 1)
             if prefix.charFormat().verticalAlignment() != _SUPERSCRIPT:
                 return False
-    charge_end = prefix.position()
+    return _ends_in_ion(prefix)
+
+
+def _ends_in_ion(cursor: QTextCursor, incoming: str = "") -> bool:
+    """Test the paragraph prefix with any pending charge before inserting it."""
+    prefix = QTextCursor(cursor)
+    charge_end = prefix.position() + len(incoming)
     prefix.movePosition(
         QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor
     )
-    ion = _ION_END.search(prefix.selectedText())
+    ion = _ION_END.search(prefix.selectedText() + incoming)
     if ion is None:
         return False
     # In X^(n+1), the n is raised too. The matched digits and signs are
@@ -176,6 +182,18 @@ def insert_formula_text(
                 else None
             )
             split = digits.end() if digits else 0
+    elif cursor.charFormat().verticalAlignment() == _SUPERSCRIPT:
+        # After deleting the sign in Fe³⁺, pasting "+, rt" restores only
+        # the sign in superscript. Leave non-chemical exponents to Qt.
+        charge = _CHARGE.match(text)
+        if (
+            not charge
+            or charge.end() == len(text)
+            or not _ends_in_ion(cursor, charge.group())
+        ):
+            return False
+        fmt = cursor.charFormat()
+        split = charge.end()
     else:
         # A leading digit in "0, rt" extends the preceding count.
         digits = re.match(r"\d+", text)

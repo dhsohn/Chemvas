@@ -542,3 +542,52 @@ def test_cancelled_charge_preedit_does_not_raise_later_input(qt_application):
     commit.setCommitString("2")
     editor.inputMethodEvent(commit)
     assert editor.label_value().startswith("2Fe")
+
+
+@pytest.mark.parametrize("method", ["paste", "ime"])
+@pytest.mark.parametrize("label,sign", [("Fe^{3+}", "+"), ("SO_{4}^{2−}", "−")])
+def test_restore_charge_sign_with_conditions(qt_application, label, sign, method):
+    original = "🧪 " + label
+    editor = ArrowLabelEditor(original)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    QTest.keyClick(editor, Qt.Key.Key_Backspace)
+    deleted = editor.label_value()
+    suffix = ", 실온\nTHF"
+    if method == "paste":
+        source = QMimeData()
+        source.setText(sign + suffix)
+        editor.insertFromMimeData(source)
+    else:
+        editor.inputMethodEvent(QInputMethodEvent(sign, []))
+        event = QInputMethodEvent()
+        event.setCommitString(sign + suffix)
+        editor.inputMethodEvent(event)
+    assert not editor.document().begin().layout().preeditAreaText()
+    assert editor.label_value() == original + suffix
+    editor.undo()
+    assert editor.label_value() == deleted
+    editor.undo()
+    assert editor.label_value() == original
+    editor.redo()
+    editor.redo()
+    assert editor.label_value() == original + suffix
+
+
+@pytest.mark.parametrize(
+    "label,text,expected",
+    [
+        ("Fe", "3+, rt", "Fe^{3+}, rt"),
+        ("NH_{4}", "+, rt", "NH_{4}^{+}, rt"),
+        ("X^{n}", "+1", "X^{n+1}"),
+        ("k^{obs}", "+, rt", "k^{obs+, rt}"),
+    ],
+)
+def test_paste_into_superscript_mode(qt_application, label, text, expected):
+    editor = ArrowLabelEditor(label)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    if editor.currentCharFormat().verticalAlignment() != ROLES.AlignSuperScript:
+        editor.toggle_script("super")
+    source = QMimeData()
+    source.setText(text)
+    editor.insertFromMimeData(source)
+    assert editor.label_value() == expected

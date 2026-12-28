@@ -1378,3 +1378,42 @@ def test_composed_charge_magnitude_in_note_keeps_selection_format(drawing, rever
     assert note.toHtml() == before
     _window_key(window, QKeySequence.StandardKey.Redo)
     assert note.toHtml() == after
+
+
+@pytest.mark.parametrize("method", ["paste", "ime"])
+def test_restore_note_charge_sign_and_conditions(drawing, method):
+    window, canvas = drawing
+    _, note = _note(drawing, "Fe3+")
+    _select(note, 2, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 4, 4)
+    original = note.toHtml()
+    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Backspace)
+    deleted = note.toHtml()
+    assert note.toPlainText() == "Fe3"
+    text = "+, 실온\nTHF"
+    if method == "paste":
+        try:
+            QApplication.clipboard().setText(text)
+            _window_key(window, QKeySequence.StandardKey.Paste)
+        finally:
+            QApplication.clipboard().clear()
+    else:
+        QApplication.sendEvent(canvas, QInputMethodEvent("+", []))
+        event = QInputMethodEvent()
+        event.setCommitString(text)
+        QApplication.sendEvent(canvas, event)
+    assert note.toPlainText() == "Fe3" + text
+    assert not note.document().begin().layout().preeditAreaText()
+    alignment = QTextCharFormat.VerticalAlignment
+    assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
+    assert _char_format(note, 4).verticalAlignment() == alignment.AlignNormal
+    assert _char_format(note, 9).verticalAlignment() == alignment.AlignNormal
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == deleted
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == original
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after
