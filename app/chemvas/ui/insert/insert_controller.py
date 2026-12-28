@@ -11,9 +11,6 @@ from chemvas.features.insertion import (
     plan_template_preview,
     plan_template_preview_update,
 )
-from chemvas.features.selection import (
-    StructureHit,
-)
 from chemvas.ui.canvas.canvas_hit_testing_service import (
     choose_preferred_structure_hit,
 )
@@ -39,6 +36,7 @@ from chemvas.ui.insert.template_geometry_resolver_service import (
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QGraphicsScene
 
+    from chemvas.features.selection import StructureHit
     from chemvas.ui.canvas.canvas_insert_state import CanvasInsertState
     from chemvas.ui.canvas.canvas_view import CanvasView
 
