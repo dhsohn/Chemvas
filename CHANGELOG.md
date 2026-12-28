@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Show shorter selection hints in narrow windows so rotation and deletion
+  instructions stay visible. Hover for the full shortcuts.
+
 - Swap custom canvas width and height directly without rounding imported
   dimensions. Preset sizes retain their own orientation setting.
 
