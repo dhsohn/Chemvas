@@ -206,7 +206,7 @@ def test_properties_keep_moved_image_in_view_at_high_zoom(
     assert canvas.mapFromScene(first.sceneBoundingRect().center()) == origin
 
 
-def test_real_chooser_and_property_dialog_preserve_group(fresh_window, app):
+def test_real_chooser_and_property_dialog_preserve_group(fresh_window, app, tmp_path):
     window, canvas = fresh_window
     panels, group_id = _panels(canvas)
     before = canvas.services.canvas_document_session_service.snapshot_state()
@@ -217,6 +217,10 @@ def test_real_chooser_and_property_dialog_preserve_group(fresh_window, app):
         dialog = app.activeModalWidget()
         try:
             assert isinstance(dialog, ImagePropertiesDialog)
+            width = dialog.fields["width"]
+            width.setFocus()
+            width.selectAll()
+            QTest.keyClicks(width, "137")
             dialog.opacity.setFocus()
             dialog.opacity.selectAll()
             QTest.keyClicks(dialog.opacity, "35")
@@ -254,7 +258,18 @@ def test_real_chooser_and_property_dialog_preserve_group(fresh_window, app):
     _action(window).trigger()
     assert events == ["chosen", "edited"]
     assert panels[0].opacity() == 1 and panels[1].opacity() == 0.35
+    assert panels[0].rect().width() == 80
+    assert panels[1].rect().width() == 137
+    assert panels[1].rect().height() == pytest.approx(137 * 40 / 81, abs=1e-12)
     assert canvas.runtime_state.group_state.groups[group_id] is original_group
     assert all(item.isSelected() for item in panels)
     canvas.services.history_service.undo()
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
+    canvas.services.history_service.redo()
+    session = canvas.services.canvas_document_session_service
+    resized = session.snapshot_state()
+    path = tmp_path / "resized-panels.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    assert session.snapshot_state() == resized
+    assert resized["images"][1]["height"] == pytest.approx(137 * 40 / 81, abs=1e-12)

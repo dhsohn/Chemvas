@@ -286,3 +286,49 @@ def test_overlapping_native_note_and_image_paint_identically_after_reload_and_un
         saved = snapshot_canvas_document_state(canvas)
         service.apply_state(saved)
         assert render() == before
+
+
+@pytest.mark.parametrize(
+    "field,value,expected",
+    [
+        ("width", 0.0001, (0.0002, 0.0001)),
+        ("height", 1_000_000, (1_000_000, 500_000)),
+        ("width", 103.0001, (103.0001, 51.50005)),
+    ],
+)
+def test_locked_dimensions_keep_ratio_at_display_limits(field, value, expected):
+    dialog = ImagePropertiesDialog(image_state_from_bytes(_png()))
+    try:
+        dialog.fields[field].setValue(value)
+        result = dialog.image_state()
+        assert (result["width"], result["height"]) == expected
+        for key in ("width", "height"):
+            assert dialog.fields[key].value() == pytest.approx(
+                result[key], abs=0.000051
+            )
+    finally:
+        dialog.close()
+
+
+def test_restore_original_width_does_not_round_height_or_clear_redo():
+    state = _empty()
+    state["images"] = [image_state_from_bytes(_png(), width=193.123456789)]
+    with offscreen_canvas(state, command="image-size") as (canvas, _service):
+        (item,) = canvas.runtime_state.image_items()
+        original = item.image_state()
+        moved = {**original, "x": 20.0}
+        assert update_image_properties(canvas, item, moved)
+        history = canvas.services.history_service
+        history.undo()
+        dialog = ImagePropertiesDialog(item.image_state())
+        try:
+            width = dialog.fields["width"]
+            initial = width.value()
+            width.setValue(200)
+            width.setValue(initial)
+            assert dialog.image_state() == original
+            assert not update_image_properties(canvas, item, dialog.image_state())
+            history.redo()
+            assert item.image_state() == moved
+        finally:
+            dialog.close()

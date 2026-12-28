@@ -1,9 +1,10 @@
 from __future__ import annotations
 
+import math
 from pathlib import Path
 from typing import TYPE_CHECKING, cast
 
-from PyQt6.QtCore import QBuffer, QIODevice, QMimeData, QRectF
+from PyQt6.QtCore import QBuffer, QIODevice, QMimeData, QRectF, QSignalBlocker
 from PyQt6.QtGui import QImage, QPixmap
 from PyQt6.QtWidgets import (
     QCheckBox,
@@ -180,7 +181,7 @@ class ImagePropertiesDialog(QDialog):
         spec = IMAGE_PROPERTIES_SPEC
         self.setWindowTitle(spec["title"])
         self._state = dict(state)
-        self._ratio = state["pixel_width"] / state["pixel_height"]
+        self._dimensions = {key: state[key] for key in ("width", "height")}
         column = dialog_column(self)
         column.addWidget(
             secondary_label(
@@ -203,6 +204,9 @@ class ImagePropertiesDialog(QDialog):
                 else spec["coordinate_minimum"],
                 spec["maximum"],
             )
+            if key in self._dimensions:
+                # Apply both limits to a completed number, not to each keystroke.
+                spin.setKeyboardTracking(False)
             spin.setValue(state[key])
             self.fields[key] = spin
             self._initial_values[key] = spin.value()
@@ -218,7 +222,7 @@ class ImagePropertiesDialog(QDialog):
             lambda _value: self._sync_size("height")
         )
         self.lock_aspect.toggled.connect(
-            lambda checked: self._sync_size("width") if checked else None
+            lambda checked: self._sync_size("width", relock=True) if checked else None
         )
         self.opacity = TrimmedDoubleSpinBox(self)
         self.opacity.setRange(0, 100)
@@ -236,19 +240,40 @@ class ImagePropertiesDialog(QDialog):
         column.addWidget(buttons)
         focus_for_typing(self.fields["x"])
 
-    def _sync_size(self, changed: str) -> None:
+    def _sync_size(self, changed: str, *, relock: bool = False) -> None:
+        field = self.fields[changed]
+        if not relock:
+            self._dimensions[changed] = (
+                self._state[changed]
+                if field.value() == self._initial_values[changed]
+                else field.value()
+            )
         if not self.lock_aspect.isChecked():
             return
         other = "height" if changed == "width" else "width"
-        value = self.fields[changed].value()
-        value = value / self._ratio if changed == "width" else value * self._ratio
-        blocked = self.fields[other].blockSignals(True)
-        self.fields[other].setValue(value)
-        self.fields[other].blockSignals(blocked)
+        peer = self.fields[other]
+        # Keep full precision in the document. The two spin boxes round
+        # independently, so their displayed ratio is only approximate.
+        ratio = self._state["pixel_" + other] / self._state["pixel_" + changed]
+        value = self._dimensions[changed]
+        paired = value * ratio
+        if value == self._state[changed] and math.isclose(
+            paired, self._state[other], rel_tol=1e-14
+        ):
+            paired = self._state[other]
+        elif not peer.minimum() <= paired <= peer.maximum():
+            paired = min(max(paired, peer.minimum()), peer.maximum())
+            value = paired / ratio
+        self._dimensions.update({changed: value, other: paired})
+        with QSignalBlocker(field), QSignalBlocker(peer):
+            field.setValue(value)
+            peer.setValue(paired)
 
     def image_state(self) -> dict:
         state = dict(self._state)
-        for key, spin in self.fields.items():
+        state.update(self._dimensions)
+        for key in ("x", "y"):
+            spin = self.fields[key]
             # Opening and accepting the dialog is an exact no-op despite display rounding.
             if spin.value() != self._initial_values[key]:
                 state[key] = spin.value()

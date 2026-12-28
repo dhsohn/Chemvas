@@ -22,6 +22,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Image Properties keeps the original aspect ratio at the size limits and
+  saves the calculated dimension without rounding it to the displayed value.
+  Returning to the original size no longer discards Redo through rounding.
+
 - Pasting an external image repeatedly offsets the copies instead of
   stacking them at the same point. Paste Here still uses the chosen spot.
 
