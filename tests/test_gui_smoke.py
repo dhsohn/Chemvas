@@ -534,8 +534,35 @@ class GuiShortcutSmokeTest(unittest.TestCase):
             "select",
         )
 
-    def test_toolbar_omits_eraser_button(self) -> None:
-        self.assertIsNone(self.window.findChild(QToolButton, "toolButton_delete"))
+    def test_toolbar_eraser_click_drag_undo_and_escape(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_atom = canvas.services.canvas_atom_mutation_service.add_atom
+        center = add_atom("O", 0.0, 0.0)
+        left = add_atom("N", -40.0, 0.0)
+        right = add_atom("O", 40.0, 0.0)
+
+        eraser = self.window.findChild(QToolButton, "toolButton_delete")
+        assert eraser is not None
+        self.assertEqual(eraser.text(), "Eraser")
+        QTest.mouseClick(eraser, Qt.MouseButton.LeftButton)
+        self._drain_events()
+        self.assertTrue(eraser.isChecked())
+        self.assertEqual(canvas.services.tool_controller.active.name, "delete")
+
+        self._click_scene_point(QPointF(0.0, 0.0))
+        self.assertNotIn(center, canvas.model.atoms)
+        self.assertEqual(set(canvas.model.atoms), {left, right})
+        self._drag_scene_point(QPointF(-40.0, 0.0), QPointF(40.0, 0.0))
+        self.assertFalse(canvas.model.atoms)
+        canvas.runtime_state.history_service.undo()
+        self._drain_events()
+        self.assertEqual(set(canvas.model.atoms), {left, right})
+
+        self.assertTrue(eraser.isChecked())
+        self._press_key(Qt.Key.Key_Escape)
+        self.assertEqual(canvas.services.tool_controller.active.name, "select")
+        self.assertTrue(self.window.ui_references.tool_actions["select"].isChecked())
+        self.assertFalse(eraser.isChecked())
 
     def test_new_canvas_menu_action_opens_a_separate_window(self) -> None:
         from chemvas.shell.window_registry import open_windows

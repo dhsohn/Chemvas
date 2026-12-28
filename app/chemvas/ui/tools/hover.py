@@ -25,6 +25,7 @@ from chemvas.ui.molecule.bond_preview_access import (
 from chemvas.ui.selection.selection_style_access import (
     selection_indicator_rect_for_atom_for,
 )
+from chemvas.ui.tools.delete_tool_logic import DELETE_SCENE_ITEM_KINDS
 from chemvas.ui.tools.hover_rendering import (
     add_hover_preview_items as add_hover_preview_items_to_scene,
 )
@@ -35,6 +36,7 @@ from chemvas.ui.tools.hover_rendering import (
     build_bond_hover_indicator as build_bond_hover_indicator_item,
 )
 from chemvas.ui.tools.hover_rendering import (
+    build_delete_hover_indicator,
     build_label_hover_indicator,
     clear_hover_items,
 )
@@ -132,7 +134,11 @@ class HoverController:
             self.clear_hover_highlight()
             return
 
-        if self._active_tool_name() == "mark":
+        tool = self._active_tool_name()
+        if tool == "delete":
+            self._update_delete_hover(pos)
+            return
+        if tool == "mark":
             self.add_mark_hover_preview(pos)
             return
 
@@ -175,6 +181,33 @@ class HoverController:
             bond_preview_key=bond_preview_key,
         )
         self._apply_plan(plan, pos)
+
+    def _update_delete_hover(self, pos: QPointF) -> None:
+        # Match DeleteTool's ordinary press, including caption and mark priority.
+        item = self.hit_testing_service.item_at_scene_pos(pos)
+        self.clear_hover_highlight()
+        if item is None or item.scene() is not self._scene():
+            return
+        kind = item.data(0)
+        state = self._state()
+        parts = [item]
+        if kind in {"atom", "bond"}:
+            target_id = item.data(1)
+            if not isinstance(target_id, int):
+                return
+            if kind == "atom":
+                state.atom_id = target_id
+            else:
+                state.bond_id = target_id
+                graphics = self.canvas.runtime_state.bond_graphics_state
+                parts = graphics.bond_items.get(target_id) or parts
+        elif kind != "ring" and kind not in DELETE_SCENE_ITEM_KINDS:
+            return
+
+        indicator = build_delete_hover_indicator(parts)
+        self._scene().addItem(indicator)
+        state.items.append(indicator)
+        state.style = "delete"
 
     def clear_hover_highlight(self) -> None:
         state = self._state()
@@ -305,7 +338,7 @@ class HoverController:
             # Undo or Redo can remove, restore or occupy the fusion edge.
             self.refresh(render_insert_preview=True)
             return
-        if self._suspended or self._active_tool_name() != "select":
+        if self._suspended or self._active_tool_name() not in {"select", "delete"}:
             return
         # The same atom or bond can still be under the pointer at a new
         # position. A normal refresh would reuse its old indicator.

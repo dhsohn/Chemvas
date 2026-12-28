@@ -402,7 +402,7 @@ MARK_TOOL_ACTION_SPECS: list[tuple[str, str, str, str, str]] = [
     ("mark_radical", "Radical", "radical", "icon_mark_radical", "Radical"),
 ]
 
-TOOLBAR_PRIMARY_TOOL_GROUP: tuple[str, ...] = ("select",)
+TOOLBAR_PRIMARY_TOOL_GROUP: tuple[str, ...] = ("select", "delete")
 
 # "note" is the tool labelled "Text" in the UI; "shape" sits to its right.
 TOOLBAR_TOOL_GROUPS: list[tuple[str, ...]] = [

@@ -9,6 +9,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Added
 
+- Click or drag with Eraser next to Select to remove items in one undo step.
+- Group top toolbar controls under Edit, Structure, Symbols, and Style.
+  Headings hide automatically at narrow widths.
+
 - Search Keyboard Shortcuts by key, action, or chemical label. Press Escape
   to clear the search and again to close the window.
 

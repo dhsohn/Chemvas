@@ -12,6 +12,7 @@ from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QAction, QIcon
 from PyQt6.QtWidgets import (
     QApplication,
+    QFrame,
     QLabel,
     QLineEdit,
     QMainWindow,
@@ -19,7 +20,10 @@ from PyQt6.QtWidgets import (
 )
 
 from chemvas.shell.theme import TOOLBAR_ICON_SIZE
-from chemvas.ui.window.main_window_config import TOOLBAR_TOOL_ACTION_ORDER
+from chemvas.ui.window.main_window_config import (
+    TOOLBAR_TOOL_ACTION_ORDER,
+    TOOLBAR_TOOL_GROUPS,
+)
 from chemvas.ui.window.main_window_panel_toolbar import (
     MainWindowPanelToolbarCallbacks,
     build_panel_toolbar,
@@ -182,6 +186,55 @@ class MainWindowPanelToolbarTest(unittest.TestCase):
             self.assertGreaterEqual(button.width(), 26)
             self.assertTrue(row.rect().contains(button.geometry()))
 
+    def test_group_captions_and_dividers_follow_window_resize(self) -> None:
+        window = _HarnessWindow()
+        self.addCleanup(window.close)
+        assembly = build_panel_toolbar(
+            window,
+            build_tool_actions=self.build_tool_actions,
+            callbacks=self.panel_callbacks,
+        )
+        bar = assembly.panel_bar
+        window.addToolBar(bar)
+        window.resize(1100, 400)
+        window.show()
+        labels = bar.findChildren(QLabel, "toolbarStage")
+        dividers = bar.findChildren(QFrame, "toolbarDivider")
+        self.assertEqual(
+            [label.text() for label in labels],
+            ["Edit", "Structure", "Symbols", "Style"],
+        )
+        self.assertEqual(len(dividers), 3)
+        row = labels[0].parentWidget()
+        for width in (1100, row.minimumWidth(), 1100):
+            with self.subTest(width=width):
+                window.resize(width, 400)
+                self.app.processEvents()
+                self.app.processEvents()  # Let the toolbar adopt the new row height.
+                expanded = width == 1100
+                self.assertEqual(row.height(), 60 if expanded else 42)
+                self.assertTrue(bar.rect().contains(row.geometry()))
+                for widget in (*labels, *dividers):
+                    self.assertEqual(widget.isVisible(), expanded)
+                if not expanded:
+                    select = row.findChild(QToolButton, "toolButton_select")
+                    self.assertEqual(select.y(), 0)
+                    continue
+                for label, group in zip(labels, TOOLBAR_TOOL_GROUPS, strict=True):
+                    first = row.findChild(QToolButton, f"toolButton_{group[0]}")
+                    last = row.findChild(QToolButton, f"toolButton_{group[-1]}")
+                    self.assertEqual(first.y(), 18)
+                    self.assertEqual(label.alignment(), Qt.AlignmentFlag.AlignCenter)
+                    self.assertEqual(label.x(), first.x())
+                    self.assertEqual(label.geometry().right(), last.geometry().right())
+                    self.assertGreaterEqual(label.width(), label.sizeHint().width())
+                    self.assertGreaterEqual(label.height(), label.sizeHint().height())
+                    self.assertLess(label.geometry().bottom(), first.y())
+                for line, (left, right) in zip(dividers, pairwise(labels), strict=True):
+                    self.assertLess(left.geometry().right(), line.x())
+                    self.assertLess(line.geometry().right(), right.x())
+                    self.assertTrue(row.rect().contains(line.geometry()))
+
     def test_build_panel_toolbar_wires_actions_inputs_and_buttons(self) -> None:
         window = _HarnessWindow()
         self.addCleanup(window.close)
@@ -218,6 +271,7 @@ class MainWindowPanelToolbarTest(unittest.TestCase):
             self._toolbar_widgets(assembly.panel_bar),
             [
                 "toolButton_select",
+                "toolButton_delete",
                 "toolButton_bond",
                 "toolButton_benzene",
                 "toolButton_text",
