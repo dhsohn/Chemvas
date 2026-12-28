@@ -19,6 +19,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Moving a line or arrow fills the handle where it meets another
+  endpoint and clears the fill when you move it away.
 - Undo and Redo keep visible editing handles on the selected line, arrow,
   shape or orbital. You can adjust the same end again without moving
   the whole item. Handles you hid stay hidden.

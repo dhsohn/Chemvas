@@ -475,7 +475,7 @@ class SceneTransformController:
             return False
         with self._guarded_transform("move") as edit:
             command = self.translate_geometry(atom_ids, items, dx, dy)
-            self.canvas.services.selection.update_selection_outline()
+            self._refresh_transformed_selection()
             self.history.push(command)
         if not edit.refused:
             reveal_selection_for(self.canvas)
@@ -550,7 +550,7 @@ class SceneTransformController:
             )
         if not commands:
             return False
-        self.canvas.services.selection.update_selection_outline()
+        self._refresh_transformed_selection()
         command = SetSceneGeometryCommand(
             atom_commands=[
                 atom_command

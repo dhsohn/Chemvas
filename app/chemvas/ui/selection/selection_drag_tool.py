@@ -40,6 +40,7 @@ from chemvas.ui.molecule.native_edit_guard import (
 from chemvas.ui.scene.scene_decoration_build_access import show_connect_mark_for
 from chemvas.ui.selection.selection_queries import independent_selection_items
 from chemvas.ui.tools.endpoint_snap_access import connection_for
+from chemvas.ui.tools.handle_overlay_service import refresh_visible_handles_for
 from chemvas.ui.tools.tool_overlay_logic import clear_temporary_tool_overlay
 from chemvas.ui.transactions.document import DocumentSavepoint, MoveGestureScope
 
@@ -582,6 +583,7 @@ class SelectionDragMixin:
                 self._suspended_outline = False
             if self._moved and self._drag_has_net_movement():
                 self.canvas.services.selection.update_selection_outline()
+                refresh_visible_handles_for(self.canvas)
                 command = self._build_move_command()
                 if command is not None:
                     self._push_drag_history(owner, command)
