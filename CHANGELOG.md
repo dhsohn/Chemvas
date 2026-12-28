@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Open Recent keeps only the latest name for a drawing opened through
+  multiple hard links. A folder that replaced a drawing no longer
+  appears in the list.
 - Moving a line or arrow fills the handle where it meets another
   endpoint and clears the fill when you move it away.
 - Undo and Redo keep visible editing handles on the selected line, arrow,
