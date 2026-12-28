@@ -282,3 +282,33 @@ def test_feedback_survives_refresh_and_restores_latest_clipped_hint(
         assert service.selection_label.isVisible()
     finally:
         window.close()
+
+
+@pytest.mark.parametrize(
+    "key,action", [("select_rotation", "rotate"), ("select_selection", "Delete")]
+)
+def test_narrow_selection_hint_keeps_both_actions(qapp, monkeypatch, key, action):
+    service = _service(monkeypatch, active_tool_name_for_window=lambda _: "select")
+    window = _qt_window()
+    hint = TOOL_HINTS[key]
+    monkeypatch.setattr(service, "active_tool_hint_text", lambda _: hint)
+    try:
+        service.init_status_bar(window)
+        bar = window.statusBar()
+        window.resize(1600, 240)
+        window.show()
+        qapp.processEvents()
+        service.selection_label.setText("Selection: 1 molecule")
+        service.show_active_tool_hint(window)
+        qapp.processEvents()
+        room = bar.fontMetrics().horizontalAdvance(hint) * 3 // 4
+        window.resize(bar.sizeHint().width() + room, 240)
+        _wait_until(lambda: bar.toolTip() == hint)
+        assert "move" in bar.currentMessage()
+        assert action in bar.currentMessage()
+        assert service.selection_label.isVisible()
+        window.resize(1600, 240)
+        _wait_until(lambda: bar.currentMessage() == hint)
+        assert not bar.toolTip()
+    finally:
+        window.close()

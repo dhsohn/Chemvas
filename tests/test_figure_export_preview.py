@@ -5,6 +5,7 @@ from unittest.mock import Mock, patch
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
 import pytest
+from PyQt6.QtCore import QRect
 from PyQt6.QtGui import QColor, QImage
 from PyQt6.QtWidgets import (
     QApplication,
@@ -219,3 +220,51 @@ def test_blank_canvas_shows_empty_state():
         prompt_export_options(window)
     window.close()
     app.processEvents()
+
+
+def test_background_pattern_is_preview_only(drawing, tmp_path):
+    window, canvas, _ = drawing
+
+    def drive(dialog):
+        preview = dialog.findChild(QLabel, "exportPreview")
+        background = dialog.findChild(QComboBox, "exportBackgroundCombo")
+        patterned = preview.pixmap().toImage()
+        assert patterned.pixelColor(0, 0).alpha() == 255
+        assert patterned.pixelColor(0, 0) != patterned.pixelColor(
+            round(12 * patterned.devicePixelRatio()), 0
+        )
+        background.setCurrentIndex(background.findData("white"))
+        assert preview.pixmap().toImage().pixelColor(0, 0) == QColor("white")
+        background.setCurrentIndex(background.findData("transparent"))
+        assert preview.pixmap().toImage() == patterned
+        return QDialog.DialogCode.Rejected
+
+    with patch.object(QDialog, "exec", drive):
+        prompt_export_options(window)
+    path = tmp_path / "transparent.png"
+    FigureExportService(canvas.render_context).export_figure(
+        str(path), fmt="png", background="transparent"
+    )
+    assert QImage(str(path)).pixelColor(0, 0).alpha() == 0
+
+
+def test_export_actions_stay_on_small_screen(drawing):
+    window, _, _ = drawing
+    window.setStyleSheet(window.styleSheet() + "QComboBox { font-size: 20px; }")
+
+    def drive(dialog):
+        dialog.show()
+        QApplication.processEvents()
+        assert dialog.width() <= 800
+        assert dialog.height() <= 480
+        for button in dialog.findChildren(QPushButton):
+            assert button.isVisibleTo(dialog)
+            assert dialog.rect().contains(
+                button.mapTo(dialog, button.rect().bottomRight())
+            )
+        dialog.reject()
+        return QDialog.DialogCode.Rejected
+
+    with patch.object(window, "screen") as screen, patch.object(QDialog, "exec", drive):
+        screen.return_value.availableGeometry.return_value = QRect(0, 0, 800, 480)
+        prompt_export_options(window)

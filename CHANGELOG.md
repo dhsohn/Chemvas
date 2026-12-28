@@ -7,6 +7,42 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Search Keyboard Shortcuts by key, action, or chemical label. Press Escape
+  to clear the search and again to close the window.
+
+### Fixed
+
+- Keep long Open Recent entries on screen and show the full path on hover.
+  Matching filenames retain the end of their folder path.
+
+- Suggest an unused copy name when a new drawing would otherwise default
+  to an existing CDXML file in the save folder.
+
+- Keep the window title and unsaved marker in sync with the active canvas
+  when switching canvases or closing one.
+
+- Show shorter selection hints in narrow windows so rotation and deletion
+  instructions stay visible. Hover for the full shortcuts.
+
+- Swap custom canvas width and height directly without rounding imported
+  dimensions. Preset sizes retain their own orientation setting.
+
+- Keep Image Properties actions visible on short screens while editing dimensions.
+
+- Keep the Note Appearance buttons visible on short screens by scrolling
+  the settings when they exceed the available space.
+
+- Keep arrow label actions in place when both editors show length warnings.
+
+- Expand the atom label field when reopening long groups so the selected
+  text can be reviewed before replacement. Limit the dialog to the screen.
+
+- Keep Export and Cancel within reach on small screens and with larger fonts.
+  The figure preview now uses a checkerboard to distinguish transparent areas
+  from white without changing exported files.
+
 ## [0.36.0] - 2026-12-28
 
 ### Added

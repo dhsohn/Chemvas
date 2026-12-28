@@ -2,11 +2,12 @@
 
 from __future__ import annotations
 
+import unicodedata
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QSize, Qt
-from PyQt6.QtGui import QKeySequence
+from PyQt6.QtGui import QKeySequence, QShortcut
 from PyQt6.QtWidgets import (
     QDialog,
     QFrame,
@@ -14,6 +15,7 @@ from PyQt6.QtWidgets import (
     QHBoxLayout,
     QLabel,
     QLayout,
+    QLineEdit,
     QScrollArea,
     QVBoxLayout,
     QWidget,
@@ -189,6 +191,52 @@ def _section_widget(section: ShortcutSection) -> QWidget:
     return widget
 
 
+def _matches(row: Row, title: str, query: str) -> bool:
+    keys, description = row
+    native = [
+        QKeySequence(key).toString(QKeySequence.SequenceFormat.NativeText)
+        for key in keys
+    ]
+    if KEY_RANGE in keys:
+        native.extend(str(n) for n in range(int(keys[0]), int(keys[-1]) + 1))
+    terms = [*keys, *native, description]
+    if len(query) == 1:
+        return any(query == term.casefold() for term in terms)
+    text = unicodedata.normalize("NFKC", " ".join([title, *terms])).casefold()
+    return all(word in text for word in query.split())
+
+
+def _shortcut_content(text: str) -> QWidget:
+    query = unicodedata.normalize("NFKC", text.strip()).casefold()
+    groups: tuple[tuple[ShortcutSection, ...], ...] = SHORTCUT_COLUMNS
+    if query:
+        matches = []
+        for group in SHORTCUT_COLUMNS:
+            for section in group:
+                rows = tuple(
+                    row for row in section.rows if _matches(row, section.title, query)
+                )
+                if rows:
+                    matches.append(ShortcutSection(section.title, rows))
+        if not matches:
+            return secondary_label("No matching shortcuts. Try another key or action.")
+        groups = (tuple(matches),)
+    content = QWidget()
+    content.setObjectName("shortcutsContent")
+    columns = QHBoxLayout(content)
+    columns.setContentsMargins(0, 0, 0, 0)
+    columns.setSpacing(_COLUMN_GAP)
+    for sections in groups:
+        stack = QVBoxLayout()
+        stack.setSpacing(18)
+        for section in sections:
+            stack.addWidget(_section_widget(section))
+        stack.addStretch(1)
+        columns.addLayout(stack)
+
+    return content
+
+
 class ShortcutsDialog(QDialog):
     """Stays open beside the drawing, so the keys can be tried at once."""
 
@@ -197,26 +245,37 @@ class ShortcutsDialog(QDialog):
         self.setObjectName("keyboardShortcutsDialog")
         self.setWindowTitle(SHORTCUTS_TITLE)
         self.setAttribute(Qt.WidgetAttribute.WA_DeleteOnClose)
-        content = QWidget()
-        content.setObjectName("shortcutsContent")
-        columns = QHBoxLayout(content)
-        columns.setContentsMargins(0, 0, 0, 0)
-        columns.setSpacing(_COLUMN_GAP)
-        for sections in SHORTCUT_COLUMNS:
-            stack = QVBoxLayout()
-            stack.setSpacing(18)
-            for section in sections:
-                stack.addWidget(_section_widget(section))
-            stack.addStretch(1)
-            columns.addLayout(stack)
-
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search keys or actions")
+        self.search.setAccessibleName("Search keyboard shortcuts")
+        self.search.setClearButtonEnabled(True)
+        content = _shortcut_content("")
         scroll = QScrollArea()
         scroll.setObjectName("shortcutsScroll")
         scroll.setFrameShape(QFrame.Shape.NoFrame)
         scroll.setWidgetResizable(True)
         scroll.setWidget(content)
         layout = dialog_column(self)
+        layout.addWidget(self.search)
         layout.addWidget(scroll, 1)
+
+        clear = QShortcut(QKeySequence(Qt.Key.Key_Escape), self)
+        clear.setEnabled(False)
+        clear.activated.connect(self.search.clear)
+        clear.activated.connect(self.search.setFocus)
+
+        def filter_list(text: str) -> None:
+            clear.setEnabled(bool(text))
+            scroll.setWidget(_shortcut_content(text))
+            for bar in (scroll.horizontalScrollBar(), scroll.verticalScrollBar()):
+                if bar is not None:
+                    bar.setValue(0)
+
+        self.search.textChanged.connect(filter_list)
+        find = QShortcut(QKeySequence.StandardKey.Find, self)
+        find.activated.connect(self.search.setFocus)
+        find.activated.connect(self.search.selectAll)
+        self.search.setFocus()
         layout.addWidget(
             secondary_label(
                 "Atom and bond keys act on what the pointer is on. "

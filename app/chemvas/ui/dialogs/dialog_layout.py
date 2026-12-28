@@ -4,16 +4,19 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, override
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QColor, QIcon, QPainter, QPixmap
 from PyQt6.QtWidgets import (
     QAbstractSpinBox,
     QCheckBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QLabel,
     QLayout,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -62,6 +65,53 @@ def dialog_column(dialog: QDialog) -> QVBoxLayout:
     column = QVBoxLayout(dialog)
     apply_dialog_margins(column)
     return column
+
+
+def finish_settings_dialog(dialog: QDialog, contents: QVBoxLayout) -> None:
+    """Fit a settings form to the screen while keeping OK and Cancel visible."""
+    layout = dialog_column(dialog)
+    body = QWidget(dialog)
+    body.setLayout(contents)
+    contents.setContentsMargins(0, 0, 0, 0)
+    contents.setSpacing(layout.spacing())
+    buttons = QDialogButtonBox(
+        QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
+        dialog,
+    )
+    buttons.accepted.connect(dialog.accept)
+    buttons.rejected.connect(dialog.reject)
+    # Keep the action row reachable even when large fonts fill the screen.
+    dialog.ensurePolished()
+    screen = dialog.screen()
+    margins = layout.contentsMargins()
+    if screen is not None:
+        available = screen.availableGeometry().size() - QSize(32, 60)
+        available -= QSize(
+            margins.left() + margins.right(),
+            margins.top()
+            + margins.bottom()
+            + layout.spacing()
+            + buttons.sizeHint().height(),
+        )
+    else:
+        available = body.sizeHint()
+    needs_scroll = available.boundedTo(body.sizeHint()) != body.sizeHint()
+    if not needs_scroll:
+        layout.addWidget(body)
+    else:
+        scroll = QScrollArea(dialog)
+        scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setWidgetResizable(True)
+        scroll.setWidget(body)
+        bar = scroll.verticalScrollBar()
+        extra_width = bar.sizeHint().width() if bar is not None else 0
+        preferred = body.sizeHint() + QSize(extra_width, 0)
+        scroll.setMinimumSize(available.boundedTo(preferred))
+        layout.addWidget(scroll)
+    layout.addWidget(buttons)
+    if needs_scroll:
+        dialog.resize(dialog.minimumSizeHint())
 
 
 def apply_dialog_margins(layout: QLayout) -> None:
@@ -149,6 +199,7 @@ __all__ = [
     "apply_dialog_margins",
     "color_icon",
     "dialog_column",
+    "finish_settings_dialog",
     "focus_for_typing",
     "form_rows",
     "level_fields",

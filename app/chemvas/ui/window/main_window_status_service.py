@@ -140,6 +140,10 @@ _STATUS_ITEM_SPACING = 6
 # permanent widget by a few pixels of its own. Reserving more than that keeps a
 # fitted message from ever being clipped, whatever the platform style adds.
 _MESSAGE_INSET = 16
+_COMPACT_SELECTION_HINTS = {
+    TOOL_HINTS["select_rotation"]: "Drag to move · knob to rotate",
+    TOOL_HINTS["select_selection"]: "Drag to move · Delete to remove",
+}
 _GRID_BUTTON_STYLE = (
     TOOLBAR_MENU_BUTTON_STYLE
     + f"QToolButton {{ color: {PALETTE['text_muted']}; font-weight: 400; }}"
@@ -362,6 +366,8 @@ class MainWindowStatusService:
         if not clipped or has_notice:
             # Keep the original status message alongside persistent warnings.
             return hint
+        # Retain both actions when the longer explanation would lose the second.
+        hint = _COMPACT_SELECTION_HINTS.get(hint, hint)
         # An empty message would trigger restoration via messageChanged.
         return metrics.elidedText(hint, Qt.TextElideMode.ElideRight, room) or "…"
 

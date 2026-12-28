@@ -11,17 +11,17 @@ from PyQt6.QtWidgets import (
     QCheckBox,
     QColorDialog,
     QDialog,
-    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QPushButton,
+    QVBoxLayout,
 )
 
 from chemvas.ui.dialogs.dialog_layout import (
     TrimmedDoubleSpinBox,
     align_checkbox,
     color_icon,
-    dialog_column,
+    finish_settings_dialog,
     form_rows,
     level_fields,
     secondary_label,
@@ -45,8 +45,8 @@ class NoteAppearanceDialog(QDialog):
         self.checks: dict[str, QCheckBox] = {}
         self.numbers: dict[str, QDoubleSpinBox] = {}
         self.colors: dict[str, QPushButton] = {}
-        layout = dialog_column(self)
-        layout.addWidget(
+        contents = QVBoxLayout()
+        contents.addWidget(
             secondary_label(
                 "Applies to every note in this document, including new notes. "
                 "Character formatting is unchanged. Lengths are in canvas units.",
@@ -54,7 +54,7 @@ class NoteAppearanceDialog(QDialog):
             )
         )
         rows = form_rows()
-        layout.addLayout(rows)
+        contents.addLayout(rows)
         self._add_check(rows, "note_box_enabled", "Background fill")
         self._add_color(rows, "note_box_color", "Fill color")
         self._add_number(rows, "note_box_alpha", "Fill opacity", (0.0, 100.0), 5.0)
@@ -77,13 +77,7 @@ class NoteAppearanceDialog(QDialog):
                     if widget is not None:
                         widget.setEnabled(check.isChecked())
                         check.toggled.connect(widget.setEnabled)
-        buttons = QDialogButtonBox(
-            QDialogButtonBox.StandardButton.Ok | QDialogButtonBox.StandardButton.Cancel,
-            self,
-        )
-        buttons.accepted.connect(self.accept)
-        buttons.rejected.connect(self.reject)
-        layout.addWidget(buttons)
+        finish_settings_dialog(self, contents)
 
     def _add_check(self, rows: QFormLayout, name: str, label: str) -> None:
         check = QCheckBox(label, self)

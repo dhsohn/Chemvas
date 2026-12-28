@@ -115,6 +115,30 @@ def test_dialog_enter_tab_backtab_and_explicit_ok(drawing):
     ) == {"above": "K2CO3\nDMSO", "below": "68%, 96% ee"}
 
 
+def test_both_label_warnings_fit_without_moving_buttons(drawing):
+    _window, canvas = drawing
+
+    def drive(dialog):
+        height = dialog.height()
+        fields = _fields(dialog)
+        for field in fields:
+            field.setPlainText("x" * 201)
+        QApplication.processEvents()
+        assert not _buttons(dialog)["OK"].isEnabled()
+        assert dialog.height() == height
+        for field in fields:
+            warning = dialog.findChild(QLabel, f"{field.objectName()}Limit")
+            assert warning.isVisible()
+            assert field.viewport().height() >= field.fontMetrics().lineSpacing()
+            field.setPlainText("heat")
+        assert _buttons(dialog)["OK"].isEnabled()
+        QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
+
+    assert _drive_modal(
+        lambda: prompt_arrow_labels(canvas, above="", below=""), drive
+    ) == {"above": "heat", "below": "heat"}
+
+
 @pytest.mark.parametrize("character,side", [("x", 0), ("😀", 1), ("\n", 1)])
 def test_over_limit_input_is_retained_and_blocks_ok_until_shortened(
     drawing, character, side

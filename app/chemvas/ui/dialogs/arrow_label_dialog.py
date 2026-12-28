@@ -147,7 +147,10 @@ def _label_input(
     field.setAccessibleName(f"{caption} label")
     caption_label.setBuddy(field)
     field.setTabChangesFocus(True)
-    field.setFixedHeight(field.fontMetrics().lineSpacing() * 3 + 20)
+    # Let inline warnings take space from the scrollable editors first.
+    line_height = field.fontMetrics().lineSpacing()
+    field.setMinimumHeight(line_height + 20)
+    field.setMaximumHeight(line_height * 3 + 20)
     layout.addWidget(field)
     validation_message = QLabel()
     validation_message.setObjectName(f"{name}Limit")
@@ -222,6 +225,7 @@ def prompt_arrow_labels(
     below_input.textChanged.connect(update_acceptance)
     update_acceptance()
     active_input.setFocus()
+    dialog.resize(dialog.sizeHint())
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None

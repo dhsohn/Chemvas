@@ -3,17 +3,20 @@
 from __future__ import annotations
 
 import pytest
-from PyQt6.QtCore import QLocale, Qt, QTimer
+from PyQt6.QtCore import QLocale, QRect, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import (
     QApplication,
     QCheckBox,
     QComboBox,
     QDialog,
+    QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
     QLabel,
     QProxyStyle,
+    QPushButton,
+    QScrollArea,
     QSpinBox,
     QStyle,
     QWidget,
@@ -289,3 +292,117 @@ def test_export_fields_fit_their_widest_choice(window):
         dialog.reject()
 
     _drive(lambda: prompt_export_options(window), act)
+
+
+def test_atom_prompt_shows_the_selected_label_within_screen(window):
+    label = "CH3CH2O(CH2CH2O)12CH2CH2NHCOCH3"
+
+    def inspect(dialog):
+        field = dialog.focusWidget()
+        assert field.selectedText() == field.text()
+        assert dialog.width() <= dialog.screen().availableGeometry().width()
+        if field.text() == label:
+            assert field.width() > field.fontMetrics().horizontalAdvance(label)
+        dialog.accept()
+
+    for initial in (label, label * 50):
+        assert (
+            _drive(lambda initial=initial: prompt_atom_symbol(window, initial), inspect)
+            == initial
+        )
+
+
+def test_note_actions_remain_reachable_on_short_screen(window, monkeypatch):
+    class ShortScreen:
+        def availableGeometry(self):
+            return QRect(0, 0, 640, 360)
+
+    monkeypatch.setattr(NoteAppearanceDialog, "screen", lambda self: ShortScreen())
+    dialog = NoteAppearanceDialog(NOTE_VALUES, window)
+
+    def inspect(shown):
+        scroll = shown.findChild(QScrollArea)
+        buttons = shown.findChild(QDialogButtonBox)
+        assert shown.height() <= 360
+        assert scroll.verticalScrollBar().maximum() > 0
+        assert shown.rect().contains(buttons.geometry())
+        assert not scroll.isAncestorOf(buttons)
+        padding = dialog.numbers["note_padding"]
+        padding.setFocus()
+        QTest.keyClick(padding, Qt.Key.Key_Tab)
+        QApplication.processEvents()
+        assert scroll.verticalScrollBar().value() > 0
+        buttons.button(QDialogButtonBox.StandardButton.Ok).click()
+
+    assert _drive(dialog.exec, inspect) == QDialog.DialogCode.Accepted
+    assert dialog.appearance_values() == NOTE_VALUES
+
+
+def test_short_image_dialog_keeps_ratio_and_keyboard_access(window, monkeypatch):
+    class ShortScreen:
+        def availableGeometry(self):
+            return QRect(0, 0, 640, 300)
+
+    monkeypatch.setattr(ImagePropertiesDialog, "screen", lambda self: ShortScreen())
+    dialog = ImagePropertiesDialog(IMAGE_STATE, window)
+
+    def inspect(shown):
+        assert QTest.qWaitForWindowActive(shown, 3000)
+        assert QTest.qWaitForWindowExposed(shown, 3000)
+        QApplication.processEvents()
+        assert shown.height() <= 300
+        assert shown.focusWidget() is dialog.fields["x"]
+        width = dialog.fields["width"]
+        width.setFocus()
+        width.selectAll()
+        QTest.keyClicks(width, "240")
+        QTest.keyClick(width, Qt.Key.Key_Tab)
+        assert dialog.fields["height"].value() == 180
+        for _ in range(3):
+            if dialog.opacity.hasFocus():
+                break
+            QTest.keyClick(shown.focusWidget(), Qt.Key.Key_Tab)
+        assert dialog.opacity.hasFocus()
+        assert shown.findChild(QScrollArea).verticalScrollBar().value() > 0
+        QTest.keyClick(dialog.opacity, Qt.Key.Key_Return)
+
+    assert _drive(dialog.exec, inspect) == QDialog.DialogCode.Accepted
+    assert dialog.image_state() == {**IMAGE_STATE, "width": 240, "height": 180}
+
+
+def test_custom_orientation_swaps_exact_dimensions_and_can_cancel(window):
+    original = (90.254321, 170.752345)
+
+    def prompt():
+        return prompt_sheet_setup(
+            window,
+            current_size="Custom",
+            current_orientation="landscape",
+            current_custom_size_mm=original,
+        )
+
+    def swap(dialog):
+        button = dialog.findChild(QPushButton, "swapSheetDimensions")
+        orientation = dialog.findChild(QComboBox, "sheetOrientationCombo")
+        size = dialog.findChild(QComboBox, "sheetSizeCombo")
+        width = dialog.findChild(QDoubleSpinBox, "sheetWidthSpin")
+        height = dialog.findChild(QDoubleSpinBox, "sheetHeightSpin")
+        assert button.isVisible() and not orientation.isVisible()
+        assert (width.value(), height.value()) == (90.25, 170.75)
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert (width.value(), height.value()) == (170.75, 90.25)
+        size.setCurrentText("A4")
+        assert orientation.isVisible() and not button.isVisible()
+        size.setCurrentText("Custom")
+        assert (width.value(), height.value()) == (170.75, 90.25)
+
+    def cancel(dialog):
+        swap(dialog)
+        dialog.reject()
+
+    def accept(dialog):
+        swap(dialog)
+        dialog.accept()
+
+    assert _drive(prompt, cancel) is None
+    assert _drive(prompt, accept).custom_size_mm == original[::-1]

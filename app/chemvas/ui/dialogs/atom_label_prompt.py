@@ -30,6 +30,14 @@ def prompt_atom_symbol(parent: QWidget | None, initial: str) -> str | None:
     buttons.accepted.connect(dialog.accept)
     buttons.rejected.connect(dialog.reject)
     layout.addWidget(buttons)
+    # The entire label is selected on open. Show what typing would replace.
+    screen = dialog.screen()
+    if initial and screen is not None:
+        dialog.adjustSize()
+        extra = field.fontMetrics().horizontalAdvance(field.text()) + 24 - field.width()
+        if extra > 0:
+            limit = screen.availableGeometry().width() - 32
+            dialog.resize(min(dialog.width() + extra, limit), dialog.height())
     field.setFocus()
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None
