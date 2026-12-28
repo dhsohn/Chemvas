@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Right-clicking an unselected bond now targets that bond for Cut and
+  Delete even when it shares an endpoint with a selected neighbor.
+
 - Right-clicking blank space or a different bond endpoint no longer
   opens the menu for the last highlighted double bond.
 

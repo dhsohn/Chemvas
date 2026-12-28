@@ -381,12 +381,17 @@ class CanvasPointerController:
             return
         scene_pos = self.hit_testing_service.scene_pos_from_event(event)
         snapshot = selection_snapshot_for(self.canvas)
-        if snapshot is not None and (
-            item in snapshot.selection_items
-            if kind in DIRECT_SELECT_OBJECT_KINDS or kind in VALID_ARROW_KINDS
-            else selection.selection_hit_test(scene_pos, snapshot=snapshot)
-        ):
-            return
+        if snapshot is not None:
+            if kind == "bond":
+                # Drag hit testing includes shared endpoints. Menu commands
+                # must not act on an adjacent bond just because it shares one.
+                selected = item.data(1) in snapshot.selected_bond_ids
+            elif kind in DIRECT_SELECT_OBJECT_KINDS or kind in VALID_ARROW_KINDS:
+                selected = item in snapshot.selection_items
+            else:
+                selected = selection.selection_hit_test(scene_pos, snapshot=snapshot)
+            if selected:
+                return
         self.canvas.services.handle_overlay_service.clear_handles()
         if kind == "note":
             selection.clear_scene_selection()

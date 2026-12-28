@@ -11,7 +11,10 @@ from PyQt6.QtWidgets import QApplication, QMenu
 from chemvas.bootstrap.main_window import build_main_window
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 from chemvas.ui.scene.scene_decoration_access import add_mark_for_atom_for
-from chemvas.ui.selection.selection_queries import selected_scene_items_for
+from chemvas.ui.selection.selection_queries import (
+    selected_ids_for,
+    selected_scene_items_for,
+)
 from chemvas.ui.window.main_window_ports import (
     active_canvas_for_window,
     set_zoom_percent_for_window,
@@ -488,3 +491,36 @@ def test_right_click_without_move_does_not_reuse_hovered_double_bond(drawing, bl
         assert canvas.model.bonds[1].style == "double_outer"
         history.undo()
         assert _state(canvas) == before
+
+
+@pytest.mark.parametrize("target", [0, 1])
+def test_delete_targets_clicked_bond_even_when_neighbor_is_selected(drawing, target):
+    _, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    canvas.services.structure_build_service.add_bond_between_points(
+        QPointF(20, -60), QPointF(60, -60), style="single", order=1
+    )
+    before = _state(canvas)
+    points = [QPointF(16, -60), QPointF(30, -60)]
+    neighbor = 1 - target
+    _right_click(canvas, [BOND, QPointF(40, -60)][neighbor])
+    assert selected_ids_for(canvas)[1] == {neighbor}
+    labels = _right_click(canvas, points[target], "Delete")
+    assert ("Outward" in labels) == (target == 0)
+    assert canvas.model.bond_for_id(target) is None
+    assert canvas.model.bond_for_id(neighbor) is not None
+    after = _state(canvas)
+    history = canvas.services.history_service
+    history.undo()
+    assert _state(canvas) == before
+    history.redo()
+    assert _state(canvas) == after
+
+
+def test_right_click_selected_bond_preserves_multi_selection(drawing):
+    _, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    canvas.services.selection.select_all()
+    selected = _kinds(canvas)
+    assert "Outward" in _right_click(canvas, BOND)
+    assert _kinds(canvas) == selected
