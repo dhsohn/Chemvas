@@ -14,6 +14,7 @@ from chemvas.features.hover import (
 )
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.canvas_feedback_renderer import refresh_start_hint_for
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.input_view_access import scene_pos_from_global_pos_for
 from chemvas.ui.canvas.sheet_setup_access import scene_pos_in_sheet_for
@@ -147,7 +148,7 @@ class HoverController:
             or (preferred_hit is not None and preferred_hit.kind == "other")
         ):
             item = self.hit_testing_service.item_at_scene_pos(pos)
-            if item is not None and item.data(0) == "note":
+            if is_caption_at(item, pos):
                 free_preview_key = None
         atom_preview_signature, atom_preview_key = self._atom_preview(
             pos, preferred_hit
@@ -272,7 +273,7 @@ class HoverController:
 
     def add_mark_hover_preview(self, pos: QPointF) -> None:
         item = self.hit_testing_service.item_at_scene_pos(pos)
-        if item is not None and item.data(0) == "note":
+        if is_caption_at(item, pos):
             self.clear_hover_highlight()
             return
         kind = self.canvas.runtime_state.tool_settings_state.mark_kind

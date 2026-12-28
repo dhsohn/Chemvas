@@ -54,6 +54,13 @@ def arrow_label_side_at(item, pos: QPointF) -> str | None:
     return None
 
 
+def is_caption_at(item, pos: QPointF) -> bool:
+    """Return whether the pointer hit a note or an arrow label."""
+    return item is not None and (
+        item.data(0) == "note" or arrow_label_side_at(item, pos) is not None
+    )
+
+
 def choose_preferred_structure_hit(
     canvas: CanvasView,
     atom_hit: tuple[int, float] | None,
@@ -441,4 +448,4 @@ class CanvasHitTestingService:
         )
 
 
-__all__ = ["CanvasHitTestingService", "arrow_label_side_at"]
+__all__ = ["CanvasHitTestingService", "arrow_label_side_at", "is_caption_at"]

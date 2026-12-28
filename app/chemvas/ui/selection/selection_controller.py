@@ -22,8 +22,8 @@ from chemvas.ui.annotations.projections import group_projections
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.canvas_group_state import group_ids_for_members_for
 from chemvas.ui.canvas.canvas_hit_testing_service import (
-    arrow_label_side_at,
     choose_preferred_structure_hit,
+    is_caption_at,
 )
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.graphics_items import NoSelectRectItem
@@ -333,10 +333,7 @@ class SelectionController:
     def preferred_structure_hit_at_scene_pos(self, pos: QPointF) -> StructureHit | None:
         item = self.item_at_scene_pos(pos)
         item_hit, _, _ = self.structure_hit_from_item(item)
-        if item is not None and (
-            item.data(0) in {"mark", "note"}
-            or arrow_label_side_at(item, pos) is not None
-        ):
+        if item is not None and (item.data(0) == "mark" or is_caption_at(item, pos)):
             return item_hit
         if item_hit is not None and item_hit.kind == "atom":
             return item_hit

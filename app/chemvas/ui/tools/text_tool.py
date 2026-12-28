@@ -5,6 +5,7 @@ from typing import cast, override
 from PyQt6.QtCore import QPointF, Qt
 
 from chemvas.domain.document import atom_shows_itself
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.pick_radius_access import (
     STRUCTURE_BOND_PICK_RADIUS_RATIO,
@@ -41,7 +42,7 @@ class TextTool(Tool):
             return False
         pos = self.context.scene_pos_from_event(event)
         item = self.context.item_at_event(event)
-        if item is not None and item.data(0) == "note":
+        if is_caption_at(item, pos):
             # Do not search through a foreground caption for a hidden atom.
             return True
         item_atom_id = None

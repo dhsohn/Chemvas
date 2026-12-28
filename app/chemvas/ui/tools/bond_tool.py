@@ -8,6 +8,7 @@ from PyQt6.QtGui import QColor, QFont, QPainterPath, QPen
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPathItem, QGraphicsSimpleTextItem
 
 from chemvas.shell.palette import PALETTE
+from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.insert.preview_scene_renderer import clear_scene_items
@@ -373,7 +374,7 @@ class BondTool(Tool):
         # A label can extend past the atom's pick radius and even into a
         # nearby bond's. Use the same visible label hit as hover.
         item = self.context.item_at_scene_pos(pos)
-        if item is not None and item.data(0) == "note":
+        if is_caption_at(item, pos):
             return None
         if isinstance(item, AtomLabelItem) and item.data(0) == "atom":
             atom_id = item.data(1)

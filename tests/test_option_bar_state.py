@@ -408,3 +408,48 @@ def test_bond_drag_resumes_after_leaving_note(window):
     assert (first.x, first.y, second.x, second.y) == pytest.approx((-20, 0, -20, 20))
     canvas.services.history_service.undo()
     assert snapshot() == before
+
+
+@pytest.mark.parametrize("tool", ["text", "bond", "benzene", "mark"])
+def test_structure_tools_do_not_edit_through_arrow_label(window, tool):
+    canvas = active_canvas_for_window(window)
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    service = canvas.services.scene_decoration_service
+    arrow = service.add_arrow(QPointF(-60, 0), QPointF(60, 0), "arrow")
+    assert service.set_arrow_labels(arrow, {"above": "THF"})
+    (label,) = arrow.childItems()
+    rect = label.sceneBoundingRect()
+    point = QPointF(rect.center().x(), rect.top() + 4)
+    atom = point - QPointF(0, 6)
+    canvas.services.structure_build_service.add_bond_between_points(
+        atom, atom + QPointF(40, 0), style="single", order=1
+    )
+    if tool == "mark":
+        canvas.services.tool_mode_controller.set_mark_kind("plus")
+    else:
+        _tool(window, tool)
+    if tool == "text":
+        window.findChild(QLineEdit, "atomInput").setText("Cl")
+    assert canvas.services.selection.item_at_scene_pos(point) is arrow
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(point))
+    assert not canvas.runtime_state.hover_preview_state.items
+    assert not canvas.runtime_state.insert_state.template_preview_items
+    _click(canvas, point)
+    assert snapshot() == before
+    history.verify_stack_snapshot(stacks)
+    if tool == "bond":
+        view = canvas.viewport()
+        button = Qt.MouseButton.LeftButton
+        QTest.mousePress(view, button, pos=canvas.mapFromScene(point - QPointF(20, 0)))
+        QTest.mouseRelease(view, button, pos=canvas.mapFromScene(point))
+        assert snapshot() == before
+        history.verify_stack_snapshot(stacks)
+    _click(canvas, QPointF(0, 60))
+    assert snapshot() != before
+    history.undo()
+    assert snapshot() == before

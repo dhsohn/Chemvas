@@ -13,6 +13,7 @@ from chemvas.features.insertion import (
 )
 from chemvas.ui.canvas.canvas_hit_testing_service import (
     choose_preferred_structure_hit,
+    is_caption_at,
 )
 from chemvas.ui.canvas.sheet_setup_access import scene_pos_in_sheet_for
 from chemvas.ui.insert.insert_commit_service import InsertCommitService
@@ -99,7 +100,7 @@ class InsertController:
 
     def template_insert_request(self, pos: QPointF) -> TemplateInsertRequest | None:
         item = self._template_item_at(pos)
-        if item is not None and item.data(0) == "note":
+        if is_caption_at(item, pos):
             return None
         atom_id, bond_id = self._template_structure_target_ids(pos, item)
         return build_template_insert_request(
@@ -193,7 +194,7 @@ class InsertController:
         request = self.template_insert_request(pos)
         if request is None:
             item = self._template_item_at(pos)
-            if item is not None and item.data(0) == "note":
+            if is_caption_at(item, pos):
                 self.clear_template_preview()
                 return
             self.cancel_template_insert()
