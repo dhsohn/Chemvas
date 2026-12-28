@@ -23,7 +23,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - A foreground note now shields the structure beneath it from atom
-  relabeling, bond clicks, ring insertion and structure hover shortcuts.
+  relabeling, bond clicks, ring insertion, charge and radical marks,
+  and structure hover shortcuts.
 
 - Clicking blank space near a bond with the Atom tool now places a new
   label without changing a nearby atom that was not highlighted.

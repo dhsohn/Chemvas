@@ -25,6 +25,9 @@ class MarkTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         pos = self.context.scene_pos_from_event(event)
+        item = self.context.item_at_event(event)
+        if item is not None and item.data(0) == "note":
+            return True
         atom_id = find_atom_for_mark_for(self.canvas, pos)
         if atom_id is not None:
             add_mark_for_atom_for(self.canvas, atom_id, pos)

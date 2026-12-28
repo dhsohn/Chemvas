@@ -722,3 +722,30 @@ def test_charge_shortcut_rejects_disabled_history_and_restores_exact_state(
     assert snapshot(canvas) == before
     assert canvas.runtime_state.mark_items() == items
     history.verify_stack_snapshot(stacks)
+
+
+@pytest.mark.parametrize("kind", ["plus", "circled_minus", "radical"])
+def test_mark_tool_does_not_change_atom_under_foreground_note(canvas, kind):
+    load(canvas)
+    note = canvas.services.note_controller.create_text_note(QPointF(-5, -8), "Caption")
+    canvas.services.tool_mode_controller.set_mark_kind(kind)
+    point = QPointF()
+    assert canvas.services.selection.item_at_scene_pos(point) is note
+    before = snapshot(canvas)
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    visible = QPointF(-20, 0)
+    canvas.services.hover.update_hover_highlight(visible)
+    assert canvas.runtime_state.hover_preview_state.atom_id == 0
+    canvas.services.hover.update_hover_highlight(point)
+    assert not canvas.runtime_state.hover_preview_state.items
+    assert canvas.runtime_state.hover_preview_state.atom_id is None
+    click(canvas, point)
+    assert snapshot(canvas) == before
+    assert history.capture_stack_snapshot() == stacks
+    canvas.services.hover.update_hover_highlight(visible)
+    assert canvas.runtime_state.hover_preview_state.atom_id == 0
+    click(canvas, visible)
+    (mark,) = canvas.runtime_state.mark_items()
+    assert mark.data(1)["atom_id"] == 0
+    assert_one_step_undo(canvas, before, snapshot(canvas))

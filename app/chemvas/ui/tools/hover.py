@@ -271,6 +271,10 @@ class HoverController:
         )
 
     def add_mark_hover_preview(self, pos: QPointF) -> None:
+        item = self.hit_testing_service.item_at_scene_pos(pos)
+        if item is not None and item.data(0) == "note":
+            self.clear_hover_highlight()
+            return
         kind = self.canvas.runtime_state.tool_settings_state.mark_kind
         atom_id = self.mark_scene_service.find_atom_for_mark(pos, kind=kind)
         center = self.mark_scene_service.mark_center_for_pointer(
