@@ -21,6 +21,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Conditions typed or pasted after a superscript ionic charge return to the
+  baseline in notes and arrow labels. Pasting a replacement charge and
+  conditions together keeps just the charge raised.
+
 - In notes and reaction labels, typing another digit immediately after
   formatting a formula extends its subscript. Following letters return to
   the baseline.

@@ -419,3 +419,67 @@ def test_composed_count_and_conditions_clear_preedit(qt_application, suffix):
     assert editor.label_value() == "P_{4}O_{1}"
     editor.redo()
     assert editor.label_value() == "P_{4}O_{10}" + suffix
+
+
+@pytest.mark.parametrize(
+    "label", ["NH_{4}^{+}", "SO_{4}^{2−}", "Fe^{3+}", "[Fe(CN)_{6}]^{3-}"]
+)
+@pytest.mark.parametrize("method", ["type", "paste", "ime", "newline"])
+def test_continue_after_ionic_charge(qt_application, label, method):
+    editor = ArrowLabelEditor("🧪 " + label)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    suffix = ", rt"
+    if method == "type":
+        QTest.keyClicks(editor, suffix)
+    elif method == "paste":
+        source = QMimeData()
+        source.setText(suffix)
+        editor.insertFromMimeData(source)
+    elif method == "ime":
+        suffix = "와 반응"
+        event = QInputMethodEvent()
+        event.setCommitString(suffix)
+        editor.inputMethodEvent(event)
+    else:
+        suffix = "\n"
+        QTest.keyClick(editor, Qt.Key.Key_Return)
+    expected = "🧪 " + label + suffix
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == "🧪 " + label
+    editor.redo()
+    assert editor.label_value() == expected
+
+
+def test_charge_typing_keeps_repeated_signs_and_unrelated_superscripts(qt_application):
+    for label, text, expected in [
+        ("Fe^{+}", "+", "Fe^{++}"),
+        ("x^{2}", "n", "x^{2n}"),
+        ("k^{obs}", ", rt", "k^{obs, rt}"),
+    ]:
+        editor = ArrowLabelEditor(label)
+        editor.moveCursor(QTextCursor.MoveOperation.End)
+        QTest.keyClicks(editor, text)
+        assert editor.label_value() == expected
+
+
+@pytest.mark.parametrize("label,start", [("SO_{4}^{2-}", 3), ("Fe^{3+}", 2)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_replace_charge_and_paste_conditions_in_one_edit(
+    qt_application, label, start, reverse
+):
+    editor = ArrowLabelEditor(label)
+    end = len(editor.toPlainText())
+    cursor = editor.textCursor()
+    cursor.setPosition(end if reverse else start)
+    cursor.setPosition(start if reverse else end, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    source = QMimeData()
+    source.setText("2+, 실온")
+    editor.insertFromMimeData(source)
+    expected = label.split("^")[0] + "^{2+}, 실온"
+    assert editor.label_value() == expected
+    editor.undo()
+    assert editor.label_value() == label
+    editor.redo()
+    assert editor.label_value() == expected

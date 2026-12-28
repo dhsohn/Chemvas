@@ -456,3 +456,49 @@ def test_actual_arrow_double_click_multiline_export_save_reopen_and_undo(
         child.document().firstBlock().layout().lineCount() == 2
         for child in restored.childItems()
     )
+
+
+def test_conditions_after_a_charge_survive_arrow_save_and_reopen(drawing, tmp_path):
+    _, canvas = drawing
+    canvas.services.tool_mode_controller.set_tool("arrow")
+    view = canvas.viewport()
+    start = canvas.mapFromScene(QPointF(-70, 0))
+    end = canvas.mapFromScene(QPointF(70, 0))
+    QTest.mousePress(view, Qt.MouseButton.LeftButton, pos=start)
+    QTest.mouseMove(view, end)
+    QTest.mouseRelease(view, Qt.MouseButton.LeftButton, pos=end)
+    canvas.services.tool_mode_controller.set_tool("select")
+
+    def drive(dialog):
+        above, _ = _fields(dialog)
+        above.setFocus()
+        QTest.keyClicks(above, "SO42-")
+        QTest.mouseClick(
+            dialog.findChild(QToolButton, "arrowLabelFormula"),
+            Qt.MouseButton.LeftButton,
+        )
+        cursor = above.textCursor()
+        cursor.setPosition(3)
+        cursor.movePosition(
+            QTextCursor.MoveOperation.End, QTextCursor.MoveMode.KeepAnchor
+        )
+        above.setTextCursor(cursor)
+        QTest.mouseClick(
+            dialog.findChild(QToolButton, "arrowLabelSuperscript"),
+            Qt.MouseButton.LeftButton,
+        )
+        QTest.keyClick(above, Qt.Key.Key_End)
+        QTest.keyClicks(above, ", rt")
+        QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
+
+    _drive_modal(
+        lambda: QTest.mouseDClick(
+            view, Qt.MouseButton.LeftButton, pos=canvas.mapFromScene(QPointF())
+        ),
+        drive,
+    )
+    session = canvas.services.canvas_document_session_service
+    path = tmp_path / "sulfate.cdxml"
+    assert session.save_to_file(str(path)) == []
+    session.apply_state(read_document(path).state)
+    assert session.snapshot_state()["arrows"][0]["labels"]["above"] == "SO_{4}^{2-}, rt"

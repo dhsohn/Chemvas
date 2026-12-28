@@ -1334,3 +1334,21 @@ def test_composed_note_count_clears_preedit_before_new_line(drawing):
     assert note.toHtml() == before
     _window_key(window, QKeySequence.StandardKey.Redo)
     assert note.toHtml() == after
+
+
+def test_note_conditions_after_a_charge_return_to_normal(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "NH4+")
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    _select(note, 3, 4)
+    _button(window, "Superscript the selected text")
+    _select(note, 4, 4)
+    before = note.toHtml()
+    QTest.keyClicks(canvas.viewport(), ", rt")
+    assert note.toPlainText() == "NH4+, rt"
+    alignment = QTextCharFormat.VerticalAlignment
+    assert _char_format(note, 2).verticalAlignment() == alignment.AlignSubScript
+    assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
+    assert _char_format(note, 4).verticalAlignment() == alignment.AlignNormal
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before

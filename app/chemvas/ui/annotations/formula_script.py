@@ -19,12 +19,15 @@ if TYPE_CHECKING:
 
 _SUBSCRIPT = QTextCharFormat.VerticalAlignment.AlignSubScript
 _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
+_CHARGE_SIGNS = "+−–-"
+_CHARGE = re.compile(rf"[0-9]*[{_CHARGE_SIGNS}]+")
+_ION_END = re.compile(rf"(?:[A-Z][a-z]?|[)\]]){_CHARGE.pattern}$")
 
 
 def reset_formula_typing(
     cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | str | None
 ) -> bool:
-    """Return to the baseline when continuing text after a formula count.
+    """Return to the baseline after a formula count or a signed ionic charge.
 
     Moving the caret back to MnO₂ restores Qt's subscript typing format.
     Leave it in place for more digits, selections and non-formula scripts.
@@ -32,7 +35,8 @@ def reset_formula_typing(
     if source is None or cursor.hasSelection():
         return False
     typing = cursor.charFormat()
-    if typing.verticalAlignment() != _SUBSCRIPT:
+    alignment = typing.verticalAlignment()
+    if alignment not in (_SUBSCRIPT, _SUPERSCRIPT):
         return False
     if isinstance(source, str):
         text = source
@@ -46,17 +50,29 @@ def reset_formula_typing(
         text = "\n"
     else:
         text = source.text()
-    if (
-        not text
-        or text[0].isdecimal()
-        or not (text[0].isprintable() or text[0].isspace())
-    ):
+    if not text or not (text[0].isprintable() or text[0].isspace()):
         return False
-    if not _in_or_after_formula_count(cursor):
+    if alignment == _SUBSCRIPT:
+        if text[0].isdecimal() or not _in_or_after_formula_count(cursor):
+            return False
+    elif text[0] in _CHARGE_SIGNS or not _after_ionic_charge(cursor):
         return False
     typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
     cursor.setCharFormat(typing)
     return True
+
+
+def _after_ionic_charge(cursor: QTextCursor) -> bool:
+    # Inspect the actual sign, since the toolbar can change the typing
+    # format independently of the preceding character.
+    prefix = QTextCursor(cursor.document())
+    prefix.setPosition(cursor.position())
+    if prefix.charFormat().verticalAlignment() != _SUPERSCRIPT:
+        return False
+    prefix.movePosition(
+        QTextCursor.MoveOperation.StartOfBlock, QTextCursor.MoveMode.KeepAnchor
+    )
+    return bool(_ION_END.search(prefix.selectedText()))
 
 
 def insert_formula_text(
@@ -101,28 +117,33 @@ def insert_formula_text(
         first = _on_count(probe)
         fmt = probe.charFormat()
         probe.setPosition(cursor.selectionEnd())
-        if not (before or first or _on_count(probe)):
-            return False
-        # A selected ionic charge next to a count has its own script.
-        if fmt.verticalAlignment() == _SUPERSCRIPT and all(
-            alignment == _SUPERSCRIPT for alignment in selected_alignments(cursor)
+        if (
+            fmt.verticalAlignment() == _SUPERSCRIPT
+            and (before or _after_ionic_charge(probe))
+            and all(
+                alignment == _SUPERSCRIPT for alignment in selected_alignments(cursor)
+            )
         ):
-            cursor.insertText(text, fmt)
-            return True
-        count = first and cursor.selectedText().isdecimal()
+            # Replace a charge independently of the preceding count, which
+            # may be absent (Fe³⁺). Leave other superscripts to the editor.
+            charge = _CHARGE.match(text)
+            split = charge.end() if charge else len(text)
+        elif before or first or _on_count(probe):
+            count = first and cursor.selectedText().isdecimal()
+            digits = re.match(r"\d+", text) if count else None
+            split = digits.end() if digits else 0
+        else:
+            return False
     else:
         # A leading digit in "0, rt" extends the preceding count.
-        if not text[0].isdecimal() or text.isdecimal() or not _on_count(cursor):
+        digits = re.match(r"\d+", text)
+        if not digits or digits.end() == len(text) or not _on_count(cursor):
             return False
         fmt = cursor.charFormat()
-        count = True
+        split = digits.end()
 
-    digits = re.match(r"\d+", text) if count else None
-    if not digits or digits.end() == len(text):
-        if (
-            not digits
-            and fmt.verticalAlignment() != QTextCharFormat.VerticalAlignment.AlignNormal
-        ):
+    if not split or split == len(text):
+        if not split:
             fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
         cursor.insertText(text, fmt)
         return True
@@ -134,9 +155,9 @@ def insert_formula_text(
             finish_preedit(QInputMethodEvent())
     cursor.beginEditBlock()
     try:
-        cursor.insertText(digits.group(), fmt)
+        cursor.insertText(text[:split], fmt)
         fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
-        cursor.insertText(text[digits.end() :], fmt)
+        cursor.insertText(text[split:], fmt)
     finally:
         cursor.endEditBlock()
     return True
