@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Right-clicking blank space or a different bond endpoint no longer
+  opens the menu for the last highlighted double bond.
+
 - Double-clicking a caption over an implicit carbon no longer selects
   the carbon along with the text.
 - The bond direction tool ignores atom clicks, which could reverse an

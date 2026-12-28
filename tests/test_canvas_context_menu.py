@@ -458,3 +458,33 @@ def test_cut_group_paste_here_and_reopen(drawing, tmp_path):
     restored = _state(canvas)
     for key in ("groups", "notes", "arrows", "model"):
         assert restored[key] == pasted[key]
+
+
+@pytest.mark.parametrize("blank", [True, False])
+def test_right_click_without_move_does_not_reuse_hovered_double_bond(drawing, blank):
+    _, canvas = drawing
+    canvas.services.scene_transform_controller.apply_bond_style(0, "double", 2)
+    canvas.services.structure_build_service.add_bond_between_points(
+        QPointF(60, -60), QPointF(100, -60), style="double", order=2
+    )
+    canvas.services.selection.clear()
+    before = _state(canvas)
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(BOND))
+    assert canvas.runtime_state.hover_preview_state.bond_id == 0
+    if blank:
+        assert _right_click(canvas, BLANK) == [
+            "Paste Here",
+            "Select All",
+            "Fit to Window",
+        ]
+        assert not _kinds(canvas)
+        history.verify_stack_snapshot(stacks)
+        assert _state(canvas) == before
+    else:
+        _right_click(canvas, QPointF(60, -60), "Outward")
+        assert canvas.model.bonds[0].style == "double"
+        assert canvas.model.bonds[1].style == "double_outer"
+        history.undo()
+        assert _state(canvas) == before

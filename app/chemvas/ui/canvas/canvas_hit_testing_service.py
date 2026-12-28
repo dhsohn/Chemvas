@@ -417,17 +417,11 @@ class CanvasHitTestingService:
         return bond_id, dist
 
     def bond_id_from_event(self, event) -> int | None:
-        hover_bond_id = self.canvas.runtime_state.hover_preview_state.bond_id
-        if hover_bond_id is not None:
-            return hover_bond_id
-        pos = self.scene_pos_from_event(event)
+        # A context click can precede the move that would refresh hover.
         return self.find_bond_near(
-            pos,
-            max(
-                self.canvas.renderer.style.bond_length_px * 0.35,
-                self.canvas.renderer.style.bond_length_px
-                * STRUCTURE_BOND_PICK_RADIUS_RATIO,
-            ),
+            self.scene_pos_from_event(event),
+            self.canvas.renderer.style.bond_length_px
+            * STRUCTURE_BOND_PICK_RADIUS_RATIO,
         )
 
 

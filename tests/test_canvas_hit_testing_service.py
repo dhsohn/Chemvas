@@ -304,7 +304,8 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
 
         self.assertEqual(service.nearest_atom_hit(QPointF(0.0, 0.0)), (1, 5.0))
         self.assertEqual(service.nearest_bond_hit(QPointF(5.0, 2.0)), (0, 2.5))
-        self.assertEqual(service.bond_id_from_event(object()), 7)
+        self.assertEqual(service.bond_id_from_event(object()), 0)
+        service.find_bond_near.assert_called_with(QPointF(3.0, 4.0), 10.56)
 
         canvas.runtime_state.hover_preview_state.bond_id = None
         service.find_bond_near.return_value = 2
