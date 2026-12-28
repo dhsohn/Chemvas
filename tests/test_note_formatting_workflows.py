@@ -1314,3 +1314,23 @@ def test_replace_note_charge_after_count(drawing):
     assert _char_format(note, 3).verticalAlignment() == alignment.AlignSuperScript
     _window_key(window, QKeySequence.StandardKey.Undo)
     assert note.toHtml() == before
+
+
+def test_composed_note_count_clears_preedit_before_new_line(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "P4O1")
+    _select(note, 4, 4)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    before = note.toHtml()
+    QApplication.sendEvent(canvas, QInputMethodEvent("0", []))
+    assert note.document().begin().layout().preeditAreaText() == "0"
+    commit = QInputMethodEvent()
+    commit.setCommitString("0, 실온\nTHF")
+    QApplication.sendEvent(canvas, commit)
+    assert not note.document().begin().layout().preeditAreaText()
+    assert note.toPlainText() == "P4O10, 실온\nTHF"
+    after = note.toHtml()
+    _window_key(window, QKeySequence.StandardKey.Undo)
+    assert note.toHtml() == before
+    _window_key(window, QKeySequence.StandardKey.Redo)
+    assert note.toHtml() == after

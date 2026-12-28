@@ -45,7 +45,7 @@ class TextInputMethod:
         if join:
             cursor.joinPreviousEditBlock()
         try:
-            if insert_formula_text(cursor, event):
+            if insert_formula_text(cursor, event, finish_preedit=deliver):
                 set_cursor(cursor)
                 event.accept()
             else:

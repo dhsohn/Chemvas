@@ -403,3 +403,19 @@ def test_replace_charge_after_count(
     assert editor.label_value() == original
     editor.redo()
     assert editor.label_value() == expected
+
+
+@pytest.mark.parametrize("suffix", [", 실온", ", 실온\nTHF"])
+def test_composed_count_and_conditions_clear_preedit(qt_application, suffix):
+    editor = ArrowLabelEditor("P_{4}O_{1}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    editor.inputMethodEvent(QInputMethodEvent("0", []))
+    event = QInputMethodEvent()
+    event.setCommitString("0" + suffix)
+    editor.inputMethodEvent(event)
+    assert editor.label_value() == "P_{4}O_{10}" + suffix
+    assert not editor.document().begin().layout().preeditAreaText()
+    editor.undo()
+    assert editor.label_value() == "P_{4}O_{1}"
+    editor.redo()
+    assert editor.label_value() == "P_{4}O_{10}" + suffix

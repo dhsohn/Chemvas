@@ -29,6 +29,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replacing a selected superscript charge immediately after a formula count
   keeps the charge raised in notes and reaction labels.
 
+- Committing a count and reaction conditions together through an input
+  method clears the composition preview, including across line breaks.
+
 - Editing long notes takes less work when many paragraphs share a style.
   Chemvas reuses recent style checks during each document conversion.
 

@@ -15,7 +15,7 @@ from chemvas.ui.annotations.text_selection import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Callable, Iterator
 
 _SUBSCRIPT = QTextCharFormat.VerticalAlignment.AlignSubScript
 _SUPERSCRIPT = QTextCharFormat.VerticalAlignment.AlignSuperScript
@@ -60,7 +60,10 @@ def reset_formula_typing(
 
 
 def insert_formula_text(
-    cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | str | None
+    cursor: QTextCursor,
+    source: QKeyEvent | QInputMethodEvent | QMimeData | str | None,
+    *,
+    finish_preedit: Callable[[QInputMethodEvent], None] | None = None,
 ) -> bool:
     """Handle plain replacements touching a formula count, in either direction."""
     if source is None or cursor.hasComplexSelection():
@@ -123,6 +126,12 @@ def insert_formula_text(
             fmt.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
         cursor.insertText(text, fmt)
         return True
+    # A mixed commit may move into another paragraph. End composition in
+    # its original block before our formatted insert bypasses Qt's commit.
+    if finish_preedit is not None:
+        layout = cursor.block().layout()
+        if layout is not None and layout.preeditAreaText():
+            finish_preedit(QInputMethodEvent())
     cursor.beginEditBlock()
     try:
         cursor.insertText(digits.group(), fmt)
