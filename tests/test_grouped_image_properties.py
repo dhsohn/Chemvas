@@ -273,3 +273,40 @@ def test_real_chooser_and_property_dialog_preserve_group(fresh_window, app, tmp_
     session.apply_state(read_document(path).state)
     assert session.snapshot_state() == resized
     assert resized["images"][1]["height"] == pytest.approx(137 * 40 / 81, abs=1e-12)
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Escape])
+def test_image_size_keyboard_accept_or_cancel(fresh_window, app, key):
+    window, canvas = fresh_window
+    panels, _ = _panels(canvas, count=1)
+    session = canvas.services.canvas_document_session_service
+    history = canvas.services.history_service
+    before = session.snapshot_state()
+    stack = history.capture_stack_snapshot()
+    closed = []
+
+    def edit():
+        dialog = app.activeModalWidget()
+        try:
+            assert isinstance(dialog, ImagePropertiesDialog)
+            for name, value in (("x", "-37"), ("width", "137")):
+                field = dialog.fields[name]
+                field.setFocus()
+                field.selectAll()
+                QTest.keyClicks(field, value)
+            QTest.keyClick(field, key)
+            closed.append(not dialog.isVisible())
+        finally:
+            if dialog is not None and dialog.isVisible():
+                dialog.reject()
+
+    QTimer.singleShot(0, edit)
+    _action(window).trigger()
+    assert closed == [True]
+    if key == Qt.Key.Key_Escape:
+        history.verify_stack_snapshot(stack)
+    else:
+        state = panels[0].image_state()
+        assert (state["x"], state["width"], state["height"]) == (-37, 137, 68.5)
+        history.undo()
+    assert session.snapshot_state() == before
