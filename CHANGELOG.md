@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Fast eraser strokes include the release point when the last pointer move
+  is skipped. A stationary click still erases only the top item.
+
 - A foreground note now shields the structure beneath it from atom
   relabeling, bond clicks and drags, ring insertion, charge and radical marks,
   and structure hover shortcuts.

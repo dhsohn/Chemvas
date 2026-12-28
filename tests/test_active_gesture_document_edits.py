@@ -764,3 +764,33 @@ def test_confirm_close_canvas_refuses_close_when_gesture_cancel_fails(
     canvas.services.history_service.verify_stack_snapshot(stacks)
     assert session.snapshot_state() != original
     release(canvas, end)
+
+
+@pytest.mark.parametrize("start_x", [0, -80, -150])
+def test_eraser_release_consumes_final_point_once(drawing, qt_errors, start_x):
+    _, canvas = drawing
+    canvas.services.structure_build_service.add_bond_between_points(
+        QPointF(), QPointF(20, 0), style="single", order=1
+    )
+    notes = canvas.services.note_controller
+    notes.create_text_note(QPointF(-5, -8), "End")
+    if start_x == -80:
+        notes.create_text_note(QPointF(-85, -8), "Start")
+    canvas.services.tool_mode_controller.set_tool("delete")
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    view = canvas.viewport()
+    button = Qt.MouseButton.LeftButton
+    QTest.mousePress(view, button, pos=canvas.mapFromScene(QPointF(start_x, 0)))
+    # A fast stroke can reach the endpoint without an intervening move.
+    QTest.mouseRelease(view, button, pos=canvas.mapFromScene(QPointF()))
+    after = snapshot()
+    assert after["notes"] == []
+    assert after["model"] == before["model"]
+    assert len(history.state.history) == count + 1
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after

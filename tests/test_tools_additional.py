@@ -1049,6 +1049,22 @@ class ToolsAdditionalTest(unittest.TestCase):
         tool.on_mouse_release(_Event(QPointF(3.0, 3.0)))
         self.assertEqual(canvas.deleted_atoms, [(1, False), (2, False), (3, False)])
 
+    def test_eraser_secondary_release_does_not_consume_or_finish_stroke(self):
+        canvas = _DeleteCanvas()
+        tool = DeleteTool(canvas, context=_tool_context_for(canvas))
+        canvas.item = None
+        tool.on_mouse_press(_Event(QPointF()))
+        canvas.item = _DataItem("atom", 5, scene_obj=canvas.scene())
+        end = QPointF(10, 0)
+        self.assertFalse(
+            tool.on_mouse_release(_Event(end, button=Qt.MouseButton.RightButton))
+        )
+        self.assertTrue(tool.has_active_gesture)
+        self.assertEqual(canvas.deleted_atoms, [])
+        self.assertTrue(tool.on_mouse_release(_Event(end)))
+        self.assertEqual(canvas.deleted_atoms, [(5, False)])
+        self.assertEqual(canvas.pushed_commands, ["atom-5"])
+
     def test_delete_tool_preserves_session_when_rollback_stays_active(self) -> None:
         canvas = _DeleteCanvas()
 

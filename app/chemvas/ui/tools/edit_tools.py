@@ -224,6 +224,11 @@ class DeleteTool(Tool):
             # An incomplete cancellation retains the session for an explicit
             # retry, not for publication by a delayed pointer release.
             return True
+        if event.button() != Qt.MouseButton.LeftButton:
+            return False
+        # Qt may coalesce the last move. The stationary-point guard keeps
+        # a click from erasing the item exposed by its own press.
+        self._erase_or_rollback(event)
         self._erasing = False
         if not self._changed:
             self._finish_active_session()
