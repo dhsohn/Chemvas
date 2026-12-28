@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Expand the atom label field when reopening long groups so the selected
+  text can be reviewed before replacement. Limit the dialog to the screen.
+
 - Keep Export and Cancel within reach on small screens and with larger fonts.
   The figure preview now uses a checkerboard to distinguish transparent areas
   from white without changing exported files.

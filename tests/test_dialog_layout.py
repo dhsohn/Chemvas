@@ -289,3 +289,21 @@ def test_export_fields_fit_their_widest_choice(window):
         dialog.reject()
 
     _drive(lambda: prompt_export_options(window), act)
+
+
+def test_atom_prompt_shows_the_selected_label_within_screen(window):
+    label = "CH3CH2O(CH2CH2O)12CH2CH2NHCOCH3"
+
+    def inspect(dialog):
+        field = dialog.focusWidget()
+        assert field.selectedText() == field.text()
+        assert dialog.width() <= dialog.screen().availableGeometry().width()
+        if field.text() == label:
+            assert field.width() > field.fontMetrics().horizontalAdvance(label)
+        dialog.accept()
+
+    for initial in (label, label * 50):
+        assert (
+            _drive(lambda initial=initial: prompt_atom_symbol(window, initial), inspect)
+            == initial
+        )
