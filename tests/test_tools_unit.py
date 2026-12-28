@@ -443,8 +443,8 @@ class _FakeSelectCanvas:
         self.history_service.state.redo_stack.clear()
         self.pushed_commands.append(command)
 
-    def update_handle_drag(self, handle, pos, pressed_state) -> None:
-        self.handle_drags.append((handle, pos, pressed_state))
+    def update_handle_drag(self, handle, pos, pressed_state, *, press_pos) -> None:
+        self.handle_drags.append((handle, pos, pressed_state, press_pos))
 
     def refresh_selection_outline(self) -> None:
         self.updated_outline += 1
@@ -985,6 +985,7 @@ class ToolsUnitTest(unittest.TestCase):
         tool._active_handle = handle
         tool._handle_target = target
         tool._handle_before_state = before_state
+        tool._handle_press_pos = QPointF(30.0, 0.0)
         arrows = canvas.render_context.arrows
         arrows.set_record(target, replace(arrows.record(target), end=(40.0, 10.0)))
         self.assertTrue(tool.on_mouse_release(_FakeEvent(QPointF(0.0, 0.0))))
@@ -1015,13 +1016,14 @@ class ToolsUnitTest(unittest.TestCase):
         tool._begin_drag_transaction()
         tool._active_handle = handle
         tool._handle_before_state = {"state": 1}
+        tool._handle_press_pos = QPointF(1.0, 2.0)
         event = _FakeEvent(QPointF(5.0, 6.0))
         self.assertTrue(tool.on_mouse_move(event))
         # Every frame gets the press-time state, not the previous frame's.
         self.assertTrue(tool.on_mouse_move(_FakeEvent(QPointF(7.0, 8.0))))
         self.assertEqual(
-            [(drag[0], drag[2]) for drag in canvas.handle_drags],
-            [(handle, {"state": 1}), (handle, {"state": 1})],
+            [(drag[0], drag[2], drag[3]) for drag in canvas.handle_drags],
+            [(handle, {"state": 1}, QPointF(1.0, 2.0))] * 2,
         )
 
         tool._cancel_handle_drag()

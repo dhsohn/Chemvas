@@ -230,8 +230,13 @@ class CanvasViewHandleHelpersTest(unittest.TestCase):
 
         controller = view.services.handle_controller
         pressed = {"kind": "curved_double", "start": (0, 0), "end": (9, 0)}
-        controller.update_handle_drag(scale_handle, QPointF(1.0, 2.0), pressed)
-        controller.update_handle_drag(rotate_handle, QPointF(3.0, 4.0), pressed)
+        orbital = {"kind": "orbital", "center": (2, 3), "scale": 2.5, "rotation": 30}
+        controller.update_handle_drag(
+            scale_handle, QPointF(1.0, 2.0), orbital, press_pos=QPointF(18, 3)
+        )
+        controller.update_handle_drag(
+            rotate_handle, QPointF(3.0, 4.0), orbital, press_pos=QPointF(2, -13)
+        )
         controller.update_handle_drag(curved_handle, QPointF(5.0, 6.0), pressed)
         controller.update_handle_drag(curved_start_handle, QPointF(7.0, 8.0), pressed)
         controller.update_handle_drag(curved_end_handle, QPointF(9.0, 10.0), pressed)
@@ -244,14 +249,14 @@ class CanvasViewHandleHelpersTest(unittest.TestCase):
         )
 
         mutation_service.update_orbital_scale.assert_called_once_with(
-            target, QPointF(1.0, 2.0)
+            target, QPointF(1.0, 2.0), press_pos=QPointF(18, 3), initial_scale=2.5
         )
         self.assertEqual(
             overlay_service.show_orbital_handles.call_args_list,
             [mock.call(target), mock.call(target)],
         )
         mutation_service.update_orbital_rotate.assert_called_once_with(
-            target, QPointF(3.0, 4.0)
+            target, QPointF(3.0, 4.0), press_pos=QPointF(2, -13), initial_rotation=30
         )
         mutation_service.update_curved_control.assert_called_once_with(
             target, QPointF(5.0, 6.0)

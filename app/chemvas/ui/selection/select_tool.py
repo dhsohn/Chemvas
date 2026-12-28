@@ -206,11 +206,13 @@ class SelectTool(SelectionDragMixin, Tool):
             return
         pressed_state = self._handle_before_state
         assert pressed_state is not None
+        press_pos = self._handle_press_pos
+        assert press_pos is not None
         token = self._require_drag_token()
         try:
             self._prepare_drag_mutation(token)
             self.context.update_handle_drag(
-                self._active_handle, scene_pos, pressed_state
+                self._active_handle, scene_pos, pressed_state, press_pos=press_pos
             )
             self._ensure_drag_owner(token, phase="updating its active handle")
             self._handle_last_pos = scene_pos

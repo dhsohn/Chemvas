@@ -19,6 +19,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Dragging an orbital handle starts from the current size and angle.
+  A small adjustment after resizing or rotating no longer resets the
+  size or turns the orbital by a quarter turn.
 - Extract Page and Replace Page ask for a different filename when an open
   drawing or its import source has moved but still uses the chosen path.
   This keeps a new extraction from opening an older drawing in its place.
