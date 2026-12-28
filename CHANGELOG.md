@@ -9,6 +9,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep arrow label actions in place when both editors show length warnings.
+
 - Expand the atom label field when reopening long groups so the selected
   text can be reviewed before replacement. Limit the dialog to the screen.
 
