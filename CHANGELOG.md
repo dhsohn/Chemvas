@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Suggest an unused copy name when a new drawing would otherwise default
+  to an existing CDXML file in the save folder.
+
 - Keep the window title and unsaved marker in sync with the active canvas
   when switching canvases or closing one.
 

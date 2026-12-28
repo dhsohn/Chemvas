@@ -140,7 +140,10 @@ def _suggested_dialog_path(directory: str, display_name: str, suffix: str) -> st
         if suffix == ".cdxml":
             return suggested_cdxml_copy_path(base + suffix, recovered.group().strip())
         suffix = recovered.group() + suffix
-    return base + suffix
+    suggestion = base + suffix
+    if suffix == ".cdxml" and os.path.lexists(suggestion):
+        return suggested_cdxml_copy_path(suggestion, "(copy)")
+    return suggestion
 
 
 def _save_failure_text(error: Exception, path: str) -> str:

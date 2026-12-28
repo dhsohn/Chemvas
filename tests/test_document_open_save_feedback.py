@@ -113,6 +113,28 @@ def test_untitled_drawing_suggests_its_name_in_documents_then_recent_folder(
     assert _open_folder(window) == str(recent)
 
 
+def test_untitled_save_skips_existing_names_without_binding_a_path(
+    window, tmp_path, monkeypatch
+):
+    _draw(window)
+    name = _name(window)
+    directory = tmp_path / "Documents"
+    original = directory / f"{name}.cdxml"
+    original.write_text("original")
+    copy = directory / f"{name} (copy).cdxml"
+    copy.write_text("copy")
+
+    save, svg, mol = _suggestions(window, monkeypatch)
+    assert Path(save) == directory / f"{name} (copy) 2.cdxml"
+    assert Path(svg).name == f"{name}.svg"
+    assert Path(mol).name == f"{name}.mol"
+    assert not Path(save).exists()
+    assert original.read_text() == "original"
+    assert copy.read_text() == "copy"
+    assert window.services.document_action_service.current_file_path(window) is None
+    assert _name(window) == name
+
+
 @pytest.mark.parametrize(
     ("name", "stem"),
     [
