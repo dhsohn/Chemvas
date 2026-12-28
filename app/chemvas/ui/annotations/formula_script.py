@@ -149,8 +149,7 @@ def subscript_formula_counts(cursor: QTextCursor) -> None:
 
     The words around a selection still decide what is a formula. Superscripts,
     such as a charge, stay. All changes are one step of the text's own Undo, and
-    text typed at a cursor after a count goes on in the normal position; an editor
-    has to take the cursor back for that.
+    the editor takes the cursor back so another digit can extend a count.
     """
     selection = QTextCursor(cursor)
     if not selection.hasSelection():
@@ -169,8 +168,16 @@ def subscript_formula_counts(cursor: QTextCursor) -> None:
     finally:
         work.endEditBlock()
     if not cursor.hasSelection():
-        if typing.verticalAlignment() == _SUBSCRIPT and _after_formula_count(cursor):
-            typing.setVerticalAlignment(QTextCharFormat.VerticalAlignment.AlignNormal)
+        # Read the formatted character, not the cached typing format.
+        # reset_formula_typing returns non-digits to the baseline.
+        probe = QTextCursor(cursor.document())
+        probe.setPosition(cursor.position())
+        if (
+            _on_count(probe)
+            and typing.verticalAlignment()
+            == QTextCharFormat.VerticalAlignment.AlignNormal
+        ):
+            typing.setVerticalAlignment(_SUBSCRIPT)
         cursor.setCharFormat(typing)
 
 

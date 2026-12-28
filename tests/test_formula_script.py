@@ -170,7 +170,7 @@ def test_formula_button_leaves_ionic_charges_in_korean_labels_alone(qt_applicati
 
 @pytest.mark.parametrize(
     ("typed", "expected"),
-    [("X", "H_{2}SO_{4}X"), ("\nX", "H_{2}SO_{4}\nX")],
+    [("0X", "H_{2}SO_{40}X"), ("X", "H_{2}SO_{4}X"), ("\nX", "H_{2}SO_{4}\nX")],
 )
 def test_text_typed_after_the_command_is_not_subscript(qt_application, typed, expected):
     editor = ArrowLabelEditor("H2SO4")

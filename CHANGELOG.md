@@ -19,6 +19,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- In notes and reaction labels, typing another digit immediately after
+  formatting a formula extends its subscript. Following letters return to
+  the baseline.
+
 - Editing long notes takes less work when many paragraphs share a style.
   Chemvas reuses recent style checks during each document conversion.
 

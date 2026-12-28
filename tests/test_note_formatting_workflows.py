@@ -940,13 +940,17 @@ def test_continuing_a_note_after_returning_to_a_formula(drawing, method):
     assert note.toPlainText() == "K2CO3"
 
 
-def test_pasted_conditions_after_an_extended_count_return_to_the_baseline(drawing):
+@pytest.mark.parametrize("move_caret", [False, True])
+def test_pasted_conditions_after_an_extended_count_return_to_the_baseline(
+    drawing, move_caret
+):
     window, canvas = drawing
     _controller, note = _note(drawing, "P4O1")
     _select(note, 4, 4)
     _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
-    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
-    QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
+    if move_caret:
+        QTest.keyClick(canvas.viewport(), Qt.Key.Key_Left)
+        QTest.keyClick(canvas.viewport(), Qt.Key.Key_Right)
     before = note.toHtml()
     try:
         QApplication.clipboard().setText("0, 2 equiv\nTHF, 20 min")
@@ -1255,3 +1259,20 @@ def test_size_popup_does_not_restore_an_inactive_or_disposed_editor(
         assert not note.format_popup_open
     if dismissal == "removed":
         scene.addItem(note)
+
+
+def test_extend_count_immediately_after_formula_button(drawing):
+    window, canvas = drawing
+    _, note = _note(drawing, "C1")
+    _select(note, 2, 2)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    QTest.keyClicks(canvas.viewport(), "2H")
+    assert note.toPlainText() == "C12H"
+    assert (
+        _char_format(note, 2).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignSubScript
+    )
+    assert (
+        _char_format(note, 3).verticalAlignment()
+        == QTextCharFormat.VerticalAlignment.AlignNormal
+    )
