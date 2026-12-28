@@ -4,7 +4,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QSignalBlocker
+from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -12,12 +12,15 @@ from PyQt6.QtWidgets import (
     QDialogButtonBox,
     QDoubleSpinBox,
     QFormLayout,
+    QFrame,
     QGraphicsView,
     QHBoxLayout,
     QPushButton,
+    QScrollArea,
     QSizePolicy,
     QSpinBox,
     QVBoxLayout,
+    QWidget,
 )
 
 from chemvas.domain.document.sheet import (
@@ -196,10 +199,21 @@ def _add_action_row(
 
 def _export_columns(
     dialog: QDialog,
-) -> tuple[QVBoxLayout, QFormLayout, FigureExportPreview]:
+) -> tuple[QVBoxLayout, QFormLayout, FigureExportPreview, QWidget]:
     root = dialog_column(dialog)
-    columns = QHBoxLayout()
-    root.addLayout(columns)
+    body = QWidget()
+    columns = QHBoxLayout(body)
+    columns.setContentsMargins(0, 0, 0, 0)
+    scroll = QScrollArea()
+    scroll.setFocusPolicy(Qt.FocusPolicy.NoFocus)
+    scroll.setFrameShape(QFrame.Shape.NoFrame)
+    scroll.setWidgetResizable(True)
+    scroll.setWidget(body)
+    viewport = scroll.viewport()
+    if viewport is not None:
+        viewport.setAutoFillBackground(False)
+    body.setAutoFillBackground(False)
+    root.addWidget(scroll)
     controls = QVBoxLayout()
     rows = form_rows()
     controls.addLayout(rows)
@@ -207,7 +221,7 @@ def _export_columns(
     columns.addLayout(controls, 1)
     preview_panel = FigureExportPreview()
     columns.addWidget(preview_panel)
-    return root, rows, preview_panel
+    return root, rows, preview_panel, body
 
 
 def _export_combo(name: str, options: Iterable[tuple[str, object]]) -> QComboBox:
@@ -223,7 +237,7 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
     dialog = QDialog(window)
     dialog.setWindowTitle("Export Figure")
     dialog.setStyleSheet(window.styleSheet())
-    root, rows, preview_panel = _export_columns(dialog)
+    root, rows, preview_panel, body = _export_columns(dialog)
 
     format_combo = _export_combo(
         "exportFormatCombo", ((label, fmt) for label, fmt, _suffix in EXPORT_FORMATS)
@@ -291,6 +305,28 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
 
     export_btn = _add_action_row(dialog, root, accept_label="Export")
 
+    # Leave room for the window frame. Keep actions outside the scrollable
+    # area so even very large system fonts cannot push Export off screen.
+    screen = window.screen() or dialog.screen()
+    assert screen is not None
+    available = screen.availableGeometry().size()
+    dialog.ensurePolished()
+    margins = root.contentsMargins()
+    width = available.width() - 20 - margins.left() - margins.right()
+    chrome = (
+        margins.top()
+        + margins.bottom()
+        + root.spacing()
+        + export_btn.sizeHint().height()
+    )
+    height = available.height() - 60 - chrome
+    # Allow for the preview heading, dimensions and a wrapped status message.
+    captions = 6 * dialog.fontMetrics().lineSpacing() + 24
+    preview_panel.fit_space(
+        width - body.minimumSizeHint().width() + preview_panel.image.width(),
+        height - captions,
+    )
+
     def update_preview() -> None:
         export_btn.setEnabled(
             preview_panel.update_options(
@@ -317,6 +353,14 @@ def prompt_export_options(window: MainWindowLike) -> FigureExportOptions | None:
     for check in (limits.height_check, limits.font_check):
         check.toggled.connect(update_preview)
     update_preview()
+    dialog.resize(
+        min(width, body.sizeHint().width()) + margins.left() + margins.right(),
+        min(
+            height,
+            max(body.sizeHint().height(), preview_panel.image.height() + captions),
+        )
+        + chrome,
+    )
 
     if dialog.exec() != QDialog.DialogCode.Accepted:
         return None

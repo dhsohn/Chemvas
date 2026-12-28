@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+
+- Keep Export and Cancel within reach on small screens and with larger fonts.
+  The figure preview now uses a checkerboard to distinguish transparent areas
+  from white without changing exported files.
+
 ## [0.36.0] - 2026-12-28
 
 ### Added

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import Qt
-from PyQt6.QtGui import QPixmap
+from PyQt6.QtGui import QColor, QPainter, QPixmap
 from PyQt6.QtWidgets import QLabel, QVBoxLayout, QWidget
 
 from chemvas.features.export import export_error_message, svg_viewport_size_points
@@ -19,6 +19,21 @@ from chemvas.ui.export.reviewed_cdxml_snapshot import canvas_figure_scene
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+def _show_transparency(pixmap: QPixmap) -> None:
+    """Paint behind the preview only, leaving the export image untouched."""
+    tile = QPixmap(20, 20)
+    tile.fill(QColor(PALETTE["surface_canvas"]))
+    with QPainter(tile) as painter:
+        shade = QColor(PALETTE["surface_desk"])
+        painter.fillRect(0, 0, 10, 10, shade)
+        painter.fillRect(10, 10, 10, 10, shade)
+    with QPainter(pixmap) as painter:
+        painter.setCompositionMode(
+            QPainter.CompositionMode.CompositionMode_DestinationOver
+        )
+        painter.drawTiledPixmap(painter.viewport(), tile)
 
 
 class FigureExportPreview(QWidget):
@@ -44,6 +59,12 @@ class FigureExportPreview(QWidget):
         self.note = secondary_label()
         layout.addWidget(self.note)
         layout.addStretch(1)
+
+    def fit_space(self, width: int, height: int) -> None:
+        width = max(200, min(self.image.width(), width))
+        self.image.setFixedSize(width, max(140, min(self.image.height(), height)))
+        self.dimensions.setFixedWidth(width)
+        self.note.setFixedWidth(width)
 
     def update_options(
         self,
@@ -103,12 +124,14 @@ class FigureExportPreview(QWidget):
             )
             ratio = self.devicePixelRatioF()
             pixmap = QPixmap.fromImage(image).scaled(
-                round(360 * ratio),
-                round(260 * ratio),
+                round((self.image.width() - 20) * ratio),
+                round((self.image.height() - 20) * ratio),
                 Qt.AspectRatioMode.KeepAspectRatio,
                 Qt.TransformationMode.SmoothTransformation,
             )
             pixmap.setDevicePixelRatio(ratio)
+            if background == "transparent":
+                _show_transparency(pixmap)
             self.image.setPixmap(pixmap)
             self.note.setText(
                 "Minimum font size checked on export." if min_font_check else ""
