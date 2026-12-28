@@ -6,6 +6,10 @@ from PyQt6.QtCore import QPointF, Qt
 
 from chemvas.domain.document import atom_shows_itself
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
+from chemvas.ui.canvas.pick_radius_access import (
+    STRUCTURE_BOND_PICK_RADIUS_RATIO,
+    atom_pick_radius_for,
+)
 from chemvas.ui.dialogs.atom_label_prompt import prompt_atom_symbol
 from chemvas.ui.molecule.atom_label_access import (
     add_labelled_atom_for,
@@ -36,8 +40,6 @@ class TextTool(Tool):
         if event.button() != Qt.MouseButton.LeftButton:
             return False
         pos = self.context.scene_pos_from_event(event)
-        pick_radius = self.canvas.renderer.style.bond_length_px * 0.9
-        bond_pick_radius = self.canvas.renderer.style.bond_length_px * 0.6
         item = self.context.item_at_event(event)
         item_atom_id = None
         if item is not None and item.data(0) == "atom":
@@ -48,8 +50,16 @@ class TextTool(Tool):
         nearby_atom_id = None
         hover_state = self.canvas.runtime_state.hover_preview_state
         if hover_state.atom_id is None and item_atom_id is None:
-            nearby_bond_id = self.context.find_bond_near(pos, bond_pick_radius)
-            nearby_atom_id = self.context.find_atom_near(pos.x(), pos.y(), pick_radius)
+            # A press can arrive without a preceding mouse move. Use the
+            # hover distances so blank space cannot relabel a nearby atom.
+            nearby_bond_id = self.context.find_bond_near(
+                pos,
+                self.canvas.renderer.style.bond_length_px
+                * STRUCTURE_BOND_PICK_RADIUS_RATIO,
+            )
+            nearby_atom_id = self.context.find_atom_near(
+                pos.x(), pos.y(), atom_pick_radius_for(self.canvas)
+            )
         target = resolve_text_tool_target(
             self.canvas.model,
             pos=(pos.x(), pos.y()),

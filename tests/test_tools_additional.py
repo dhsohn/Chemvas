@@ -182,7 +182,9 @@ class _TextCanvas:
 
     def __init__(self) -> None:
         self.drag_mode = None
-        self.renderer = SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0))
+        self.renderer = SimpleNamespace(
+            style=SimpleNamespace(bond_length_px=20.0, bond_line_width=1.0)
+        )
         self.item = None
         self.bond_near = None
         self.find_atom_result = None

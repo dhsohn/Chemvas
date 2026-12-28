@@ -253,7 +253,9 @@ class _SelectCanvas:
 
 class _TextCanvas:
     def __init__(self) -> None:
-        self.renderer = SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0))
+        self.renderer = SimpleNamespace(
+            style=SimpleNamespace(bond_length_px=20.0, bond_line_width=1.0)
+        )
         self.runtime_state = SimpleNamespace(hover_preview_state=HoverState())
         self.item = _Item("atom", "not-an-int")
         self.nearby_bond_calls = []

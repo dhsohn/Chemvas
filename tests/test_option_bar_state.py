@@ -14,6 +14,7 @@ from PyQt6.QtWidgets import (
 )
 
 from chemvas.bootstrap.main_window import build_main_window
+from chemvas.ui.canvas.input_view_access import set_zoom_for
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from tests.gui_workflow_support import _click, _tool
 
@@ -233,3 +234,46 @@ def test_ring_options_draw_a_flat_cyclohexane(window):
     assert (state.template_ring_size, state.template_ring_style) == (6, "regular")
     assert buttons[(6, "regular")].isChecked()
     assert not buttons[(6, "benzene")].isChecked()
+
+
+@pytest.mark.parametrize(
+    "dx,dy,expected",
+    [
+        (0.0, 0.0, ["Cl", "C"]),
+        (0.75, 0.15, ["C", "Cl"]),
+        (0.5, 0.575, ["C", "C", "Cl"]),
+        (0.0, 0.7, ["C", "C", "Cl"]),
+    ],
+)
+def test_atom_tool_click_matches_structure_highlight(window, dx, dy, expected):
+    canvas = active_canvas_for_window(window)
+    _tool(window, "bond")
+    _click(canvas, QPointF())
+    set_zoom_for(canvas, 4)
+    canvas.centerOn(0, 0)
+    first, second = canvas.model.atoms.values()
+    direction = QPointF(second.x - first.x, second.y - first.y)
+    point = (
+        QPointF(first.x, first.y)
+        + dx * direction
+        + dy * QPointF(-direction.y(), direction.x())
+    )
+    _tool(window, "text")
+    field = window.findChild(QLineEdit, "atomInput")
+    field.setFocus()
+    field.selectAll()
+    QTest.keyClicks(field, "Cl")
+    QTest.keyClick(field, Qt.Key.Key_Return)
+    QTest.mouseMove(canvas.viewport(), canvas.mapFromScene(point))
+    hit = canvas.services.selection.preferred_structure_hit_at_scene_pos(point)
+    assert (hit is None) == (len(expected) == 3)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    _click(canvas, point)
+    assert [atom.element for atom in canvas.model.atoms.values()] == expected
+    after = snapshot()
+    history = canvas.services.history_service
+    history.undo()
+    assert snapshot() == before
+    history.redo()
+    assert snapshot() == after

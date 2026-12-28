@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Clicking blank space near a bond with the Atom tool now places a new
+  label without changing a nearby atom that was not highlighted.
+
 - Image Properties keeps the original aspect ratio at the size limits and
   saves the calculated dimension without rounding it to the displayed value.
   Returning to the original size no longer discards Redo through rounding.
