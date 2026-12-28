@@ -7,6 +7,8 @@ from typing import TYPE_CHECKING, Any, override
 from PyQt6.QtCore import QSize, Qt
 from PyQt6.QtGui import QAction, QActionGroup, QFont
 from PyQt6.QtWidgets import (
+    QFrame,
+    QLabel,
     QMenu,
     QSizePolicy,
     QToolBar,
@@ -34,7 +36,9 @@ if TYPE_CHECKING:
 
 _TOOLBAR_ROW_REGULAR_GAP = 2
 _TOOLBAR_ROW_GROUP_GAP = 20
-_TOOLBAR_ROW_GROUP_GAP_AFTER = frozenset(
+_TOOLBAR_ROW_CAPTIONS = ("Edit", "Structure", "Symbols", "Style")
+_TOOLBAR_ROW_CAPTION_HEIGHT = 18
+_TOOLBAR_ROW_GROUP_GAP_AFTER = tuple(
     last - 1 for last in accumulate(len(group) for group in TOOLBAR_TOOL_GROUPS)
 )
 _TOOLBAR_ROW_MIN_BUTTON_WIDTH = 26
@@ -44,7 +48,10 @@ _LABELED_TOOLBAR_STYLE = (
     TOOLBAR_BUTTON_STYLE
     + "QToolBar#topRoleToolbar { spacing: 2px; padding: 1px 4px; }"
     + "QToolBar::separator { margin: 7px 3px; }"
-    + "QToolButton { padding: 0px 2px; font-size: 11px; font-weight: 400; }"
+    + "QLabel#toolbarStage { color: #2f6f6b; font-size: 11px; font-weight: 600;"
+    + " background: transparent; padding: 0; margin: 0; }"
+    + "QFrame#toolbarDivider { background: #d8e0e0; border: none; }"
+    + "QToolButton { padding: 0; font-size: 11px; font-weight: 400; }"
 )
 
 _NOTE_TOOL_MENU_BUTTON_STYLE = (
@@ -85,6 +92,13 @@ class _ToolButtonRow(QWidget):
         self.setFixedHeight(42)
         for button in buttons:
             button.setParent(self)
+        self._captions = [QLabel(text, self) for text in _TOOLBAR_ROW_CAPTIONS]
+        for label in self._captions:
+            label.setObjectName("toolbarStage")
+            label.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self._dividers = [QFrame(self) for _ in self._captions[1:]]
+        for divider in self._dividers:
+            divider.setObjectName("toolbarDivider")
         self._refresh_natural_widths()
 
     def _gap_after_index(self, index: int) -> int:
@@ -128,15 +142,38 @@ class _ToolButtonRow(QWidget):
                 previous = allocated
         return widths, gaps
 
+    def _layout_groups(self, widths: list[int], gaps: list[int]) -> int:
+        height = _TOOLBAR_ROW_CAPTION_HEIGHT
+        show = _TOOLBAR_ROW_GROUP_GAP in gaps
+        start = x = 0
+        for index, (label, end) in enumerate(
+            zip(self._captions, _TOOLBAR_ROW_GROUP_GAP_AFTER, strict=True)
+        ):
+            width = sum(widths[start : end + 1]) + sum(gaps[start:end])
+            label.setGeometry(x, 0, width, height)
+            if label.sizeHint().width() > width or label.sizeHint().height() > height:
+                show = False
+            if end < len(gaps):
+                x += width + gaps[end]
+                self._dividers[index].setGeometry(x - gaps[end] // 2, height + 9, 1, 24)
+            start = end + 1
+
+        for widget in (*self._captions, *self._dividers):
+            widget.setVisible(show)
+        return height if show else 0
+
     def _apply_layout(self) -> None:
         if not self._buttons:
             return
         self._refresh_natural_widths()
         available = max(0, self.width())
         widths, gaps = self._layout_widths_and_gaps(available)
+        y = self._layout_groups(widths, gaps)
+        if self.height() != y + 42:
+            self.setFixedHeight(y + 42)
         x = 0
         for index, button in enumerate(self._buttons):
-            button.setGeometry(x, 0, widths[index], 42)
+            button.setGeometry(x, y, widths[index], 42)
             if index < len(gaps):
                 x += widths[index] + gaps[index]
             else:
@@ -146,7 +183,7 @@ class _ToolButtonRow(QWidget):
     def sizeHint(self) -> QSize:
         self._refresh_natural_widths()
         gap_total = sum(self._gap_after_index(i) for i in range(len(self._buttons) - 1))
-        return QSize(sum(self._natural_widths) + gap_total, 42)
+        return QSize(sum(self._natural_widths) + gap_total, self.height())
 
     @override
     def showEvent(self, event: QShowEvent | None) -> None:

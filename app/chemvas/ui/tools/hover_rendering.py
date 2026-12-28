@@ -3,7 +3,7 @@ from __future__ import annotations
 from typing import TYPE_CHECKING, Any
 
 from PyQt6.QtCore import QPointF, QRectF, Qt
-from PyQt6.QtGui import QColor, QPen
+from PyQt6.QtGui import QColor, QPainterPath, QPainterPathStroker, QPen
 from PyQt6.QtWidgets import (
     QAbstractGraphicsShapeItem,
     QGraphicsEllipseItem,
@@ -81,6 +81,42 @@ def build_bond_hover_indicator(
     )
 
 
+def build_delete_hover_indicator(parts: Sequence[QGraphicsItem]) -> QGraphicsPathItem:
+    """Outline the scene geometry of one erase target, including its labels."""
+    outline = QPainterPath()
+    stroker = QPainterPathStroker()
+    stroker.setWidth(4.0)
+    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
+    stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+    z = ATOM_HOVER_Z
+    for part in parts:
+        z = max(z, part.zValue() + 1.0)
+        # Trace orbital lobes directly, skipping the group's rectangular bounds.
+        children = part.childItems()
+        if part.data(0) != "orbital" or not children:
+            children.append(part)
+        for item in children:
+            if not item.isVisible():
+                continue
+            if (
+                isinstance(item, QGraphicsPathItem)
+                and item.brush().style() == Qt.BrushStyle.NoBrush
+            ):
+                # Filling an open curve implicitly closes it with a chord.
+                path = item.mapToScene(item.path())
+                shape = stroker.createStroke(path)
+            else:
+                path = item.mapToScene(item.shape())
+                shape = path.united(stroker.createStroke(path))
+            outline = outline.united(shape)
+
+    indicator = QGraphicsPathItem(outline)
+    _apply_indicator_style(indicator, QColor(220, 38, 38), QColor(220, 38, 38, 0))
+    indicator.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+    indicator.setZValue(z)
+    return indicator
+
+
 def add_hover_preview_items(
     scene: QGraphicsScene,
     items: Sequence[QGraphicsItem],
@@ -144,6 +180,7 @@ __all__ = [
     "add_hover_preview_items",
     "build_atom_hover_indicator",
     "build_bond_hover_indicator",
+    "build_delete_hover_indicator",
     "build_label_hover_indicator",
     "clear_hover_items",
 ]

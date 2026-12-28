@@ -110,6 +110,16 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
                     60,
                 )
 
+    def _assert_caption_band(self, bar: QToolBar, *, wide: bool) -> int:
+        captions = bar.findChildren(QLabel, "toolbarStage")
+        self.assertEqual(len(captions), 4)
+        visible = sum(label.isVisible() for label in captions)
+        self.assertIn(visible, (0, 4))
+        if wide:
+            self.assertEqual(visible, 4)
+        self.assertLessEqual(bar.height(), 68 if visible else 50)
+        return 18 if visible else 0
+
     def test_toolbar_rows_respect_minimum_toolbar_thickness(self) -> None:
         self.window.resize(1320, 560)
         self.window.show()
@@ -129,7 +139,7 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
         self.assertCountEqual(
             self.window.findChildren(QToolBar), [panel_bar, options_bar]
         )
-        self.assertLessEqual(panel_bar.height(), 50)
+        self._assert_caption_band(panel_bar, wide=True)
         # Options must be allowed to grow for Qt's overflow extension rows.
         self.assertGreaterEqual(options_bar.height(), TOOLBAR_THICKNESS)
         self.assertGreater(options_bar.maximumHeight(), options_bar.height())
@@ -266,7 +276,7 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
     def test_toolbar_stays_in_one_row_without_hiding_tools(self) -> None:
         self.window.show()
         bar = self.window.findChild(QToolBar, "topRoleToolbar")
-        for width in (800, 520, 1320):
+        for width in (800, 700, 520, 1320):
             self.window.resize(width, 560)
             for _ in range(3):
                 self.app.processEvents()
@@ -277,17 +287,20 @@ class MainWindowToolbarActionsTest(unittest.TestCase):
                 for button in bar.findChildren(QToolButton)
                 if button.objectName().startswith("toolButton_")
             ]
-            self.assertEqual(len(buttons), 13)
-            self.assertIsNone(bar.findChild(QToolButton, "toolButton_delete"))
+            self.assertEqual(len(buttons), 14)
+            self.assertIs(
+                buttons[1].defaultAction(),
+                self.window.ui_references.tool_actions["delete"],
+            )
             for button in buttons:
                 self.assertTrue(button.isVisible())
                 rect = button.rect().translated(button.mapTo(bar, QPoint()))
                 self.assertTrue(bar.rect().contains(rect))
-            self.assertEqual({button.y() for button in buttons}, {0})
+            expected_y = self._assert_caption_band(bar, wide=width == 1320)
+            self.assertEqual({button.y() for button in buttons}, {expected_y})
             self.assertTrue(all(button.width() >= 26 for button in buttons))
             for left, right in pairwise(buttons):
                 self.assertLess(left.geometry().right(), right.x())
-            self.assertLessEqual(bar.height(), 50)
 
     def test_ring_action_shows_template_icon_buttons_and_routes_current_canvas(
         self,

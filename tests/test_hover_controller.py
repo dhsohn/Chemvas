@@ -9,11 +9,13 @@ import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPointF, QRectF
+from PyQt6.QtCore import QPointF, QRectF, Qt
+from PyQt6.QtGui import QPainterPath
 from PyQt6.QtWidgets import (
     QApplication,
     QGraphicsEllipseItem,
     QGraphicsLineItem,
+    QGraphicsPathItem,
     QGraphicsRectItem,
     QGraphicsScene,
     QGraphicsTextItem,
@@ -162,6 +164,100 @@ def test_indicator_methods_track_valid_atom_and_bond_geometry_only() -> None:
     assert bond_indicator.scene() is harness.scene
     assert atom_indicator.rect() == QRectF(15.0, 5.0, 10.0, 10.0)
     assert bond_indicator.rect() == QRectF(5.6, 0.6, 8.8, 8.8)
+
+
+def test_delete_hover_tracks_arrow_without_changing_pick_or_document() -> None:
+    from tests.canvas_factory import build_canvas_view
+
+    canvas = build_canvas_view()
+    try:
+        services = canvas.services
+        services.scene_decoration_service.add_arrow(
+            QPointF(10, 10), QPointF(90, 90), "arrow"
+        )
+        services.tool_mode_controller.set_tool("delete")
+        assert services.tool_controller.hover_tool_name() == "delete"
+        pos = QPointF(50, 50)
+        pick = services.tool_controller.context.item_at_scene_pos
+        arrow = pick(pos)
+        assert arrow is not None and arrow.data(0) == "arrow"
+        session = services.canvas_document_session_service
+        before = session.snapshot_state()
+
+        services.hover.update_hover_highlight(pos)
+        (preview,) = canvas.runtime_state.hover_preview_state.items
+        assert isinstance(preview, QGraphicsPathItem)
+        assert preview.acceptedMouseButtons() == Qt.MouseButton.NoButton
+        assert preview.pen().color().red() > preview.pen().color().green()
+        assert preview.path().contains(pos)
+        assert not preview.path().contains(QPointF(15, 85))
+        assert pick(pos) is arrow
+        assert session.snapshot_state() == before
+
+        services.tool_mode_controller.set_tool("select")
+        services.hover.update_hover_highlight(pos)
+        assert preview.scene() is None
+    finally:
+        canvas.close()
+
+
+def test_delete_hover_follows_press_target_and_clears_on_handle() -> None:
+    model = MoleculeModel()
+    atom_id = model.add_atom("C", 10, 10)
+    bond_id = model.add_bond(atom_id, model.add_atom("C", 50, 50))
+    harness = _build_harness(model=model, active_tool_name="delete")
+    atom = harness.scene.addEllipse(7, 7, 6, 6)
+    atom.setData(0, "atom")
+    atom.setData(1, atom_id)
+    bond = harness.scene.addLine(10, 10, 50, 50)
+    bond.setData(0, "bond")
+    bond.setData(1, bond_id)
+    note = harness.scene.addText("caption")
+    note.setData(0, "note")
+    handle = harness.scene.addRect(8, 8, 4, 4)
+    handle.setData(0, "handle")
+    harness.hit_testing_service.item_at_scene_pos.side_effect = [
+        atom,
+        bond,
+        note,
+        handle,
+    ]
+    update = harness.controller.update_hover_highlight
+    pos = QPointF(10, 10)
+    update(pos)
+    assert harness.state.atom_id == atom_id
+    update(pos)
+    assert harness.state.atom_id is None
+    assert harness.state.bond_id == bond_id
+    (outline,) = harness.state.items
+    assert isinstance(outline, QGraphicsPathItem)
+    assert outline.path().contains(QPointF(30, 30))
+    assert not outline.path().contains(QPointF(10, 50))
+    update(pos)
+    assert outline.scene() is None
+    assert harness.state.bond_id is None
+    assert len(harness.state.items) == 1
+    update(pos)
+    assert harness.state == HoverState()
+    harness.selection_controller.preferred_structure_hit_at_scene_pos.assert_not_called()
+
+
+def test_delete_hover_does_not_close_transformed_open_curve() -> None:
+    harness = _build_harness(active_tool_name="delete")
+    path = QPainterPath(QPointF(0, 0))
+    path.quadTo(40, 80, 80, 0)
+    arrow = harness.scene.addPath(path)
+    arrow.setData(0, "arrow")
+    arrow.setPos(10, 10)
+    pen = arrow.pen()
+    harness.hit_testing_service.item_at_scene_pos.return_value = arrow
+    harness.controller.update_hover_highlight(QPointF(50, 50))
+    (preview,) = harness.state.items
+    assert isinstance(preview, QGraphicsPathItem)
+    assert preview.path().contains(QPointF(50, 50))
+    assert not preview.path().contains(QPointF(50, 10))
+    assert arrow.path() == path
+    assert arrow.pen() == pen
 
 
 def test_mark_preview_uses_required_collaborators_and_skips_duplicate() -> None:
