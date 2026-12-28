@@ -22,6 +22,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Double-clicking an arrow label near a bond opens the clicked label
+  field without selecting the nearby bond.
+
 - Right-clicking a visible atom label now targets the atom even at a
   double-bond endpoint or when a neighboring bond was selected.
 

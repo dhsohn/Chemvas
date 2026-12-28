@@ -314,20 +314,47 @@ def test_new_multiline_edges_are_preserved_and_whitespace_only_removes_label(
 
 
 @pytest.mark.parametrize(
-    "side,vertical", [("above", False), ("below", False), ("below", True)]
+    "side, end, nearby_bond",
+    [
+        ("above", QPointF(60, 0), False),
+        ("below", QPointF(60, 0), False),
+        ("below", QPointF(0, 60), False),
+        ("above", QPointF(-60, 0), True),
+        ("below", QPointF(60, 0), True),
+        ("below", QPointF(0, -60), True),
+    ],
 )
-def test_double_click_edit_replaces_only_the_clicked_label(drawing, side, vertical):
+def test_double_click_edit_replaces_only_the_clicked_label(
+    drawing, side, end, nearby_bond
+):
     _window, canvas = drawing
     canvas.services.tool_mode_controller.set_tool("select")
     service = canvas.services.scene_decoration_service
-    end = QPointF(0, 60) if vertical else QPointF(60, 0)
     arrow = service.add_arrow(-end, end, "arrow")
     labels = {"above": "K_{2}CO_{3} · Δ\nTHF, 25 °C", "below": "2 h, 87%\n± 1% ee"}
     assert service.set_arrow_labels(arrow, labels)
+    child = next(item for item in arrow.childItems() if item.data(1) == side)
+    rect = child.sceneBoundingRect()
+    point = rect.center()
+    if nearby_bond:
+        # The bond's pick margin overlaps the caption, but its ink does not.
+        direction = 1 if point.y() > 0 else -1
+        y = (rect.bottom() if direction == 1 else rect.top()) + direction * 2
+        canvas.services.structure_build_service.add_bond_between_points(
+            QPointF(point.x() - 20, y),
+            QPointF(point.x() + 20, y),
+            style="single",
+            order=1,
+        )
+        point.setY(y - direction * 6)
+        assert child.contains(child.mapFromScene(point))
+        assert (
+            canvas.services.selection.preferred_structure_item_at_scene_pos(point)
+            is arrow
+        )
     snapshot = canvas.services.canvas_document_session_service.snapshot_state
     before = snapshot()
-    child = next(item for item in arrow.childItems() if item.data(1) == side)
-    pos = canvas.mapFromScene(child.sceneBoundingRect().center())
+    pos = canvas.mapFromScene(point)
 
     def replace(dialog):
         field = dialog.focusWidget()

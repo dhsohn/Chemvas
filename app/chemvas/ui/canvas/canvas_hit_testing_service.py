@@ -23,6 +23,7 @@ from chemvas.features.selection import (
 from chemvas.features.selection import (
     choose_preferred_structure_hit as choose_hit_from_candidates,
 )
+from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.canvas.graphics_items import AtomDotItem
 from chemvas.ui.canvas.pick_radius_access import (
     STRUCTURE_BOND_PICK_RADIUS_RATIO,
@@ -37,6 +38,20 @@ from chemvas.ui.canvas.spatial_index_state import (
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+def arrow_label_side_at(item, pos: QPointF) -> str | None:
+    """Recover the clicked field from its parent, including reversed arrows."""
+    if item is None or item.data(0) not in VALID_ARROW_KINDS:
+        return None
+    for child in item.childItems():
+        if (
+            child.data(0) == ARROW_LABEL_ROLE
+            and child.isVisible()
+            and child.contains(child.mapFromScene(pos))
+        ):
+            return child.data(1)
+    return None
 
 
 def choose_preferred_structure_hit(
@@ -107,7 +122,7 @@ class CanvasHitTestingService:
         bond_item = None
         ring_item = None
         other_item = None
-        foreground_note = None
+        foreground_caption = None
         for item in scene_items_at_pos_for_canvas(self.canvas, pos):
             if item in self.canvas.runtime_state.hover_preview_state.items:
                 continue
@@ -116,7 +131,8 @@ class CanvasHitTestingService:
                 continue
             if kind in {"note_box", "note_select"}:
                 continue
-            if kind == "arrow_label":
+            is_caption = kind in {"note", ARROW_LABEL_ROLE}
+            if kind == ARROW_LABEL_ROLE:
                 # A label is part of its arrow: picking it picks the arrow.
                 parent = item.parentItem()
                 if parent is None:
@@ -149,7 +165,7 @@ class CanvasHitTestingService:
                 ring_item = item
                 continue
             if (
-                kind == "note"
+                is_caption
                 and all(
                     candidate is None
                     for candidate in (mark_item, bond_item, other_item)
@@ -162,7 +178,7 @@ class CanvasHitTestingService:
                     )
                 )
             ):
-                foreground_note = item
+                foreground_caption = item
             if other_item is None:
                 other_item = item
         handle_item = self._handle_at(handle_items, pos) if handle_items else None
@@ -172,11 +188,11 @@ class CanvasHitTestingService:
             # priority below outrank them makes arrow endpoints and resize
             # grips unreachable wherever they touch the structure.
             return handle_item
-        if foreground_note is not None:
-            # The descending Qt stack puts this note above any structure ink
+        if foreground_caption is not None:
+            # The descending Qt stack puts this caption above any structure ink
             # at the pointer. Invisible carbon hit targets and nearby-bond
             # margins must not let an edit reach through the visible caption.
-            return foreground_note
+            return foreground_caption
         if mark_item is not None:
             # Explicit mark actions must still reach a glyph placed exactly
             # on an atom. Ordinary selection keeps its distance-based choice.
@@ -425,4 +441,4 @@ class CanvasHitTestingService:
         )
 
 
-__all__ = ["CanvasHitTestingService"]
+__all__ = ["CanvasHitTestingService", "arrow_label_side_at"]

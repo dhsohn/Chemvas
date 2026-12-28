@@ -14,7 +14,7 @@ from chemvas.features.rendering import (
     style_for_double_position,
 )
 from chemvas.features.selection import DIRECT_SELECT_OBJECT_KINDS
-from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
+from chemvas.ui.canvas.canvas_hit_testing_service import arrow_label_side_at
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.input_view_access import (
@@ -440,18 +440,8 @@ class CanvasPointerController:
         item = self.hit_testing_service.item_at_event(event)
         if item is None or item.data(0) not in VALID_ARROW_KINDS:
             return False
-        # Picking a label resolves to its arrow. Use the child's own shape
-        # to recover the field, including on vertical and reversed arrows.
         pos = self.hit_testing_service.scene_pos_from_event(event)
-        initial_side = "above"
-        for child in item.childItems():
-            if (
-                child.data(0) == ARROW_LABEL_ROLE
-                and child.isVisible()
-                and child.contains(child.mapFromScene(pos))
-            ):
-                initial_side = child.data(1)
-                break
+        initial_side = arrow_label_side_at(item, pos) or "above"
         self.canvas.services.scene_decoration_service.edit_arrow_labels(
             item, initial_side=initial_side
         )
