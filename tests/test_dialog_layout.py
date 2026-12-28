@@ -15,6 +15,7 @@ from PyQt6.QtWidgets import (
     QFormLayout,
     QLabel,
     QProxyStyle,
+    QPushButton,
     QScrollArea,
     QSpinBox,
     QStyle,
@@ -367,3 +368,41 @@ def test_short_image_dialog_keeps_ratio_and_keyboard_access(window, monkeypatch)
 
     assert _drive(dialog.exec, inspect) == QDialog.DialogCode.Accepted
     assert dialog.image_state() == {**IMAGE_STATE, "width": 240, "height": 180}
+
+
+def test_custom_orientation_swaps_exact_dimensions_and_can_cancel(window):
+    original = (90.254321, 170.752345)
+
+    def prompt():
+        return prompt_sheet_setup(
+            window,
+            current_size="Custom",
+            current_orientation="landscape",
+            current_custom_size_mm=original,
+        )
+
+    def swap(dialog):
+        button = dialog.findChild(QPushButton, "swapSheetDimensions")
+        orientation = dialog.findChild(QComboBox, "sheetOrientationCombo")
+        size = dialog.findChild(QComboBox, "sheetSizeCombo")
+        width = dialog.findChild(QDoubleSpinBox, "sheetWidthSpin")
+        height = dialog.findChild(QDoubleSpinBox, "sheetHeightSpin")
+        assert button.isVisible() and not orientation.isVisible()
+        assert (width.value(), height.value()) == (90.25, 170.75)
+        QTest.mouseClick(button, Qt.MouseButton.LeftButton)
+        assert (width.value(), height.value()) == (170.75, 90.25)
+        size.setCurrentText("A4")
+        assert orientation.isVisible() and not button.isVisible()
+        size.setCurrentText("Custom")
+        assert (width.value(), height.value()) == (170.75, 90.25)
+
+    def cancel(dialog):
+        swap(dialog)
+        dialog.reject()
+
+    def accept(dialog):
+        swap(dialog)
+        dialog.accept()
+
+    assert _drive(prompt, cancel) is None
+    assert _drive(prompt, accept).custom_size_mm == original[::-1]

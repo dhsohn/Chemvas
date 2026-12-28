@@ -9,6 +9,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Swap custom canvas width and height directly without rounding imported
+  dimensions. Preset sizes retain their own orientation setting.
+
 - Keep Image Properties actions visible on short screens while editing dimensions.
 
 - Keep the Note Appearance buttons visible on short screens by scrolling

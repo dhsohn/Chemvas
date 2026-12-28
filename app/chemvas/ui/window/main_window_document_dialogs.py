@@ -19,6 +19,7 @@ from PyQt6.QtWidgets import (
     QScrollArea,
     QSizePolicy,
     QSpinBox,
+    QStackedWidget,
     QVBoxLayout,
     QWidget,
 )
@@ -437,7 +438,14 @@ def prompt_sheet_setup(
         orientation_combo.addItem(label, value)
         if value == current_orientation:
             orientation_combo.setCurrentIndex(orientation_combo.count() - 1)
-    rows.addRow(SHEET_SETUP_TEXT["orientation"], orientation_combo)
+
+    swap = QPushButton("Swap width and height")
+    swap.setObjectName("swapSheetDimensions")
+    swap.setAutoDefault(False)
+    orientation_control = QStackedWidget()
+    orientation_control.addWidget(orientation_combo)
+    orientation_control.addWidget(swap)
+    rows.addRow(SHEET_SETUP_TEXT["orientation"], orientation_control)
 
     width = TrimmedDoubleSpinBox()
     width.setObjectName("sheetWidthSpin")
@@ -483,6 +491,7 @@ def prompt_sheet_setup(
                 with QSignalBlocker(orientation_combo):
                     orientation_combo.setCurrentIndex(other_orientation)
             other_orientation = previous
+        orientation_control.setCurrentWidget(swap if custom else orientation_combo)
         orientation_combo.setEnabled(not custom)
         width.setEnabled(custom)
         height.setEnabled(custom)
@@ -501,6 +510,16 @@ def prompt_sheet_setup(
             width.setValue(w)
             height.setValue(h)
 
+    def swap_dimensions() -> None:
+        nonlocal custom_mm, displayed_custom
+        w, h = custom_dimensions()
+        # Swap the original CDXML measurements, not just the rounded display.
+        custom_mm = (h, w)
+        width.setValue(h)
+        height.setValue(w)
+        displayed_custom = (width.value(), height.value())
+
+    swap.clicked.connect(swap_dimensions)
     size_combo.currentIndexChanged.connect(update_dimensions)
     orientation_combo.currentIndexChanged.connect(update_dimensions)
     update_dimensions()
