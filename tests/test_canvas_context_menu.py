@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from unittest.mock import patch
+
 import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt, QTimer
 from PyQt6.QtGui import QImage
@@ -643,20 +645,24 @@ def test_paste_here_preserves_mark_ownership_and_chemistry(
     check_marks()
 
 
-@pytest.mark.parametrize("target", ["above", "below", "shaft"])
-@pytest.mark.parametrize("action", ["Delete", "Copy"])
-def test_arrow_next_to_double_bond(drawing, target, action):
-    _, canvas = drawing
+def _labeled_arrow_point(canvas, target):
     decoration = canvas.services.scene_decoration_service
     arrow = decoration.add_arrow(QPointF(-60, 0), QPointF(60, 0), "arrow")
     assert decoration.set_arrow_labels(arrow, {"above": "THF", "below": "2 h"})
-    point = (
+    return (
         QPointF()
         if target == "shaft"
         else next(i for i in arrow.childItems() if i.data(1) == target)
         .sceneBoundingRect()
         .center()
     )
+
+
+@pytest.mark.parametrize("target", ["above", "below", "shaft"])
+@pytest.mark.parametrize("action", ["Delete", "Copy"])
+def test_arrow_next_to_double_bond(drawing, target, action):
+    _, canvas = drawing
+    point = _labeled_arrow_point(canvas, target)
     bond_y = point.y() + (8 if target != "above" else -8)
     canvas.services.structure_build_service.add_bond_between_points(
         QPointF(-20, bond_y), QPointF(20, bond_y), style="double", order=2
@@ -687,3 +693,21 @@ def test_arrow_next_to_double_bond(drawing, target, action):
     assert _state(canvas) == before
     canvas.services.history_service.redo()
     assert _state(canvas) == after
+
+
+@pytest.mark.parametrize("target", ["above", "below", "shaft"])
+def test_arrow_label_menu_focus(drawing, target):
+    _, canvas = drawing
+    point = _labeled_arrow_point(canvas, target)
+    canvas.services.selection.clear()
+    with patch(
+        "chemvas.ui.scene.scene_decoration_service.prompt_arrow_labels",
+        return_value=None,
+    ) as prompt:
+        _right_click(canvas, point, "Arrow Labels...")
+    prompt.assert_called_once_with(
+        canvas,
+        above="THF",
+        below="2 h",
+        initial_side="below" if target == "below" else "above",
+    )
