@@ -871,6 +871,23 @@ def test_note_style_shortcut_formats_selection_and_future_typing(
     history.verify_stack_snapshot(stack)
 
 
+def test_formula_formatting_keeps_the_live_selection(drawing, monkeypatch):
+    window, _canvas = drawing
+    _, note = _note(drawing, "K2CO3 H2O")
+    _select(note, 5, 0)
+    cursor = note.textCursor()
+    resets = []
+    monkeypatch.setattr(note, "setTextCursor", resets.append)
+    _button(window, "Subscript the numbers in formulas, as in H₂SO₄")
+    assert not resets
+    assert note.textCursor().anchor() == cursor.anchor()
+    assert note.textCursor().position() == cursor.position()
+    assert note.textCursor().selectedText() == "K2CO3"
+    sub = QTextCharFormat.VerticalAlignment.AlignSubScript
+    assert _char_format(note, 4).verticalAlignment() == sub
+    assert _char_format(note, 7).verticalAlignment() != sub
+
+
 def test_text_typed_after_the_formula_button_is_not_subscript(drawing):
     window, canvas = drawing
     _controller, note = _note(drawing, "K2CO3")

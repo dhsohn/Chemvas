@@ -782,7 +782,9 @@ class CanvasNoteController:
         def apply(item: QGraphicsTextItem) -> None:
             cursor = self._text_format_cursor(item)
             subscript_formula_counts(cursor)
-            if item is self._editing_note():
+            # Only a bare caret needs its typing format restored. Resetting
+            # a live selection forces Qt to lay out the note again.
+            if not cursor.hasSelection() and item is self._editing_note():
                 item.setTextCursor(cursor)
 
         self._apply_to_target_notes(apply)
