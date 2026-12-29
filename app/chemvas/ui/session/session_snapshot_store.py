@@ -554,37 +554,15 @@ class SessionSnapshotStore:
         intended_manifest: SessionManifest | None = None
         committed_entries: dict[Hashable, DocEntry] = {}
         try:
-            for index, (_key, doc) in enumerate(persisted):
-                if isinstance(doc, DocEntry):
-                    entries.append(doc)
-                    continue
-                snapshot_name: str | None = None
-                if needs_snapshot(dirty=doc.dirty):
-                    snapshot_name = f"doc-{generation}-{index}.json"
-                    try:
-                        self._write_snapshot(snapshot_name, doc.state)
-                    except (
-                        TypeError,
-                        ValueError,
-                        OverflowError,
-                        RecursionError,
-                    ) as exc:
-                        raise SnapshotRejectedError(doc, exc) from exc
-                    created.add(snapshot_name)
-                entries.append(
-                    DocEntry(
-                        file_path=doc.file_path,
-                        display_name=doc.display_name,
-                        dirty=doc.dirty,
-                        snapshot=snapshot_name,
-                        protected_import_source_path=doc.protected_import_source_path,
-                    )
+            for index, (key, doc) in enumerate(persisted):
+                entry = (
+                    doc
+                    if isinstance(doc, DocEntry)
+                    else self._write_entry(doc, generation, index, created)
                 )
-            committed_entries = {
-                key: entry
-                for (key, _doc), entry in zip(persisted, entries, strict=True)
-                if key is not None
-            }
+                entries.append(entry)
+                if key is not None:
+                    committed_entries[key] = entry
             intended_manifest = SessionManifest(
                 pid=self._pid,
                 clean_exit=False,
@@ -608,6 +586,26 @@ class SessionSnapshotStore:
         }
         self._retry_prune(recoverable)
         return recoverable
+
+    def _write_entry(
+        self, doc: DocDescriptor, generation: int, index: int, created: set[str]
+    ) -> DocEntry:
+        """Stage one live document and track only completed writes for rollback."""
+        snapshot_name: str | None = None
+        if needs_snapshot(dirty=doc.dirty):
+            snapshot_name = f"doc-{generation}-{index}.json"
+            try:
+                self._write_snapshot(snapshot_name, doc.state)
+            except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+                raise SnapshotRejectedError(doc, exc) from exc
+            created.add(snapshot_name)
+        return DocEntry(
+            file_path=doc.file_path,
+            display_name=doc.display_name,
+            dirty=doc.dirty,
+            snapshot=snapshot_name,
+            protected_import_source_path=doc.protected_import_source_path,
+        )
 
     def _discard_uncommitted(
         self,
