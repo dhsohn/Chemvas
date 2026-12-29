@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import math
 import statistics
+from collections import Counter
 from typing import TYPE_CHECKING
 
 from .state_values import bond_pair_key
@@ -131,10 +132,8 @@ def uneven_bond_lengths(
     return sorted(found)
 
 
-def _acyclic_or_small_ring_bonds(
-    pairs: list[tuple[int, int]],
-) -> set[tuple[int, int]]:
-    """Classify edges with one iterative bridge search and a union-find pass."""
+def _bridge_indices(pairs: list[tuple[int, int]]) -> set[int]:
+    """Find bonds outside cycles using an iterative depth-first search."""
     adjacency: dict[int, list[tuple[int, int]]] = {}
     for index, (a, b) in enumerate(pairs):
         adjacency.setdefault(a, []).append((b, index))
@@ -166,29 +165,32 @@ def _acyclic_or_small_ring_bonds(
                     if low[atom_id] > order[parent]:
                         bridges.add(via)
 
-    # Edges left after removing bridges form ring systems. An isolated ring
-    # has as many edges as atoms.
-    root_of = {atom_id: atom_id for atom_id in adjacency}
+    return bridges
 
-    for index, (a, b) in enumerate(pairs):
-        if index not in bridges:
-            _join_atoms(root_of, a, b)
-    edge_count: dict[int, int] = {}
-    atom_count: dict[int, set[int]] = {}
-    for index, (a, b) in enumerate(pairs):
-        if index not in bridges:
-            system = _find_root(root_of, a)
-            edge_count[system] = edge_count.get(system, 0) + 1
-            atom_count.setdefault(system, set()).update((a, b))
-    judged = set()
-    for index, pair in enumerate(pairs):
-        if index in bridges:
-            judged.add(pair)
-            continue
-        system = _find_root(root_of, pair[0])
-        atoms = len(atom_count[system])
-        if edge_count[system] == atoms <= _JUDGED_RING_ATOMS:
-            judged.add(pair)
+
+def _acyclic_or_small_ring_bonds(
+    pairs: list[tuple[int, int]],
+) -> set[tuple[int, int]]:
+    bridges = _bridge_indices(pairs)
+    if len(bridges) == len(pairs):
+        return set(pairs)
+
+    # Removing bridges leaves independent ring systems. Only a single cycle
+    # has as many edges as atoms within one such system.
+    judged = {pairs[index] for index in bridges}
+    ring_edges = [pair for index, pair in enumerate(pairs) if index not in bridges]
+    parents = {atom_id: atom_id for pair in ring_edges for atom_id in pair}
+    for a, b in ring_edges:
+        _join_atoms(parents, a, b)
+
+    atom_counts = Counter(_find_root(parents, atom_id) for atom_id in parents)
+    systems: dict[int, list[tuple[int, int]]] = {}
+    for pair in ring_edges:
+        root = _find_root(parents, pair[0])
+        systems.setdefault(root, []).append(pair)
+    for root, edges in systems.items():
+        if len(edges) == atom_counts[root] <= _JUDGED_RING_ATOMS:
+            judged.update(edges)
     return judged
 
 

@@ -198,3 +198,27 @@ def test_adjacency_for_bonds_and_reachable_from_ignore_empty_bond_slots() -> Non
     assert adjacency == {1: {2}, 2: {1}, 3: {4}, 4: {3, 5}, 5: {4}}
     assert reachable_from({3}, adjacency) == {3, 4, 5}
     assert reachable_from(set(), adjacency) == set()
+
+
+def test_length_check_distinguishes_ring_systems_on_opposite_sides_of_a_bridge():
+    from chemvas.domain.document import Atom, Bond, MoleculeModel
+    from chemvas.domain.document.graph import uneven_bond_lengths
+
+    # Both squares have one displaced corner. A diagonal makes only the first
+    # one a fused system. The long connecting edge is itself a bridge.
+    atoms = {
+        start + index: Atom("C", x + offset, y)
+        for start, offset in ((0, 0), (4, 10))
+        for index, (x, y) in enumerate(((0, 0), (1, 0), (1, 1), (0, 4)))
+    }
+    bonds = [Bond(start + i, start + (i + 1) % 4) for start in (0, 4) for i in range(4)]
+    atoms[8] = Atom("C", -1, 0)  # A unit tail keeps the median at sqrt(2).
+    model = MoleculeModel(
+        atoms=atoms, bonds=[*bonds, Bond(0, 2), Bond(1, 4), Bond(0, 8)]
+    )
+
+    assert [(a, b) for a, b, _, _ in uneven_bond_lengths(model)] == [
+        (1, 4),
+        (4, 7),
+        (6, 7),
+    ]
