@@ -244,6 +244,53 @@ def _validate_stored_atom_attributes(attrs: dict[str, Any]) -> None:
             _validate_stereo_attribute(name, value, OUTER_ATOM_ATTRIBUTES)
 
 
+def _native_atom_index(
+    records: list[dict[str, Any]], data: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve the native subset and check label identities against its atoms."""
+    atoms = {str(atom["id"]): atom for atom in records}
+    if "native_atoms" in data:
+        ids = data["native_atoms"]
+        _require(isinstance(ids, list) and 0 < len(ids) <= len(atoms))
+        selected = {}
+        for atom_id in ids:
+            _require(type(atom_id) is int)
+            key = str(atom_id)
+            _require(key in atoms and key not in selected)
+            selected[key] = atoms[key]
+        atoms = selected
+
+    definitions = data["definitions"]
+    if "atomic_numbers" in data:
+        numbers = data["atomic_numbers"]
+        _require(isinstance(numbers, dict) and 0 < len(numbers) <= len(atoms))
+        for key, number in numbers.items():
+            _require(key in atoms and key not in definitions and type(number) is int)
+            symbol = atoms[key]["element"]
+            _require(
+                symbol in AMBIGUOUS_ELEMENT_LABELS
+                and symbol not in ATOM_ALIAS_DEFINITIONS
+                and ATOMIC_NUMBERS.get(symbol) == number
+            )
+    if "native_labels" in data:
+        labels = data["native_labels"]
+        _require(isinstance(labels, list) and 0 < len(labels) <= len(atoms))
+        for atom_id in labels:
+            _require(type(atom_id) is int)
+            key = str(atom_id)
+            _require(key in atoms and key not in definitions)
+            symbol = atoms[key]["element"]
+            if symbol in NEUTRAL_HYDROGEN_LABELS:
+                attrs = data.get("atom_attributes", {})
+                _require(isinstance(attrs, dict))
+                record = attrs.get(key, {})
+                _require(isinstance(record, dict) and "NumHydrogens" not in record)
+            else:
+                _require(native_generic_nickname(symbol) is not None)
+        _require(len(set(labels)) == len(labels))
+    return atoms
+
+
 def _native_bond_index(
     records: list[dict[str, Any]], atoms: dict[str, Any], data: dict[str, Any]
 ) -> tuple[dict[str, Any], Counter[int]]:
@@ -300,38 +347,7 @@ def validate_clipboard_structure(payload: Any) -> None:
             or "atomic_numbers" in data
         )
     )
-    atoms = {str(atom["id"]): atom for atom in payload["atoms"]}
-    if "native_atoms" in data:
-        ids = data["native_atoms"]
-        _require(isinstance(ids, list) and 0 < len(ids) <= len(atoms))
-        _require(all(type(i) is int and str(i) in atoms for i in ids))
-        _require(len(set(ids)) == len(ids))
-        atoms = {str(i): atoms[str(i)] for i in ids}
-    if "atomic_numbers" in data:
-        numbers = data["atomic_numbers"]
-        _require(isinstance(numbers, dict) and 0 < len(numbers) <= len(atoms))
-        for key, number in numbers.items():
-            _require(key in atoms and key not in definitions and type(number) is int)
-            symbol = atoms[key]["element"]
-            _require(
-                symbol in AMBIGUOUS_ELEMENT_LABELS
-                and symbol not in ATOM_ALIAS_DEFINITIONS
-                and ATOMIC_NUMBERS.get(symbol) == number
-            )
-    if "native_labels" in data:
-        labels = data["native_labels"]
-        _require(isinstance(labels, list) and 0 < len(labels) <= len(atoms))
-        for i in labels:
-            _require(type(i) is int and str(i) in atoms and str(i) not in definitions)
-            symbol = atoms[str(i)]["element"]
-            if symbol in NEUTRAL_HYDROGEN_LABELS:
-                attrs = data.get("atom_attributes", {})
-                _require(isinstance(attrs, dict))
-                record = attrs.get(str(i), {})
-                _require(isinstance(record, dict) and "NumHydrogens" not in record)
-            else:
-                _require(native_generic_nickname(symbol) is not None)
-        _require(len(set(labels)) == len(labels))
+    atoms = _native_atom_index(payload["atoms"], data)
     bonds, degree = _native_bond_index(payload["bonds"], atoms, data)
     for key, record in orders.items():
         _require(
