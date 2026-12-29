@@ -90,14 +90,16 @@ def preserve_native_clipboard_selection(
             payload, replacements, (bindings.get(record) for record in image_records)
         )
     # Signed element labels become neutral symbols and separate charge marks first.
-    if "native_structure" in payload:
-        try:
-            validate_clipboard_structure(payload)
-        except ValueError as exc:
-            raise ValueError(
-                "Cannot copy this native structure safely. Select the complete single-port group and its attached bond."
-            ) from exc
     if not validate_clipboard_selection_payload(payload):
+        # The full validator includes native structure. Only diagnose it
+        # separately on failure to retain the more specific copy refusal.
+        if "native_structure" in payload:
+            try:
+                validate_clipboard_structure(payload)
+            except ValueError as exc:
+                raise ValueError(
+                    "Cannot copy this native structure safely. Select the complete single-port group and its attached bond."
+                ) from exc
         _refuse_selection(
             "the native charge could not be stored in a valid clipboard payload."
         )
