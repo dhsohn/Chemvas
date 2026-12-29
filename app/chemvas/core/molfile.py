@@ -487,8 +487,17 @@ def _parse_counts_line(lines: Sequence[str]) -> tuple[int, int, int]:
     return atom_count, bond_count, property_line_count
 
 
-def _validate_counts_fields(line: str) -> int:
-    for start, end, name in _UNSUPPORTED_COUNTS_FIELDS:
+def _require_zero_fields(
+    line: str,
+    fields: Sequence[tuple[int, int, str]],
+    kind: str,
+    line_number: int | None = None,
+) -> None:
+    """Allow blank or zero fields only where the V2000 reader lacks support."""
+    location = (
+        f"{kind} line {line_number}" if line_number is not None else "the counts line"
+    )
+    for start, end, name in fields:
         field = line[start:end]
         if not field.strip():
             continue
@@ -496,15 +505,18 @@ def _validate_counts_fields(line: str) -> int:
             value = int(field)
         except ValueError:
             raise MolfileParseError(
-                "Cannot import MOL: the counts line has a malformed "
-                f"{name} ({field.strip()!r})."
+                f"Cannot import MOL: {location} has a malformed {name} ({field.strip()!r})."
             ) from None
         if value != 0:
             raise MolfileParseError(
-                "Cannot import MOL: the counts line has unsupported "
-                f"{name} {value}; Chemvas imports only the zero-valued counts "
+                f"Cannot import MOL: {location} has unsupported "
+                f"{name} {value}; Chemvas imports only the zero-valued {kind} "
                 "fields its V2000 writer emits."
             )
+
+
+def _validate_counts_fields(line: str) -> int:
+    _require_zero_fields(line, _UNSUPPORTED_COUNTS_FIELDS, "counts")
     if line[33:].strip() != "V2000":
         raise MolfileParseError(
             "Cannot import MOL: the counts line has unsupported data outside "
@@ -554,33 +566,13 @@ def _parse_atom_line(line: str, line_number: int) -> tuple[str, float, float]:
             f"Cannot import MOL: atom line {line_number} has an unsupported "
             f"element symbol {symbol!r}."
         )
-    _reject_unsupported_atom_fields(line, line_number)
-    return symbol, x, y
-
-
-def _reject_unsupported_atom_fields(line: str, line_number: int) -> None:
-    for start, end, name in _UNSUPPORTED_ATOM_FIELDS:
-        field = line[start:end]
-        if not field.strip():
-            continue
-        try:
-            value = int(field)
-        except ValueError:
-            raise MolfileParseError(
-                f"Cannot import MOL: atom line {line_number} has a malformed "
-                f"{name} ({field.strip()!r})."
-            ) from None
-        if value != 0:
-            raise MolfileParseError(
-                f"Cannot import MOL: atom line {line_number} has unsupported "
-                f"{name} {value}; Chemvas imports only the zero-valued atom "
-                "fields its V2000 writer emits."
-            )
+    _require_zero_fields(line, _UNSUPPORTED_ATOM_FIELDS, "atom", line_number)
     if line[69:].strip():
         raise MolfileParseError(
             f"Cannot import MOL: atom line {line_number} has unsupported data "
             "after the V2000 atom fields."
         )
+    return symbol, x, y
 
 
 def _parse_atom_coordinate(field: str, line_number: int, axis: str) -> float:
@@ -633,34 +625,14 @@ def _parse_bond_line(
             "stereo flag on a bond of order "
             f"{order}; stereo bonds must be single."
         )
-    _reject_unsupported_bond_fields(line, line_number)
-    style = _STYLE_BY_STEREO.get(stereo, DEFAULT_BOND_STYLE_BY_ORDER[order])
-    return begin - 1, end - 1, order, style
-
-
-def _reject_unsupported_bond_fields(line: str, line_number: int) -> None:
-    for start, end, name in _UNSUPPORTED_BOND_FIELDS:
-        field = line[start:end]
-        if not field.strip():
-            continue
-        try:
-            value = int(field)
-        except ValueError:
-            raise MolfileParseError(
-                f"Cannot import MOL: bond line {line_number} has a malformed "
-                f"{name} ({field.strip()!r})."
-            ) from None
-        if value != 0:
-            raise MolfileParseError(
-                f"Cannot import MOL: bond line {line_number} has unsupported "
-                f"{name} {value}; Chemvas imports only the zero-valued bond "
-                "fields its V2000 writer emits."
-            )
+    _require_zero_fields(line, _UNSUPPORTED_BOND_FIELDS, "bond", line_number)
     if line[21:].strip():
         raise MolfileParseError(
             f"Cannot import MOL: bond line {line_number} has unsupported data "
             "after the V2000 bond fields."
         )
+    style = _STYLE_BY_STEREO.get(stereo, DEFAULT_BOND_STYLE_BY_ORDER[order])
+    return begin - 1, end - 1, order, style
 
 
 def _parse_bond_atom_index(field: str, line_number: int, atom_count: int) -> int:
