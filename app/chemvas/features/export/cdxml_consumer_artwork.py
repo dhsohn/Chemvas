@@ -5,6 +5,7 @@ from __future__ import annotations
 from functools import cache
 from typing import TYPE_CHECKING
 
+from chemvas.domain.points import point_bounds
 from chemvas.features.export.cdxml_paint_order import (
     fill_bounds,
     line_polygon,
@@ -160,14 +161,20 @@ def validate_order(
     bounds = cache(fill_bounds)
     for old_line, new_line in matched_arrows.items():
         original = line_polygon(old_line, source.inherited(old_line, "LineWidth", ""))
-        native = None
+        original_bounds = point_bounds(original)
+        native = native_bounds = None
         for old_fill, new_fill in fills:
-            if not polygon_overlaps_box(original, bounds(old_fill)):
+            if not polygon_overlaps_box(
+                original, bounds(old_fill), bounds=original_bounds
+            ):
                 if native is None:
                     native = line_polygon(
                         new_line, measured.inherited(new_line, "LineWidth", "")
                     )
-                if not polygon_overlaps_box(native, bounds(new_fill)):
+                    native_bounds = point_bounds(native)
+                if not polygon_overlaps_box(
+                    native, bounds(new_fill), bounds=native_bounds
+                ):
                     continue
             validate_relative_order(old_line, old_fill, new_line, new_fill)
 
