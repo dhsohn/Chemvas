@@ -71,7 +71,6 @@ def polygon_overlaps_box(
         return False
     if right - left > 1e-12 and min(bottom, y_max) - max(top, y_min) <= 1e-8:
         return False
-    box = [(left, top), (right, top), (right, bottom), (left, bottom)]
     for index, q in enumerate(polygon):
         p = polygon[index - 1]
         ax, ay = -(q[1] - p[1]), q[0] - p[0]
@@ -79,9 +78,14 @@ def polygon_overlaps_box(
         if size <= 1e-12:
             continue
         ax, ay = ax / size, ay / size
-        a = [x * ax + y * ay for x, y in polygon]
-        b = [x * ax + y * ay for x, y in box]
-        if min(max(a), max(b)) - max(min(a), min(b)) <= 1e-8:
+        # The signs of the normal select opposite corners at the two
+        # extremes of the box projection.
+        near_x, far_x = (left, right) if ax >= 0 else (right, left)
+        near_y, far_y = (top, bottom) if ay >= 0 else (bottom, top)
+        box_min = near_x * ax + near_y * ay
+        box_max = far_x * ax + far_y * ay
+        projections = [x * ax + y * ay for x, y in polygon]
+        if min(max(projections), box_max) - max(min(projections), box_min) <= 1e-8:
             return False
     return True
 
