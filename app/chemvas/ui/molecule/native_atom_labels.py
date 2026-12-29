@@ -81,9 +81,13 @@ class NativeAtomLabelItem(AtomLabelItem):
         # Drop any fixed stack pitch left by a previously applied native label.
         cursor.setBlockFormat(QTextBlockFormat())
         runs = label.runs
-        if label.automatic_display and len(runs) == 1 and runs[0][3] & 0x60 == 0x60:
+        if (
+            label.automatic_display
+            and len(runs) == 1
+            and (label.chemvas_trailing or runs[0][3] & 0x60 == 0x60)
+        ):
             text, family, size, face = runs[0]
-            if label.alignment == "Right":
+            if label.chemvas_trailing or label.alignment == "Right":
                 # A label already typed towards its bond ("TBSO") stays.
                 text = (
                     facing_display_text(text, at_end=True)

@@ -415,3 +415,15 @@ def test_centered_literal_nickname_does_not_gain_chemical_reversal(label):
 def test_legacy_unstyled_atom_text_keeps_existing_projection():
     raw = b'<CDXML><page id="1" BoundingBox="0 0 200 200"><fragment id="2"><n id="3" p="50 50" Element="8"><t> O </t></n></fragment></page></CDXML>'
     assert parse_cdxml_document(raw).state["model"]["atoms"][0]["element"] == "O"
+
+
+@pytest.mark.parametrize(("program", "display"), [("Chemvas", "MeO"), ("Other", "OMe")])
+def test_chemvas_trailing_group_keeps_oxygen_next_to_the_bond(program, display):
+    raw = f"""<CDXML CreationProgram="{program}"><page><fragment id="2">
+    <n id="3" p="50 60" NodeType="Nickname">
+    <t p="55 63" Justification="Right" LabelJustification="Right" InterpretChemically="no"><s size="10">OMe</s></t></n>
+    <n id="4" p="80 60"/><b id="5" B="3" E="4"/></fragment></page></CDXML>"""
+    document = parse_cdxml_document(raw.encode()).state
+    with detached_document_scene(document) as context:
+        assert context.model.atoms[0].element == "OMe"
+        assert context.state.atom_graphics_state.atom_items[0].toPlainText() == display

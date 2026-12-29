@@ -95,6 +95,7 @@ class NativeAtomLabel:
     line_height: float | None
     rotation: float = 0.0
     automatic_display: bool = True
+    chemvas_trailing: bool = False
 
 
 def native_atom_labels(state: dict[str, Any]) -> dict[int, NativeAtomLabel]:
@@ -141,5 +142,14 @@ def native_atom_labels(state: dict[str, Any]) -> dict[int, NativeAtomLabel]:
             else None,
             float(text.get("RotationAngle", "0")) / 65536,
             automatic_display=automatic_display,
+            # Chemvas writes logical label text with a trailing baseline,
+            # without ChemDraw's LabelAlignment or formula face bits.
+            chemvas_trailing=(
+                root.get("CreationProgram") == "Chemvas"
+                and "LabelAlignment" not in text.attrib
+                and text.get("Justification")
+                == text.get("LabelJustification")
+                == "Right"
+            ),
         )
     return labels
