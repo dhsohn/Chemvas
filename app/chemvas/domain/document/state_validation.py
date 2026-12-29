@@ -34,6 +34,7 @@ from chemvas.domain.document.schema import (
     StateDict,
 )
 from chemvas.domain.document.state_values import (
+    AtomPosition,
     _is_atom_id_cycle,
     _is_hex_color,
     _is_int,
@@ -153,7 +154,7 @@ def _validate_model_state(
 ) -> tuple[
     set[int],
     set[tuple[int, int]],
-    dict[int, tuple[int | float | Decimal, int | float | Decimal]],
+    dict[int, AtomPosition],
 ]:
     atoms_state = model_state.get("atoms")
     bonds_state = model_state.get("bonds")
@@ -166,20 +167,16 @@ def _validate_model_state(
         raise ValueError("Invalid Chemvas file.")
 
     atom_ids: set[int] = set()
-    atom_positions: dict[int, tuple[int | float | Decimal, int | float | Decimal]] = {}
+    atom_positions: dict[int, AtomPosition] = {}
     for atom_id_value, atom_state in atoms_state.items():
         atom_id = _validated_id(atom_id_value)
         if atom_id in atom_ids or not isinstance(atom_state, Mapping):
             raise ValueError("Invalid Chemvas file.")
         try:
-            _validate_atom_state(atom_state)
+            atom_positions[atom_id] = _validate_atom_state(atom_state)
         except ValueError as exc:
             raise ValueError(f"state.model.atoms[{atom_id}]: {exc}") from exc
         atom_ids.add(atom_id)
-        atom_positions[atom_id] = (
-            cast("int | float | Decimal", atom_state.get("x")),
-            cast("int | float | Decimal", atom_state.get("y")),
-        )
 
     next_atom_id = model_state.get("next_atom_id")
     if not _is_int(next_atom_id) or next_atom_id < max(atom_ids, default=-1) + 1:
@@ -199,13 +196,16 @@ def _validate_model_state(
     return atom_ids, bond_pairs, atom_positions
 
 
-def _validate_atom_fields(atom_state: Mapping[str, object], *, error: str) -> None:
+def _validate_atom_fields(
+    atom_state: Mapping[str, object], *, error: str
+) -> AtomPosition:
     element = atom_state.get("element")
     if not isinstance(element, str) or not element.strip():
         raise ValueError(error)
     _validate_utf8(element, error=f"{error} element")
-    for coordinate in ("x", "y"):
-        if not _is_number(atom_state.get(coordinate)):
+    position = (atom_state.get("x"), atom_state.get("y"))
+    for coordinate, value in zip(("x", "y"), position, strict=True):
+        if not _is_number(value):
             raise ValueError(
                 f"{error} {coordinate} must be a finite, safely representable number."
             )
@@ -213,6 +213,7 @@ def _validate_atom_fields(atom_state: Mapping[str, object], *, error: str) -> No
         raise ValueError(error)
     if type(atom_state.get("explicit_label")) is not bool:
         raise ValueError(error)
+    return cast("AtomPosition", position)
 
 
 def _validate_bond_fields(
@@ -452,7 +453,7 @@ def _validate_ring_fields(
     ring_state: Mapping[str, object],
     atom_ids: set[int],
     bond_pairs: set[tuple[int, int]],
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
+    atom_positions: Mapping[int, AtomPosition],
     *,
     clipboard: bool,
     error: str,
@@ -490,10 +491,10 @@ def _validate_ring_fields(
         raise ValueError(error)
 
 
-def _validate_atom_state(atom_state: Mapping[str, object]) -> None:
+def _validate_atom_state(atom_state: Mapping[str, object]) -> AtomPosition:
     if set(atom_state) != {"element", "x", "y", "color", "explicit_label"}:
         raise ValueError("Invalid Chemvas file.")
-    _validate_atom_fields(atom_state, error="Invalid Chemvas file.")
+    return _validate_atom_fields(atom_state, error="Invalid Chemvas file.")
 
 
 def _validate_bond_state(
@@ -521,7 +522,7 @@ def _validate_ring_fill_states(
     states: object,
     atom_ids: set[int],
     bond_pairs: set[tuple[int, int]],
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
+    atom_positions: Mapping[int, AtomPosition],
 ) -> None:
     for index, ring_state in enumerate(_validated_scene_state_list(states)):
         _validate_ring_fields(

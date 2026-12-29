@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from typing import TYPE_CHECKING, cast
 
 from chemvas.domain.document.bond_compatibility import (
     incompatible_bond_style_reason,
@@ -31,14 +30,12 @@ from chemvas.domain.document.state_validation import (
     validate_ts_bracket_fields,
 )
 from chemvas.domain.document.state_values import (
+    AtomPosition,
     _is_point_3d,
     _validated_clipboard_id,
 )
 
 from .images import validate_image_states
-
-if TYPE_CHECKING:
-    from decimal import Decimal
 
 
 def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
@@ -89,11 +86,11 @@ def _validate_clipboard_envelope(payload: Mapping[str, object]) -> int:
 
 def _validate_clipboard_atoms(
     atoms: object,
-) -> tuple[set[int], dict[int, tuple[int | float | Decimal, int | float | Decimal]]]:
+) -> tuple[set[int], dict[int, AtomPosition]]:
     if not isinstance(atoms, list):
         raise ValueError("Invalid clipboard payload.")
     atom_ids: set[int] = set()
-    atom_positions: dict[int, tuple[int | float | Decimal, int | float | Decimal]] = {}
+    atom_positions: dict[int, AtomPosition] = {}
     for atom_state in atoms:
         if not isinstance(atom_state, Mapping):
             raise ValueError("Invalid clipboard payload.")
@@ -105,13 +102,12 @@ def _validate_clipboard_atoms(
         atom_id = _validated_clipboard_id(atom_state.get("id"))
         if atom_id in atom_ids:
             raise ValueError("Invalid clipboard payload.")
-        _validate_atom_fields(atom_state, error="Invalid clipboard payload.")
+        atom_positions[atom_id] = _validate_atom_fields(
+            atom_state, error="Invalid clipboard payload."
+        )
         _validate_atom_annotation(atom_state.get("annotation", {}))
         atom_ids.add(atom_id)
-        atom_positions[atom_id] = (
-            cast("int | float | Decimal", atom_state.get("x")),
-            cast("int | float | Decimal", atom_state.get("y")),
-        )
+
     return atom_ids, atom_positions
 
 
@@ -183,7 +179,7 @@ def _validate_clipboard_ring(
     ring_state: Mapping[str, object],
     atom_ids: set[int],
     bond_pairs: set[tuple[int, int]],
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
+    atom_positions: Mapping[int, AtomPosition],
 ) -> None:
     if ring_state.get("kind") != "ring":
         raise ValueError("Invalid clipboard payload.")

@@ -11,6 +11,8 @@ if TYPE_CHECKING:
 
     from .model import MoleculeModel
 
+AtomPosition = tuple[int | float | Decimal, int | float | Decimal]
+
 POINT_COORDINATE_TOLERANCE = Decimal("0.000001")
 
 
@@ -168,7 +170,7 @@ def _is_atom_id_cycle(
 def _ring_points_match_atom_positions(
     points: object,
     ring_atom_ids: object,
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
+    atom_positions: Mapping[int, AtomPosition],
     *,
     clipboard: bool = False,
 ) -> bool:
