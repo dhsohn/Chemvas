@@ -62,9 +62,11 @@ def polygon_overlaps_box(
     """Positive-area overlap of a convex polygon and an axis-aligned rectangle."""
     if len(polygon) < 3:
         return False
-    x1, y1, x2, y2 = rect
-    left, right = sorted((x1, x2))
-    top, bottom = sorted((y1, y2))
+    left, top, right, bottom = rect
+    if left > right:
+        left, right = right, left
+    if top > bottom:
+        top, bottom = bottom, top
     if right <= left or bottom <= top:
         return False
     # The box edge normals are the coordinate axes. Test each once before
