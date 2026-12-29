@@ -58,7 +58,8 @@ def group_ids_for_members(
     return {
         group_id
         for group_id, group in groups.items()
-        if group.atom_ids & atom_ids or items.intersection(group.item_ids)
+        if not group.atom_ids.isdisjoint(atom_ids)
+        or (items and not items.isdisjoint(group.item_ids))
     }
 
 
@@ -181,13 +182,15 @@ def grouping_plan(
         raise ValueError(GROUP_SIZE_MESSAGE)
     merged_atom_ids = set(atom_ids)
     merged_items = list(item_ids)
+    seen_items = set(merged_items)
     absorbed_ids: set[int] = set()
     # Older documents may hold partial-molecule groups; absorbing one also
     # absorbs groups its remaining molecule atoms reach.
     while remaining := overlapping - absorbed_ids:
         for group_id in sorted(remaining):
             for member in groups[group_id].item_ids:
-                if member not in merged_items:
+                if member not in seen_items:
+                    seen_items.add(member)
                     merged_items.append(member)
             merged_atom_ids |= groups[group_id].atom_ids
         absorbed_ids |= remaining
@@ -195,8 +198,8 @@ def grouping_plan(
         overlapping = group_ids_for_members(groups, merged_atom_ids, merged_items)
     if len(overlapping) == 1:
         existing = groups[next(iter(overlapping))]
-        if merged_atom_ids <= existing.atom_ids and all(
-            item in existing.item_ids for item in merged_items
+        if merged_atom_ids <= existing.atom_ids and seen_items.issubset(
+            existing.item_ids
         ):
             return None
     return GroupingPlan(merged_atom_ids, merged_items, sorted(overlapping))
