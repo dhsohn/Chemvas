@@ -1,6 +1,7 @@
 import math
 import unittest
 from copy import deepcopy
+from decimal import Decimal
 
 from chemvas.domain.document import (
     CANVAS_FILE_VERSION,
@@ -14,11 +15,25 @@ from chemvas.domain.document import (
     build_document_payload,
     deserialize_model_state,
     extract_document_state,
+    normalize_json_numbers,
     selection_payload_to_canvas_state,
     serialize_model_state,
     serialize_model_state_with_warnings,
     serialize_settings,
 )
+
+
+def test_number_normalization_copies_only_changed_paths():
+    unchanged = {"labels": ["C", "H"], "position": (0, 1)}
+    original = [unchanged, {"points": [(Decimal("1.25"), 2), (3, Decimal(4))]}]
+    normalized = normalize_json_numbers(original)
+
+    assert normalized == [unchanged, {"points": [(1.25, 2), (3, 4.0)]}]
+    assert normalized[0] is unchanged
+    assert type(normalized[1]["points"][0][0]) is float
+    assert type(normalized[1]["points"][1][1]) is float
+    assert type(original[1]["points"][0][0]) is Decimal
+    assert normalize_json_numbers(normalized) is normalized
 
 
 def _settings() -> dict:

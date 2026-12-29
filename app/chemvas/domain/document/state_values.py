@@ -105,31 +105,30 @@ def _is_number(value: object) -> bool:
 
 
 def normalize_json_numbers(value: object) -> object:
+    """Convert decimals, copying each container only on its first changed child."""
     if type(value) is Decimal:
         return float(value)
-    if isinstance(value, list):
-        normalized_list = [normalize_json_numbers(item) for item in value]
-        if all(
-            normalized is original
-            for normalized, original in zip(normalized_list, value, strict=True)
-        ):
+    if isinstance(value, (list, tuple)):
+        items = None
+        for index, original in enumerate(value):
+            normalized = normalize_json_numbers(original)
+            if normalized is not original:
+                if items is None:
+                    items = list(value)
+                items[index] = normalized
+        if items is None:
             return value
-        return normalized_list
-    if isinstance(value, tuple):
-        normalized_tuple = tuple(normalize_json_numbers(item) for item in value)
-        if all(
-            normalized is original
-            for normalized, original in zip(normalized_tuple, value, strict=True)
-        ):
-            return value
-        return normalized_tuple
+        return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, dict):
-        normalized_dict = {
-            key: normalize_json_numbers(item) for key, item in value.items()
-        }
-        if all(normalized_dict[key] is item for key, item in value.items()):
-            return value
-        return normalized_dict
+        fields = None
+        for key, original in value.items():
+            normalized = normalize_json_numbers(original)
+            if normalized is not original:
+                if fields is None:
+                    fields = dict(value)
+                fields[key] = normalized
+        if fields is not None:
+            return fields
     return value
 
 
