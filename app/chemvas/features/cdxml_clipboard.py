@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
 from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
@@ -188,18 +189,35 @@ def _definition(node: ET.Element, intact: bool) -> dict[str, Any]:
     return result
 
 
-def _affected_atoms(changed: set[int], bonds: list[dict[str, Any]]) -> set[int]:
-    neighbors: dict[int, set[int]] = {}
-    for bond in bonds:
-        a, b = bond["a"], bond["b"]
-        neighbors.setdefault(a, set()).add(b)
-        neighbors.setdefault(b, set()).add(a)
-    pending = list(changed)
-    while pending:
-        for other in neighbors.get(pending.pop(), set()) - changed:
-            changed.add(other)
-            pending.append(other)
-    return changed
+@dataclass
+class _BondConnectivity:
+    """Index one fixed bond list only when an atom needs expanding."""
+
+    bonds: list[dict[str, Any]]
+
+    @cached_property
+    def neighbors(self) -> dict[int, set[int]]:
+        neighbors: dict[int, set[int]] = {}
+        for bond in self.bonds:
+            a, b = bond["a"], bond["b"]
+            neighbors.setdefault(a, set()).add(b)
+            neighbors.setdefault(b, set()).add(a)
+        return neighbors
+
+    def expand(self, seeds: set[int]) -> set[int]:
+        """Grow the supplied set in place to include all connected atoms."""
+        if not seeds:
+            return seeds
+        neighbors = self.neighbors
+        pending = list(seeds)
+        while pending:
+            adjacent = neighbors.get(pending.pop())
+            if adjacent:
+                # Preserve the traversal used when reporting selection errors.
+                for other in adjacent - seeds:
+                    seeds.add(other)
+                    pending.append(other)
+        return seeds
 
 
 def discard_partial_attributes(
@@ -237,7 +255,8 @@ def discard_partial_attributes(
         raise ValueError(
             "Select the complete hydrogen label attachment. " + _CUT_SUFFIX
         )
-    affected = _affected_atoms(boundary.copy(), payload["bonds"])
+    connectivity = _BondConnectivity(payload["bonds"])
+    affected = connectivity.expand(boundary.copy())
     atoms = data.get("atom_attributes", {})
     for key in affected:
         if key in boundary:
@@ -277,10 +296,12 @@ def discard_partial_attributes(
     for field in ("atom_attributes", "bond_attributes", "coordination"):
         if not data.get(field):
             data.pop(field, None)
-    _scope_native_components(payload)
+    _scope_native_components(payload, connectivity)
 
 
-def _scope_native_components(payload: dict[str, Any]) -> None:
+def _scope_native_components(
+    payload: dict[str, Any], connectivity: _BondConnectivity
+) -> None:
     """Keep whole connected components only where native records survive."""
     data = payload["native_structure"]
     seeds = set(data.get("native_labels", []))
@@ -292,7 +313,7 @@ def _scope_native_components(payload: dict[str, Any]) -> None:
     # of its own. Both bonds need IDs from the native writer.
     for record in data.get("bond_attributes", {}).values():
         seeds.update(int(ref.split(":")[0]) for ref in record.get("CrossingBonds", []))
-    owned = _affected_atoms(seeds, payload["bonds"])
+    owned = connectivity.expand(seeds)
     if not owned:
         del payload["native_structure"]
     elif len(owned) < len(payload["atoms"]):
@@ -367,7 +388,7 @@ def _changed_atoms(
                 if pair not in new and identity in membership.live_bonds:
                     blocked.update(map(int, endpoints))
     return (
-        _affected_atoms(changed | local, model["bonds"]),
+        _BondConnectivity(model["bonds"]).expand(changed | local),
         local,
         coordination,
         blocked,
@@ -532,6 +553,7 @@ def _check_enhanced_selection(
 
 def _keep_unresolved_text_editable(
     unresolved: set[int],
+    connectivity: _BondConnectivity,
     payload: dict[str, Any],
     bond_attrs: dict[str, dict[str, Any]],
     atom_attrs: dict[str, dict[str, Any]],
@@ -543,7 +565,7 @@ def _keep_unresolved_text_editable(
     """
     if not unresolved:
         return
-    working = _affected_atoms(unresolved, payload["bonds"])
+    working = connectivity.expand(unresolved)
     # Plain labels and an anchor at the atom itself need no separate record
     # in a working component. Never discard explicit chemistry or custom
     # offsets and typography merely to make a selection copyable.
@@ -708,7 +730,10 @@ def retain_structure(
         if query and key not in definitions:
             atom_attrs.setdefault(key, {}).update(query)
     _check_enhanced_selection(selected, by_id, membership)
-    _keep_unresolved_text_editable(unresolved, payload, bond_attrs, atom_attrs, labels)
+    connectivity = _BondConnectivity(payload["bonds"])
+    _keep_unresolved_text_editable(
+        unresolved, connectivity, payload, bond_attrs, atom_attrs, labels
+    )
     if any(
         (orders, definitions, atom_attrs, bond_attrs, coordination, labels, numbers)
     ):
@@ -727,7 +752,7 @@ def retain_structure(
             data["atom_attributes"] = atom_attrs
         if bond_attrs:
             data["bond_attributes"] = bond_attrs
-        _scope_native_components(payload)
+        _scope_native_components(payload, connectivity)
 
 
 def _restore_definition(
