@@ -3,7 +3,8 @@ from __future__ import annotations
 import pytest
 
 from chemvas.domain.document import MAX_ARROW_LABEL_CHARS
-from chemvas.features.document_composition import compose_document_state, service
+from chemvas.features.document_composition import compose_document_state
+from chemvas.features.insertion import AnnotationMarkPlacement
 
 
 def _composition() -> dict[str, object]:
@@ -86,7 +87,12 @@ def test_composition_fails_if_electronic_marks_do_not_match_annotations(
     atoms = composition["atoms"]
     assert isinstance(atoms, list)
     atoms[0]["formal_charge"] = -1
-    monkeypatch.setattr(service, "annotation_mark_kinds", lambda _annotation: ())
+    assert compose_document_state(composition)["marks"]
+    monkeypatch.setattr(
+        AnnotationMarkPlacement,
+        "marks_for_atom",
+        lambda self, atom_id, annotation: iter(()),
+    )
 
     with pytest.raises(ValueError, match="charge/radical"):
         compose_document_state(composition)
