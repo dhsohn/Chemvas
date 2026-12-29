@@ -5,7 +5,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPoint, QPointF, Qt
+from PyQt6.QtCore import QEvent, QPoint, QPointF, Qt
 from PyQt6.QtGui import QTransform
 from PyQt6.QtWidgets import QApplication, QGraphicsView
 
@@ -142,3 +142,102 @@ class CanvasViewWheelAndScrollTest(unittest.TestCase):
             hbar.setValue.assert_not_called()
             vbar.setValue.assert_not_called()
             self.assertEqual(base_wheel.call_count, 0)
+
+    def test_pixel_only_zoom_keeps_the_event_point_without_a_mouse_move(self) -> None:
+        view = build_canvas_view()
+        self.addCleanup(view.close)
+        view.resize(360, 280)
+        view.show()
+        self.app.processEvents()
+        view.centerOn(0, 0)
+        event = _FakeWheelEvent(
+            QPoint(0, 60), QPoint(), Qt.KeyboardModifier.ControlModifier
+        )
+        point = view.mapToScene(event.position().toPoint())
+        view.wheelEvent(event)
+        event.accept.assert_called_once_with()
+        self.assertGreater(view.transform().m11(), 1.0)
+        offset = view.viewportTransform().map(point) - event.position()
+        self.assertLessEqual(abs(offset.x()), 1.0)
+        self.assertLessEqual(abs(offset.y()), 1.0)
+
+        reverse = _FakeWheelEvent(
+            QPoint(0, -60), QPoint(), Qt.KeyboardModifier.ControlModifier
+        )
+        view.wheelEvent(reverse)
+        self.assertAlmostEqual(view.transform().m11(), 1.0)
+
+    def test_large_wheel_deltas_stop_at_both_zoom_limits(self) -> None:
+        view = build_canvas_view()
+        for angle, expected in ((1000000, 5.0), (-1000000, 0.2)):
+            event = _FakeWheelEvent(
+                QPoint(), QPoint(0, angle), Qt.KeyboardModifier.ControlModifier
+            )
+            view.wheelEvent(event)
+            self.assertEqual(view.transform().m11(), expected)
+            event.accept.assert_called_once_with()
+
+    def test_ctrl_wheel_with_another_modifier_pans_instead_of_zooming(self) -> None:
+        control = Qt.KeyboardModifier.ControlModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+        alt = Qt.KeyboardModifier.AltModifier
+        meta = Qt.KeyboardModifier.MetaModifier
+        cases = (
+            (shift, QPoint(0, 120), (120, 180)),
+            # macOS reports a Shift+wheel notch on the horizontal axis.
+            (shift, QPoint(120, 0), (60, 240)),
+            (alt, QPoint(0, 120), (120, 180)),
+            (meta, QPoint(0, 120), (120, 180)),
+            (shift | alt, QPoint(0, 120), (120, 180)),
+        )
+        for extra, angle, (x, y) in cases:
+            with self.subTest(extra=extra, angle=angle):
+                view, hbar, vbar = self._new_view()
+                view.runtime_state.input_view_state.zoom = 1.0
+                event = _FakeWheelEvent(QPoint(), angle, control | extra)
+
+                CanvasView.wheelEvent(view, event)
+
+                self.assertEqual(view.runtime_state.input_view_state.zoom, 1.0)
+                hbar.setValue.assert_called_once_with(x)
+                vbar.setValue.assert_called_once_with(y)
+                event.accept.assert_called_once_with()
+
+    def test_ctrl_wheel_clears_the_transient_transform_before_anchoring(self) -> None:
+        view, _hbar, _vbar = self._new_view()
+        state = view.runtime_state.input_view_state
+        state.zoom = 1.0
+        state.perspective_shear = 0.25
+        state.perspective_scale_y = 0.5
+        seen = []
+
+        def record(*_args, **_kwargs) -> None:
+            seen.append(
+                (
+                    state.base_transform.isIdentity(),
+                    state.perspective_shear,
+                    state.perspective_scale_y,
+                    view.transform().isIdentity(),
+                )
+            )
+
+        event = _FakeWheelEvent(
+            QPoint(), QPoint(0, 120), Qt.KeyboardModifier.ControlModifier
+        )
+        with mock.patch(
+            "chemvas.ui.canvas.canvas_pointer_controller.set_zoom_for",
+            side_effect=record,
+        ):
+            CanvasView.wheelEvent(view, event)
+
+        self.assertEqual(seen, [(True, 0.0, 1.0, True)])
+
+    def test_native_gesture_type_without_gesture_data_goes_to_qt(self) -> None:
+        view = build_canvas_view()
+        self.addCleanup(view.close)
+        event = QEvent(QEvent.Type.NativeGesture)
+        with mock.patch.object(
+            QGraphicsView, "viewportEvent", new=mock.Mock(return_value=False)
+        ) as base_viewport:
+            self.assertFalse(CanvasView.viewportEvent(view, event))
+        base_viewport.assert_called_once_with(event)

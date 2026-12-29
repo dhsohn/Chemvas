@@ -32,7 +32,10 @@ from chemvas.features.cdxml_page_files import (
 )
 from chemvas.features.export import open_error_message, save_error_message
 from chemvas.ui.dialogs.action_prompt import confirm_action, wait_cursor
-from chemvas.ui.session.open_document_lookup import checked_output_destination
+from chemvas.ui.session.open_document_lookup import (
+    checked_output_destination,
+    find_open_document,
+)
 from chemvas.ui.window.cdxml_page_dialog import prompt_cdxml_page
 from chemvas.ui.window.main_window_ports import status_bar_for
 
@@ -303,6 +306,17 @@ def replace_page_for_window(
         )
         return False
     try:
+        owner = find_open_document(edited_path)
+        if owner is not None:
+            editor, canvas = owner
+            if editor.services.canvas_document_service.is_dirty(canvas):
+                message_box.warning(
+                    window,
+                    error_title,
+                    f"{Path(edited_path).name} has unsaved changes. "
+                    "Save the edited page in Chemvas first, then try Replace Page again.",
+                )
+                return False
         with wait_cursor():
             combined = replace_page_checked(
                 raw, index, read_bounded_document(edited_path)

@@ -79,6 +79,13 @@ def resolve_projection(canvas, record_id: int, state: dict | None = None):
         break
     if state is None:
         raise RuntimeError(f"annotation {record_id} has no document or history value")
+    if record is None and state.get("kind") == "ring":
+        # Cut and Delete capture a broken fill after its atoms are gone, so the
+        # saved outline is partial or empty. Undo has restored the atoms by now.
+        atoms = canvas.model.atoms
+        atom_ids = state.get("atom_ids") or ()
+        if atom_ids and all(atom_id in atoms for atom_id in atom_ids):
+            state = {**state, "points": [(atoms[i].x, atoms[i].y) for i in atom_ids]}
     item = create_scene_item_from_state(
         canvas.render_context,
         {key: value for key, value in state.items() if not key.startswith("_")},

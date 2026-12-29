@@ -1088,6 +1088,53 @@ def test_startup_retires_stopped_clean_sessions_in_every_recovery_root(
     assert not any(directory.exists() for directory in retired)
 
 
+def test_recovery_dialog_reports_cleanup_after_recovered_window_closes(qapp):
+    release = {"old": ("doc-1.json",)}
+    store = _FakeStore(
+        RestoreResult(
+            docs=[
+                RestoredDoc({}, None, "Canvas 1", True, recovery_key="old/doc-1.json")
+            ],
+            recovered_unsaved=1,
+            release=release,
+        )
+    )
+    recovered = _FakeWindow("recovered")
+    other = _FakeWindow("other")
+    service, documents = _service(
+        store, current_documents=lambda: [] if recovered.closed else ["doc"]
+    )
+    with (
+        mock.patch.object(QMessageBox, "warning") as warning,
+        mock.patch.object(QMessageBox, "information") as information,
+    ):
+        with mock.patch.object(
+            store, "release_sessions", side_effect=OSError("locked")
+        ):
+            assert service.restore_previous(recovered) == 1
+            recovered.close_after_confirmation()
+            service.recover_with_dialog(other)
+
+        information.assert_called_once()
+        pending = information.call_args.args[2].lower()
+        assert "pending" in pending and "retry" in pending
+        assert "open" not in pending
+        assert len(documents.opened) == 1
+        assert store.saved[-1] == []
+        assert store.released == []
+
+        service.recover_with_dialog(other)
+
+    warning.assert_not_called()
+    assert information.call_count == 2
+    completed = information.call_args.args[2].lower()
+    assert "cleanup is complete" in completed
+    assert "no drawings were reopened" in completed
+    assert "already open" not in completed and "still open" not in completed
+    assert store.released == [release]
+    assert len(documents.opened) == 1
+
+
 def test_restore_previous_with_pending_release_retries_snapshot_not_consume(qapp):
     # Lines 152-155: when _pending_release is non-empty a second call to
     # restore_previous must call snapshot_now for the handoff retry and return 0

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import gc
 import json
 import math
 import os
@@ -725,3 +726,38 @@ def test_paste_batch_avoids_repeated_full_bond_scans(canvas):
     # Allow several linear passes for history, graphics and selection. Just
     # one growing scan per insertion already visits 741 entries.
     assert bonds.visits < 10 * len(bonds)
+
+
+@pytest.mark.parametrize(
+    "kind, count", [("atom", 1), ("atom", 6), ("bond", 6)], ids=["one", "all", "bonds"]
+)
+def test_cut_ring_structure_without_its_fill_can_be_undone(canvas, kind, count):
+    ids = _ring(canvas)[0]  # Keep no reference that would preserve the fill view.
+    items = [
+        item
+        for item in canvas.scene().items()
+        if item.data(0) == kind and (count > 1 or item.data(1) == ids[0])
+    ]
+    canvas.services.selection.set_items_selected(items, True, block_signals=False)
+    before = snapshot_canvas_document_state(canvas)
+    controller = canvas.services.scene_clipboard_controller
+    history = canvas.services.history_service
+
+    with patch.object(controller, "_clipboard", return_value=Mock()):
+        assert controller.copy_selection_to_clipboard(cutting=True)
+    assert canvas.services.scene_delete_controller.delete_selected_items()
+    del items
+    gc.collect()
+    assert not canvas.runtime_state.ring_items()
+
+    for _ in range(2):
+        history.undo()
+        assert snapshot_canvas_document_state(canvas) == before
+        (fill,) = canvas.runtime_state.ring_items()
+        assert [(point.x(), point.y()) for point in fill.polygon()] == [
+            (canvas.model.atoms[i].x, canvas.model.atoms[i].y) for i in ids
+        ]
+        del fill
+        history.redo()
+        gc.collect()
+        assert not canvas.runtime_state.ring_items()

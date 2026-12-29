@@ -206,6 +206,50 @@ class SelectionOutlineServiceTest(unittest.TestCase):
         )
         self.assertEqual(service.add_selection_component_overlay.call_args.args[1], {0})
 
+    def test_disconnected_selection_routes_bonds_once_in_component_order(self) -> None:
+        components = [{i, i + 1, i + 2} for i in range(0, 96, 3)]
+        bonds = []
+        adjacency = {}
+        expected = []
+        for component in components:
+            a, b, c = sorted(component)
+            first = len(bonds)
+            bonds.extend([Bond(b, a), Bond(b, c)])
+            adjacency[a] = {first}
+            adjacency[b] = {first, first + 1}
+            adjacency[c] = {first + 1}
+            expected.append(mock.call(component, {first, first + 1}, mock.ANY))
+
+        # A stale graph can separate the endpoints of an explicit bond.
+        # Neither component should draw it. Keep the isolated atom as well.
+        items = [_FakeItem("atom", data1=i) for i in range(97)]
+        items.append(_FakeItem("bond", data1=len(bonds)))
+        bonds.append(Bond(2, 3))
+        components.insert(1, {96})
+        expected.insert(1, mock.call({96}, set(), mock.ANY))
+        model = MoleculeModel(
+            atoms={i: Atom("C", float(i), 0.0) for i in range(97)}, bonds=bonds
+        )
+        canvas = _make_canvas(
+            scene=_FakeScene(items),
+            model=model,
+            graph_service=SimpleNamespace(
+                graph=SimpleNamespace(atom_bond_ids=adjacency),
+                connected_components=mock.Mock(return_value=components),
+            ),
+        )
+        service = _outline_service(canvas)
+        service.add_selection_component_overlay = mock.Mock()
+        service.current_selection_frame_rect = mock.Mock(return_value=None)
+        with mock.patch.object(model, "bond_for_id", wraps=model.bond_for_id) as lookup:
+            service.update_selection_outline()
+
+        self.assertEqual(
+            service.add_selection_component_overlay.call_args_list, expected
+        )
+        # One pass to identify overlay bonds and at most one to distribute them.
+        self.assertLessEqual(lookup.call_count, 2 * len(bonds))
+
     def test_overlay_adders_append_scene_outlines(self) -> None:
         scene = QGraphicsScene()
         canvas = _FakeCanvas(

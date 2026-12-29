@@ -3,12 +3,13 @@ from __future__ import annotations
 import math
 import os
 from types import SimpleNamespace
+from unittest.mock import Mock, patch
 
 import pytest
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import Qt
+from PyQt6.QtCore import QDeadlineTimer, QPointF, Qt, QTimer
 from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication, QDialog, QDialogButtonBox
 
@@ -24,6 +25,8 @@ from chemvas.domain.structure_templates import (
 )
 from chemvas.features.document_composition import compose_document_state
 from chemvas.ui.canvas.canvas_document_state import snapshot_canvas_document_state
+from chemvas.ui.canvas.input_view_access import set_zoom_for
+from chemvas.ui.canvas.sheet_setup_access import set_sheet_setup_for, sheet_rect_for
 from chemvas.ui.scene import structure_template_actions
 from chemvas.ui.scene.scene_clipboard_transaction_logic import clipboard_paste_offset
 from chemvas.ui.scene.structure_template_actions import (
@@ -36,6 +39,10 @@ from chemvas.ui.scene.structure_template_actions import (
     viewport_center_for,
 )
 from chemvas.ui.selection.selection_queries import selected_ids_for
+from tests.gui_workflow_support import activate, populate, release, start_drag
+from tests.gui_workflow_support import app as app
+from tests.gui_workflow_support import fresh_window as fresh_window
+from tests.gui_workflow_support import qt_errors as qt_errors
 
 
 @pytest.fixture(scope="module", autouse=True)
@@ -181,6 +188,85 @@ def test_repeated_insert_cascades_and_default_uses_view_center():
         assert set(canvas.model.atoms) == first
         history.undo()
         assert not canvas.model.atoms
+
+
+@pytest.mark.parametrize(("key", "size"), [("furan", 40.0), ("pyridine", 30.0)])
+def test_repeated_templates_stay_on_small_sheet_but_explicit_center_is_exact(key, size):
+    template = structure_template(key)
+    with offscreen_canvas(_empty(), command="template-sheet") as (canvas, _):
+        set_sheet_setup_for(canvas, "Custom", "portrait", (size, size))
+        canvas.show()
+        QApplication.processEvents()
+        canvas.centerOn(0.0, 0.0)
+        sheet = sheet_rect_for(canvas)
+        outline = canvas.services.selection.outline_service
+        target = viewport_center_for(canvas)
+        for index in range(8):
+            assert insert_structure_template(canvas, template)
+            frame = outline.current_selection_frame_rect()
+            assert frame is not None and sheet.contains(frame)
+            if index == 0:
+                assert _box_center(canvas, canvas.model.atoms) == pytest.approx(target)
+
+        before = canvas.model.next_atom_id
+        center = (sheet.right() + 100, sheet.bottom() + 100)
+        assert insert_structure_template(canvas, template, center=center)
+        inserted = _new_atom_ids(canvas, before)
+        assert _box_center(canvas, inserted) == pytest.approx(center)
+
+
+def test_repeated_templates_reveal_selection_at_high_zoom():
+    template = structure_template("furan")
+    with offscreen_canvas(_empty(), command="template-zoom") as (canvas, _):
+        canvas.resize(480, 400)
+        canvas.show()
+        QApplication.processEvents()
+        set_zoom_for(canvas, 4.0)
+        canvas.centerOn(0.0, 0.0)
+        initial = viewport_center_for(canvas)
+        outline = canvas.services.selection.outline_service
+        for _ in range(6):
+            assert insert_structure_template(canvas, template)
+            frame = outline.current_selection_frame_rect()
+            assert frame is not None
+            box = canvas.mapFromScene(frame).boundingRect()
+            assert canvas.viewport().rect().contains(box)
+        assert viewport_center_for(canvas) != initial
+
+
+def test_template_insertion_does_not_restart_the_clipboard_paste_cascade():
+    template = structure_template("furan")
+    with offscreen_canvas(_empty(), command="template-between-pastes") as (canvas, _):
+        controller = canvas.services.scene_clipboard_controller
+        clipboard = Mock()
+        with patch.object(controller, "_clipboard", return_value=clipboard):
+            ids = [canvas.services.canvas_atom_mutation_service.add_atom("N", 0, 0)]
+            canvas.services.selection.select_all()
+            assert controller.copy_selection_to_clipboard()
+            clipboard.mimeData.return_value = clipboard.setMimeData.call_args.args[0]
+
+            def paste():
+                before = canvas.model.next_atom_id
+                assert controller.paste_selection_from_clipboard()
+                (atom_id,) = _new_atom_ids(canvas, before)
+                ids.append(atom_id)
+
+            paste()
+            assert insert_structure_template(canvas, template)
+            paste()
+            center = viewport_center_for(canvas)
+            before = canvas.model.next_atom_id
+            assert insert_structure_template(canvas, template)
+            second_template = _new_atom_ids(canvas, before)
+
+        step = clipboard_paste_offset(1, canvas.renderer.style.bond_length_px)[0]
+        assert [_point(canvas, atom_id)[0] for atom_id in ids] == pytest.approx(
+            [0, step, 2 * step]
+        )
+        # A clipboard paste in between does not restart the template cascade.
+        assert _box_center(canvas, second_template) == pytest.approx(
+            (center[0] + step, center[1] + step)
+        )
 
 
 def test_dialog_lists_categories_and_only_accepts_a_template():
@@ -478,6 +564,147 @@ def test_window_action_inserts_choice_and_ignores_cancel(monkeypatch):
         )
         canvas.services.history_service.undo()
         assert _document(canvas) == before
+
+
+def test_template_cancel_keeps_note_edit_and_accept_commits_before_insert(monkeypatch):
+    with offscreen_canvas(_empty(), command="template-note") as (canvas, _):
+        canvas.show()
+        canvas.activateWindow()
+        QApplication.processEvents()
+        window = _window_for(canvas)
+        canvas.services.tool_mode_controller.set_tool("note")
+        notes = canvas.services.note_controller
+        note = notes.create_text_note(QPointF(-80, 0), "")
+        notes.begin_note_edit(note)
+        QTest.keyClicks(canvas, "draft")
+        history = canvas.services.history_service
+
+        monkeypatch.setattr(
+            structure_template_actions,
+            "StructureTemplateDialog",
+            _scripted_dialog("furan", QDialog.DialogCode.Rejected),
+        )
+        insert_structure_template_for_window(window)
+        assert note.hasFocus() and note.toPlainText() == "draft"
+        assert not history.can_undo()
+        assert not canvas.model.atoms
+
+        monkeypatch.setattr(
+            structure_template_actions,
+            "StructureTemplateDialog",
+            _scripted_dialog("furan", QDialog.DialogCode.Accepted),
+        )
+        insert_structure_template_for_window(window)
+        assert canvas.model.atoms and not note.hasFocus()
+        history.undo()
+        assert not canvas.model.atoms
+        assert [item.toPlainText() for item in canvas.runtime_state.note_items()] == [
+            "draft"
+        ]
+        history.undo()
+        assert not canvas.runtime_state.note_items()
+
+
+def _run_template_dialog(window, *, accept):
+    opened = []
+    deadline = QDeadlineTimer(5000)
+    timer = QTimer()
+
+    def respond():
+        dialog = QApplication.activeModalWidget()
+        if not (
+            isinstance(dialog, StructureTemplateDialog)
+            and dialog.isVisible()
+            and dialog.isActiveWindow()
+            and QApplication.activeWindow() is dialog
+        ):
+            if deadline.hasExpired():
+                timer.stop()
+                for pending in window.findChildren(StructureTemplateDialog):
+                    if pending.isVisible():
+                        pending.reject()
+            return
+
+        timer.stop()
+        try:
+            opened.append(dialog)
+            if accept and dialog.select_template("furan"):
+                dialog.accept()
+        finally:
+            if dialog.isVisible():
+                dialog.reject()
+
+    timer.timeout.connect(respond)
+    timer.start(10)
+    try:
+        insert_structure_template_for_window(window)
+    finally:
+        timer.stop()
+    assert len(opened) == 1
+
+
+def test_modal_template_cancel_preserves_draft_then_accept_commits_once(fresh_window):
+    window, canvas = fresh_window
+    canvas.services.tool_mode_controller.set_tool("note")
+    notes = canvas.services.note_controller
+    note = notes.create_text_note(QPointF(-80, 0), "")
+    notes.begin_note_edit(note)
+    QTest.keyClicks(canvas, "draft")
+    history = canvas.services.history_service
+
+    _run_template_dialog(window, accept=False)
+    activate(window)
+    QApplication.processEvents()
+    deadline = QDeadlineTimer(5000)
+    while not note.hasFocus() and not deadline.hasExpired():
+        QTest.qWait(10)
+    assert note.hasFocus() and note.toPlainText() == "draft"
+    assert not history.can_undo()
+    assert not canvas.model.atoms
+
+    _run_template_dialog(window, accept=True)
+    assert note.textInteractionFlags() == Qt.TextInteractionFlag.NoTextInteraction
+    assert len(history.state.history) == 2
+    activate(window)
+    QApplication.processEvents()
+    assert not note.hasFocus()
+    assert len(canvas.model.atoms) == len(structure_template("furan").atoms)
+    inserted = _document(canvas)
+
+    history.undo()
+    assert not canvas.model.atoms
+    assert [item.toPlainText() for item in canvas.runtime_state.note_items()] == [
+        "draft"
+    ]
+    history.undo()
+    assert not canvas.runtime_state.note_items()
+    assert not history.can_undo()
+    history.redo()
+    assert not canvas.model.atoms
+    assert [item.toPlainText() for item in canvas.runtime_state.note_items()] == [
+        "draft"
+    ]
+    history.redo()
+    assert _document(canvas) == inserted
+
+
+def test_modal_template_cancel_rolls_back_pending_drag(fresh_window):
+    window, canvas = fresh_window
+    point, _ = populate(canvas, "molecule")
+    before = _document(canvas)
+    history = canvas.services.history_service
+    count = len(history.state.history)
+    end = start_drag(canvas, "molecule", point)
+    assert canvas.services.tool_controller.active.has_active_gesture
+    assert _document(canvas) != before
+
+    _run_template_dialog(window, accept=False)
+    assert not canvas.services.tool_controller.active.has_active_gesture
+    assert _document(canvas) == before
+    activate(window)
+    release(canvas, end)
+    assert _document(canvas) == before
+    assert len(history.state.history) == count
 
 
 def test_window_action_reports_refused_template(monkeypatch):

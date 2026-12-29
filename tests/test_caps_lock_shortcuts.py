@@ -192,6 +192,32 @@ def test_modified_uppercase_letters_do_not_relabel_hovered_atoms(
     assert canvas.model.atoms[atom_id].element == "C"
 
 
+@pytest.mark.parametrize(
+    "key,shift",
+    [(Qt.Key.Key_X, False), (Qt.Key.Key_E, False), (Qt.Key.Key_T, True)],
+)
+def test_mac_control_combinations_do_not_choose_tools(drawing, key, shift):
+    window, canvas = drawing
+    modifiers = Qt.KeyboardModifier.MetaModifier
+    if shift:
+        modifiers |= Qt.KeyboardModifier.ShiftModifier
+    QApplication.sendEvent(canvas, QKeyEvent(QEvent.Type.KeyPress, key, modifiers, ""))
+    assert window.services.context_bar_service.active_tool_name(window) == "select"
+
+
+def test_mac_control_combinations_do_not_edit_the_hovered_atom(drawing, pointer):
+    _window, canvas = drawing
+    atom_id = canvas.services.canvas_atom_mutation_service.add_atom("C", 0, 0)
+    pointer(canvas, QPointF())
+    assert canvas.runtime_state.hover_preview_state.atom_id == atom_id
+    event = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_1, Qt.KeyboardModifier.MetaModifier, "1"
+    )
+    assert not should_override_chemdraw_shortcut_for(canvas, event)
+    QApplication.sendEvent(canvas, event)
+    assert sum(atom is not None for atom in canvas.model.atoms) == 1
+
+
 def test_note_editor_keeps_caps_text_and_ime_commit_without_atom_hotkeys(
     drawing, pointer
 ):

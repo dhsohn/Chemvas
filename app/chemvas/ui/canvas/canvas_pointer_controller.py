@@ -1,8 +1,10 @@
 from __future__ import annotations
 
+from math import log
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, QPointF, Qt
+from PyQt6.QtGui import QNativeGestureEvent
 from PyQt6.QtWidgets import QMenu
 
 from chemvas.domain.document import VALID_ARROW_KINDS
@@ -18,9 +20,11 @@ from chemvas.ui.canvas.canvas_hit_testing_service import arrow_label_side_at
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
 from chemvas.ui.canvas.input_view_access import (
+    apply_pinch_for,
     reset_view_transform_for,
     scroll_view_by_for,
     set_zoom_for,
+    shortcut_modifiers_for,
 )
 from chemvas.ui.canvas.sheet_setup_access import (
     OFF_SHEET_EDIT_GUIDANCE,
@@ -32,6 +36,8 @@ from chemvas.ui.window.main_window_config import (
     DOUBLE_BOND_CONTEXT_STYLES,
     WHEEL_ANGLE_PER_PIXEL,
     WHEEL_ZOOM_BASE,
+    ZOOM_MAX,
+    ZOOM_MIN,
 )
 
 _DRAWING_TOOL_NAMES = frozenset(
@@ -528,7 +534,21 @@ class CanvasPointerController:
         if event.buttons() == Qt.MouseButton.NoButton:
             self._update_cursor(event)
 
+    def prepare_for_viewport_hide(self) -> None:
+        # A hidden viewport can lose the release. Leaving its bounds
+        # during a normal drag still keeps the gesture alive.
+        active = self.tool_controller.active
+        if active is not None and active.has_active_gesture:
+            self.tool_controller.prepare_for_document_edit()
+
     def viewport_event(self, event, *, single_shot, base_viewport_event) -> bool:
+        if (
+            event.type() == QEvent.Type.NativeGesture
+            and isinstance(event, QNativeGestureEvent)
+            and event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture
+        ):
+            apply_pinch_for(self.canvas, event, on_viewport=True)
+            return True
         if event.type() in {QEvent.Type.Leave, QEvent.Type.Hide}:
             if self.insert_state.template_active:
                 self._clear_insert_preview("template")
@@ -541,20 +561,30 @@ class CanvasPointerController:
         return base_viewport_event(event)
 
     def wheel_event(self, event, *, base_wheel_event) -> None:
-        if event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+        reset_view_transform_for(self.canvas)
+        # Only Ctrl on its own zooms. With Shift, Alt or Meta held as well the
+        # wheel pans, as it does with those keys alone.
+        if (
+            shortcut_modifiers_for(event) == Qt.KeyboardModifier.ControlModifier
+            and not event.modifiers() & Qt.KeyboardModifier.MetaModifier
+        ):
             angle = event.angleDelta().y()
+            if not angle:
+                angle = event.pixelDelta().y() * WHEEL_ANGLE_PER_PIXEL
             if angle:
+                # Limit the exponent before powering, even for batched deltas.
+                limit = log(ZOOM_MAX / ZOOM_MIN, WHEEL_ZOOM_BASE) + 1
+                angle = max(-limit, min(limit, angle))
                 # Smooth, cursor-anchored magnification: ~20% per mouse notch
                 # (angle == 120), and proportionally finer for trackpads.
                 set_zoom_for(
                     self.canvas,
                     float(self.canvas.runtime_state.input_view_state.zoom)
                     * (WHEEL_ZOOM_BASE**angle),
-                    under_mouse=True,
+                    position=event.position(),
                 )
             event.accept()
             return
-        reset_view_transform_for(self.canvas)
         delta = event.pixelDelta()
         if delta.isNull():
             angle = event.angleDelta()

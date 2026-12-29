@@ -137,9 +137,45 @@ def test_tab_focus_is_painted_without_resizing_control(fresh_window, which):
     assert target.geometry() == geometry
 
 
-@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_unbound_view_chords_leave_canvas_zoom_unchanged(fresh_window):
+    window, canvas = fresh_window
+    set_zoom_percent_for_window(window, 175)
+    control = Qt.KeyboardModifier.ControlModifier
+    meta = Qt.KeyboardModifier.MetaModifier
+    for extra in (Qt.KeyboardModifier.AltModifier, meta):
+        for key in (Qt.Key.Key_0, Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Minus):
+            QTest.keyClick(canvas, key, control | extra)
+            assert current_zoom_percent_for_window(window) == 175
+    QTest.keyClick(canvas, Qt.Key.Key_0, control | Qt.KeyboardModifier.ShiftModifier)
+    assert current_zoom_percent_for_window(window) == 175
+    for key in (Qt.Key.Key_F5, Qt.Key.Key_F6, Qt.Key.Key_F7, Qt.Key.Key_F8):
+        QTest.keyClick(canvas, key, meta)
+        assert current_zoom_percent_for_window(window) == 175
+
+
+def test_shifted_plus_and_keypad_zoom_on_canvas(fresh_window):
+    window, canvas = fresh_window
+    control = Qt.KeyboardModifier.ControlModifier
+    keypad = control | Qt.KeyboardModifier.KeypadModifier
+    set_zoom_percent_for_window(window, 175)
+    QTest.keyClick(canvas, Qt.Key.Key_Plus, control | Qt.KeyboardModifier.ShiftModifier)
+    assert current_zoom_percent_for_window(window) > 175
+    QTest.keyClick(canvas, Qt.Key.Key_Minus, keypad)
+    assert current_zoom_percent_for_window(window) == 175
+    QTest.keyClick(canvas, Qt.Key.Key_0, keypad)
+    assert current_zoom_percent_for_window(window) == 100
+
+
+@pytest.mark.parametrize(
+    "key, modifiers",
+    [
+        (Qt.Key.Key_Return, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Enter, Qt.KeyboardModifier.NoModifier),
+        (Qt.Key.Key_Enter, Qt.KeyboardModifier.KeypadModifier),
+    ],
+)
 def test_zoom_percent_keyboard_opens_existing_exact_dialog(
-    fresh_window, monkeypatch, key
+    fresh_window, monkeypatch, key, modifiers
 ):
     window, canvas = fresh_window
     set_zoom_percent_for_window(window, 175)
@@ -153,7 +189,10 @@ def test_zoom_percent_keyboard_opens_existing_exact_dialog(
     before = canvas.services.canvas_document_session_service.snapshot_state()
     history = canvas.services.history_service
     stacks = (list(history.state.history), list(history.state.redo_stack))
-    QTest.keyClick(button, key)
+    if modifiers == Qt.KeyboardModifier.KeypadModifier:
+        QTest.keyClick(button, key, modifiers | Qt.KeyboardModifier.AltModifier)
+        assert not calls
+    QTest.keyClick(button, key, modifiers)
     assert calls == [(window, 175)]
     assert current_zoom_percent_for_window(window) == 142
     assert canvas.services.canvas_document_session_service.snapshot_state() == before

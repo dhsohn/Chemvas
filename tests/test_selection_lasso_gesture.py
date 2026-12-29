@@ -341,3 +341,57 @@ def test_figure_eight_lasso_selects_items_in_both_lobes(drawing, extra, keeps_pr
     assert right.isSelected()
     assert outside.isSelected() is keeps_previous
     assert not _lasso_items(canvas)
+
+
+@pytest.mark.parametrize("lasso", [True, False])
+def test_undo_stops_selection_drag_before_late_release(drawing, lasso):
+    window, canvas = drawing
+    inside, _ = _inside_and_corner_lines(canvas)
+    history = history_service_for_window(window)
+    if lasso:
+        end = _press_and_trace(canvas, _triangle(canvas))
+        assert _lasso_items(canvas)
+    else:
+        start = canvas.mapFromScene(_scene(canvas, -100, -60))
+        end = canvas.mapFromScene(_scene(canvas, -30, -20))
+        QTest.mousePress(canvas.viewport(), Qt.MouseButton.LeftButton, pos=start)
+        QTest.mouseMove(canvas.viewport(), end, 20)
+        assert not canvas.rubberBandRect().isEmpty()
+    window.ui_references.undo_action.trigger()
+    stopped = not _lasso_items(canvas) and canvas.rubberBandRect().isEmpty()
+    selected = inside.isSelected()
+    if lasso:
+        _release(canvas, end)
+    else:
+        end = canvas.mapFromScene(_scene(canvas, -30, 60))
+        QTest.mouseMove(canvas.viewport(), end, 20)
+        _release(canvas, end, Qt.KeyboardModifier.NoModifier)
+    assert stopped and inside.isSelected() == selected
+    assert history.can_redo()
+    history.redo()
+    assert canvas.dragMode() == QGraphicsView.DragMode.RubberBandDrag
+
+
+@pytest.mark.parametrize(
+    ("tool", "move_first"),
+    [("select", False), ("perspective", False), ("perspective", True)],
+)
+def test_undo_disarms_marquee_before_late_move(drawing, tool, move_first):
+    window, canvas = drawing
+    inside, _ = _inside_and_corner_lines(canvas)
+    canvas.services.tool_mode_controller.set_tool(tool)
+    viewport = canvas.viewport()
+    start = canvas.mapFromScene(_scene(canvas, -100, -60))
+    end = canvas.mapFromScene(_scene(canvas, -30, 60))
+    QTest.mousePress(viewport, Qt.MouseButton.LeftButton, pos=start)
+    if move_first:
+        QTest.mouseMove(viewport, canvas.mapFromScene(_scene(canvas, -30, -20)), 20)
+    assert canvas.rubberBandRect().isEmpty() is not move_first
+    window.ui_references.undo_action.trigger()
+    selected = inside.isSelected()
+    QTest.mouseMove(viewport, end, 20)
+    stopped = canvas.rubberBandRect().isEmpty()
+    _release(canvas, end, Qt.KeyboardModifier.NoModifier)
+    assert stopped and inside.isSelected() == selected
+    assert history_service_for_window(window).can_redo()
+    assert canvas.dragMode() == QGraphicsView.DragMode.RubberBandDrag

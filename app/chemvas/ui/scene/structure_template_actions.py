@@ -36,6 +36,7 @@ from chemvas.domain.structure_templates import (
     templates_in_category,
 )
 from chemvas.ui.canvas.canvas_format_access import clipboard_selection_version_for
+from chemvas.ui.canvas.input_view_access import reveal_selection_for
 from chemvas.ui.dialogs.dialog_layout import (
     DIALOG_SPACING,
     dialog_column,
@@ -184,6 +185,7 @@ def insert_structure_template(
     The paste path shifts content by its cascade offset; the first insertion
     is pre-shifted by that offset so it lands centred, while repeating the same
     insertion still cascades instead of stacking on the previous copy.
+    Only viewport-based insertion adjusts placement to fit the sheet.
     """
     bond_length = float(canvas.renderer.style.bond_length_px)
     target_x, target_y = viewport_center_for(canvas) if center is None else center
@@ -197,11 +199,15 @@ def insert_structure_template(
     payload_json = selection_payload_json(payload)
     controller = canvas.services.scene_clipboard_controller
     inserted = controller.paste_selection_from_clipboard(
-        payload_provider=lambda: (payload, payload_json)
+        payload_provider=lambda: (payload, payload_json),
+        template=True,
+        on_sheet=center is None,
     )
     if inserted:
         # The pasted atoms are selected; the select tool lets the user drag them.
         canvas.services.tool_mode_controller.set_tool("select")
+        if center is None:
+            reveal_selection_for(canvas)
     return bool(inserted)
 
 
@@ -537,6 +543,7 @@ def insert_structure_template_for_window(window: MainWindowLike) -> None:
     canvas = active_canvas_or_none_for_window(window)
     if canvas is None:
         return
+    canvas.services.tool_controller.prepare_for_document_edit()
     dialog = StructureTemplateDialog(window)
     try:
         if dialog.exec() != QDialog.DialogCode.Accepted:
@@ -546,7 +553,7 @@ def insert_structure_template_for_window(window: MainWindowLike) -> None:
         dialog.deleteLater()
     if template is None:
         return
-    canvas.services.tool_controller.prepare_for_document_edit()
+    canvas.services.note_controller.finish_note_edit(after_modal=True)
     try:
         insert_structure_template(canvas, template)
     except ValueError as error:

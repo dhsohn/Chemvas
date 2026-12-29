@@ -758,15 +758,13 @@ def _settings(value: object) -> dict[str, object]:
         raise ValueError(
             "Invalid Chemvas file. settings.text_font_size must be an integer from 6 to 96 in compositions."
         )
-    # JSON decimals would reach the renderer's float arithmetic.
-    settings.update(
-        (key, float(item) if isinstance(item, Decimal) else item)
-        for key, item in overrides.items()
-    )
-    # Overridden values feed the mark-distance arithmetic before the final
-    # document validation runs, so they must be proven valid here first.
+    # Validate exact JSON values before rounding can move them inside a limit.
+    settings.update(overrides)
     validate_settings_state(settings)
-    return settings
+    return {
+        key: float(item) if isinstance(item, Decimal) else item
+        for key, item in settings.items()
+    }
 
 
 def _notes(value: object) -> list[dict[str, object]]:

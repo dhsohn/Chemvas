@@ -40,7 +40,17 @@ class _ExportBoundsRectItem(QGraphicsRectItem):
         return QRectF(2.0, 3.0, 4.0, 5.0)
 
 
-def test_export_scene_scope_filters_visible_content_and_bounds() -> None:
+@pytest.mark.parametrize(
+    "role",
+    [
+        "selection_outline",
+        "selection_lasso",
+        "snap_mark",
+        "bond_preview",
+        "template_preview",
+    ],
+)
+def test_export_scene_scope_filters_visible_content_and_bounds(role: str) -> None:
     app = QApplication.instance() or QApplication([])
     scene = QGraphicsScene()
     content = QGraphicsRectItem(0.0, 0.0, 10.0, 10.0)
@@ -48,14 +58,17 @@ def test_export_scene_scope_filters_visible_content_and_bounds() -> None:
     hidden = QGraphicsRectItem(20.0, 0.0, 10.0, 10.0)
     hidden.setData(0, "bond")
     hidden.setVisible(False)
-    overlay = QGraphicsRectItem(0.0, 0.0, 5.0, 5.0)
-    overlay.setData(0, "selection_outline")
+    overlay = QGraphicsRectItem(100.0, 0.0, 5.0, 5.0)
+    overlay.setData(0, role)
     scene.addItem(content)
     scene.addItem(hidden)
     scene.addItem(overlay)
 
     assert collect_export_items(scene) == [content]
-    assert content_bounds([content]) == content.sceneBoundingRect()
+    with exported_scene(scene, collect_export_items(scene)):
+        assert not overlay.isVisible()
+    assert overlay.isVisible()
+    assert content_bounds(collect_export_items(scene)) == content.sceneBoundingRect()
     assert app is not None
 
 
@@ -123,13 +136,14 @@ def test_exported_scene_keeps_export_item_descendants_visible() -> None:
     assert app is not None
 
 
-def test_exported_scene_excludes_transient_descendants() -> None:
+@pytest.mark.parametrize("role", ["note_select", "snap_mark"])
+def test_exported_scene_excludes_transient_descendants(role: str) -> None:
     app = QApplication.instance() or QApplication([])
     scene = QGraphicsScene()
     note = QGraphicsRectItem(0.0, 0.0, 10.0, 10.0)
     note.setData(0, "note")
-    note_select = QGraphicsRectItem(-2.0, -2.0, 14.0, 14.0, note)
-    note_select.setData(0, "note_select")
+    overlay = QGraphicsRectItem(-2.0, -2.0, 14.0, 14.0, note)
+    overlay.setData(0, role)
     child_content = QGraphicsRectItem(1.0, 1.0, 2.0, 2.0, note)
     child_content.setData(0, "mark")
     scene.addItem(note)
@@ -139,7 +153,7 @@ def test_exported_scene_excludes_transient_descendants() -> None:
     with exported_scene(scene, [note]):
         assert note.isVisible()
         assert child_content.isVisible()
-        assert not note_select.isVisible()
+        assert not overlay.isVisible()
 
-    assert note_select.isVisible()
+    assert overlay.isVisible()
     assert app is not None

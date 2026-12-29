@@ -100,7 +100,8 @@ class _ZoomPercentButton(QToolButton):
 
     @override
     def keyPressEvent(self, event) -> None:
-        if event.modifiers() == Qt.KeyboardModifier.NoModifier and event.key() in (
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        if modifiers == Qt.KeyboardModifier.NoModifier and event.key() in (
             Qt.Key.Key_Space,
             Qt.Key.Key_Return,
             Qt.Key.Key_Enter,

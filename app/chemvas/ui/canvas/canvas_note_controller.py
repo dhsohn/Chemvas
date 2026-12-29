@@ -138,10 +138,16 @@ class CanvasNoteController:
             item.setTextCursor(cursor)
         item.setTextInteractionFlags(Qt.TextInteractionFlag.NoTextInteraction)
 
-    def finish_note_edit(self) -> None:
+    def finish_note_edit(self, *, after_modal: bool = False) -> None:
         item = self._editing_note()
         if item is not None:
-            # NoteItem.focusOutEvent owns the existing commit/delete path.
+            # An inactive scene can remember the editor after a modal dialog.
+            # In that case clearFocus() cannot deliver another focus-out event.
+            if after_modal and not item.hasFocus():
+                set_focused_scene_item_for(self.canvas, None)
+                if item.textInteractionFlags() & Qt.TextInteractionFlag.TextEditable:
+                    self.handle_note_focus_out(item)
+                return
             item.clearFocus()
 
     def _deselect_note(self, item: QGraphicsTextItem) -> None:

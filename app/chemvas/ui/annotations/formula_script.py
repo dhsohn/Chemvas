@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import re
+import unicodedata
+from sys import platform
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QMimeData, Qt
@@ -24,6 +26,33 @@ _CHARGE = re.compile(rf"[0-9]*[{_CHARGE_SIGNS}]+")
 _ION_END = re.compile(rf"(?:[A-Z][a-z]?|[)\]])({_CHARGE.pattern})$")
 
 
+def _is_typing_text(text: str) -> bool:
+    # Qt accepts space separators such as Option+Space (NBSP) as typed text.
+    return bool(text) and all(
+        char.isprintable() or unicodedata.category(char) == "Zs" for char in text
+    )
+
+
+def _formula_key_text(event: QKeyEvent) -> str:
+    flags = Qt.KeyboardModifier
+    modifiers = event.modifiers() & ~(flags.ShiftModifier | flags.KeypadModifier)
+    if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
+        return "\n" if not modifiers else ""
+    text = event.text()
+    if not modifiers:
+        return text
+    # Option types on macOS, where Ctrl+Alt represents Command+Option.
+    # Elsewhere AltGr may arrive as Ctrl+Alt or as X11 GroupSwitch.
+    altgr = (
+        flags.AltModifier
+        if platform == "darwin"
+        else flags.ControlModifier | flags.AltModifier
+    )
+    if modifiers in (altgr, flags.GroupSwitchModifier) and _is_typing_text(text):
+        return text
+    return ""
+
+
 def reset_formula_typing(
     cursor: QTextCursor, source: QKeyEvent | QInputMethodEvent | QMimeData | str | None
 ) -> bool:
@@ -43,11 +72,8 @@ def reset_formula_typing(
     elif isinstance(source, QInputMethodEvent):
         # Preedit may be cancelled or replaced. Wait for a committed character.
         text = source.commitString()
-    elif isinstance(source, QKeyEvent) and source.key() in (
-        Qt.Key.Key_Return,
-        Qt.Key.Key_Enter,
-    ):
-        text = "\n"
+    elif isinstance(source, QKeyEvent):
+        text = _formula_key_text(source)
     else:
         text = source.text()
     if not text or not (text[0].isprintable() or text[0].isspace()):
@@ -145,12 +171,10 @@ def insert_formula_text(
         return False
     if isinstance(source, QKeyEvent):
         # Leave shortcuts, navigation, paragraph breaks and deletion to Qt.
-        if not cursor.hasSelection() or source.modifiers() & ~(
-            Qt.KeyboardModifier.ShiftModifier | Qt.KeyboardModifier.KeypadModifier
-        ):
+        if not cursor.hasSelection():
             return False
-        text = source.text()
-        if not text.isprintable():
+        text = _formula_key_text(source)
+        if not _is_typing_text(text):
             return False
     elif isinstance(source, QInputMethodEvent):
         if (
@@ -175,6 +199,9 @@ def insert_formula_text(
         if fmt.verticalAlignment() == _SUPERSCRIPT:
             charge = _CHARGE.match(text)
             split = charge.end() if charge else len(text)
+            if isinstance(source, QKeyEvent) and not charge and not text.isdecimal():
+                # Only signs and magnitudes continue a selected ionic charge.
+                split = 0
         else:
             digits = (
                 re.match(r"\d+", text)

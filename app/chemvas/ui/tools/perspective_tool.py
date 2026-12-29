@@ -3,6 +3,7 @@ from __future__ import annotations
 from typing import override
 
 from PyQt6.QtCore import Qt
+from PyQt6.QtWidgets import QGraphicsView
 
 from chemvas.ui.canvas.canvas_hit_testing_service import is_caption_at
 from chemvas.ui.selection.selection_queries import selected_scene_notes_for
@@ -21,11 +22,12 @@ class PerspectiveTool(Tool):
         self._last_pos = None
         self._rotating = False
         self._axis_lock: str | None = None
+        self._marquee_pending = False
 
     @property
     @override
     def has_active_gesture(self) -> bool:
-        return self._rotating
+        return self._rotating or self._marquee_pending
 
     @override
     def activate(self) -> None:
@@ -34,6 +36,8 @@ class PerspectiveTool(Tool):
     @override
     def deactivate(self) -> None:
         self._commit_active_rotation()
+        self._marquee_pending = False
+        self.context.set_drag_mode(QGraphicsView.DragMode.NoDrag)
 
     def cancel_active_rotation(self) -> None:
         try:
@@ -63,6 +67,7 @@ class PerspectiveTool(Tool):
     def on_mouse_press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
             return False
+        self._marquee_pending = False
         if self._rotating:
             # A failed release left the local drag flags set while the
             # controller session is already closed. Consume this click to
@@ -95,6 +100,10 @@ class PerspectiveTool(Tool):
             self._axis_lock = None
         else:
             self._last_pos = None
+            self._marquee_pending = (
+                isinstance(self.canvas, QGraphicsView)
+                and self.canvas.dragMode() == QGraphicsView.DragMode.RubberBandDrag
+            )
         return self._rotating
 
     @override
@@ -132,6 +141,8 @@ class PerspectiveTool(Tool):
 
     @override
     def on_mouse_release(self, event) -> bool:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._marquee_pending = False
         was_rotating = self._rotating
         if was_rotating:
             if event.button() != Qt.MouseButton.LeftButton:
