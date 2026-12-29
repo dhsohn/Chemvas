@@ -327,6 +327,29 @@ class _TransferBonds:
     baseline: dict[str, dict[str, Any]]
     selected: dict[str, dict[str, Any]]
     ordered: list[tuple[str, dict[str, Any]]]
+    pairs_by_id: dict[str, str]
+    hydrogen_sites: tuple[int, ...]
+
+    @classmethod
+    def from_selection(
+        cls, payload: dict[str, Any], source: dict[str, Any]
+    ) -> _TransferBonds:
+        # Keep every record in source order, even before duplicate validation.
+        ordered = [(native_bond_key(b["a"], b["b"]), b) for b in payload["bonds"]]
+        return cls(
+            baseline={
+                native_bond_key(b["a"], b["b"]): b
+                for b in source["baseline"]["model"]["bonds"]
+            },
+            selected=dict(ordered),
+            ordered=ordered,
+            pairs_by_id={identity: pair for pair, identity in source["bonds"].items()},
+            hydrogen_sites=tuple(
+                atom["id"]
+                for atom in payload["atoms"]
+                if atom["element"] in NEUTRAL_HYDROGEN_LABELS
+            ),
+        )
 
 
 def _changed_atoms(
@@ -402,13 +425,12 @@ def _transfer_bonds(
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     changed: set[int],
-    pairs: dict[str, str],
-    hydrogen_sites: Iterable[int],
     membership: LiveNativeMembership,
     parents: dict[ET.Element, ET.Element],
 ) -> tuple[dict[str, list[Any]], dict[str, dict[str, Any]], set[int]]:
     """Use the same effective order for transfer and hydrogen validation."""
     bond_attrs = {}
+    pairs = bonds.pairs_by_id
     old_bonds = bonds.baseline
     selected = bonds.selected.keys()
     retyped = set(membership.retyped_atoms)
@@ -424,7 +446,7 @@ def _transfer_bonds(
             raise ValueError("Select all bonds linked by CrossingBonds.")
     orders = {}
     bound: set[int | None] = set(map(int, source["atoms"]))
-    hydrogen_bonds = HydrogenLabelBonds[int](hydrogen_sites)
+    hydrogen_bonds = HydrogenLabelBonds[int](bonds.hydrogen_sites)
     for key, bond in bonds.ordered:
         chemical_order = bond["order"]
         identity = source["bonds"].get(key)
@@ -602,37 +624,13 @@ def retain_structure(
 ) -> None:
     """A native binding can outlive a retype or bond edit. Transfer only live data."""
     parents = {child: parent for parent in root.iter() for child in parent}
-    # Transfer every record in source order, even before duplicate validation.
-    ordered = [(native_bond_key(b["a"], b["b"]), b) for b in payload["bonds"]]
-    bonds = _TransferBonds(
-        baseline={
-            native_bond_key(b["a"], b["b"]): b
-            for b in source["baseline"]["model"]["bonds"]
-        },
-        selected=dict(ordered),
-        ordered=ordered,
-    )
+    bonds = _TransferBonds.from_selection(payload, source)
     changed, local, stale_coordination, blocked = _changed_atoms(
         payload, bonds, source, by_id, membership
     )
-    pairs = {identity: pair for pair, identity in source["bonds"].items()}
     coordination: dict[str, dict[str, Any]] = {}
-    hydrogen_sites = (
-        atom["id"]
-        for atom in payload["atoms"]
-        if atom["element"] in NEUTRAL_HYDROGEN_LABELS
-    )
     orders, bond_attrs, incompatible = _transfer_bonds(
-        root,
-        neighbors,
-        bonds,
-        source,
-        by_id,
-        changed,
-        pairs,
-        hydrogen_sites,
-        membership,
-        parents,
+        root, neighbors, bonds, source, by_id, changed, membership, parents
     )
     atom_attrs: dict[str, dict[str, Any]] = {}
     definitions = {}
@@ -713,7 +711,7 @@ def retain_structure(
             if "BondOrdering" in node.attrib:
                 try:
                     record["BondOrdering"] = [
-                        0 if ref == "0" else pairs[ref]
+                        0 if ref == "0" else bonds.pairs_by_id[ref]
                         for ref in node.attrib["BondOrdering"].split(None, 16)
                     ]
                 except KeyError as exc:
