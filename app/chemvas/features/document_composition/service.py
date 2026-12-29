@@ -33,7 +33,7 @@ from chemvas.domain.document.graph import reject_new_zero_length_bonds
 from chemvas.domain.document.inspection import (
     document_annotations,
     document_model,
-    inspect_components,
+    inspect_component_inventory,
 )
 from chemvas.domain.document.schema import (
     VALID_SHAPE_KINDS,
@@ -272,8 +272,9 @@ def compose_document(
     if images:
         state["images"] = images
     build_document_payload(state, CANVAS_FILE_VERSION)
-    inspect_components(state)
-    verify_composed_molecules(state, molecules)
+    inventory = inspect_component_inventory(state)
+    if molecules:
+        _verify_model_molecules(inventory.model, molecules)
     return CompositionResult(state, molecules)
 
 
@@ -294,7 +295,17 @@ def verify_composed_molecules(
     if not molecules:
         return
     model = document_model(state)
-    annotations = document_annotations(state, model)
+    model.atom_annotations = document_annotations(state, model)
+    _verify_model_molecules(model, molecules, shown_positions=shown_positions)
+
+
+def _verify_model_molecules(
+    model: MoleculeModel,
+    molecules: tuple[ComposedMolecule, ...],
+    *,
+    shown_positions: Mapping[int, tuple[float, float]] | None = None,
+) -> None:
+    annotations = model.atom_annotations
     bonds = [bond for bond in model.bonds if bond is not None]
     for molecule in molecules:
         first = molecule.first_atom_id
