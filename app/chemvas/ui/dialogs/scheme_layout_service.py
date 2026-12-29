@@ -110,13 +110,15 @@ class _LayoutGeometry:
     def __init__(self, canvas: CanvasView) -> None:
         self.canvas = canvas
         self.rings = canvas.runtime_state.ring_items()
-        self.by_atom: dict[int, list[tuple[int, set[int]]]] = {}
+        self.rings_by_representative: dict[int, list[tuple[int, set[int]]]] = {}
         self.empty: list[int] = []
         for index, ring in enumerate(self.rings):
             members = set(ring.data(2) or [])
             if members:
                 # A complete match must contain any one representative atom.
-                self.by_atom.setdefault(min(members), []).append((index, members))
+                self.rings_by_representative.setdefault(min(members), []).append(
+                    (index, members)
+                )
             else:
                 self.empty.append(index)
 
@@ -125,7 +127,7 @@ class _LayoutGeometry:
             return []
         indices = self.empty.copy()
         for atom in atom_ids:
-            for index, members in self.by_atom.get(atom, ()):
+            for index, members in self.rings_by_representative.get(atom, ()):
                 if members <= atom_ids:
                     indices.append(index)
         return [self.rings[i] for i in sorted(indices)]
