@@ -17,6 +17,7 @@ from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
 from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
+from chemvas.features.cdxml_reference_policy import REFERENCE_KEYS
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import style_for_recorded_double_position
 
@@ -135,6 +136,23 @@ class PreservingImporter:
         self.native_bonds = [
             e for e in self.page.iter("b") if not self.has_ancestor(e, "n")
         ]
+        # Endpoints identify the atoms, but the editor also needs a stable
+        # native ID for each editable bond. Leave nested definitions alone.
+        unbound = [bond for bond in self.native_bonds if not bond.get("id")]
+        if unbound:
+            # Never make a dangling reference point at an unrelated bond.
+            referenced = {
+                value
+                for element in root.iter()
+                for key, text in element.items()
+                if key in REFERENCE_KEYS
+                for value in text.split()
+            }
+            for bond in unbound:
+                while str(next_id) in referenced:
+                    next_id += 1
+                bond.set("id", str(next_id))
+                next_id += 1
 
     @staticmethod
     def unsupported(e: ET.Element, reason: str) -> NoReturn:

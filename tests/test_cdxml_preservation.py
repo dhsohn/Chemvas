@@ -492,3 +492,26 @@ def test_missing_molecular_area_color_is_refused(index):
     </page></CDXML>'''.encode()
     with pytest.raises(ValueError, match="missing color"):
         parse_cdxml_document(raw)
+
+
+def test_anonymous_bonds_keep_distinct_bindings_through_edits_and_reopen():
+    raw = (
+        b'<CDXML><page><fragment><n id="1" p="0 0"/><n id="2" p="20 0"/>'
+        b'<n id="3" p="40 0"/><n id="4" p="60 0"/>'
+        b'<b B="1" E="2"/><b id="5" B="2" E="3" Order="2"/>'
+        b'<b B="3" E="4" Display="WedgeBegin"/></fragment></page></CDXML>'
+    )
+    state = parse_cdxml_document(raw).state
+    bindings = state["cdxml_source"]["bonds"]
+    assert len(set(bindings.values())) == 3
+    assert bindings["1:2"] == "5"
+    state["model"]["bonds"][0].update(order=2, style="double")
+    saved = update_native_document(state)
+    reopened = parse_cdxml_document(saved).state
+    assert reopened["cdxml_source"]["bonds"] == bindings
+    assert [bond["order"] for bond in reopened["model"]["bonds"]] == [2, 2, 1]
+    assert reopened["model"]["bonds"][2]["style"] == "wedge"
+
+    referenced = raw.replace(b'id="1"', b'id="1" BondOrdering="6"')
+    source = parse_cdxml_document(referenced).state["cdxml_source"]
+    assert "6" not in source["bonds"].values()
