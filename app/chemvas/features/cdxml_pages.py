@@ -23,7 +23,6 @@ from __future__ import annotations
 import hashlib
 import re
 import xml.etree.ElementTree as ET
-from copy import deepcopy
 from itertools import chain
 from typing import TYPE_CHECKING, Any, cast
 
@@ -173,6 +172,8 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
         )
     _require_same_shared_objects(root, edited_root)
     siblings = [child for child in root if child is not original]
+    # Both trees are private to this merge. Validated resources can be
+    # attached directly, just like the replacement page itself.
     _merge_fonts(root, edited_root, siblings)
     _merge_colors(root, edited_root, siblings)
     _renumber_added_ids(
@@ -453,42 +454,40 @@ def _merge_fonts(
         if current is not None:
             raise ValueError("Edited CDXML page removed the shared font table.")
         return
-    edited_fonts: dict[str, ET.Element] = {}
+    pending_fonts: dict[str, ET.Element] = {}
     for font in edited:
         identity = font.get("id")
-        if font.tag != "font" or not identity or identity in edited_fonts:
+        if font.tag != "font" or not identity or identity in pending_fonts:
             raise ValueError("Edited CDXML page has an invalid font table.")
-        edited_fonts[identity] = font
+        pending_fonts[identity] = font
     existing: dict[str | None, ET.Element] = (
         {} if current is None else {font.get("id"): font for font in current}
     )
     if current is not None and current.attrib != edited.attrib:
         raise ValueError("Edited CDXML page changed the shared font table.")
     for identity, font in existing.items():
-        match = edited_fonts.get(identity) if identity else None
+        match = pending_fonts.pop(identity, None) if identity else None
         if match is None or not _same_tree(font, match):
             raise ValueError(
                 f"Edited CDXML page changed or removed shared font {identity!r}."
             )
-    added = [font for key, font in edited_fonts.items() if key not in existing]
-    if not added:
+    if not pending_fonts:
         return
     # A sibling naming a font ID the original table lacked would silently
     # change appearance once the edit's font with that ID is shared.
-    referenced = {
-        e.get(name)
+    if any(
+        e.get(name) in pending_fonts
         for sibling in siblings
         for e in sibling.iter()
         for name in _FONT_REFERENCES
-    }
-    if any(font.get("id") in referenced for font in added):
+    ):
         raise ValueError(
             "Edited CDXML page added a font whose ID another page already uses."
         )
     if current is None:
-        _insert_before_pages(root, deepcopy(edited))
+        _insert_before_pages(root, edited)
     else:
-        current.extend(deepcopy(font) for font in added)
+        current.extend(pending_fonts.values())
 
 
 def _rgb(color: ET.Element) -> tuple[float, ...] | None:
@@ -508,34 +507,32 @@ def _merge_colors(
         if current is not None:
             raise ValueError("Edited CDXML page removed the shared color table.")
         return
-    colors = list(edited)
-    if any(color.tag != "color" for color in colors):
+    if any(color.tag != "color" for color in edited):
         raise ValueError("Edited CDXML page has an invalid color table.")
     if current is None:
         # A new table must begin with the implicit white/black defaults that
         # other pages' indices 2 and 3 resolve to without a table.
         if (
-            len(colors) < 2
-            or _rgb(colors[0]) != (1.0, 1.0, 1.0)
-            or _rgb(colors[1]) != (0.0, 0.0, 0.0)
+            len(edited) < 2
+            or _rgb(edited[0]) != (1.0, 1.0, 1.0)
+            or _rgb(edited[1]) != (0.0, 0.0, 0.0)
         ):
             raise ValueError(
                 "Edited CDXML page added a color table that changes other pages' default colors."
             )
-        _require_unused_color_indices(siblings, 3, len(colors) + 1)
-        _insert_before_pages(root, deepcopy(edited))
+        _require_unused_color_indices(siblings, 3, len(edited) + 1)
+        _insert_before_pages(root, edited)
         return
-    existing = list(current)
     if (
         current.attrib != edited.attrib
-        or len(colors) < len(existing)
-        or not all(_same_tree(a, b) for a, b in zip(existing, colors, strict=False))
+        or len(edited) < len(current)
+        or not all(_same_tree(a, b) for a, b in zip(current, edited, strict=False))
     ):
         raise ValueError(
             "Edited CDXML page changed or reordered shared colors; existing color indices must not change."
         )
-    _require_unused_color_indices(siblings, len(existing) + 1, len(colors) + 1)
-    current.extend(deepcopy(color) for color in colors[len(existing) :])
+    _require_unused_color_indices(siblings, len(current) + 1, len(edited) + 1)
+    current.extend(edited[len(current) :])
 
 
 def _require_unused_color_indices(
