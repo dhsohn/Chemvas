@@ -68,11 +68,15 @@ def selection_line_stroke_path(
 ) -> QPainterPath:
     bond_path = QPainterPath(start)
     bond_path.lineTo(end)
+    return _round_stroke(bond_path, width)
+
+
+def _round_stroke(path: QPainterPath, width: float) -> QPainterPath:
     stroker = QPainterPathStroker()
     stroker.setWidth(width)
     stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
     stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-    return stroker.createStroke(bond_path)
+    return stroker.createStroke(path)
 
 
 def selection_path_for_bond_item(
@@ -87,8 +91,8 @@ def selection_path_for_bond_item(
         return item.mapToScene(item.shape())
     if isinstance(item, QGraphicsLineItem):
         line = item.line()
-        start = item.mapToScene(QPointF(line.x1(), line.y1()))
-        end = item.mapToScene(QPointF(line.x2(), line.y2()))
+        start = item.mapToScene(line.p1())
+        end = item.mapToScene(line.p2())
         stroke_width = width if width is not None else default_width_for_pen(item.pen())
         return line_stroke_path(start, end, stroke_width)
     if isinstance(item, QGraphicsPolygonItem):
@@ -97,18 +101,14 @@ def selection_path_for_bond_item(
         return bond_path
     if isinstance(item, QGraphicsPathItem):
         mapped_path = item.sceneTransform().map(item.path())
+        pen = item.pen()
         if (
-            item.pen().style() == Qt.PenStyle.NoPen
+            pen.style() == Qt.PenStyle.NoPen
             and item.brush().style() != Qt.BrushStyle.NoBrush
         ):
             return mapped_path
-        stroker = QPainterPathStroker()
-        stroker.setWidth(
-            width if width is not None else default_width_for_pen(item.pen())
-        )
-        stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
-        stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
-        return stroker.createStroke(mapped_path)
+        stroke_width = width if width is not None else default_width_for_pen(pen)
+        return _round_stroke(mapped_path, stroke_width)
     return QPainterPath()
 
 
@@ -149,14 +149,10 @@ def selection_path_for_object_item(
         path = QPainterPath()
         path.addRoundedRect(rect, pad * 0.7, pad * 0.7)
         return path
-    stroker = QPainterPathStroker()
-    stroker.setWidth(pad * 2.0)
-    stroker.setCapStyle(Qt.PenCapStyle.RoundCap)
-    stroker.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
     overlay = QPainterPath(shape)
     if kind == "shape":
         overlay.setFillRule(Qt.FillRule.WindingFill)
-    overlay.addPath(stroker.createStroke(shape))
+    overlay.addPath(_round_stroke(shape, pad * 2.0))
     return simplified_outline_path(overlay)
 
 
