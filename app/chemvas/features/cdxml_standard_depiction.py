@@ -288,7 +288,13 @@ def _apply_neutral_phenolic_oh_labels(
     bonds: list[ET.Element],
 ) -> None:
     by_id = {node_id: node for node in nodes if (node_id := node.get("id")) is not None}
-    incident: dict[str, list[ET.Element]] = {key: [] for key in by_id}
+    # Only oxygen nodes can gain an OH label. Keep the full node lookup
+    # for checking the element at the other end of a candidate bond.
+    incident: dict[str, list[ET.Element]] = {
+        key: [] for key, node in by_id.items() if node.get("Element") == "8"
+    }
+    if not incident:
+        return
     for bond in bonds:
         for endpoint in ("B", "E"):
             key = bond.get(endpoint)
@@ -296,8 +302,9 @@ def _apply_neutral_phenolic_oh_labels(
                 incident[key].append(bond)
     label_font = root.get("LabelFont", "3")
     label_size = root.get("LabelSize", "11.52")
-    for key, node in by_id.items():
-        label = neutral_phenolic_oh_label(node, incident[key], node_by_id=by_id)
+    for key, attached in incident.items():
+        node = by_id[key]
+        label = neutral_phenolic_oh_label(node, attached, node_by_id=by_id)
         if label is None:
             continue
         node.set("NumHydrogens", "1")
