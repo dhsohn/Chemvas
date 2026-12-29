@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from chemvas.domain.document import bond_pair_key
 from chemvas.features.graph import (
     first_matching_bond_id,
     geometry_bond_sets_for_atom_ids,
@@ -14,7 +15,7 @@ from chemvas.ui.molecule.structure_mutation_access import add_bond_for
 if TYPE_CHECKING:
     from collections.abc import Callable, MutableMapping, Sequence
 
-    from chemvas.domain.document import MoleculeModel
+    from chemvas.domain.document import Bond, MoleculeModel
     from chemvas.domain.points import PointLike
     from chemvas.ui.canvas.canvas_view import CanvasView
     from chemvas.ui.transactions.document import DocumentSavepoint
@@ -379,15 +380,14 @@ class StructureBuildCommitter:
         if not self._is_alternating_single_double_pattern(resolved):
             return resolved
         inverted = [1 if order == 2 else 2 for order in resolved]
-        valid_candidates = [
-            (
-                self._projected_ring_double_bond_count(atom_ids, candidate),
-                index,
-                candidate,
+        sums, existing = self._ring_bond_context(atom_ids)
+        valid_candidates = []
+        for index, candidate in enumerate((resolved, inverted)):
+            count = self._projected_ring_double_bond_count(
+                atom_ids, candidate, sums, existing
             )
-            for index, candidate in enumerate((resolved, inverted))
-            if self._max_projected_bond_order_sum(atom_ids, candidate) <= 4
-        ]
+            if count is not None:
+                valid_candidates.append((count, index, candidate))
         exact_benzene_candidates = [
             candidate for candidate in valid_candidates if candidate[0] == 3
         ]
@@ -414,42 +414,44 @@ class StructureBuildCommitter:
             for index in range(len(bond_orders))
         )
 
-    def _max_projected_bond_order_sum(
-        self, atom_ids: list[int], bond_orders: list[int]
-    ) -> int:
-        sums = {atom_id: 0 for atom_id in atom_ids}
+    def _ring_bond_context(
+        self, atom_ids: list[int]
+    ) -> tuple[dict[int, int], dict[tuple[int, int], Bond]]:
+        """Collect incident bond orders and the first bond per internal pair once."""
+        sums = dict.fromkeys(atom_ids, 0)
+        existing: dict[tuple[int, int], Bond] = {}
         for bond in self.ports.model().bonds:
             if bond is None:
                 continue
             if bond.a in sums:
                 sums[bond.a] += max(1, int(bond.order or 1))
+                if bond.b in sums:
+                    existing.setdefault(bond_pair_key(bond.a, bond.b), bond)
             if bond.b in sums:
                 sums[bond.b] += max(1, int(bond.order or 1))
-        for index, order in enumerate(bond_orders):
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            if self.bond_id_between(a_id, b_id) is not None:
-                continue
-            sums[a_id] += order
-            sums[b_id] += order
-        return max(sums.values(), default=0)
+        return sums, existing
 
+    @staticmethod
     def _projected_ring_double_bond_count(
-        self, atom_ids: list[int], bond_orders: list[int]
-    ) -> int:
+        atom_ids: list[int],
+        bond_orders: list[int],
+        current_sums: dict[int, int],
+        existing: dict[tuple[int, int], Bond],
+    ) -> int | None:
+        """Count ring double bonds, rejecting candidates that exceed valence four."""
+        sums = current_sums.copy()
         double_count = 0
         for index, order in enumerate(bond_orders):
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            existing_bond = self.ports.model().bond_for_id(
-                self.bond_id_between(a_id, b_id)
-            )
-            if existing_bond is not None:
-                if existing_bond.order >= 2:
-                    double_count += 1
-            elif order == 2:
-                double_count += 1
-        return double_count
+            a = atom_ids[index]
+            b = atom_ids[(index + 1) % len(atom_ids)]
+            bond = existing.get(bond_pair_key(a, b))
+            if bond is None:
+                sums[a] += order
+                sums[b] += order
+                double_count += order == 2
+            else:
+                double_count += bond.order >= 2
+        return double_count if max(sums.values(), default=0) <= 4 else None
 
     def render_model(self) -> None:
         from chemvas.ui.canvas.molecule_scene_renderer import (
