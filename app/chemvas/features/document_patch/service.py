@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, cast
@@ -454,22 +454,23 @@ def _set_terminal_angle(
         raise ValueError(
             "angle_degrees must be nonzero and strictly between -180 and 180"
         )
-    incident = [
-        bond
-        for bond in model.bonds
-        if bond is not None and pivot_id in (bond.a, bond.b)
-    ]
-    terminal_bonds = [
-        bond
-        for bond in model.bonds
-        if bond is not None and terminal_id in (bond.a, bond.b)
-    ]
-    if len(incident) != 2 or len(terminal_bonds) != 1:
+    incident = []
+    terminal_degree = 0
+    for bond in model.bonds:
+        if bond is None:
+            continue
+        if pivot_id == bond.a or pivot_id == bond.b:
+            incident.append(bond)
+        if terminal_id == bond.a or terminal_id == bond.b:
+            terminal_degree += 1
+        if len(incident) > 2 or terminal_degree > 1:
+            break
+    if len(incident) != 2 or terminal_degree != 1:
         raise ValueError(
             "set_terminal_angle requires pivot degree 2 and terminal degree 1"
         )
     for other_id in (reference_id, terminal_id):
-        bond = _existing_bond(model, pivot_id, other_id)
+        bond = _existing_bond(incident, pivot_id, other_id)
         if bond.order != 1 or bond.style != "single":
             raise ValueError(
                 "set_terminal_angle requires two plain single bonds, without stereo or reaction styles"
@@ -550,7 +551,7 @@ def _update_bond(
     _require_exact_keys(operation, {"op", "a", "b", "changes"}, "update_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
-    bond = _existing_bond(model, a, b)
+    bond = _existing_bond(model.bonds, a, b)
     changes = _changes(operation.get("changes"), _BOND_UPDATE_FIELDS, "update_bond")
     order = changes.get("order", bond.order)
     style = changes.get("style", bond.style)
@@ -584,7 +585,7 @@ def _remove_bond(
     _require_exact_keys(operation, {"op", "a", "b"}, "remove_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
-    bond = _existing_bond(model, a, b)
+    bond = _existing_bond(model.bonds, a, b)
     model.bonds.remove(bond)
     # The same rules the desktop editor applies: an endpoint left with no
     # bond, no label and no mark is removed with the bond, and a ring fill
@@ -735,11 +736,12 @@ def _existing_atom(model: MoleculeModel, atom_id: int) -> Atom:
         raise ValueError(f"atom {atom_id} does not exist") from exc
 
 
-def _existing_bond(model: MoleculeModel, a: int, b: int) -> Bond:
+def _existing_bond(bonds: Iterable[Bond | None], a: int, b: int) -> Bond:
     if a == b:
         raise ValueError("bond endpoints must be distinct")
-    for bond in model.bonds:
-        if bond is not None and bond_pair_key(bond.a, bond.b) == bond_pair_key(a, b):
+    target = bond_pair_key(a, b)
+    for bond in bonds:
+        if bond is not None and bond_pair_key(bond.a, bond.b) == target:
             return bond
     raise ValueError(f"bond between atoms {min(a, b)} and {max(a, b)} does not exist")
 
