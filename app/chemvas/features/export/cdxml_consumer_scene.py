@@ -13,7 +13,7 @@ from chemvas.domain.document.cdxml_source import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator
+    from collections.abc import Iterator, Mapping
 
 RunStyle = tuple[str, float, int, tuple[float, ...]]
 
@@ -66,6 +66,7 @@ class _Scene:
         self.parents = {
             child: parent for parent in self.root.iter() for child in parent
         }
+        self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
         identities = [
             x.attrib["id"]
@@ -140,7 +141,9 @@ class _Scene:
             return preferred
         return self.inherited(text, "Justification", "Auto" if atom_label else "Left")
 
-    def objects(self, tag: str) -> dict[tuple[str, ...], ET.Element]:
+    def objects(self, tag: str) -> Mapping[tuple[str, ...], ET.Element]:
+        if tag in self._artwork:
+            return self._artwork[tag]
         result: dict[tuple[str, ...], ET.Element] = {}
         identities: set[str] = set()
         for item in self.root.iter(tag):
@@ -156,6 +159,10 @@ class _Scene:
                 )
             identities.add(identity)
             result[self.path(item)] = item
+        # Alias, inventory and paint-order checks reuse the same artwork.
+        # Keep single-use molecular inventories local to their comparison.
+        if tag in {"arrow", "graphic"}:
+            self._artwork[tag] = result
         return result
 
     def path(self, item: ET.Element) -> tuple[str, ...]:
