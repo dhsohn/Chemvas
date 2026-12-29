@@ -6,6 +6,7 @@ from typing import TYPE_CHECKING
 from chemvas.domain.document import Bond
 from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
 from chemvas.features.rendering import (
+    DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_DEFAULT,
     DOUBLE_STYLE_OUTER,
     normalize_3d,
@@ -121,25 +122,12 @@ class BondRingDoubleGeometryService:
 
         outer_a = project(base_a3)
         outer_b = project(base_b3)
-        base_outer = (outer_a[0], outer_a[1], outer_b[0], outer_b[1])
         spacing = self.context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR
         variant = normalized_plain_double_style(style, 2)
-        fractions: tuple[float, ...] = (
-            (-0.5, 0.5)
-            if variant == "double_center"
-            else (0.0, -1.0)
-            if variant == DOUBLE_STYLE_OUTER
-            else (0.0, 1.0)
-        )
-        screen_dx, screen_dy = (
-            base_outer[2] - base_outer[0],
-            base_outer[3] - base_outer[1],
-        )
-        screen_length = math.hypot(screen_dx, screen_dy) or 1.0
         spans = []
-        if variant == "double_center":
+        if variant == DOUBLE_STYLE_CENTER:
             # Projection skews the offset, so these ends are found on the page.
-            for fraction in fractions:
+            for fraction in (-0.5, 0.5):
                 begin, end = (
                     project(
                         tuple(
@@ -152,18 +140,22 @@ class BondRingDoubleGeometryService:
                 spans.append(
                     self._meeting_span(begin, end, outer_a, outer_b, a_id, b_id)
                 )
-            fractions = ()
-        for fraction in fractions:
+        else:
+            # The first stroke is the already projected, label-trimmed axis.
+            spans.append((*outer_a, *outer_b))
+            fraction = -1.0 if variant == DOUBLE_STYLE_OUTER else 1.0
+            screen_dx = outer_b[0] - outer_a[0]
+            screen_dy = outer_b[1] - outer_a[1]
+            screen_length = math.hypot(screen_dx, screen_dy) or 1.0
             points = []
-            for point, other, atom_id, other_id, direction in (
-                (base_a3, base_b3, a_id, b_id, 1),
-                (base_b3, base_a3, b_id, a_id, -1),
+            for point, other, (px, py), atom_id, other_id, direction in (
+                (base_a3, base_b3, outer_a, a_id, b_id, 1),
+                (base_b3, base_a3, outer_b, b_id, a_id, -1),
             ):
                 shifted = tuple(
                     point[i] + inward_unit3[i] * spacing * fraction for i in range(3)
                 )
                 x, y = project(shifted)
-                px, py = project(point)
                 projected_spacing = math.hypot(x - px, y - py)
                 inset = 0.0
                 if projected_spacing > 1e-9:
@@ -179,6 +171,9 @@ class BondRingDoubleGeometryService:
                         or 0.0
                     )
                     inset = min(0.45, projected_spacing * cot / screen_length)
+                if inset == 0.0:
+                    points.append((x, y))
+                    continue
                 trimmed = tuple(
                     shifted[i] + (other[i] - point[i]) * inset for i in range(3)
                 )
