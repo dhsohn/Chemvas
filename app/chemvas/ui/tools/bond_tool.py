@@ -54,15 +54,9 @@ class BondTool(Tool):
         self._press_scene_pos: QPointF | None = None
         self._preview_items: list = []
         self._preview_signature: str | None = None
-        self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
         self._chain_anchor: tuple[float, float] | None = None
         # Whether the last live preview was a chain (None: nothing moved yet).
         self._previewed_chain: bool | None = None
-
-    @property
-    @override
-    def angle_guide(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
-        return self._angle_guide
 
     @property
     @override
@@ -86,9 +80,7 @@ class BondTool(Tool):
         self._previewed_chain = None
 
     def _clear_preview_items(self) -> None:
-        if self._angle_guide is not None:
-            self._angle_guide = None
-            self.canvas.viewport().update()
+        self._clear_angle_guide()
         if not self._preview_items:
             self._preview_signature = None
             return
