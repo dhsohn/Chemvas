@@ -145,17 +145,23 @@ def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
         if text != _text_content(b):
             changed_text.append(list(key))
             continue
-        spans = list(paired_styles(source, a, target, b))
+        fields = ("font", "size", "face")
+        pairs: list[set[tuple[str | float, str | float]]] = [set() for _ in fields]
+        counts = [0] * len(fields)
+        for length, before, after in paired_styles(source, a, target, b):
+            original: tuple[str | float, ...] = before[:3]
+            measured: tuple[str | float, ...] = after[:3]
+            for i, pair in enumerate(zip(original, measured, strict=True)):
+                pairs[i].add(pair)
+                if pair[0] != pair[1]:
+                    counts[i] += length
+        if not any(counts):
+            continue
         change: dict[str, Any] = {"path": list(key), "text": text}
-        changed = False
-        for index, field in enumerate(("font", "size", "face")):
-            pairs = {(x[index], y[index]) for _, x, y in spans}
-            change[f"{field}_pairs"] = [list(pair) for pair in sorted(pairs)]
-            count = sum(length for length, x, y in spans if x[index] != y[index])
+        for field, values, count in zip(fields, pairs, counts, strict=True):
+            change[f"{field}_pairs"] = [list(pair) for pair in sorted(values)]
             change[f"changed_{field}_characters"] = count
-            changed |= count > 0
-        if changed:
-            changes.append(change)
+        changes.append(change)
     return {
         "changed_text_objects": changes,
         "changed_text_content": changed_text,
