@@ -9,6 +9,7 @@ from chemvas.features.rendering import (
     DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_DEFAULT,
     DOUBLE_STYLE_OUTER,
+    endpoint_cotangent,
     normalize_3d,
     normalized_plain_double_style,
 )
@@ -124,9 +125,12 @@ class BondRingDoubleGeometryService:
         outer_b = project(base_b3)
         spacing = self.context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR
         variant = normalized_plain_double_style(style, 2)
+        lines = self.renderer.line_geometry
         spans = []
         if variant == DOUBLE_STYLE_CENTER:
             # Projection skews the offset, so these ends are found on the page.
+            neighbors_a = lines._neighbor_vectors(a_id, b_id)
+            neighbors_b = lines._neighbor_vectors(b_id, a_id)
             for fraction in (-0.5, 0.5):
                 begin, end = (
                     project(
@@ -138,7 +142,9 @@ class BondRingDoubleGeometryService:
                     for point in (base_a3, base_b3)
                 )
                 spans.append(
-                    self._meeting_span(begin, end, outer_a, outer_b, a_id, b_id)
+                    self._meeting_span(
+                        begin, end, outer_a, outer_b, neighbors_a, neighbors_b
+                    )
                 )
         else:
             # The first stroke is the already projected, label-trimmed axis.
@@ -160,13 +166,13 @@ class BondRingDoubleGeometryService:
                 inset = 0.0
                 if projected_spacing > 1e-9:
                     cot = (
-                        self.renderer.line_geometry._double_endpoint_cotangent(
-                            atom_id,
-                            other_id,
-                            screen_dx * direction,
-                            screen_dy * direction,
-                            (x - px) / projected_spacing,
-                            (y - py) / projected_spacing,
+                        endpoint_cotangent(
+                            (screen_dx * direction, screen_dy * direction),
+                            (
+                                (x - px) / projected_spacing,
+                                (y - py) / projected_spacing,
+                            ),
+                            lines._neighbor_vectors(atom_id, other_id),
                         )
                         or 0.0
                     )
@@ -192,7 +198,8 @@ class BondRingDoubleGeometryService:
             (sign * offset_x / offset_length, sign * offset_y / offset_length),
         )
 
-    def _meeting_span(self, begin, end, atom_a, atom_b, a_id, b_id):
+    @staticmethod
+    def _meeting_span(begin, end, atom_a, atom_b, neighbors_a, neighbors_b):
         """Carry a projected stroke on, or back, to the bonds beside it.
 
         ``atom_a`` and ``atom_b`` are the ends of the bond's own axis. A stroke
@@ -203,9 +210,9 @@ class BondRingDoubleGeometryService:
         if length <= 1e-9:
             return (*begin, *end)
         points = []
-        for point, atom, atom_id, other_id, sign in (
-            (begin, atom_a, a_id, b_id, 1),
-            (end, atom_b, b_id, a_id, -1),
+        for point, atom, neighbors, sign in (
+            (begin, atom_a, neighbors_a, 1),
+            (end, atom_b, neighbors_b, -1),
         ):
             ux, uy = sign * dx / length, sign * dy / length
             ox, oy = point[0] - atom[0], point[1] - atom[1]
@@ -214,14 +221,8 @@ class BondRingDoubleGeometryService:
             beside = math.hypot(nx, ny)
             move = 0.0
             if beside > 1e-9:
-                cot = self.renderer.line_geometry._double_endpoint_cotangent(
-                    atom_id,
-                    other_id,
-                    ux,
-                    uy,
-                    nx / beside,
-                    ny / beside,
-                    meeting=True,
+                cot = endpoint_cotangent(
+                    (ux, uy), (nx / beside, ny / beside), neighbors, meeting=True
                 )
                 if cot is not None:
                     move = min(0.45 * length, beside * cot - along)

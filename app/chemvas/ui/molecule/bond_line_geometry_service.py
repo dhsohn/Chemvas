@@ -19,7 +19,6 @@ from chemvas.features.rendering import (
     dotted_spacing,
     dotted_trim,
     double_position_for_style,
-    endpoint_cotangent,
     hash_segments_from_segment,
     inset_segment,
     is_dotted_double_bond_style,
@@ -361,21 +360,6 @@ class BondLineGeometryService:
             normal=normal,
             a_id=a_id,
             b_id=b_id,
-        )
-
-    def _double_endpoint_cotangent(
-        self, atom_id, other_id, dx, dy, nx, ny, *, meeting: bool = False
-    ) -> float | None:
-        """Intersect a stroke with an adjacent bond, or with its bisector.
-
-        Only neighbors on the stroke's side move its end. No neighbor means
-        a square full-length end. Chemical coordinates are never adjusted.
-        """
-        return endpoint_cotangent(
-            (dx, dy),
-            (nx, ny),
-            self._neighbor_vectors(atom_id, other_id),
-            meeting=meeting,
         )
 
     def _leaves_vertex_open(self, bond) -> bool:
