@@ -28,6 +28,8 @@ _STABLE_CHANNELS = tuple(
 _TAG_END = re.compile(rb"\s*/?>")
 _ATTRIBUTE = re.compile(rb"""\s+([^\s=/>]+)\s*=\s*(["'])(.*?)\2""", re.DOTALL)
 RGB = tuple[int, int, int]
+_CHANNEL_INDEX = {b"r": 0, b"g": 1, b"b": 2}
+_CHANNEL_BYTES = tuple(format(n / 255, ".17g").encode("ascii") for n in range(256))
 
 
 def _root(raw: bytes) -> ET.Element:
@@ -75,7 +77,8 @@ def _palette_color_starts(raw: bytes) -> list[int]:
     return starts
 
 
-def _component_spans(raw: bytes, start: int) -> list[tuple[str, int, int]]:
+def _component_spans(raw: bytes, start: int) -> list[tuple[int, int, int]]:
+    """Return RGB indices and byte ranges in the original attribute order."""
     # Expat supplied the start of a real color element. Match consecutive
     # attributes in place, so quoted delimiters remain inside their values.
     if not raw.startswith(b"<color", start):
@@ -86,12 +89,11 @@ def _component_spans(raw: bytes, start: int) -> list[tuple[str, int, int]]:
         attribute = _ATTRIBUTE.match(raw, cursor)
         if attribute is None:
             raise ValueError("Native color attributes cannot be located")
-        if attribute[1] in (b"r", b"g", b"b"):
-            result.append(
-                (attribute[1].decode("ascii"), attribute.start(3), attribute.end(3))
-            )
+        channel = _CHANNEL_INDEX.get(attribute[1])
+        if channel is not None:
+            result.append((channel, attribute.start(3), attribute.end(3)))
         cursor = attribute.end()
-    if sorted(key for key, _start, _end in result) != list("bgr"):
+    if sorted(channel for channel, _, _ in result) != [0, 1, 2]:
         raise ValueError("Native color components cannot be located unambiguously")
     return result
 
@@ -262,12 +264,9 @@ def recover_native_cdxml_palette(
             raise ValueError(
                 "Native color is not the exact measured native serialization"
             )
-        components = {
-            key: format(n / 255, ".17g") for key, n in zip("rgb", rgb, strict=True)
-        }
-        for key, begin, end in _component_spans(native, start):
+        for channel, begin, end in _component_spans(native, start):
             output.write(raw[cursor:begin])
-            output.write(components[key].encode("ascii"))
+            output.write(_CHANNEL_BYTES[rgb[channel]])
             cursor = end
         expected_colors.append(rgb)
         recovered.append(
