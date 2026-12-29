@@ -38,7 +38,7 @@ def model_bond_pairs(model: MoleculeModel) -> set[tuple[int, int]]:
 def ring_atom_ids_form_cycle(
     ring_atom_ids: Collection[int],
     atom_ids: Collection[int],
-    bond_pairs: set[tuple[int, int]],
+    bond_pairs: Collection[tuple[int, int]],
 ) -> bool:
     """Public wrapper of the ring-cycle rule used by document validation.
 
@@ -149,7 +149,7 @@ def _is_point_3d(value: object) -> bool:
 def _is_atom_id_cycle(
     parsed_ids: Sequence[int],
     atom_ids: Collection[int],
-    bond_pairs: set[tuple[int, int]],
+    bond_pairs: Collection[tuple[int, int]],
 ) -> bool:
     """Check connectivity after the caller has validated the IDs."""
     if len(parsed_ids) < 3 or len(set(parsed_ids)) != len(parsed_ids):

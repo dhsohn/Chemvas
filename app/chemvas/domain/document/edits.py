@@ -110,7 +110,7 @@ def ring_fill_is_intact(
     ring_fill_atom_ids: object,
     *,
     atom_ids: Collection[int],
-    bond_pairs: set[tuple[int, int]],
+    bond_pairs: Collection[tuple[int, int]],
 ) -> bool:
     """Whether one fill's stored atom list still describes a bonded cycle."""
     return (
