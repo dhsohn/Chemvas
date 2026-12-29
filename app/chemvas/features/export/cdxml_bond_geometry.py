@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
     from collections.abc import Iterator
 
+    from chemvas.features.cdxml_bond_metrics import BondDimensions
+
     from .cdxml_consumer_scene import _Scene
 
 _NARROW_AT_BEGIN = frozenset({"WedgeBegin", "WedgedHashBegin"})
@@ -86,6 +88,8 @@ def iter_painted_bond(
     start: tuple[float, float],
     end: tuple[float, float],
     layout: BondLayout | None = None,
+    *,
+    dimensions: BondDimensions | None = None,
 ) -> Iterator[BondStroke | BondFill]:
     """Centerlines and wedge triangles a consumer paints for ``bond``."""
     bx, by = start
@@ -96,7 +100,7 @@ def iter_painted_bond(
         return
     normal = directed_normal(dx, dy)
     display = bond.get("Display", "Solid")
-    dims = resolve_bond_dimensions(bond, scene.parents)
+    dims = dimensions or resolve_bond_dimensions(bond, scene.parents)
     line = dims.line_width
     if display in _NARROW_AT_BEGIN or display in _NARROW_AT_END:
         bold = dims.bold_width

@@ -22,6 +22,7 @@ from chemvas.features.graph import build_ring_edge_index
 from .cdxml_bond_geometry import (
     BondFill,
     BondLayout,
+    BondStroke,
     Points,
     bold_joins,
     iter_painted_bond,
@@ -110,14 +111,8 @@ def _filled_obstacle(kind: str, points: Points) -> Obstacle:
     return Obstacle(kind, bounds, polygon=points)
 
 
-def _bond_obstacles(
-    scene: _Scene,
-    bond: ET.Element,
-    start: tuple[float, float],
-    end: tuple[float, float],
-    layout: BondLayout,
-) -> Iterator[Obstacle]:
-    for piece in iter_painted_bond(scene, bond, start, end, layout):
+def _bond_obstacles(pieces: Iterator[BondStroke | BondFill]) -> Iterator[Obstacle]:
+    for piece in pieces:
         if isinstance(piece, BondFill):
             yield _filled_obstacle("bond", piece.points)
         elif piece.width > 0:
@@ -304,6 +299,7 @@ def _molecular_bonds(
             )
             if obj.get("Display") == "Dash" and obj.get("Order", "1") == "1":
                 layout = BondLayout((), vectors(a, b), vectors(b, a))
+            dims = None
             if obj.get("Display") == "Bold" and (
                 obj.get("Order", "1") == "1"
                 or (layout.is_ring and obj.get("DoublePosition") == "Left")
@@ -312,7 +308,8 @@ def _molecular_bonds(
                 if dims.bold_width > dims.line_width:
                     bold[a].append((end, dims.bold_width))
                     bold[b].append((start, dims.bold_width))
-            yield from _bond_obstacles(scene, obj, start, end, layout)
+            pieces = iter_painted_bond(scene, obj, start, end, layout, dimensions=dims)
+            yield from _bond_obstacles(pieces)
     for key, attached in bold.items():
         if len(attached) > 1 and key not in labeled:
             peers = tuple(point for point, _ in attached)
