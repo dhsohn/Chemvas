@@ -101,6 +101,15 @@ def calculation_plan_from_state(
     atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
 ) -> CalculationPlan:
+    return calculation_plan_for_components(
+        value, connected_atom_components(atom_ids, bond_pairs)
+    )
+
+
+def calculation_plan_for_components(
+    value: object, components: tuple[tuple[int, ...], ...]
+) -> CalculationPlan:
+    """Read a retained plan against the drawing's complete connected components."""
     if not isinstance(value, Mapping) or set(value) != {
         "format",
         "version",
@@ -117,8 +126,7 @@ def calculation_plan_from_state(
         raise ValueError("Invalid Chemvas calculation plan.")
 
     # Both graph components and validated member IDs are sorted unique tuples.
-    components = set(connected_atom_components(atom_ids, bond_pairs))
-    states = _parse_states(value.get("states"), components)
+    states = _parse_states(value.get("states"), set(components))
     steps = _parse_steps(value.get("steps"), states)
     return CalculationPlan(
         states=tuple(states.values()),

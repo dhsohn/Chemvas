@@ -185,3 +185,12 @@ def test_unreferenced_state_is_reported_only_after_step_validation():
     plan["steps"][0]["product"]["state_id"] = "missing"  # type: ignore[index]
     with pytest.raises(ValueError, match="references missing state"):
         validate_calculation_plan(_document_state(), plan)
+
+
+def test_invalid_plan_reference_precedes_invalid_document_marks():
+    state = _document_state()
+    state["marks"] = "invalid"
+    plan = _plan()
+    plan["states"][0]["members"][0]["component_atom_ids"] = [0]  # type: ignore[index]
+    with pytest.raises(CalculationPlanGraphMismatchError):
+        validate_calculation_plan(state, plan)

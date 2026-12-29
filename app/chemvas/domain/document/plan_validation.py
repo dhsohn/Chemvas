@@ -15,9 +15,10 @@ from typing import TYPE_CHECKING
 
 from .calculation_plan import (
     CalculationPlanGraphMismatchError,
+    calculation_plan_for_components,
     calculation_plan_from_state,
 )
-from .inspection import component_inventory, document_model
+from .inspection import component_inventory, document_model, graph_index
 from .state_values import model_bond_pairs
 
 if TYPE_CHECKING:
@@ -37,14 +38,10 @@ def validate_calculation_plan(
     every mapped pair of atoms must share an element label.
     """
     model = document_model(document_state)
-    plan = calculation_plan_from_state(
-        plan_state,
-        atom_ids=model.atoms.keys(),
-        bond_pairs=model_bond_pairs(model),
-    )
-    # Structural errors precede mark/alias and semantic errors, as they do at
-    # the public validation boundary. Reuse this parsed model after that gate.
-    inventory = component_inventory(document_state, model)
+    graph = graph_index(model)
+    plan = calculation_plan_for_components(plan_state, graph.components)
+    # Validate the plan's structure before interpreting marks and aliases.
+    inventory = component_inventory(document_state, model, graph=graph)
     components = {summary.atom_ids: summary for summary in inventory.components}
     for state in plan.states:
         modeled_charge = sum(

@@ -67,10 +67,14 @@ def inspect_component_inventory(state: Mapping[str, object]) -> ComponentInvento
 
 
 def component_inventory(
-    state: Mapping[str, object], model: MoleculeModel
+    state: Mapping[str, object],
+    model: MoleculeModel,
+    *,
+    graph: GraphIndex | None = None,
 ) -> ComponentInventory:
     model.atom_annotations = document_annotations(state, model)
-    graph = graph_index(model)
+    if graph is None:
+        graph = graph_index(model)
     return ComponentInventory(
         model=model,
         components=tuple(
