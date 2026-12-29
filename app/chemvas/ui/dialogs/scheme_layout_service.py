@@ -364,12 +364,17 @@ def _place_structure_captions(
 
 
 def plan_canvas_layout(
-    canvas: CanvasView, source: dict[str, Any], request: LayoutRequest
+    canvas: CanvasView,
+    source: dict[str, Any],
+    request: LayoutRequest,
+    *,
+    items: dict[str, list[Any]] | None = None,
 ) -> CanvasLayoutPlan:
     """Measure native paint and validate all line budgets before any mutation."""
     if request.mode == "align-y":
         return _plan_align_y(canvas, request)
-    items = document_item_lists_for(canvas)
+    if items is None:
+        items = document_item_lists_for(canvas)
     rows = [
         tuple(_block(canvas, block, items) for block in row.blocks)
         for row in request.rows
@@ -563,8 +568,8 @@ def arrange_canvas(
     Text HTML and unselected records retain their exact source values. Only
     explicitly requested row-arrow colors change outside geometry and groups.
     """
-    plan = plan_canvas_layout(canvas, source, request)
     items = document_item_lists_for(canvas)
+    plan = plan_canvas_layout(canvas, source, request, items=items)
     move_controller = canvas.services.move_controller
     for index, color in plan.arrow_colors.items():
         arrow = items["arrows"][index]

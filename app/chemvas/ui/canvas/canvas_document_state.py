@@ -174,13 +174,8 @@ def document_item_lists_for(canvas) -> dict[str, list]:
     # document order even when a projection is detached or missing; filtering
     # those views would silently shift references onto another annotation.
     return {
-        "images": canvas.runtime_state.scene_items("image_items"),
-        "notes": canvas.runtime_state.scene_items("note_items", saved=True),
-        "marks": canvas.runtime_state.scene_items("mark_items"),
-        "arrows": canvas.runtime_state.scene_items("arrow_items"),
-        "ts_brackets": canvas.runtime_state.scene_items("ts_bracket_items"),
-        "shapes": canvas.runtime_state.scene_items("shape_items"),
-        "orbitals": canvas.runtime_state.scene_items("orbital_items"),
+        kind: canvas.runtime_state.scene_items(name, saved=True)
+        for kind, name in GROUP_COLLECTION_STATES.items()
     }
 
 
