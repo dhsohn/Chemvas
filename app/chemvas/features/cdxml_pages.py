@@ -96,7 +96,14 @@ def split_pages(raw: bytes) -> list[bytes]:
     # before building anything.
     budget = 2 * MAX_DOCUMENT_BYTES
     shared = ET.Element(root.tag, _page_attributes(root, digest, len(pages)))
-    shared.extend(child for child in root if child.tag != "page")
+    # Keep each page at its original position among shared resources, even
+    # when tables or other shared objects appear between pages.
+    positions = []
+    for child in root:
+        if child.tag == "page":
+            positions.append(len(shared))
+        else:
+            shared.append(child)
     if len(_serialize(shared)) * len(pages) + len(raw) > budget:
         raise ValueError("Splitting this CDXML document exceeds the size limit.")
     documents: list[bytes] = []
@@ -104,9 +111,9 @@ def split_pages(raw: bytes) -> list[bytes]:
     for number, page in enumerate(pages, start=1):
         document = ET.Element(root.tag, _page_attributes(root, digest, number))
         document.text = root.text
-        document.extend(
-            deepcopy(child) for child in root if child.tag != "page" or child is page
-        )
+        # Serialization only reads the subtrees. Each output owns its bytes.
+        document.extend(shared)
+        document.insert(positions[number - 1], page)
         data = _serialize(document)
         total += len(data)
         if total > budget:
