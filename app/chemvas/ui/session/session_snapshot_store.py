@@ -513,33 +513,31 @@ class SessionSnapshotStore:
         left open but untouched does not churn the disk every interval.
         """
         persisted: list[tuple[Hashable | None, DocDescriptor | DocEntry]] = []
+        recoverable: set[Hashable] = set()
+        signature: list[tuple[object, ...]] = []
         for document in docs:
+            key = document.key
             if isinstance(document, WithheldDoc):
-                kept = self._committed_entries.get(document.key)
+                kept = self._committed_entries.get(key)
                 if kept is not None:
-                    persisted.append((document.key, kept))
+                    persisted.append((key, kept))
+                    signature.append((key, kept))
+                    if kept.snapshot is not None:
+                        recoverable.add(key)
             elif should_persist(
                 has_path=bool(document.file_path), dirty=document.dirty
             ):
-                persisted.append((document.key, document))
-        recoverable = {
-            key
-            for key, doc in persisted
-            if isinstance(doc, DocEntry) and doc.snapshot is not None
-        }
-        signature = tuple(
-            (key, doc)
-            if isinstance(doc, DocEntry)
-            else (
-                key,
-                doc.file_path,
-                doc.display_name,
-                doc.dirty,
-                doc.protected_import_source_path,
-                _snapshot_digest(doc),
-            )
-            for key, doc in persisted
-        )
+                persisted.append((key, document))
+                signature.append(
+                    (
+                        key,
+                        document.file_path,
+                        document.display_name,
+                        document.dirty,
+                        document.protected_import_source_path,
+                        _snapshot_digest(document),
+                    )
+                )
         if signature == self._last_signature:
             self._retry_prune(recoverable)
             return recoverable
