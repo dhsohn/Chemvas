@@ -98,15 +98,17 @@ def document_annotations(
     model: MoleculeModel,
     *,
     native_root: ET.Element | None = None,
+    native_objects: Mapping[str, ET.Element] | None = None,
 ) -> dict[int, dict[str, int]]:
-    """Inspect marks, optionally reusing this state's unmodified native tree."""
+    """Inspect marks, optionally reusing the unmodified tree and its object index."""
     marks = _document_marks(state)
     source = state.get("cdxml_source")
     if not isinstance(source, Mapping):
         return _resolve_annotations(model, marks, {}, {})
     if native_root is None:
         native_root = parse_native_xml(cast("str", source["xml"]))
-    plan = charge_edit_plan(state, native_root, for_write=False)
+        native_objects = None
+    plan = charge_edit_plan(state, native_root, for_write=False, by_id=native_objects)
     return _native_annotations(model, marks, source["atoms"], native_root, plan)
 
 

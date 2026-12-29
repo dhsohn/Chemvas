@@ -64,10 +64,12 @@ def preserve_native_clipboard_selection(
     try:
         root = parse_native_xml(source["xml"])
         model = document_model(state)
-        annotations = document_annotations(state, model, native_root=root)
+        by_id = dict(native_objects_with_ids(root))
+        annotations = document_annotations(
+            state, model, native_root=root, native_objects=by_id
+        )
     except ValueError as exc:
         _refuse_selection(str(exc))
-    by_id = dict(native_objects_with_ids(root))
     images = _images_by_native(source, state.get("images") or [])
     membership = current_live_native_membership(source, model)
     retain_structure(
