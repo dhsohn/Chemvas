@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Protocol, cast
 
 from PyQt6.QtCore import QPointF, QRectF
@@ -48,6 +49,18 @@ if TYPE_CHECKING:
 
     from chemvas.domain.document import Atom, Bond, MoleculeModel
     from chemvas.features.selection import StructureHit
+
+
+@dataclass(frozen=True, slots=True)
+class _BondPreview:
+    free_key: str | None = None
+    atom_signature: str | None = None
+    atom_key: str | None = None
+    bond_key: str | None = None
+
+
+def _point_preview_key(signature: str, point: QPointF) -> str:
+    return f"{signature}:{round(point.x(), 1)}:{round(point.y(), 1)}"
 
 
 class _HoverCanvas(Protocol):
@@ -148,18 +161,11 @@ class HoverController:
             if has_atoms
             else None
         )
-        free_preview_key = self._free_preview_key(pos)
-        if free_preview_key is not None and (
-            not has_atoms
-            or (preferred_hit is not None and preferred_hit.kind == "other")
-        ):
-            item = self.hit_testing_service.item_at_scene_pos(pos)
-            if is_caption_at(item, pos):
-                free_preview_key = None
-        atom_preview_signature, atom_preview_key = self._atom_preview(
-            pos, preferred_hit
+        preview = (
+            self._bond_preview(pos, preferred_hit, has_atoms=has_atoms)
+            if tool == "bond"
+            else _BondPreview()
         )
-        bond_preview_key = self._bond_preview_key(preferred_hit)
         state = self._state()
         if (
             state.atom_id is not None
@@ -175,10 +181,10 @@ class HoverController:
             current_hover_bond_id=state.bond_id,
             current_preview_key=state.style,
             preferred_hit=preferred_hit,
-            free_preview_key=free_preview_key,
-            atom_preview_signature=atom_preview_signature,
-            atom_preview_key=atom_preview_key,
-            bond_preview_key=bond_preview_key,
+            free_preview_key=preview.free_key,
+            atom_preview_signature=preview.atom_signature,
+            atom_preview_key=preview.atom_key,
+            bond_preview_key=preview.bond_key,
         )
         self._apply_plan(plan, pos)
 
@@ -315,9 +321,7 @@ class HoverController:
             pos, atom_id, kind=kind
         )
         scope = f"atom:{atom_id}" if atom_id is not None else "free"
-        preview_key = (
-            f"mark:{kind}:{scope}:{round(center.x(), 1)}:{round(center.y(), 1)}"
-        )
+        preview_key = _point_preview_key(f"mark:{kind}:{scope}", center)
         state = self._state()
         if atom_id == state.atom_id and preview_key == state.style:
             return
@@ -384,58 +388,30 @@ class HoverController:
         except IndexError:
             return None
 
-    def _bond_preview_signature(self) -> str | None:
-        if self._active_tool_name() != "bond":
-            return None
+    def _bond_preview(
+        self, pos: QPointF, hit: StructureHit | None, *, has_atoms: bool
+    ) -> _BondPreview:
         settings = self.canvas.runtime_state.tool_settings_state
-        return f"{settings.active_bond_style}:{settings.active_bond_order}"
+        style = settings.active_bond_style
+        if hit is not None and hit.kind == "bond" and isinstance(hit.id, int):
+            return _BondPreview(bond_key=style if style in {"wedge", "hash"} else None)
 
-    def _free_preview_key(self, pos: QPointF) -> str | None:
-        preview_signature = self._bond_preview_signature()
-        if preview_signature is None:
-            return None
-        return f"{preview_signature}:{round(pos.x(), 1)}:{round(pos.y(), 1)}"
+        signature = f"{style}:{settings.active_bond_order}"
+        if hit is not None and hit.kind == "atom" and isinstance(hit.id, int):
+            atom = self._atom_for_id(hit.id)
+            if atom is None:
+                return _BondPreview(atom_signature=signature)
+            end = bond_hover_endpoint_for(
+                self.canvas, QPointF(atom.x, atom.y), pos, hit.id
+            )
+            return _BondPreview(
+                atom_signature=signature, atom_key=_point_preview_key(signature, end)
+            )
 
-    def _atom_preview(
-        self, pos: QPointF, preferred_hit: StructureHit | None
-    ) -> tuple[str | None, str | None]:
-        if (
-            preferred_hit is None
-            or preferred_hit.kind != "atom"
-            or not isinstance(preferred_hit.id, int)
-        ):
-            return None, None
-        preview_signature = self._bond_preview_signature()
-        if preview_signature is None:
-            return None, None
-        atom = self._atom_for_id(preferred_hit.id)
-        if atom is None:
-            return preview_signature, None
-        end = bond_hover_endpoint_for(
-            self.canvas,
-            QPointF(atom.x, atom.y),
-            pos,
-            preferred_hit.id,
-        )
-        return (
-            preview_signature,
-            f"{preview_signature}:{round(end.x(), 1)}:{round(end.y(), 1)}",
-        )
-
-    def _bond_preview_key(self, preferred_hit: StructureHit | None) -> str | None:
-        if (
-            preferred_hit is None
-            or preferred_hit.kind != "bond"
-            or not isinstance(preferred_hit.id, int)
-            or self._active_tool_name() != "bond"
-        ):
-            return None
-        active_bond_style = (
-            self.canvas.runtime_state.tool_settings_state.active_bond_style
-        )
-        if active_bond_style not in {"wedge", "hash"}:
-            return None
-        return active_bond_style
+        if not has_atoms or (hit is not None and hit.kind == "other"):
+            if is_caption_at(self.hit_testing_service.item_at_scene_pos(pos), pos):
+                return _BondPreview()
+        return _BondPreview(free_key=_point_preview_key(signature, pos))
 
     def _apply_plan(self, plan: HoverUpdatePlan, pos: QPointF) -> None:
         if plan.action == "noop":
