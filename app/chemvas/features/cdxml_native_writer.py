@@ -47,7 +47,7 @@ from chemvas.features.rendering import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
 _REFERENCE_ATTRIBUTES = frozenset(REFERENCE_KEYS)
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
@@ -243,22 +243,18 @@ def validate_native_label(
 class HydrogenLabelBonds[K: (int, str)]:
     """Neutral OH and NH2 each allow at most one external single bond."""
 
-    def __init__(self) -> None:
-        self._total: dict[K, float] = {}
-        self._ambiguous: set[K] = set()
+    def __init__(self, sites: Iterable[K]) -> None:
+        self._total: dict[K, float | None] = dict.fromkeys(sites, 0.0)
 
     def add(self, a: K, b: K, order: float | None) -> None:
-        if order is None:
-            # Special orders have no supported valence for hydrogen inference.
-            self._ambiguous.update((a, b))
-            return
         for endpoint in (a, b):
-            self._total[endpoint] = self._total.get(endpoint, 0.0) + order
+            total = self._total.get(endpoint)
+            if total is not None:
+                # An unsupported order makes the site's valence indeterminate.
+                self._total[endpoint] = None if order is None else total + order
 
     def incompatible_sites(self) -> set[K]:
-        return self._ambiguous | {
-            key for key, order in self._total.items() if order > 1
-        }
+        return {key for key, order in self._total.items() if order is None or order > 1}
 
 
 def _require_exportable_bond(bond: dict[str, Any]) -> None:
@@ -555,7 +551,9 @@ class _NativeWriter:
         # After edits and clipboard restoration, XML holds the chemical order.
         # A fractional wedge or hash projects to a single bond in the model.
         bound_bonds = set(self.bond_native.values())
-        hydrogen_bonds = HydrogenLabelBonds[str]()
+        hydrogen_bonds = HydrogenLabelBonds[str](
+            node.attrib["id"] for node in self.label_hydrogens
+        )
         for bond in self.root.iter("b"):
             if bond.get("id") not in bound_bonds:
                 continue

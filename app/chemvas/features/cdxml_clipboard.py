@@ -403,6 +403,7 @@ def _transfer_bonds(
     by_id: dict[str, ET.Element],
     changed: set[int],
     pairs: dict[str, str],
+    hydrogen_sites: Iterable[int],
     membership: LiveNativeMembership,
     parents: dict[ET.Element, ET.Element],
 ) -> tuple[dict[str, list[Any]], dict[str, dict[str, Any]], set[int]]:
@@ -423,7 +424,7 @@ def _transfer_bonds(
             raise ValueError("Select all bonds linked by CrossingBonds.")
     orders = {}
     bound: set[int | None] = set(map(int, source["atoms"]))
-    hydrogen_bonds = HydrogenLabelBonds[int]()
+    hydrogen_bonds = HydrogenLabelBonds[int](hydrogen_sites)
     for key, bond in bonds.ordered:
         chemical_order = bond["order"]
         identity = source["bonds"].get(key)
@@ -616,8 +617,22 @@ def retain_structure(
     )
     pairs = {identity: pair for pair, identity in source["bonds"].items()}
     coordination: dict[str, dict[str, Any]] = {}
+    hydrogen_sites = (
+        atom["id"]
+        for atom in payload["atoms"]
+        if atom["element"] in NEUTRAL_HYDROGEN_LABELS
+    )
     orders, bond_attrs, incompatible = _transfer_bonds(
-        root, neighbors, bonds, source, by_id, changed, pairs, membership, parents
+        root,
+        neighbors,
+        bonds,
+        source,
+        by_id,
+        changed,
+        pairs,
+        hydrogen_sites,
+        membership,
+        parents,
     )
     atom_attrs: dict[str, dict[str, Any]] = {}
     definitions = {}
