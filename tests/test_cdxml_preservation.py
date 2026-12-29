@@ -515,3 +515,40 @@ def test_anonymous_bonds_keep_distinct_bindings_through_edits_and_reopen():
     referenced = raw.replace(b'id="1"', b'id="1" BondOrdering="6"')
     source = parse_cdxml_document(referenced).state["cdxml_source"]
     assert "6" not in source["bonds"].values()
+
+
+@pytest.mark.parametrize("caption_dx", [0, 10, -5])
+def test_bracket_caption_uses_only_its_own_displacement(caption_dx):
+    raw = (
+        b'<CDXML><page><graphic id="1" GraphicType="Bracket" BracketType="Square" '
+        b'BoundingBox="100 50 100 120" LipSize="60">'
+        b'<objecttag Name="bracketusage" Value="2" TagType="String">'
+        b'<t p="106 121" BoundingBox="106 113 111 121"><s size="8">2</s></t>'
+        b"</objecttag></graphic></page></CDXML>"
+    )
+    state = parse_cdxml_document(raw).state
+    state["images"][0]["x"] += 10
+    state["notes"][0]["x"] += caption_dx
+    saved = native(state)
+    assert saved.find(".//graphic").get("BoundingBox") == "110 50 110 120"
+    caption = saved.find(".//objecttag/t")
+    assert caption.get("p") == f"{106 + caption_dx} 121"
+    assert (
+        caption.get("BoundingBox") == f"{106 + caption_dx} 113 {111 + caption_dx} 121"
+    )
+    reopened = parse_cdxml_document(ET.tostring(saved)).state
+    assert reopened["notes"][0]["x"] == pytest.approx(state["notes"][0]["x"])
+
+
+def test_bracket_raster_is_stable_across_a_fractional_coordinate_boundary():
+    def bracket(x):
+        raw = (
+            f'<CDXML LineWidth="1"><page><graphic id="1" GraphicType="Bracket" '
+            f'BracketType="Square" BoundingBox="{x} 120 {x} 50"/></page></CDXML>'
+        )
+        return parse_cdxml_document(raw.encode()).state["images"][0]
+
+    before = bracket("252.78")
+    after = bracket("262.78")
+    assert after["x"] == pytest.approx(before["x"] + 10)
+    assert after["data_base64"] == before["data_base64"]

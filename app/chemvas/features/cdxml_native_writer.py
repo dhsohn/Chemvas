@@ -243,9 +243,17 @@ def _label_shown(atom: dict[str, Any]) -> bool:
 
 
 def transform_native(
-    e: ET.Element, *, sx: float = 1, sy: float = 1, tx: float = 0, ty: float = 0
+    e: ET.Element,
+    *,
+    sx: float = 1,
+    sy: float = 1,
+    tx: float = 0,
+    ty: float = 0,
+    independent_captions: frozenset[ET.Element] = frozenset(),
 ) -> None:
     for node in e.iter():
+        if node in independent_captions:
+            continue
         for key in (
             "p",
             "BoundingBox",
@@ -766,6 +774,13 @@ class _NativeWriter:
                     self.changed_nodes.add(identity)
 
     def update_items(self) -> None:
+        # A bracket's repeat count can be nested in the graphic XML and
+        # independently editable as a note. Only the note owns its position.
+        captions = frozenset(
+            self.byid[identity]
+            for identity in self.source["baseline_items"].get("notes", [])
+            if identity is not None
+        )
         for collection, original_bindings in self.source["baseline_items"].items():
             active_bindings = self.source["items"].get(
                 collection, [None] * len(self.state.get(collection, []))
@@ -818,10 +833,19 @@ class _NativeWriter:
                         + self.offset[1]
                         - sy * (before["y"] + self.offset[1])
                     )
-                    transform_native(e, sx=sx, sy=sy, tx=tx, ty=ty)
+                    transform_native(
+                        e, sx=sx, sy=sy, tx=tx, ty=ty, independent_captions=captions
+                    )
                     fallbacks = _graphics_by_superseding_id(self.root)
                     for _, graphic in fallbacks.get(identity, []):
-                        transform_native(graphic, sx=sx, sy=sy, tx=tx, ty=ty)
+                        transform_native(
+                            graphic,
+                            sx=sx,
+                            sy=sy,
+                            tx=tx,
+                            ty=ty,
+                            independent_captions=captions,
+                        )
                 elif collection == "shapes":
                     from chemvas.features.cdxml_editable_shapes import (
                         update_outlined_rectangle,
