@@ -784,7 +784,11 @@ class CanvasViewAdditionalTest(unittest.TestCase):
             scene=lambda: chemical_scene,
             model=MoleculeModel(atoms={4: Atom("Cl", 0.0, 0.0)}),
         )
-        self.assertEqual(selected_chemical_ids_for(chemical_view), ({4}, set()))
+        with mock.patch.object(
+            chemical_scene, "selectedItems", wraps=chemical_scene.selectedItems
+        ) as selected:
+            self.assertEqual(selected_chemical_ids_for(chemical_view), ({4}, set()))
+            selected.assert_called_once_with()
 
         bond_child = _FakeItem("bond_child", scene_token=scene_token)
         bond_graphic = _FakeItem(

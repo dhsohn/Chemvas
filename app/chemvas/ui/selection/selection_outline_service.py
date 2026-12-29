@@ -48,7 +48,8 @@ from chemvas.ui.selection.selection_outline_paths import (
 from chemvas.ui.selection.selection_queries import (
     rotation_targets_for,
     scene_selected_items_for,
-    selected_ids_for,
+    selected_ids_from_items_for,
+    selection_target_item,
 )
 from chemvas.ui.selection.selection_state import (
     append_selection_outline_for,
@@ -106,15 +107,10 @@ class SelectionOutlineService:
             self.clear_selection_outlines()
             emit_selection_info_for(self.canvas)
             return
-        items = [
-            item
-            for item in items
-            if item.data(0)
-            not in {"handle", "note_box", "note_select", "selection_outline"}
-        ]
+        items = [item for item in items if selection_target_item(item)]
         if not items and not group_rects:
             return
-        explicit_atom_ids, bond_ids = selected_ids_for(self.canvas)
+        explicit_atom_ids, bond_ids = selected_ids_from_items_for(self.canvas, items)
         object_items = [item for item in items if item.data(0) in OBJECT_OVERLAY_KINDS]
 
         self.clear_selection_outlines()

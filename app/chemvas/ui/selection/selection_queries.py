@@ -95,12 +95,16 @@ def selected_ids_from_items_for(
 
 
 def selected_mark_atom_ids_for(canvas) -> set[int]:
+    return _mark_atom_ids_from_items(canvas, scene_selected_items_for(canvas))
+
+
+def _mark_atom_ids_from_items(canvas, items) -> set[int]:
     try:
         model_atoms = canvas.model.atoms
     except AttributeError:
         model_atoms = {}
     atom_ids: set[int] = set()
-    for item in scene_selected_items_for(canvas):
+    for item in items:
         data = getattr(item, "data", None)
         if not callable(data) or item.data(0) != "mark":
             continue
@@ -112,13 +116,13 @@ def selected_mark_atom_ids_for(canvas) -> set[int]:
 
 
 def selected_chemical_ids_for(canvas) -> tuple[set[int], set[int]]:
-    atom_ids, bond_ids = selected_ids_for(canvas)
+    selected = scene_selected_items_for(canvas)
+    atom_ids, bond_ids = selected_ids_from_items_for(canvas, selected)
     if atom_ids or bond_ids:
         return atom_ids, bond_ids
     # Scene-only items such as arrows, notes, and bracket annotations should not
     # suppress a real atom-bound annotation selection from the 3D/export path.
-    atom_ids.update(selected_mark_atom_ids_for(canvas))
-    return atom_ids, bond_ids
+    return _mark_atom_ids_from_items(canvas, selected), bond_ids
 
 
 def selected_structure_ids_for(

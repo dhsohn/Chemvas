@@ -207,6 +207,31 @@ class SelectionOutlineServiceTest(unittest.TestCase):
         )
         self.assertEqual(service.add_selection_component_overlay.call_args.args[1], {0})
 
+    def test_outline_uses_one_scene_selection_for_atoms_and_objects(self) -> None:
+        scene = _FakeScene()
+        arrow = _FakeItem("arrow")
+        scene.selectedItems = mock.Mock(
+            side_effect=[
+                [_FakeItem("atom", data1=1), arrow],
+                [_FakeItem("atom", data1=2)],
+            ]
+        )
+        canvas = _make_canvas(
+            scene=scene,
+            graph_connected_components=lambda ids: [ids],
+            model=MoleculeModel(atoms={1: Atom("C", 0, 0), 2: Atom("O", 10, 0)}),
+        )
+        service = _outline_service(canvas)
+        service.add_selection_component_overlay = mock.Mock()
+        service.add_selection_object_overlay = mock.Mock()
+        service.current_selection_frame_rect = mock.Mock(return_value=None)
+        service.update_selection_outline()
+        scene.selectedItems.assert_called_once_with()
+        service.add_selection_component_overlay.assert_called_once_with(
+            {1}, set(), mock.ANY
+        )
+        service.add_selection_object_overlay.assert_called_once_with(arrow, mock.ANY)
+
     def test_disconnected_selection_routes_bonds_once_in_component_order(self) -> None:
         components = [{i, i + 1, i + 2} for i in range(0, 96, 3)]
         bonds = []
