@@ -17,6 +17,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cache
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import (
@@ -88,7 +89,7 @@ from chemvas.ui.export.export_scope import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from PyQt6.QtCore import QRectF
     from PyQt6.QtGui import QPainterPath, QTransform
@@ -1599,6 +1600,7 @@ def _check_item_fragment_interleave(
     bracket_reach: Mapping[int, list[_Rect]],
     frag_anchor_ranks: Mapping[int, int],
     charge_ink: Mapping[QGraphicsItem, QPainterPath],
+    painted_bounds: Callable[[QGraphicsItem], QRectF],
     *,
     documentary_caption_aryl_ids: frozenset[int] = frozenset(),
     documentary_bond_ids: frozenset[int] = frozenset(),
@@ -1642,18 +1644,17 @@ def _check_item_fragment_interleave(
         for frag_min, frag_max, comp_idx in frag_ranges:
             if frag_min < item_rank < frag_max:
                 for frag_item in frag_items.get(comp_idx, []):
+                    if frag_item is item or frag_item not in export_set:
+                        continue
                     frag_bounds = (
-                        _painted_bounds(frag_item)
+                        painted_bounds(frag_item)
                         if role in {"mark", "note", ARROW_LABEL_ROLE}
                         or frag_item.data(0) == "mark"
                         or reach is not None
                         else frag_item.sceneBoundingRect()
                     )
-                    if (
-                        frag_item is not item
-                        and frag_item in export_set
-                        and _item_touches(item_bounds, reach, frag_bounds)
-                        and (mark_ink is None or mark_ink.intersects(frag_bounds))
+                    if _item_touches(item_bounds, reach, frag_bounds) and (
+                        mark_ink is None or mark_ink.intersects(frag_bounds)
                     ):
                         if reach is not None and (
                             scene_pos.get(id(frag_item), -1) < item_rank
@@ -1673,14 +1674,15 @@ def _check_item_fragment_interleave(
 def _check_fragment_pair_interleave(
     frag_ranges: list[tuple[int, int, int]],
     frag_items: dict[int, list[QGraphicsItem]],
+    painted_bounds: Callable[[QGraphicsItem], QRectF],
 ) -> None:
-    # Every pair compares the same items, and measuring label ink is slow.
+    # Reuse each component's list across overlapping rank ranges.
     measured: dict[int, list[QRectF]] = {}
 
     def bounds(component: int) -> list[QRectF]:
         if component not in measured:
             measured[component] = [
-                _painted_bounds(item) for item in frag_items.get(component, [])
+                painted_bounds(item) for item in frag_items.get(component, [])
             ]
         return measured[component]
 
@@ -1749,6 +1751,8 @@ def _check_fragment_interleaving(
     if not frag_items:
         return
 
+    # Reuse painted bounds only within this read of the scene.
+    painted_bounds = cache(_painted_bounds)
     export_set = set(export_items)
     charge_ink: dict[QGraphicsItem, QPainterPath] = {}
     # A child objecttag paints with its node in the consumer. Its source rank
@@ -1768,7 +1772,7 @@ def _check_fragment_interleaving(
             if (
                 fragment_item is not item
                 and fragment_item in export_set
-                and ink.intersects(_painted_bounds(fragment_item))
+                and ink.intersects(painted_bounds(fragment_item))
             ):
                 raise CdxmlUnsupportedObjectError(
                     "mark",
@@ -1799,10 +1803,11 @@ def _check_fragment_interleaving(
         _ts_bracket_reach(context, export_items),
         frag_anchor_ranks,
         charge_ink,
+        painted_bounds,
         documentary_bond_ids=documentary_bond_ids,
         documentary_caption_aryl_ids=documentary_caption_aryl_ids,
     )
-    _check_fragment_pair_interleave(frag_ranges, frag_items)
+    _check_fragment_pair_interleave(frag_ranges, frag_items, painted_bounds)
 
 
 def _chemvas_objecttag_name(suffix: str) -> str:
