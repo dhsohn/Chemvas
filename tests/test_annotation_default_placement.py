@@ -207,6 +207,21 @@ def _hexagons(center_angles, turn=0.0):
     return model
 
 
+def test_terminal_mark_does_not_search_for_rings(monkeypatch):
+    model = _hexagons((30,))
+    terminal = model.add_atom("O", 100, 0)
+    model.add_bond(0, terminal)
+
+    def unexpected_search(bonds):
+        pytest.fail("terminal atoms cannot belong to rings")
+
+    monkeypatch.setattr(annotation_marks, "find_rings", unexpected_search)
+    placement = AnnotationMarkPlacement(model)
+    assert list(placement.marks_for_atom(terminal, {"formal_charge": -1})) == [
+        ("minus", (1.0, -1.0))
+    ]
+
+
 def test_batch_placement_reuses_rings_and_restarts_directions_per_atom(monkeypatch):
     model = _hexagons((30, 150))
     kinds = ["minus"] * 7 + ["radical"] * 3

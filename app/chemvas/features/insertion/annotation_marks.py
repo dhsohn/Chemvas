@@ -109,7 +109,8 @@ class AnnotationMarkPlacement:
         candidates = list(_DIRECTIONS)
         atom = model.atoms[atom_id]
         occupied = []
-        for neighbor_id in self._neighbors.get(atom_id, ()):
+        neighbors = self._neighbors.get(atom_id, ())
+        for neighbor_id in neighbors:
             neighbor = model.atoms.get(neighbor_id)
             if neighbor is None:
                 continue
@@ -117,9 +118,10 @@ class AnnotationMarkPlacement:
             length = math.hypot(dx, dy)
             if length > 0.0:
                 occupied.append((dx / length, dy / length))
+        # Ring membership requires two distinct neighbors, even if positions overlap.
         inside = (
             _directions_into_rings(model, atom_id, self._rings_by_atom.get(atom_id, []))
-            if occupied
+            if occupied and len(neighbors) >= 2
             else set()
         )
 
