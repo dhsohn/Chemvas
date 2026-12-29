@@ -212,15 +212,14 @@ def _resolve_annotations(
 
     for atom_id, values in mark_totals.items():
         mark_totals[atom_id] = _normalize_annotation(values)
-    normalized_model = {
-        int(atom_id): _normalize_annotation(values)
-        for atom_id, values in model.atom_annotations.items()
-    }
-    model_electronic_atom_ids = {
-        int(atom_id)
-        for atom_id, values in model.atom_annotations.items()
-        if any(key in values for key in ("formal_charge", "radical_electrons"))
-    }
+    normalized_model: dict[int, dict[str, int]] = {}
+    model_electronic_atom_ids: set[int] = set()
+    for key, values in model.atom_annotations.items():
+        atom_id = int(key)
+        normalized_model[atom_id] = _normalize_annotation(values)
+        # Explicit zeros still require a corresponding entry in the drawing.
+        if "formal_charge" in values or "radical_electrons" in values:
+            model_electronic_atom_ids.add(atom_id)
     for atom_id in model_electronic_atom_ids:
         if mark_totals.get(atom_id) != normalized_model[atom_id]:
             raise ValueError(

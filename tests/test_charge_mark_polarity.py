@@ -129,3 +129,16 @@ def test_inspection_accepts_read_only_mark_mappings_alongside_dicts():
     assert document_annotations({"marks": marks}, model) == {
         atom_id: {"formal_charge": 1, "radical_electrons": 1}
     }
+
+
+@pytest.mark.parametrize("field", ["formal_charge", "radical_electrons"])
+def test_explicit_zero_requires_mark_evidence_even_when_normalized_away(field):
+    model = MoleculeModel()
+    atom_id = model.add_atom("C", 0, 0)
+    model.atom_annotations[atom_id] = {field: 0}
+    with pytest.raises(ValueError, match="Conflicting charge/radical"):
+        document_annotations({"marks": []}, model)
+    marks = [_mark("plus", atom_id), _mark("minus", atom_id)]
+    assert document_annotations({"marks": marks}, model) == {
+        atom_id: {"formal_charge": 0}
+    }
