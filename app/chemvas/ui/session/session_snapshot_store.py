@@ -692,8 +692,7 @@ class SessionSnapshotStore:
         The service must durably snapshot opened copies before pruning their
         sources. Unreadable snapshots and live owners' sessions are retained.
         """
-        manifests: dict[str, SessionManifest] = {}
-        order: dict[str, float] = {}
+        sessions: dict[str, tuple[SessionManifest, float]] = {}
         result = RestoreResult()
         for child in self._sibling_dirs():
             manifest = self._read_manifest(child)
@@ -720,13 +719,8 @@ class SessionSnapshotStore:
             except OSError:
                 # Another instance consumed this sibling between listing and now.
                 continue
-            manifests[child.name] = manifest
-            order[child.name] = mtime
+            sessions[child.name] = (manifest, mtime)
 
-        candidates = [
-            (session_id, manifests[session_id], order[session_id])
-            for session_id in manifests
-        ]
         identities: dict[int, str | None] = {}
 
         def process_identity_for(pid: int) -> str | None:
@@ -734,6 +728,10 @@ class SessionSnapshotStore:
                 identities[pid] = _process_identity(pid)
             return identities[pid]
 
+        candidates = (
+            (session_id, manifest, mtime)
+            for session_id, (manifest, mtime) in sessions.items()
+        )
         recoverable = plan_restore(
             candidates,
             is_alive=_pid_alive,
@@ -741,7 +739,7 @@ class SessionSnapshotStore:
         )
 
         for session_id in recoverable:
-            manifest = manifests[session_id]
+            manifest, _ = sessions[session_id]
             recovered: list[str] = []
             failed = False
             for entry in entries_to_restore(manifest):
