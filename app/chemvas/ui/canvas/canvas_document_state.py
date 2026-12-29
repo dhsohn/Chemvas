@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import Qt
 
 from chemvas.domain.document import (
-    VALID_MARK_KINDS,
     arrow_to_state,
     calculation_plan_save_warning,
     is_hex_color,
@@ -17,9 +16,9 @@ from chemvas.domain.document import (
     ts_bracket_to_state,
 )
 from chemvas.domain.document.images import image_to_state
-from chemvas.domain.document.marks import mark_to_state
+from chemvas.domain.document.marks import mark_to_document_state
 from chemvas.domain.document.notes import note_to_document_state
-from chemvas.domain.document.orbitals import orbital_to_state
+from chemvas.domain.document.orbitals import orbital_to_document_state
 from chemvas.domain.document.perspective import saved_perspective
 from chemvas.domain.document.ring_fills import ring_fill_to_state
 from chemvas.features.groups import restored_groups, snapshot_groups
@@ -66,7 +65,9 @@ def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str
             ts_bracket_to_state
         ),
         "shapes": canvas.runtime_state.shape_state.snapshot(shape_to_state),
-        "orbitals": _snapshot_orbitals(canvas),
+        "orbitals": canvas.runtime_state.orbital_state.snapshot(
+            orbital_to_document_state
+        ),
         "settings": serialize_settings(
             bond_length_px=canvas.renderer.style.bond_length_px,
             arrow_line_width=tool_settings.arrow_line_width,
@@ -272,42 +273,7 @@ def _snapshot_marks(canvas) -> list[dict]:
     # with the group [kind, index] references built from the same item list. A
     # mark whose atom no longer exists degrades to a free-floating mark instead
     # of making the whole save fail validation.
-    live_atom_ids = set(canvas.model.atoms)
-    marks: list[dict] = []
-    for mark_state in canvas.runtime_state.mark_state.snapshot(mark_to_state):
-        atom_id = mark_state["atom_id"]
-        bound = isinstance(atom_id, int) and atom_id in live_atom_ids
-        dx = mark_state["dx"] if bound else None
-        dy = mark_state["dy"] if bound else None
-        if (dx is None) != (dy is None):
-            dx = dy = None
-        mark_kind = mark_state["mark_kind"]
-        marks.append(
-            {
-                "kind": mark_kind
-                if isinstance(mark_kind, str) and mark_kind in VALID_MARK_KINDS
-                else "plus",
-                "text": mark_state["text"],
-                "atom_id": atom_id if bound else None,
-                "dx": dx,
-                "dy": dy,
-                "x": mark_state["x"],
-                "y": mark_state["y"],
-                **({"color": mark_state["color"]} if "color" in mark_state else {}),
-            }
-        )
-    return marks
-
-
-def _snapshot_orbitals(canvas) -> list[dict]:
-    orbitals: list[dict] = []
-    for orbital_state in canvas.runtime_state.orbital_state.snapshot(orbital_to_state):
-        orbitals.append(
-            {
-                "kind": orbital_state["orbital_kind"],
-                "center": orbital_state["center"],
-                "scale": orbital_state["scale"],
-                "rotation": orbital_state["rotation"],
-            }
-        )
-    return orbitals
+    atoms = canvas.model.atoms
+    return canvas.runtime_state.mark_state.snapshot(
+        lambda mark: mark_to_document_state(mark, atoms)
+    )

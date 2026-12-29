@@ -35,3 +35,12 @@ def orbital_to_state(orbital: Orbital) -> dict[str, object]:
         "scale": orbital.scale,
         "rotation": orbital.rotation,
     }
+
+
+def orbital_to_document_state(orbital: Orbital) -> dict[str, object]:
+    return {
+        "kind": orbital.kind,
+        "center": orbital.center,
+        "scale": orbital.scale,
+        "rotation": orbital.rotation,
+    }

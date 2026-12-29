@@ -5,8 +5,10 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from chemvas.domain.document.schema import VALID_MARK_KINDS
+
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Container, Iterable, Mapping
 
     from chemvas.domain.document.annotation_collection import AnnotationCollection
 
@@ -66,6 +68,23 @@ def mark_to_state(mark: Mark) -> dict[str, object]:
         "atom_id": mark.atom_id,
         "dx": mark.dx,
         "dy": mark.dy,
+        "x": mark.x,
+        "y": mark.y,
+        **({"color": mark.color} if mark.color is not None else {}),
+    }
+
+
+def mark_to_document_state(mark: Mark, live_atoms: Container[int]) -> dict[str, object]:
+    """Detach orphan marks and save offsets only as a complete pair."""
+    bound = isinstance(mark.atom_id, int) and mark.atom_id in live_atoms
+    positioned = bound and mark.dx is not None and mark.dy is not None
+    kind = mark.kind
+    return {
+        "kind": kind if isinstance(kind, str) and kind in VALID_MARK_KINDS else "plus",
+        "text": mark.text,
+        "atom_id": mark.atom_id if bound else None,
+        "dx": mark.dx if positioned else None,
+        "dy": mark.dy if positioned else None,
         "x": mark.x,
         "y": mark.y,
         **({"color": mark.color} if mark.color is not None else {}),
