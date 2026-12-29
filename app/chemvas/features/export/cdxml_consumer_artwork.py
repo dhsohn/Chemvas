@@ -22,14 +22,14 @@ if TYPE_CHECKING:
 
 def _line_fallbacks(scene: _Scene) -> dict[str, ET.Element]:
     """Resolve only native no-head line aliases, never match by nearby geometry."""
-    arrows = {x.attrib["id"]: x for x in scene.objects("arrow").values()}
+    arrows = scene.objects("arrow")
     aliases: dict[str, ET.Element] = {}
     targets: set[str] = set()
     for graphic in scene.objects("graphic").values():
         target = graphic.get("SupersededBy")
         if target is None:
             continue
-        arrow = arrows.get(target)
+        arrow = arrows.get(("arrow", target))
         if (
             arrow is None
             or target in targets
@@ -63,16 +63,15 @@ def _validate_arrows(
     source: _Scene, measured: _Scene, aliases: dict[str, ET.Element]
 ) -> dict[ET.Element, ET.Element]:
     matched: dict[ET.Element, ET.Element] = {}
-    originals = {x.attrib["id"]: x for x in source.objects("arrow").values()}
-    outputs = {x.attrib["id"]: x for x in measured.objects("arrow").values()}
-    used: set[str] = set()
-    for identity, x in originals.items():
-        y = outputs.get(identity)
+    remaining = dict(measured.objects("arrow"))
+    for path, x in source.objects("arrow").items():
+        y = remaining.pop(path, None)
         if y is None:
-            y = aliases.get(identity)
-        if y is None or y.attrib["id"] in used:
+            alias = aliases.get(x.attrib["id"])
+            if alias is not None:
+                y = remaining.pop(measured.path(alias), None)
+        if y is None:
             raise ValueError("CDXML consumer reference changed arrow inventory")
-        used.add(y.attrib["id"])
         matched[x] = y
         if source.owner(x) != measured.owner(y):
             raise ValueError("CDXML consumer reference changed arrow ownership")
@@ -127,7 +126,7 @@ def _validate_arrows(
         )
         if not _same_color(source.color(x), measured.color(y)):
             raise ValueError("CDXML consumer reference changed arrow color")
-    if used != set(outputs):
+    if remaining:
         raise ValueError("CDXML consumer reference changed arrow inventory")
     return matched
 

@@ -121,3 +121,13 @@ def test_effective_line_width_cannot_be_changed_by_parent_override():
     b.find(".//group").set("LineWidth", "0.9")
     with pytest.raises(ValueError, match="arrow stroke"):
         validate_consumer_objects(a, b, {})
+
+
+@pytest.mark.parametrize("direct_first", [True, False])
+def test_alias_and_direct_match_cannot_share_one_arrow(direct_first):
+    source, native = _pair()
+    direct = deepcopy(source.find(".//arrow"))
+    direct.set("id", "20")
+    source.find(".//group").insert(0 if direct_first else 1, direct)
+    with pytest.raises(ValueError, match="arrow inventory"):
+        validate_consumer_objects(source, native, {})
