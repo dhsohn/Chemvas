@@ -285,34 +285,29 @@ class _ColumnWidths:
         return sum(self.blocks) + sum(self.gaps) + self.leading
 
 
-def _line_geometry(
+def _display_lines(
     request: LayoutRequest,
     rows: list[tuple[_Block, ...]],
     connectors: dict[tuple[str, int], _Connector],
-) -> list[tuple[_Line, _ColumnWidths]]:
-    """Resolve line breaks and widths before any scene mutation."""
+) -> list[_Line]:
+    """Keep incoming arrows with their targets when wrapping a source row."""
     lines: list[_Line] = []
     for source_row, (row_request, blocks) in enumerate(
         zip(request.rows, rows, strict=True)
     ):
+        references = row_request.connectors
         slices: tuple[tuple[int, int], ...]
         if request.max_row_width is None:
             slices = ((0, len(blocks)),)
         else:
+            keep_with_next = [kind == "notes" for kind, _ in references]
             try:
                 slices = wrap_layout_row(
                     [block.width for block in blocks],
-                    [
-                        connectors[index].bounds.width()
-                        for index in row_request.connectors
-                    ],
+                    [connectors[ref].bounds.width() for ref in references],
                     gap=request.gap,
                     max_row_width=request.max_row_width,
-                    keep_with_next=[
-                        kind == "notes" for kind, _ in row_request.connectors
-                    ]
-                    if any(kind == "notes" for kind, _ in row_request.connectors)
-                    else (),
+                    keep_with_next=keep_with_next if any(keep_with_next) else (),
                 )
             except ValueError as exc:
                 raise ValueError(f"source row {source_row}: {exc}") from exc
@@ -322,15 +317,22 @@ def _line_geometry(
                     source_row,
                     start,
                     blocks[start:stop],
-                    row_request.connectors[start : stop - 1],
-                    row_request.connectors[start - 1]
-                    if start and row_request.connectors
-                    else None,
+                    references[start : stop - 1],
+                    references[start - 1] if start and references else None,
                 )
             )
     if len(lines) > MAX_LAYOUT_ROWS:
         raise ValueError(f"wrapped layout exceeds the {MAX_LAYOUT_ROWS}-row limit")
 
+    return lines
+
+
+def _line_geometry(
+    request: LayoutRequest,
+    rows: list[tuple[_Block, ...]],
+    connectors: dict[tuple[str, int], _Connector],
+) -> list[tuple[_Line, _ColumnWidths]]:
+    lines = _display_lines(request, rows, connectors)
     # Explicit comparison groups share columns only with their own rows;
     # ungrouped rows retain block-count sharing. Captions count toward cell
     # widths. Width-limited lines keep independent widths to respect the budget.
