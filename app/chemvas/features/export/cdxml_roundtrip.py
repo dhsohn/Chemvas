@@ -10,7 +10,7 @@ from typing import Any
 from xml.parsers import expat
 
 from .cdxml_consumer_scene import _Scene
-from .cdxml_consumer_text import _text_content
+from .cdxml_consumer_text import _text_content, paired_styles
 from .cdxml_consumer_validation import (
     parse_consumer_xml,
     validate_consumer_paint_colors,
@@ -145,13 +145,13 @@ def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
         if text != _text_content(b):
             changed_text.append(list(key))
             continue
-        before, after = source.runs(a), target.runs(b)
+        spans = list(paired_styles(source, a, target, b))
         change: dict[str, Any] = {"path": list(key), "text": text}
         changed = False
         for index, field in enumerate(("font", "size", "face")):
-            pairs = [(x[index], y[index]) for x, y in zip(before, after, strict=True)]
-            change[f"{field}_pairs"] = [list(pair) for pair in sorted(set(pairs))]
-            count = sum(x != y for x, y in pairs)
+            pairs = {(x[index], y[index]) for _, x, y in spans}
+            change[f"{field}_pairs"] = [list(pair) for pair in sorted(pairs)]
+            count = sum(length for length, x, y in spans if x[index] != y[index])
             change[f"changed_{field}_characters"] = count
             changed |= count > 0
         if changed:

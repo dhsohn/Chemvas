@@ -311,3 +311,15 @@ def test_cli_pairs_curve_paint_before_palette_recovery(tmp_path, change):
         assert result.returncode == 2, result.stderr
         assert "paired_logical_paint_colors_match_producer" not in result.stdout
         assert not output.exists()
+
+
+def test_different_run_boundaries_count_overlapping_character_ranges():
+    source = document().replace(
+        b">Caption", b'>Ca</s><s font="0" size="16" color="4">ption'
+    )
+    target = document(native=True).replace(
+        b">Caption", b'>Capti</s><s font="0" size="16" color="4">on'
+    )
+    [change] = inspect_cdxml_roundtrip(source, target)["fonts"]["changed_text_objects"]
+    assert change["size_pairs"] == [[12, 12], [16, 12], [16, 16]]
+    assert change["changed_size_characters"] == 3

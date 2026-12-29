@@ -15,6 +15,8 @@ from chemvas.domain.document.cdxml_source import (
 if TYPE_CHECKING:
     from collections.abc import Iterator
 
+RunStyle = tuple[str, float, int, tuple[float, ...]]
+
 PAIRED_TAGS = ("fragment", "n", "b", "group", "graphic", "curve", "embeddedobject")
 _OBJECT_TAGS = {*PAIRED_TAGS, "page", "arrow", "t", "objecttag"}
 _SUPPORTED = _OBJECT_TAGS | {"fonttable", "font", "colortable", "color", "s"}
@@ -191,8 +193,10 @@ class _Scene:
             result[key] = item
         return result
 
-    def runs(self, text: ET.Element) -> list[tuple[str, float, int, tuple[float, ...]]]:
-        result: list[tuple[str, float, int, tuple[float, ...]]] = []
+    def style_spans(self, text: ET.Element) -> list[tuple[int, RunStyle]]:
+        """Validate every run, retaining exclusive end offsets for nonempty runs."""
+        result: list[tuple[int, RunStyle]] = []
+        end = 0
         for run in text.findall("s"):
             identity = run.get("font", "")
             if identity not in self.fonts:
@@ -204,10 +208,10 @@ class _Scene:
                 face = int(run.get("face", "0"))
             except ValueError as exc:
                 raise ValueError("CDXML consumer text face is invalid") from exc
-            result.extend(
-                [(self.fonts[identity], size, face, self.color(run))]
-                * len(run.text or "")
-            )
+            style = (self.fonts[identity], size, face, self.color(run))
+            if run.text:
+                end += len(run.text)
+                result.append((end, style))
         return result
 
 

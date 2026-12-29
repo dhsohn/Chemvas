@@ -16,6 +16,9 @@ from .cdxml_text_geometry import Sizes, TextGeometry
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Iterator
+
+    from .cdxml_consumer_scene import RunStyle
 
 # Coordinate rounding, and the twentieth-point step used for native text sizes.
 _WRAP_TOLERANCE_PT = max(COORDINATE_TOLERANCE_PT, 0.025)
@@ -23,6 +26,26 @@ _WRAP_TOLERANCE_PT = max(COORDINATE_TOLERANCE_PT, 0.025)
 
 def _text_content(text: ET.Element) -> str:
     return "".join(run.text or "" for run in text.findall("s"))
+
+
+def paired_styles(
+    source: _Scene, x: ET.Element, measured: _Scene, y: ET.Element
+) -> Iterator[tuple[int, RunStyle, RunStyle]]:
+    """Split equal text at either document's style boundaries."""
+    left, right = source.style_spans(x), measured.style_spans(y)
+    i = j = start = 0
+    while i < len(left) and j < len(right):
+        x_end, before = left[i]
+        y_end, after = right[j]
+        end = min(x_end, y_end)
+        yield end - start, before, after
+        start = end
+        if x_end == end:
+            i += 1
+        if y_end == end:
+            j += 1
+    if i != len(left) or j != len(right):
+        raise ValueError("CDXML consumer reference changed text runs")
 
 
 def _validate_all_text(
@@ -63,10 +86,9 @@ def _validate_all_text(
         _validate_word_wrap(
             source, x, measured, y, remaining.pop(y.get("id", ""), None)
         )
-        xr, yr = source.runs(x), measured.runs(y)
-        if len(xr) != len(yr):
-            raise ValueError("CDXML consumer reference changed text runs")
-        for (xf, xs, xb, xc), (yf, ys, yb, yc) in zip(xr, yr, strict=True):
+        for _, (xf, xs, xb, xc), (yf, ys, yb, yc) in paired_styles(
+            source, x, measured, y
+        ):
             used_fonts.add(xf)
             if font_map.get(xf) != yf:
                 raise ValueError(
@@ -145,9 +167,8 @@ def validate_text_colors(source: _Scene, measured: _Scene) -> None:
         other = after_text[key]
         if _text_content(text) != _text_content(other):
             raise ValueError("CDXML palette recovery changed text content")
-        before_runs, after_runs = source.runs(text), measured.runs(other)
-        if len(before_runs) != len(after_runs) or any(
+        if any(
             not _same_color(a[3], b[3])
-            for a, b in zip(before_runs, after_runs, strict=True)
+            for _, a, b in paired_styles(source, text, measured, other)
         ):
             raise ValueError("CDXML palette recovery changed text color")
