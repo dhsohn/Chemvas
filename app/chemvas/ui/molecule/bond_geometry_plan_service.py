@@ -307,35 +307,30 @@ class BondGeometryPlanService:
                 )
                 for t in (t0 + (t1 - t0) * i / count for i in range(count + 1))
             )
+        drawer = self.renderer.graphics_drawer
+        point = drawer.point_factory
         left, right = [], []
         half_width = self.context.renderer.bond_line_width() / 2
-        cycles = max(1, round(length * (t1 - t0) / 5))
+        span = t1 - t0
+        cycles = max(1, round(length * span / 5))
         steps = cycles * 20
+        slope_scale = amplitude * cycles * 2 * math.pi
+        axis_dx, axis_dy = dx * span, dy * span
         for i in range(steps + 1):
             fraction = i / steps
-            t = t0 + (t1 - t0) * fraction
-            displacement = amplitude * math.sin(fraction * cycles * 2 * math.pi)
+            t = t0 + span * fraction
+            phase = fraction * cycles * 2 * math.pi
+            displacement = amplitude * math.sin(phase)
             x, y = a.x + dx * t + nx * displacement, a.y + dy * t + ny * displacement
-            slope = (
-                amplitude
-                * cycles
-                * 2
-                * math.pi
-                * math.cos(fraction * cycles * 2 * math.pi)
-            )
-            tx, ty = dx * (t1 - t0) + nx * slope, dy * (t1 - t0) + ny * slope
+            slope = slope_scale * math.cos(phase)
+            tx, ty = axis_dx + nx * slope, axis_dy + ny * slope
             tangent_length = math.hypot(tx, ty)
             ox, oy = -ty / tangent_length * half_width, tx / tangent_length * half_width
-            left.append((x + ox, y + oy))
-            right.append((x - ox, y - oy))
-        drawer = self.renderer.graphics_drawer
-        return (
-            BondPolygonPrimitive(
-                drawer.polygon_factory(
-                    [drawer.point_factory(x, y) for x, y in left + right[::-1]]
-                )
-            ),
-        )
+            left.append(point(x + ox, y + oy))
+            right.append(point(x - ox, y - oy))
+        # Trace the opposite edge back to the start to close the ribbon.
+        left.extend(reversed(right))
+        return (BondPolygonPrimitive(drawer.polygon_factory(left)),)
 
     def _native_order_path(self, bond, a, b, order: str) -> BondPathPrimitive:
         """Draw a retained order along the trimmed bond, including on drag."""
