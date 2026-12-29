@@ -931,15 +931,13 @@ class SessionSnapshotStore:
         manifest = manifest_from_json(data)
         if manifest is None:
             return None
-        owner_exists, process_identity = self._read_owner_identity(
-            session_dir, manifest.pid
-        )
-        if owner_exists:
-            # A malformed/unreadable sidecar makes ownership uncertain. Clear
-            # even a development-v2 embedded identity so recovery fails closed.
-            manifest.process_identity = process_identity
-        # With no sidecar, retain an identity embedded by the short-lived v2
-        # development format; legacy v1 manifests remain identity-less.
+        owner = self._read_owner_record(session_dir)
+        if owner.exists:
+            # Only a missing sidecar permits the development-v2 embedded identity.
+            # A malformed record or PID mismatch makes ownership uncertain.
+            manifest.process_identity = (
+                owner.process_identity if owner.pid == manifest.pid else None
+            )
         return manifest
 
     def _commit_manifest(self, session_dir: Path, manifest: SessionManifest) -> None:
@@ -956,16 +954,6 @@ class SessionSnapshotStore:
         # safe: new readers fall back to conservative PID-only ownership.
         with contextlib.suppress(OSError):
             self._write_owner_identity()
-
-    def _read_owner_identity(
-        self, session_dir: Path, manifest_pid: int
-    ) -> tuple[bool, str | None]:
-        owner = self._read_owner_record(session_dir)
-        if not owner.exists:
-            return False, None
-        if owner.pid != manifest_pid:
-            return True, None
-        return True, owner.process_identity
 
     def _read_owner_record(self, session_dir: Path) -> _OwnerRecord:
         try:

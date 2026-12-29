@@ -1093,7 +1093,18 @@ def test_owner_sidecar_pid_must_match_its_manifest(tmp_path):
     assert parsed.process_identity is None
 
 
-def test_store_reads_development_v2_identity_when_no_sidecar_exists(tmp_path):
+@pytest.mark.parametrize(
+    ("owner", "expected"),
+    [
+        (None, "embedded-owner"),
+        ({}, None),
+        ({"version": 1, "pid": 445, "process_identity": "other"}, None),
+        ({"version": 1, "pid": 444, "process_identity": "current"}, "current"),
+    ],
+)
+def test_development_v2_identity_falls_back_to_manifest_only_without_sidecar(
+    tmp_path, owner, expected
+):
     root = tmp_path / "sessions"
     previous = root / "development-v2"
     previous.mkdir(parents=True)
@@ -1111,10 +1122,17 @@ def test_store_reads_development_v2_identity_when_no_sidecar_exists(tmp_path):
         encoding="utf-8",
     )
 
+    if owner is not None:
+        write_payload_text(
+            previous / session_snapshot_store.OWNER_NAME,
+            json.dumps(owner),
+            encoding="utf-8",
+        )
+
     parsed = _store(root, "cur")._read_manifest(previous)
 
     assert parsed is not None
-    assert parsed.process_identity == "embedded-owner"
+    assert parsed.process_identity == expected
 
 
 def test_clean_saved_doc_is_recorded_without_a_snapshot(tmp_path):
