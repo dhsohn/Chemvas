@@ -48,12 +48,7 @@ class _FakeOwner:
 def _actions_for(owner: _FakeOwner) -> StructureGrowthBuildActions:
     return StructureGrowthBuildActions(
         atom_point=lambda atom_id: owner.atom_point(atom_id),
-        sprout_bond_endpoint=lambda atom_id, *, cyclic=False: (
-            owner.sprout_bond_endpoint(
-                atom_id,
-                cyclic=cyclic,
-            )
-        ),
+        sprout_bond_endpoint=owner.sprout_bond_endpoint,
         add_bond_between_points=lambda start, end, style, order: (
             owner.add_bond_between_points(
                 start,
