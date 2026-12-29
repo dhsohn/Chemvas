@@ -274,18 +274,23 @@ def _measure_connector(
     return _Connector(bounds, axis)
 
 
+@dataclass
+class _ColumnWidths:
+    blocks: list[float]
+    gaps: list[float]
+    leading: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return sum(self.blocks) + sum(self.gaps) + self.leading
+
+
 def _line_geometry(
     request: LayoutRequest,
     rows: list[tuple[_Block, ...]],
     connectors: dict[tuple[str, int], _Connector],
-) -> tuple[
-    list[_Line],
-    dict[int | str, list[float]],
-    dict[int | str, list[float]],
-    dict[int | str, float],
-]:
+) -> list[tuple[_Line, _ColumnWidths]]:
     """Resolve line breaks and widths before any scene mutation."""
-    wrapped = request.max_row_width is not None
     lines: list[_Line] = []
     for source_row, (row_request, blocks) in enumerate(
         zip(request.rows, rows, strict=True)
@@ -329,35 +334,33 @@ def _line_geometry(
     # Explicit comparison groups share columns only with their own rows;
     # ungrouped rows retain block-count sharing. Captions count toward cell
     # widths. Width-limited lines keep independent widths to respect the budget.
-    columns: dict[int | str, list[float]] = {}
-    slots: dict[int | str, list[float]] = {}
+    groups: dict[int | str, _ColumnWidths] = {}
+    measured = []
     for line_index, line in enumerate(lines):
-        count = len(line.blocks)
         key = _column_key(request, line, line_index)
-        widths = columns.setdefault(key, [0.0] * count)
-        gaps = slots.setdefault(key, [request.gap] * (count - 1))
+        if key not in groups:
+            count = len(line.blocks)
+            groups[key] = _ColumnWidths([0.0] * count, [request.gap] * (count - 1))
+        widths = groups[key]
         for index, block in enumerate(line.blocks):
-            widths[index] = max(widths[index], block.width)
-        for index, arrow_index in enumerate(line.connectors):
-            gaps[index] = max(
-                gaps[index], connectors[arrow_index].bounds.width() + 2 * request.gap
+            widths.blocks[index] = max(widths.blocks[index], block.width)
+        for index, reference in enumerate(line.connectors):
+            widths.gaps[index] = max(
+                widths.gaps[index],
+                connectors[reference].bounds.width() + 2 * request.gap,
             )
-    row_widths = {
-        count: sum(widths) + sum(slots[count]) for count, widths in columns.items()
-    }
-    if wrapped:
-        for line_index, line in enumerate(lines):
+        if request.max_row_width is not None:
             if line.leading_connector is not None:
-                row_widths[line_index] += (
+                widths.leading = (
                     connectors[line.leading_connector].bounds.width() + request.gap
                 )
-            assert request.max_row_width is not None
-            if row_widths[line_index] > request.max_row_width + 1e-6:
+            if widths.total > request.max_row_width + 1e-6:
                 raise ValueError(
                     f"display row {line_index} exceeds max_row_width after measuring "
                     "all native structure, caption and arrow bounds"
                 )
-    return lines, columns, slots, row_widths
+        measured.append((line, widths))
+    return measured
 
 
 def _column_key(request: LayoutRequest, line: _Line, index: int) -> int | str:
@@ -451,8 +454,8 @@ def plan_canvas_layout(
     }
 
     wrapped = request.max_row_width is not None
-    lines, columns, slots, row_widths = _line_geometry(request, rows, connectors)
-    total_width = max(row_widths.values())
+    lines = _line_geometry(request, rows, connectors)
+    total_width = max(widths.total for _, widths in lines)
     # Keep the requested content in its source region, not at the sheet centre.
     # Unassigned annotations do not participate in this anchor and stay put.
     source_bounds = QRectF(rows[0][0].bounds)
@@ -471,10 +474,10 @@ def plan_canvas_layout(
     line_provenance: list[dict[str, object]] = []
     caption_placements: list[dict[str, object]] = []
 
-    for row_number, line in enumerate(lines):
+    for row_number, (line, widths) in enumerate(lines):
         blocks = line.blocks
         count = len(blocks)
-        key = _column_key(request, line, row_number)
+        line_width = widths.total
         above = max(block.anchor_y - block.bounds.top() for block in blocks)
         below = max(block.bounds.bottom() - block.anchor_y for block in blocks)
         line_arrows = line.connectors + (
@@ -485,7 +488,7 @@ def plan_canvas_layout(
             above = max(above, connector.axis - connector.bounds.top())
             below = max(below, connector.bounds.bottom() - connector.axis)
         axis = top + above
-        cursor = origin_x + (0.0 if wrapped else (total_width - row_widths[key]) / 2)
+        cursor = origin_x + (0.0 if wrapped else (total_width - line_width) / 2)
         if line.leading_connector is not None:
             connector_reference = line.leading_connector
             bounds = connectors[connector_reference].bounds
@@ -511,12 +514,12 @@ def plan_canvas_layout(
                         if kind == "arrows"
                     ],
                     "connectors": [list(reference) for reference in line.connectors],
-                    "width": row_widths[key],
+                    "width": line_width,
                 }
             )
         centers = []
         for column, block in enumerate(blocks):
-            center = cursor + columns[key][column] / 2
+            center = cursor + widths.blocks[column] / 2
             centers.append(center)
             dx, dy = center - block.bounds.center().x(), axis - block.anchor_y
             atom_moves.append((block.request, dx, dy))
@@ -538,16 +541,16 @@ def plan_canvas_layout(
                     source_row=line.source_row,
                     source_column=line.source_start + column,
                 )
-            cursor += columns[key][column]
+            cursor += widths.blocks[column]
             if column < count - 1:
                 if line.connectors:
                     connector_reference = line.connectors[column]
                     bounds = connectors[connector_reference].bounds
                     item_moves[connector_reference] = (
-                        cursor + slots[key][column] / 2 - bounds.center().x(),
+                        cursor + widths.gaps[column] / 2 - bounds.center().x(),
                         axis - connectors[connector_reference].axis,
                     )
-                cursor += slots[key][column]
+                cursor += widths.gaps[column]
 
         row_bottom = axis + below
         if request.caption_alignment == "structure":
