@@ -416,23 +416,24 @@ def _collision_rule(
     if a == b == "bond":
         left_ids = cast("list[int]", left.ref["atom_ids"])
         right_ids = cast("list[int]", right.ref["atom_ids"])
-        if set(left_ids).isdisjoint(right_ids):
-            return (
-                "bond-bond-overlap",
-                refs if left_ids < right_ids else refs[::-1],
-                "Molecular bonds overlap without a shared atom.",
-            )
-        shared = set(left_ids).intersection(right_ids)
-        if len(shared) == 1:
-            center = shared.pop()
-            first = left_ids[0] if left_ids[1] == center else left_ids[1]
+        start, end = left_ids
+        shares_start = start in right_ids
+        shares_end = end in right_ids
+        if shares_start and shares_end:
+            return None
+        if shares_start or shares_end:
+            center, first = (start, end) if shares_start else (end, start)
             second = right_ids[0] if right_ids[1] == center else right_ids[1]
-            if _direction(model, center, first, second) == 1:
-                return (
-                    "bond-bond-overlap",
-                    refs if left_ids < right_ids else refs[::-1],
-                    "Bonds overlap along the same ray from their shared atom.",
-                )
+            if _direction(model, center, first, second) != 1:
+                return None
+            message = "Bonds overlap along the same ray from their shared atom."
+        else:
+            message = "Molecular bonds overlap without a shared atom."
+        return (
+            "bond-bond-overlap",
+            refs if left_ids < right_ids else refs[::-1],
+            message,
+        )
     if a == "atom" and b == "mark":
         return (
             "charge-atom-overlap",
