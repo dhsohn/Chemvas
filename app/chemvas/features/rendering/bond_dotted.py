@@ -96,20 +96,24 @@ def dotted_row(
 
     ux = dx / length
     uy = dy / length
-    trim_total = start_trim + end_trim
-    if trim_total >= length * 0.8:
-        scale = (length * 0.8) / trim_total if trim_total > 1e-6 else 0.0
-        start_trim *= scale
-        end_trim *= scale
+    if start_trim == 0 and end_trim == 0:
+        start_x, start_y = x1, y1
+        usable_length = length
+    else:
+        trim_total = start_trim + end_trim
+        if trim_total >= length * 0.8:
+            scale = (length * 0.8) / trim_total if trim_total > 1e-6 else 0.0
+            start_trim *= scale
+            end_trim *= scale
 
-    start_x = x1 + ux * start_trim
-    start_y = y1 + uy * start_trim
-    end_x = x2 - ux * end_trim
-    end_y = y2 - uy * end_trim
-    usable_length = math.hypot(end_x - start_x, end_y - start_y)
+        start_x = x1 + ux * start_trim
+        start_y = y1 + uy * start_trim
+        end_x = x2 - ux * end_trim
+        end_y = y2 - uy * end_trim
+        usable_length = math.hypot(end_x - start_x, end_y - start_y)
 
-    if usable_length <= 1e-6:
-        return DotRow(((x1 + x2) * 0.5, (y1 + y2) * 0.5), (0, 0), 1)
+        if usable_length <= 1e-6:
+            return DotRow(((x1 + x2) * 0.5, (y1 + y2) * 0.5), (0, 0), 1)
 
     count = max(1, int(usable_length / target_spacing))
     step = usable_length / count
