@@ -79,6 +79,30 @@ def _draw_start_hint(canvas, painter, transform) -> None:
         painter.drawText(line, Qt.AlignmentFlag.AlignCenter, text)
 
 
+def _draw_valence_warnings(canvas, painter, transform, rect) -> None:
+    model = canvas.model
+    warnings = canvas.runtime_state.valence_warnings.warnings_for(model)
+    if not warnings:
+        return
+    painter.setPen(QPen(QColor(PALETTE["danger_text"]), 1.0))
+    painter.setBrush(Qt.BrushStyle.NoBrush)
+    for atom_id in warnings:
+        item = visible_atom_item_for(canvas, atom_id)
+        if item is None:
+            atom = model.atoms[atom_id]
+            bounds = QRectF(atom.x - 3, atom.y - 3, 6, 6)
+        else:
+            bounds = item.sceneBoundingRect()
+        if not rect.intersects(bounds):
+            continue
+        bounds = transform.mapRect(bounds).adjusted(-3, -2, 3, 3)
+        left, bottom = bounds.left(), bounds.bottom()
+        wave = QPainterPath(QPointF(left, bottom))
+        for x in range(2, max(4, round(bounds.width())) + 1, 2):
+            wave.lineTo(left + x, bottom + (2 if x % 4 else 0))
+        painter.drawPath(wave)
+
+
 def draw_canvas_feedback_for(canvas, painter, rect) -> None:
     transform = painter.worldTransform()
     painter.save()
@@ -86,26 +110,7 @@ def draw_canvas_feedback_for(canvas, painter, rect) -> None:
         painter.resetTransform()
         _draw_start_hint(canvas, painter, transform)
         if canvas.runtime_state.tool_settings_state.valence_checking:
-            model = canvas.model
-            painter.setPen(QPen(QColor(PALETTE["danger_text"]), 1.0))
-            for atom_id in canvas.runtime_state.valence_warnings.warnings_for(model):
-                atom = model.atoms[atom_id]
-                item = visible_atom_item_for(canvas, atom_id)
-                bounds = (
-                    item.sceneBoundingRect()
-                    if item is not None
-                    else QRectF(atom.x - 3, atom.y - 3, 6, 6)
-                )
-                if not rect.intersects(bounds):
-                    continue
-                bounds = transform.mapRect(bounds).adjusted(-3, -2, 3, 3)
-                painter.setBrush(Qt.BrushStyle.NoBrush)
-                wave = QPainterPath(QPointF(bounds.left(), bounds.bottom()))
-                for x in range(2, max(4, round(bounds.width())) + 1, 2):
-                    wave.lineTo(
-                        bounds.left() + x, bounds.bottom() + (2 if x % 4 else 0)
-                    )
-                painter.drawPath(wave)
+            _draw_valence_warnings(canvas, painter, transform, rect)
         tool = canvas.services.tool_controller.active
         segment = tool.angle_guide if tool is not None else None
         if segment is None:
