@@ -227,41 +227,39 @@ def compose_document(
 
     raw_atoms = _list(root.get("atoms", []), "atoms", maximum=MAX_ATOMS)
     raw_bonds = _list(root.get("bonds", []), "bonds", maximum=MAX_BONDS)
-    atoms, annotations, unspecified_labels = _atoms(raw_atoms)
-    bonds, degrees = _bonds(raw_bonds, atoms)
+    model = MoleculeModel()
+    _append_structure(
+        model, raw_atoms, raw_bonds, show_isolated_carbons=show_isolated_carbons
+    )
     molecules: tuple[ComposedMolecule, ...] = ()
     parsed, positions = _parse_molecules(
-        root.get("molecules", []), atom_count=len(atoms), bond_count=len(bonds)
+        root.get("molecules", []),
+        atom_count=len(model.atoms),
+        bond_count=len(model.bonds),
     )
     settings = _settings(root.get("settings"))
     bond_length = float(cast("Any", settings["bond_length_px"]))
     if parsed:
-        raw_atoms, raw_bonds, molecules = _append_molecules(
+        molecules = _append_molecules(
+            model,
             parsed,
             positions,
-            raw_atoms,
-            raw_bonds,
             bond_length=bond_length,
             settings_value=root.get("settings"),
             scorer=depiction_scorer,
             show_isolated_carbons=show_isolated_carbons,
         )
-        atoms, annotations, unspecified_labels = _atoms(raw_atoms)
-        bonds, degrees = _bonds(raw_bonds, atoms)
-    if show_isolated_carbons:
-        _show_isolated_carbons(atoms, degrees, unspecified_labels)
     notes = _notes(root.get("notes", []))
     arrows = _arrows(root.get("arrows", []))
     shapes = _shapes(root.get("shapes", []))
-    ring_fills = _ring_fills(root.get("ring_fills", []), atoms)
+    ring_fills = _ring_fills(root.get("ring_fills", []), model.atoms)
     ts_brackets = _ts_brackets(root.get("ts_brackets", []))
     images = _images(root.get("images", []), image_source_reader)
 
-    model = MoleculeModel(atoms=atoms, bonds=bonds, atom_annotations=annotations)
     reject_new_zero_length_bonds(model)
     marks = _annotation_marks(
         model,
-        annotations,
+        model.atom_annotations,
         mark_distance=bond_length * ELECTRONIC_MARK_DISTANCE_BOND_FRACTION,
     )
     state: dict[str, Any] = {
@@ -421,16 +419,15 @@ def _parse_molecules(
 
 
 def _append_molecules(
+    model: MoleculeModel,
     parsed: list[ParsedSmiles],
     positions: list[tuple[float, float]],
-    raw_atoms: list[object],
-    raw_bonds: list[object],
     *,
     bond_length: float,
     settings_value: object,
     scorer: DepictionScorer | None,
     show_isolated_carbons: bool,
-) -> tuple[list[object], list[object], tuple[ComposedMolecule, ...]]:
+) -> tuple[ComposedMolecule, ...]:
     """Depict and place each SMILES, appending its atoms and bonds.
 
     Molecule atoms follow the explicit atoms in input order with contiguous
@@ -455,13 +452,13 @@ def _append_molecules(
         parsed, chosen, bounds, positions, bond_length=bond_length
     )
 
-    atoms = list(raw_atoms)
-    bonds = list(raw_bonds)
+    atoms: list[object] = []
+    bonds: list[object] = []
     molecules: list[ComposedMolecule] = []
     for index, (item, (dx, dy)) in enumerate(zip(parsed, offsets, strict=True)):
         depiction = chosen[item.smiles]
-        first_atom = len(atoms)
-        first_bond = len(bonds)
+        first_atom = model.next_atom_id + len(atoms)
+        first_bond = len(model.bonds) + len(bonds)
         atoms.extend(
             _drawn_atom_record(first_atom + offset, atom, dx=dx, dy=dy)
             for offset, atom in enumerate(depiction.atoms)
@@ -481,7 +478,8 @@ def _append_molecules(
                 parsed=item,
             )
         )
-    return atoms, bonds, tuple(molecules)
+    _append_structure(model, atoms, bonds, show_isolated_carbons=show_isolated_carbons)
+    return tuple(molecules)
 
 
 def _chosen_depiction(
@@ -693,9 +691,27 @@ def _images(
     return images
 
 
+def _append_structure(
+    model: MoleculeModel,
+    raw_atoms: list[object],
+    raw_bonds: list[object],
+    *,
+    show_isolated_carbons: bool,
+) -> None:
+    """Validate a disjoint batch using document IDs before extending the model."""
+    atoms, annotations, unspecified_labels = _atoms(raw_atoms, start=model.next_atom_id)
+    bonds, degrees = _bonds(raw_bonds, atoms, start=len(model.bonds))
+    if show_isolated_carbons:
+        _show_isolated_carbons(atoms, degrees, unspecified_labels)
+    model.atoms.update(atoms)
+    model.next_atom_id += len(atoms)
+    model.atom_annotations.update(annotations)
+    model.bonds.extend(bonds)
+
+
 def _show_isolated_carbons(
     atoms: Mapping[int, Atom],
-    degrees: list[int],
+    degrees: Mapping[int, int],
     unspecified_labels: set[int],
 ) -> None:
     for atom_id in unspecified_labels:
@@ -708,11 +724,13 @@ def _show_isolated_carbons(
 
 def _atoms(
     raw_atoms: list[object],
+    *,
+    start: int,
 ) -> tuple[dict[int, Atom], dict[int, dict[str, int]], set[int]]:
     atoms: dict[int, Atom] = {}
     annotations: dict[int, dict[str, int]] = {}
     unspecified_labels: set[int] = set()
-    for index, raw_atom in enumerate(raw_atoms):
+    for index, raw_atom in enumerate(raw_atoms, start=start):
         atom = _mapping(raw_atom, f"atom {index}")
         _keys(
             atom, required=_ATOM_REQUIRED, allowed=_ATOM_ALLOWED, name=f"atom {index}"
@@ -744,13 +762,13 @@ def _atoms(
 
 
 def _bonds(
-    raw_bonds: list[object], atoms: Mapping[int, Atom]
-) -> tuple[list[Bond | None], list[int]]:
+    raw_bonds: list[object], atoms: Mapping[int, Atom], *, start: int
+) -> tuple[list[Bond | None], dict[int, int]]:
     bonds: list[Bond | None] = []
-    degrees = [0] * len(atoms)
+    degrees = dict.fromkeys(atoms, 0)
     default_doubles: list[Bond] = []
     seen_pairs: set[tuple[int, int]] = set()
-    for index, raw_bond in enumerate(raw_bonds):
+    for index, raw_bond in enumerate(raw_bonds, start=start):
         bond = _mapping(raw_bond, f"bond {index}")
         _keys(
             bond, required=_BOND_REQUIRED, allowed=_BOND_ALLOWED, name=f"bond {index}"
