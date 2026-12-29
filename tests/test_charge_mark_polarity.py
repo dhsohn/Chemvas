@@ -13,7 +13,10 @@ from chemvas.domain.document import (
 )
 from chemvas.domain.document.inspection import document_annotations
 from chemvas.domain.document.marks import annotation_totals
-from chemvas.features.insertion.structure_payload import build_atom_annotations
+from chemvas.features.insertion import (
+    build_atom_annotations,
+    normalized_atom_annotation,
+)
 
 
 def _mark_multisets() -> list[tuple[str, ...]]:
@@ -68,3 +71,34 @@ def test_inspection_and_build_atom_annotations_agree(
         built.get("formal_charge", 0),
         built.get("radical_electrons", 0),
     ) == expected
+
+
+@pytest.mark.parametrize(
+    ("raw", "expected"),
+    [
+        (
+            {"formal_charge": -2, "radical_electrons": 1},
+            {"formal_charge": -2, "radical_electrons": 1},
+        ),
+        ({"formal_charge": True, "radical_electrons": False}, {}),
+        ({"formal_charge": 0, "radical_electrons": -1}, {}),
+        (
+            {"formal_charge": 1.0, "radical_electrons": 2, "extra": 4},
+            {"radical_electrons": 2},
+        ),
+    ],
+)
+def test_mark_insertion_and_document_save_keep_the_same_annotation_fields(
+    raw, expected
+):
+    model = MoleculeModel()
+    atom_id = model.add_atom("N", 0.0, 0.0)
+    model.atom_annotations[atom_id] = raw
+    before = raw.copy()
+
+    assert normalized_atom_annotation(raw) == expected
+    assert (
+        serialize_model_state(model).get("atom_annotations", {}).get(atom_id, {})
+        == expected
+    )
+    assert raw == before

@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from chemvas.domain.document.marks import normalized_atom_annotation
 from chemvas.features.graph import find_rings
 
 if TYPE_CHECKING:
@@ -11,17 +12,6 @@ if TYPE_CHECKING:
     from chemvas.domain.document import Atom, MoleculeModel
 
 Point2D = tuple[float, float]
-
-
-def normalized_atom_annotation(annotation: Mapping[str, int]) -> dict[str, int]:
-    values: dict[str, int] = {}
-    formal_charge = annotation.get("formal_charge", 0)
-    if type(formal_charge) is int and formal_charge:
-        values["formal_charge"] = formal_charge
-    radical_electrons = annotation.get("radical_electrons", 0)
-    if type(radical_electrons) is int and radical_electrons > 0:
-        values["radical_electrons"] = radical_electrons
-    return values
 
 
 def annotation_mark_kinds(annotation: Mapping[str, int]) -> tuple[str, ...]:

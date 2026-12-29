@@ -32,6 +32,7 @@ from chemvas.domain.document.state_values import (
     normalize_json_numbers,
 )
 
+from .marks import normalized_atom_annotation
 from .model import Atom, Bond, MoleculeModel
 
 
@@ -131,7 +132,9 @@ def _serialized_atom_annotations(
     serialized: dict[int, dict[str, int]] = {}
     stale_count = 0
     for atom_id, annotation in atom_annotations.items():
-        normalized = _normalized_atom_annotation(annotation)
+        if not isinstance(annotation, Mapping):
+            continue
+        normalized = normalized_atom_annotation(annotation)
         if not normalized:
             continue
         if atom_id in live_atom_ids:
@@ -139,21 +142,6 @@ def _serialized_atom_annotations(
         else:
             stale_count += 1
     return serialized, stale_count
-
-
-def _normalized_atom_annotation(
-    annotation: Mapping[str, object] | None,
-) -> dict[str, int]:
-    if not isinstance(annotation, Mapping):
-        return {}
-    normalized: dict[str, int] = {}
-    formal_charge = annotation.get("formal_charge")
-    if type(formal_charge) is int and formal_charge:
-        normalized["formal_charge"] = formal_charge
-    radical_electrons = annotation.get("radical_electrons")
-    if type(radical_electrons) is int and radical_electrons > 0:
-        normalized["radical_electrons"] = radical_electrons
-    return normalized
 
 
 # Keep repair messages in display order, regardless of the order of the edits.
@@ -377,9 +365,10 @@ def selection_payload_to_canvas_state(
             "color": atom_state["color"],
             "explicit_label": atom_state["explicit_label"],
         }
-        annotation = _normalized_atom_annotation(
-            cast("Mapping[str, object] | None", atom_state.get("annotation"))
-        )
+        raw_annotation = atom_state.get("annotation")
+        if not isinstance(raw_annotation, Mapping):
+            continue
+        annotation = normalized_atom_annotation(raw_annotation)
         if annotation:
             atom_annotations[atom_id] = annotation
 

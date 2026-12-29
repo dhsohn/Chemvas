@@ -20,6 +20,18 @@ CHARGE_MARK_POLARITY = {
 }
 
 
+def normalized_atom_annotation(annotation: Mapping[str, object]) -> dict[str, int]:
+    """Keep nonzero integer charges and positive integer radical counts."""
+    values: dict[str, int] = {}
+    formal_charge = annotation.get("formal_charge", 0)
+    if type(formal_charge) is int and formal_charge:
+        values["formal_charge"] = formal_charge
+    radical_electrons = annotation.get("radical_electrons", 0)
+    if type(radical_electrons) is int and radical_electrons > 0:
+        values["radical_electrons"] = radical_electrons
+    return values
+
+
 def annotation_totals(mark_kinds: Iterable[str]) -> tuple[int, int]:
     """Sum formal charge and radical electrons for an iterable of mark kinds."""
     formal_charge = 0
