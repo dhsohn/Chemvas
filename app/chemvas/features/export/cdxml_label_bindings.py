@@ -333,12 +333,7 @@ def _parse_entry(
         required=frozenset((*_COMMON_BINDING_KEYS, *meaning_fields)),
         where=f"{where} ({meaning})",
     )
-    atom_id = raw_entry["atom_id"]
-    if type(atom_id) is not int or atom_id < 0:
-        raise ValueError(
-            f"label bindings: {where}.atom_id must be a non-negative integer, "
-            f"got {atom_id!r}"
-        )
+    atom_id = _non_negative_int_field(where, "atom_id", raw_entry["atom_id"])
     expected_label = raw_entry["expected_label"]
     if type(expected_label) is not str or not expected_label:
         raise ValueError(
@@ -369,12 +364,7 @@ def _parse_contact(raw_contact: object, index: int) -> CdxmlDocumentaryContact:
     _check_keys(
         raw_contact, required=_CONTACT_KEYS, allowed=_CONTACT_ALLOWED_KEYS, where=where
     )
-    bond_id = raw_contact["bond_id"]
-    if type(bond_id) is not int or bond_id < 0:
-        raise ValueError(
-            f"label bindings: {where}.bond_id must be a non-negative integer, "
-            f"got {bond_id!r}"
-        )
+    bond_id = _non_negative_int_field(where, "bond_id", raw_contact["bond_id"])
     a = raw_contact["a"]
     b = raw_contact["b"]
     if type(a) is not int or a < 0 or type(b) is not int or b < 0:
@@ -440,13 +430,8 @@ def _is_sha256_hex(value: object) -> bool:
     return type(value) is str and _SHA256_HEX.fullmatch(value) is not None
 
 
-def _reject_non_int_field(where: str, field: str, value: object) -> int:
-    if isinstance(value, bool) or type(value) is not int:
-        raise ValueError(
-            f"label bindings: {where}.{field} must be a non-negative integer, "
-            f"got {value!r}"
-        )
-    if value < 0:
+def _non_negative_int_field(where: str, field: str, value: object) -> int:
+    if type(value) is not int or value < 0:
         raise ValueError(
             f"label bindings: {where}.{field} must be a non-negative integer, "
             f"got {value!r}"
@@ -467,12 +452,12 @@ def authorize_documentary_contact_for_export(
     """
     if type(contact) is not CdxmlDocumentaryContact:
         raise ValueError(f"{where} must be a CdxmlDocumentaryContact instance")
-    bond_id = _reject_non_int_field(where, "bond_id", contact.bond_id)
-    a = _reject_non_int_field(where, "a", contact.a)
-    b = _reject_non_int_field(where, "b", contact.b)
+    bond_id = _non_negative_int_field(where, "bond_id", contact.bond_id)
+    a = _non_negative_int_field(where, "a", contact.a)
+    b = _non_negative_int_field(where, "b", contact.b)
     if a == b:
         raise ValueError(f"{where} must name distinct endpoints")
-    native_order = _reject_non_int_field(where, "native_order", contact.native_order)
+    native_order = _non_negative_int_field(where, "native_order", contact.native_order)
     if native_order != _NATIVE_DOCUMENTARY_ORDER:
         raise ValueError(
             f"{where}.native_order must be the integer {_NATIVE_DOCUMENTARY_ORDER}"
