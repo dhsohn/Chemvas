@@ -369,18 +369,44 @@ class StructureBuildCommitter:
         return ring_item
 
     def resolved_ring_bond_orders(
-        self, atom_ids: list[int], bond_orders: list[int] | None
+        self,
+        atom_ids: list[int],
+        bond_orders: list[int] | None,
+        *,
+        retain_existing: bool = False,
     ) -> list[int]:
-        if not bond_orders:
+        """Choose a pattern, optionally including actual orders on shared edges."""
+        if not bond_orders and not retain_existing:
             return [1] * len(atom_ids)
+        orders = bond_orders or []
         resolved = [
-            bond_orders[index] if index < len(bond_orders) else 1
+            orders[index] if index < len(orders) else 1
             for index in range(len(atom_ids))
         ]
-        if not self._is_alternating_single_double_pattern(resolved):
+        alternating = self._is_alternating_single_double_pattern(resolved)
+        if not alternating and not retain_existing:
             return resolved
-        inverted = [1 if order == 2 else 2 for order in resolved]
         sums, existing = self._ring_bond_context(atom_ids)
+        if alternating:
+            resolved = self._preferred_ring_orientation(
+                atom_ids, resolved, sums, existing
+            )
+        if retain_existing:
+            for index, a in enumerate(atom_ids):
+                b = atom_ids[(index + 1) % len(atom_ids)]
+                bond = existing.get(bond_pair_key(a, b))
+                if bond is not None:
+                    resolved[index] = int(bond.order)
+        return resolved
+
+    def _preferred_ring_orientation(
+        self,
+        atom_ids: list[int],
+        resolved: list[int],
+        sums: dict[int, int],
+        existing: dict[tuple[int, int], Bond],
+    ) -> list[int]:
+        inverted = [1 if order == 2 else 2 for order in resolved]
         best = resolved
         best_rank: tuple[bool, int] | None = None
         for candidate in (resolved, inverted):

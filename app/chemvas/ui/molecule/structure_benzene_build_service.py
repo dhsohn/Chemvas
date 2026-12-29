@@ -140,16 +140,9 @@ class StructureBenzeneBuildService:
             merge = closure_merge
         atom_ids = self.committer.planned_ring_atom_ids(points, merge)
         orders = [order for _, _, order in alternating_ring_bond_specs(atom_ids)]
-        orders = self.committer.resolved_ring_bond_orders(atom_ids, orders)
-        # Shared edges retain their existing order in the committed graph.
-        for index, atom_id in enumerate(atom_ids):
-            bond = self.canvas.model.bond_for_id(
-                self.committer.bond_id_between(
-                    atom_id, atom_ids[(index + 1) % len(atom_ids)]
-                )
-            )
-            if bond is not None:
-                orders[index] = int(bond.order)
+        orders = self.committer.resolved_ring_bond_orders(
+            atom_ids, orders, retain_existing=True
+        )
         return BenzenePlacement(points, merge, orders)
 
     def _shared_edge_closure_merge(

@@ -74,3 +74,18 @@ def test_alternating_ring_reuses_existing_bonds_for_both_orientations():
     orders = [1, 2, 1, 2, 1, 2]
     assert committer.resolved_ring_bond_orders(ring, orders) == [2, 1, 2, 1, 2, 1]
     assert orders == [1, 2, 1, 2, 1, 2]
+
+
+def test_ring_preview_preserves_the_order_of_an_existing_closing_edge():
+    committer, model, _calls = _committer()
+    ring = [model.add_atom("C", i, 0) for i in range(6)]
+    model.add_bond(0, 5, 2)
+    assert committer.resolved_ring_bond_orders(ring, None) == [1] * 6
+    assert committer.resolved_ring_bond_orders(ring, None, retain_existing=True) == [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+    ]
