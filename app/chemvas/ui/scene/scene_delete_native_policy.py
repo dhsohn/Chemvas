@@ -143,26 +143,34 @@ def _broken_labels(
     # Only surviving owners and ordering can make the proposed deletion unsafe.
     membership = current_live_native_membership(source, model)
     excluded = removed | membership.absent
-    earlier_bonds = [
-        native for native in _bond_natives(source) if native in membership.absent
-    ]
-    stale_ordering = _disposable_elemental_endpoints(
-        by_id, excluded, bond_natives + earlier_bonds
-    )
-    stale_circular = _rewritten_bonds(source, model.bonds, membership)
+    stale_ordering: set[str] | None = None
+    stale_circular: set[str] | None = None
     replaced = _replaced_children(by_id, membership)
     found: set[str] = set()
     for element in _surviving_elements(root, excluded, replaced):
         identity = element.get("id")
-        for key in STRUCTURE_REFERENCE_KEYS:
-            if removed.isdisjoint(element.get(key, "").split()):
+        for key, value in element.items():
+            if key not in _KEY_ORDER or removed.isdisjoint(value.split()):
                 continue
-            if key == "BondOrdering" and (
-                identity in stale_ordering or identity in membership.retyped_atoms
-            ):
-                continue
-            if key == "BondCircularOrdering" and identity in stale_circular:
-                continue
+            if key == "BondOrdering":
+                if identity in membership.retyped_atoms:
+                    continue
+                if stale_ordering is None:
+                    earlier_bonds = [
+                        native
+                        for native in _bond_natives(source)
+                        if native in membership.absent
+                    ]
+                    stale_ordering = _disposable_elemental_endpoints(
+                        by_id, excluded, bond_natives + earlier_bonds
+                    )
+                if identity in stale_ordering:
+                    continue
+            if key == "BondCircularOrdering":
+                if stale_circular is None:
+                    stale_circular = _rewritten_bonds(source, model.bonds, membership)
+                if identity in stale_circular:
+                    continue
             found.add(f"{element.tag}.{key}")
     return tuple(sorted(found, key=_label_order))
 
