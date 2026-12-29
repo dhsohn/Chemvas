@@ -773,13 +773,30 @@ def _resolved_bond_encoding(
     context: SceneRenderContext,
     bond: Bond,
     bond_id: int,
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, float | None]:
+    """Resolve display, double position and any measured model-axis spacing."""
     display, position = _bond_encoding(bond, bond_id)
     if bond.style in _STEREO_DISPLAY:
         _check_rendered_stereo_direction(context, bond, bond_id)
+    spacing = None
     if position == _DOUBLE_SIDE:
-        position = _rendered_double_position(context, bond, bond_id)
-    return display, position
+        from PyQt6.QtWidgets import QGraphicsLineItem
+
+        items = context.state.bond_graphics_state.bond_items.get(bond_id) or []
+        if len(items) != 2 or not all(
+            isinstance(item, QGraphicsLineItem) for item in items
+        ):
+            raise CdxmlUnsupportedObjectError(
+                "bond", str(bond_id), "the drawn double bond lines could not be read"
+            )
+        positions = context.state.display_atom_positions
+        axis = _bond_axis(context.model, bond, bond_id, positions)
+        offsets = _double_offsets(items, axis)
+        position = _rendered_double_position(offsets, bond_id)
+        # Position follows the display axis, spacing follows the saved axis.
+        if not positions or (bond.a not in positions and bond.b not in positions):
+            spacing = abs(offsets[1] - offsets[0])
+    return display, position, spacing
 
 
 # ── Rendered bond geometry ────────────────────────────────────────────
@@ -824,28 +841,18 @@ def _scene_line(item: QGraphicsLineItem) -> tuple[float, float, float, float]:
     return p1.x(), p1.y(), p2.x(), p2.y()
 
 
-def _rendered_double_position(
-    context: SceneRenderContext,
-    bond: Bond,
-    bond_id: int,
-) -> str:
-    """Measure default double strokes against their displayed bond axis."""
-    from PyQt6.QtWidgets import QGraphicsLineItem
-
-    items = context.state.bond_graphics_state.bond_items.get(bond_id) or []
-    if len(items) != 2 or not all(
-        isinstance(item, QGraphicsLineItem) for item in items
-    ):
-        raise CdxmlUnsupportedObjectError(
-            "bond", str(bond_id), "the drawn double bond lines could not be read"
-        )
-    axis = _bond_axis(
-        context.model, bond, bond_id, context.state.display_atom_positions
-    )
+def _double_offsets(
+    items: Sequence[QGraphicsLineItem], axis: tuple[float, float, float, float]
+) -> list[float]:
+    """Measure the signed displacements of the two stroke midpoints."""
     offsets: list[float] = []
     for item in items:
         x1, y1, x2, y2 = _scene_line(item)
         offsets.append(_axis_coords(axis, (x1 + x2) / 2, (y1 + y2) / 2)[1])
+    return offsets
+
+
+def _rendered_double_position(offsets: list[float], bond_id: int) -> str:
     on_axis, beside = sorted(offsets, key=abs)
     if abs(beside) > 1e-6 and math.isclose(on_axis, -beside, abs_tol=1e-6):
         return "Center"
@@ -2547,7 +2554,7 @@ def _serialize_fragments(
                     tag.append(text)
 
         for bond_id, bond in component_bonds.get(index, []):
-            display, position = _resolved_bond_encoding(context, bond, bond_id)
+            display, position, spacing = _resolved_bond_encoding(context, bond, bond_id)
             b_el = ET.SubElement(frag, "b")
             b_el.set("id", str(ids.next()))
             paint_ranges[id(b_el)] = _paint_range(item_ranks, "bond", bond_id)
@@ -2577,17 +2584,15 @@ def _serialize_fragments(
                 # Native saved-SVG controls use the actual B-E length for this
                 # bond-local percentage, even with a different root BondLength.
                 # Bind it to the same two scene centerlines used on screen.
-                items = context.state.bond_graphics_state.bond_items[bond_id]
-                axis = _bond_axis(model, bond, bond_id)
-                offsets = []
-                for item in items:
-                    x1, y1, x2, y2 = _scene_line(item)
-                    offsets.append(_axis_coords(axis, (x1 + x2) / 2, (y1 + y2) / 2)[1])
+                if spacing is None:
+                    items = context.state.bond_graphics_state.bond_items[bond_id]
+                    offsets = _double_offsets(items, _bond_axis(model, bond, bond_id))
+                    spacing = abs(offsets[1] - offsets[0])
                 a, b = model.atoms[bond.a], model.atoms[bond.b]
                 distance = math.hypot(b.x - a.x, b.y - a.y)
                 b_el.set(
                     "BondSpacing",
-                    f"{abs(offsets[1] - offsets[0]) / distance * 100:.12g}",
+                    f"{spacing / distance * 100:.12g}",
                 )
 
             if bond.color != "#000000":
