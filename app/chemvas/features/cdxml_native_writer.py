@@ -11,7 +11,7 @@ from chemvas.domain.atom_aliases import (
     AMBIGUOUS_ELEMENT_LABELS,
     ATOM_ALIAS_DEFINITIONS,
 )
-from chemvas.domain.document.cdxml_source import validate_cdxml_source
+from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATTACHMENT_ENDPOINTS,
     BOND_QUERIES,
@@ -371,9 +371,6 @@ class _NativeWriter:
         if fragment is not None:
             self.stale_stereo.add(fragment)
 
-    def pair(self, bond: dict[str, Any]) -> str:
-        return f"{min(bond['a'], bond['b'])}:{max(bond['a'], bond['b'])}"
-
     def update_atoms(self) -> None:
         changed = stereo_edit_seeds(self.original["model"], self.atoms)
         for key, native in self.source["atoms"].items():
@@ -678,8 +675,12 @@ class _NativeWriter:
                 )
 
     def update_bonds(self) -> None:
-        old_bonds = {self.pair(b): b for b in self.original["model"]["bonds"]}
-        bonds = {self.pair(b): b for b in self.state["model"]["bonds"]}
+        old_bonds = {
+            native_bond_key(b["a"], b["b"]): b for b in self.original["model"]["bonds"]
+        }
+        bonds = {
+            native_bond_key(b["a"], b["b"]): b for b in self.state["model"]["bonds"]
+        }
         added = added_bond_sites(old_bonds, bonds)
         retyped = {
             native

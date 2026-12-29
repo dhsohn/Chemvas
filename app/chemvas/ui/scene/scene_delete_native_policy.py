@@ -16,7 +16,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import native_bond_key, parse_native_xml
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     bond_edit_keeps_stereo,
     has_elemental_coordination,
@@ -194,9 +194,7 @@ def _removed_native_ids(
         bond = bonds[bond_id]
         if bond is None:
             continue
-        native = _mapped_native(
-            bond_map, f"{min(bond.a, bond.b)}:{max(bond.a, bond.b)}"
-        )
+        native = _mapped_native(bond_map, native_bond_key(bond.a, bond.b))
         if native is not None:
             bond_natives.append(native)
             _take_native(native, removed, by_id)
@@ -264,7 +262,7 @@ def _rewritten_bonds(
     if not isinstance(raw_bonds, dict) or not isinstance(baseline, dict):
         return set()
     before = {
-        f"{min(b['a'], b['b'])}:{max(b['a'], b['b'])}": b
+        native_bond_key(b["a"], b["b"]): b
         for b in baseline["model"]["bonds"]
         if b is not None
     }
@@ -272,7 +270,7 @@ def _rewritten_bonds(
     for bond in bonds:
         if bond is None:
             continue
-        pair = f"{min(bond.a, bond.b)}:{max(bond.a, bond.b)}"
+        pair = native_bond_key(bond.a, bond.b)
         native = raw_bonds.get(pair)
         if native not in membership.live_bonds:
             continue

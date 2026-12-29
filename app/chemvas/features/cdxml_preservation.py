@@ -16,7 +16,7 @@ from itertools import chain
 from typing import Any, NoReturn
 
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import native_bond_key, parse_native_xml
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
 from chemvas.features.cdxml_graphics import ChemistryGeometry
@@ -556,7 +556,7 @@ class PreservingImporter:
             offset=list(self.offset),
             atoms={str(i): e.get("id") for i, e in enumerate(self.nodes)},
             bonds={
-                f"{min(b['a'], b['b'])}:{max(b['a'], b['b'])}": e.get("id")
+                native_bond_key(b["a"], b["b"]): e.get("id")
                 for b, e in zip(bonds, self.native_bonds, strict=True)
             },
             items=bindings,

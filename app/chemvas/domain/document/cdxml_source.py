@@ -18,7 +18,7 @@ from xml.parsers import expat
 if TYPE_CHECKING:
     from collections.abc import Container, Iterable, Mapping, MutableMapping, Sequence
 
-from .state_values import _is_number
+from .state_values import _is_number, bond_pair_key
 
 MAX_CDXML_SOURCE_BYTES = 16 * 1024 * 1024
 COLLECTIONS = frozenset(
@@ -36,6 +36,12 @@ class CdxmlSource(TypedDict):
     items: dict[str, list[str | None]]
     baseline: dict[str, Any]
     baseline_items: dict[str, list[str | None]]
+
+
+def native_bond_key(a: int, b: int) -> str:
+    """Key a native bond binding by its unordered model endpoints."""
+    first, second = bond_pair_key(a, b)
+    return f"{first}:{second}"
 
 
 def requires_native_source(
@@ -215,7 +221,7 @@ def _validate_structure_bindings(
             raise ValueError("Invalid CDXML atoms bindings.")
     native_atoms = {str(key): native_id for key, native_id in atoms.items()}
     baseline_bonds = {
-        f"{min(bond['a'], bond['b'])}:{max(bond['a'], bond['b'])}"
+        native_bond_key(bond["a"], bond["b"])
         for bond in model["bonds"]
         if bond is not None
     }

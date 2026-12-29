@@ -9,16 +9,13 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from chemvas.domain.document.cdxml_source import native_bond_key
 from chemvas.domain.document.cdxml_stereo_descriptors import added_bond_sites
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from chemvas.domain.document import MoleculeModel
-
-
-def _pair(a: int, b: int) -> str:
-    return f"{min(a, b)}:{max(a, b)}"
 
 
 @dataclass(frozen=True, slots=True)
@@ -61,8 +58,8 @@ def current_live_native_membership(
         elif atom.element != original[str(key)]:
             retyped.add(native)
 
-    old_pairs = {_pair(b["a"], b["b"]): b for b in baseline["bonds"]}
-    pairs = {_pair(b.a, b.b): b for b in model.bonds if b is not None}
+    old_pairs = {native_bond_key(b["a"], b["b"]): b for b in baseline["bonds"]}
+    pairs = {native_bond_key(b.a, b.b): b for b in model.bonds if b is not None}
     live_bonds = set()
     for pair, native in source["bonds"].items():
         if pair in pairs:

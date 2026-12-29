@@ -5,7 +5,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any
 
-from chemvas.domain.document.cdxml_source import validate_cdxml_source
+from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
     ATTACHMENT_ENDPOINTS,
@@ -57,10 +57,6 @@ from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES, PreservingI
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
-
-
-def _pair(a: int, b: int) -> str:
-    return f"{min(a, b)}:{max(a, b)}"
 
 
 def _validated_atom_query(node: ET.Element) -> dict[str, str]:
@@ -271,7 +267,7 @@ def discard_partial_attributes(
     for bond in payload["bonds"]:
         if bond["a"] in affected:
             records = data.get("bond_attributes", {})
-            pair = _pair(bond["a"], bond["b"])
+            pair = native_bond_key(bond["a"], bond["b"])
             attrs = records.get(pair, {})
             for name in BOND_STEREO_DESCRIPTORS:
                 attrs.pop(name, None)
@@ -340,8 +336,8 @@ def _changed_atoms(
     coordination = local.copy()
     # Charge edits and unselected live bonds cannot be treated as detachments.
     blocked = local.copy()
-    old = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
-    new = {_pair(b["a"], b["b"]): b for b in payload["bonds"]}
+    old = {native_bond_key(b["a"], b["b"]): b for b in model["bonds"]}
+    new = {native_bond_key(b["a"], b["b"]): b for b in payload["bonds"]}
     for pair in old.keys() | new.keys():
         if (
             pair not in old
@@ -382,8 +378,8 @@ def _transfer_bonds(
     """Use the same effective order for transfer and hydrogen validation."""
     model = source["baseline"]["model"]
     bond_attrs = {}
-    old_bonds = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
-    selected = {_pair(b["a"], b["b"]) for b in payload["bonds"]}
+    old_bonds = {native_bond_key(b["a"], b["b"]): b for b in model["bonds"]}
+    selected = {native_bond_key(b["a"], b["b"]) for b in payload["bonds"]}
     retyped = set(membership.retyped_atoms)
     # A crossing owned outside the selection would dangle after Cut.
     # A deleted owner is only still named by the baseline XML.
@@ -399,7 +395,7 @@ def _transfer_bonds(
     bound: set[int | None] = set(map(int, source["atoms"]))
     chemical_bonds: list[tuple[int, int, float]] = []
     for bond in payload["bonds"]:
-        key = _pair(bond["a"], bond["b"])
+        key = native_bond_key(bond["a"], bond["b"])
         chemical_order = bond["order"]
         identity = source["bonds"].get(key)
         attrs: dict[str, Any] = {}
@@ -849,7 +845,7 @@ def extend_native_source(
 
     def native_bond(pair: str) -> str:
         a, b = map(int, pair.split(":"))
-        identity: str = writer.bond_native[_pair(id_map[a], id_map[b])]
+        identity: str = writer.bond_native[native_bond_key(id_map[a], id_map[b])]
         return identity
 
     for key, record in data.get("coordination", {}).items():
@@ -864,7 +860,7 @@ def extend_native_source(
                 else:
                     refs.append(native_bond(pair))
             node.set("BondOrdering", " ".join(refs))
-    payload_bonds = {_pair(b["a"], b["b"]): b for b in payload["bonds"]}
+    payload_bonds = {native_bond_key(b["a"], b["b"]): b for b in payload["bonds"]}
     for pair, attrs in data.get("bond_attributes", {}).items():
         bond = by_id[native_bond(pair)]
         for name, value in attrs.items():

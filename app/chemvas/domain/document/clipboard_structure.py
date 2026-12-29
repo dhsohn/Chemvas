@@ -12,6 +12,7 @@ from chemvas.domain.atom_aliases import (
 )
 from chemvas.domain.elements import ATOMIC_NUMBERS
 
+from .cdxml_source import native_bond_key
 from .cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
     ATTACHMENT_ENDPOINTS,
@@ -320,7 +321,7 @@ def validate_clipboard_structure(payload: Any) -> None:
         if str(a) not in atoms:
             continue
         degree.update((a, b))
-        bonds[f"{min(a, b)}:{max(a, b)}"] = bond
+        bonds[native_bond_key(a, b)] = bond
     for key, record in orders.items():
         _require(
             isinstance(record, list) and len(record) == 2 and type(record[1]) is bool
