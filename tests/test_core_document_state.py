@@ -918,6 +918,18 @@ class DocumentStateTest(unittest.TestCase):
         self.assertIsNone(state["last_smiles_input"])
         build_document_payload(state, version=CANVAS_FILE_VERSION)
 
+        selection_payload["groups"] = [
+            {
+                "atoms": [3],
+                "items": [["scene_items", 3], ["marks", 0], ["scene_items", 1]],
+            }
+        ]
+        grouped = selection_payload_to_canvas_state(selection_payload, settings)
+        self.assertEqual(
+            grouped["groups"],
+            [{"atoms": [3], "items": [["orbitals", 0], ["marks", 0], ["arrows", 0]]}],
+        )
+
     def test_selection_payload_to_canvas_state_maps_v2_perspective_state(self) -> None:
         settings = _settings()
         selection_payload = {

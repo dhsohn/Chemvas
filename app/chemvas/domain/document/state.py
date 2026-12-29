@@ -380,6 +380,7 @@ def selection_payload_to_canvas_state(
     collections: dict[str, list[StateDict]] = {
         key: [] for key in _CLIPBOARD_DOCUMENT_COLLECTIONS
     }
+    groups = cast("list[StateDict]", selection_payload.get("groups", []))
     item_refs: dict[tuple[str, int], tuple[str, int]] = {}
     for section, states in (
         ("rings", rings),
@@ -388,16 +389,11 @@ def selection_payload_to_canvas_state(
     ):
         for index, item_state in enumerate(states):
             collection, record = clipboard_state_document_record(item_state)
-            item_refs[section, index] = (collection, len(collections[collection]))
-            collections[collection].append(record)
-    ring_fills = collections["ring_fills"]
-    note_states = collections["notes"]
-    mark_states = collections["marks"]
-    arrow_states = collections["arrows"]
-    ts_bracket_states = collections["ts_brackets"]
-    shape_states = collections["shapes"]
-    orbital_states = collections["orbitals"]
-    image_states = collections["images"]
+            records = collections[collection]
+            if groups and section != "rings":
+                item_refs[section, index] = (collection, len(records))
+            records.append(record)
+    image_states = collections.pop("images")
 
     model_state = {
         "atoms": atom_states,
@@ -409,13 +405,7 @@ def selection_payload_to_canvas_state(
 
     state = {
         "model": model_state,
-        "ring_fills": ring_fills,
-        "notes": note_states,
-        "marks": mark_states,
-        "arrows": arrow_states,
-        "ts_brackets": ts_bracket_states,
-        "shapes": shape_states,
-        "orbitals": orbital_states,
+        **collections,
         "settings": dict(template_settings),
         "last_smiles_input": None,
     }
@@ -426,7 +416,6 @@ def selection_payload_to_canvas_state(
         state["perspective"] = perspective_state
     if image_states:
         state["images"] = image_states
-    groups = cast("list[StateDict]", selection_payload.get("groups", []))
     if groups:
         # Clipboard scene_items become separate document collections. Keep the
         # already-selected groups, translating their selection-local references.
