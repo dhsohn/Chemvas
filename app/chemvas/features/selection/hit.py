@@ -281,9 +281,16 @@ def bond_pick_candidates(
 
 
 def build_bond_grid(
-    model: Any, cell_size: float, *, bounds: tuple[int, int, int, int] | None = None
-) -> dict[tuple[int, int], set[int]]:
-    """Build native bond cells; a single pick needs only its query window."""
+    model: Any,
+    cell_size: float,
+    *,
+    bounds: tuple[int, int, int, int] | None = None,
+    entry_limit: int | None = None,
+) -> dict[tuple[int, int], set[int]] | None:
+    """Build native bond cells, returning None if the optional cache budget runs out.
+
+    One entry is a bond in one cell. A single pick only builds its query window.
+    """
     grid: dict[tuple[int, int], set[int]] = {}
     for bond_id, bond in enumerate(model.bonds):
         if bond is None:
@@ -302,6 +309,12 @@ def build_bond_grid(
         if bounds is not None:
             min_ix, min_iy = max(min_ix, bounds[0]), max(min_iy, bounds[1])
             max_ix, max_iy = min(max_ix, bounds[2]), min(max_iy, bounds[3])
+            if min_ix > max_ix or min_iy > max_iy:
+                continue
+        if entry_limit is not None:
+            entry_limit -= (max_ix - min_ix + 1) * (max_iy - min_iy + 1)
+            if entry_limit < 0:
+                return None
         for ix in range(min_ix, max_ix + 1):
             for iy in range(min_iy, max_iy + 1):
                 grid.setdefault((ix, iy), set()).add(bond_id)

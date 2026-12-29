@@ -13,6 +13,7 @@ from chemvas.features.selection import (
     AtomHitCandidate,
     BondHitCandidate,
     StructureHit,
+    bond_pick_candidates,
     build_bond_grid,
     distance_point_to_segment,
     grid_candidates,
@@ -368,7 +369,13 @@ class CanvasHitTestingService:
             key = self.cell_coords(atom.x, atom.y, cell_size)
             atom_grid.setdefault(key, set()).add(atom_id)
 
-        bond_grid = build_bond_grid(self.canvas.model, cell_size)
+        # A normal bond spans at most four cells. Bound the cache for long
+        # diagonals whose bounding boxes can cover millions of empty cells.
+        bond_grid = build_bond_grid(
+            self.canvas.model,
+            cell_size,
+            entry_limit=max(4096, 8 * len(self.canvas.model.bonds)),
+        )
 
         set_spatial_index_for(
             self.canvas,
@@ -407,13 +414,13 @@ class CanvasHitTestingService:
         cell_size = spatial_cell_size_or_for(self.canvas, self.grid_cell_size())
         if cell_size <= 0:
             return None
-        candidates = grid_candidates(
-            self.canvas.runtime_state.spatial_index_state.bond_grid,
-            pos.x(),
-            pos.y(),
-            max_dist,
-            cell_size,
-        )
+        grid = self.canvas.runtime_state.spatial_index_state.bond_grid
+        if grid is None:
+            candidates = bond_pick_candidates(
+                self.canvas.model, pos.x(), pos.y(), max_dist, cell_size
+            )
+        else:
+            candidates = grid_candidates(grid, pos.x(), pos.y(), max_dist, cell_size)
         return nearest_bond_id(self.canvas.model, candidates, pos, max_dist)
 
     distance_point_to_segment = staticmethod(distance_point_to_segment)

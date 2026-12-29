@@ -335,3 +335,32 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
         service.find_bond_near.return_value = 2
         self.assertEqual(service.bond_id_from_event(object()), 2)
         service.find_bond_near.assert_called_with(QPointF(3.0, 4.0), 10.56)
+
+
+def test_long_diagonal_uses_local_grid_and_recovers_after_move():
+    state = CanvasSpatialIndexState()
+    model = MoleculeModel(
+        atoms={
+            0: Atom("C", -2000, -2000),
+            1: Atom("O", 2000, 2000),
+            2: Atom("C", -10, 10),
+            3: Atom("C", 10, -10),
+        },
+        bonds=[Bond(0, 1), None, Bond(2, 3)],
+    )
+    canvas = SimpleNamespace(
+        renderer=SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0)),
+        model=model,
+        runtime_state=canvas_runtime_state(spatial_index_state=state),
+    )
+    service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
+    assert service.find_bond_near(QPointF(400, 400), 5) == 0
+    assert state.bond_grid is None and not state.dirty
+    assert service.find_atom_near(-2000, -2000, 1) == 0
+    assert service.find_bond_near(QPointF(0, 0), 5) == 2
+    assert service.find_bond_near(QPointF(500, 400), 5) is None
+    model.atoms[0].x = model.atoms[0].y = -20
+    model.atoms[1].x = model.atoms[1].y = 20
+    service.mark_spatial_index_dirty()
+    assert service.find_bond_near(QPointF(0, 0), 5) == 2
+    assert state.bond_grid is not None
