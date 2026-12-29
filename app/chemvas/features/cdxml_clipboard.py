@@ -47,9 +47,9 @@ from chemvas.features.cdxml_native_transfer_policy import (
 )
 from chemvas.features.cdxml_native_writer import (
     NEUTRAL_HYDROGEN_LABELS,
+    HydrogenLabelBonds,
     _NativeWriter,
     explicit_ambiguous_number,
-    incompatible_hydrogen_sites,
     native_element_identity,
     native_generic_nickname,
     native_hydrogen_count,
@@ -423,7 +423,7 @@ def _transfer_bonds(
             raise ValueError("Select all bonds linked by CrossingBonds.")
     orders = {}
     bound: set[int | None] = set(map(int, source["atoms"]))
-    chemical_bonds: list[tuple[int, int, float]] = []
+    hydrogen_bonds = HydrogenLabelBonds[int]()
     for key, bond in bonds.ordered:
         chemical_order = bond["order"]
         identity = source["bonds"].get(key)
@@ -433,7 +433,7 @@ def _transfer_bonds(
         else:
             anchor = native_anchor(bond["a"], bond["b"], bound, neighbors)
             if anchor is None and root.get("ChemvasClipboard") == "yes":
-                chemical_bonds.append((bond["a"], bond["b"], chemical_order))
+                hydrogen_bonds.add(bond["a"], bond["b"], chemical_order)
                 continue
             node = ET.Element("b")
             parent = (
@@ -505,9 +505,8 @@ def _transfer_bonds(
                 ]
         if attrs:
             bond_attrs[key] = attrs
-        chemical_bonds.append((bond["a"], bond["b"], chemical_order))
-    incompatible = incompatible_hydrogen_sites(chemical_bonds)
-    return orders, bond_attrs, incompatible
+        hydrogen_bonds.add(bond["a"], bond["b"], chemical_order)
+    return orders, bond_attrs, hydrogen_bonds.incompatible_sites()
 
 
 def _check_enhanced_selection(

@@ -47,7 +47,7 @@ from chemvas.features.rendering import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Iterator, Mapping
+    from collections.abc import Iterator, Mapping
 
 _REFERENCE_ATTRIBUTES = frozenset(REFERENCE_KEYS)
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
@@ -240,15 +240,25 @@ def validate_native_label(
         raise ValueError("Native atom conflicts with its hydrogen label.")
 
 
-def incompatible_hydrogen_sites[K: (int, str)](
-    bonds: Iterable[tuple[K, K, float]],
-) -> set[K]:
+class HydrogenLabelBonds[K: (int, str)]:
     """Neutral OH and NH2 each allow at most one external single bond."""
-    total: dict[K, float] = {}
-    for a, b, order in bonds:
+
+    def __init__(self) -> None:
+        self._total: dict[K, float] = {}
+        self._ambiguous: set[K] = set()
+
+    def add(self, a: K, b: K, order: float | None) -> None:
+        if order is None:
+            # Special orders have no supported valence for hydrogen inference.
+            self._ambiguous.update((a, b))
+            return
         for endpoint in (a, b):
-            total[endpoint] = total.get(endpoint, 0.0) + order
-    return {key for key, order in total.items() if order > 1}
+            self._total[endpoint] = self._total.get(endpoint, 0.0) + order
+
+    def incompatible_sites(self) -> set[K]:
+        return self._ambiguous | {
+            key for key, order in self._total.items() if order > 1
+        }
 
 
 def _require_exportable_bond(bond: dict[str, Any]) -> None:
@@ -545,19 +555,16 @@ class _NativeWriter:
         # After edits and clipboard restoration, XML holds the chemical order.
         # A fractional wedge or hash projects to a single bond in the model.
         bound_bonds = set(self.bond_native.values())
-        # Special orders have no supported valence for inferring OH or NH2.
-        ambiguous: set[str] = set()
-        ordinary = []
+        hydrogen_bonds = HydrogenLabelBonds[str]()
         for bond in self.root.iter("b"):
             if bond.get("id") not in bound_bonds:
                 continue
             a, b = bond.attrib["B"], bond.attrib["E"]
             order = bond.get("Order", "1")
-            if order in SPECIAL_BOND_STYLES:
-                ambiguous.update((a, b))
-            else:
-                ordinary.append((a, b, float(order)))
-        incompatible = ambiguous | incompatible_hydrogen_sites(ordinary)
+            hydrogen_bonds.add(
+                a, b, None if order in SPECIAL_BOND_STYLES else float(order)
+            )
+        incompatible = hydrogen_bonds.incompatible_sites()
         for node, identity in self.label_hydrogens.items():
             native = node.attrib["id"]
             validate_native_label(
