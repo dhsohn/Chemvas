@@ -10,7 +10,10 @@ from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.document_cli_shared import offscreen_canvas
 from chemvas.features.cdxml_document import parse_cdxml_document
-from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_native_palette import (
+    NativeColorPalette,
+    allocate_native_color_index,
+)
 from chemvas.ui.export.cdxml_document_writer import serialize_cdxml_document
 
 pytestmark = pytest.mark.usefixtures("qt_application")
@@ -285,6 +288,31 @@ def test_caption_font_family_css_quoting_retains_run_color(
         _service,
     ):
         assert _canvas_note_char_colors(canvas) == EXPECTED_GREEN_CHARS
+
+
+def test_palette_tracks_other_writers_and_keeps_first_matching_row():
+    root = ET.fromstring(
+        '<CDXML><colortable><color r="1"/><color r="1"/></colortable></CDXML>'
+    )
+    palette = NativeColorPalette(root)
+    assert palette.index("#00f") == "4"
+    assert palette.index("#ff0000") == "2"
+    assert allocate_native_color_index(root, "#0f0") == "5"
+    assert palette.index("#00FF00") == "5"
+    assert palette.index("#ABC") == "6"
+    assert palette.index("#aabbcc") == "6"
+    assert len(root.findall("colortable/color")) == 5
+
+
+def test_palette_does_not_parse_rows_after_a_match():
+    root = ET.fromstring(
+        '<CDXML><colortable><color r="1"/><color g="invalid"/></colortable></CDXML>'
+    )
+    palette = NativeColorPalette(root)
+    assert palette.index("#f00") == "2"
+    with pytest.raises(ValueError):
+        palette.index("#0f0")
+    assert palette.index("#f00") == "2"
 
 
 def test_allocate_native_color_index_uppercase_absent_and_reuse():

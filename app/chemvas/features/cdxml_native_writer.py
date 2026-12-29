@@ -32,7 +32,7 @@ from chemvas.domain.document.inspection import document_annotations, document_mo
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_label_presentation import native_label_font
-from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_native_palette import NativeColorPalette
 from chemvas.features.cdxml_pages import (
     PAGE_SOURCE_ATTRIBUTE,
     apply_extracted_page_size,
@@ -320,6 +320,7 @@ class _NativeWriter:
             self.note_writer = write_note
         self.source = self.state["cdxml_source"]
         self.root = validate_cdxml_source(self.source, self.state)
+        self.palette = NativeColorPalette(self.root)
         self.charge_plan = charge_edit_plan(self.state, self.root, for_write=True)
         # Model-only charge/radical edits have no native form; the shared
         # resolver rejects any that marks and native Charge do not match.
@@ -373,9 +374,6 @@ class _NativeWriter:
             node = self.parents.get(node)
         if fragment is not None:
             self.stale_stereo.add(fragment)
-
-    def color_index(self, color: str) -> str:
-        return allocate_native_color_index(self.root, color)
 
     def pair(self, bond: dict[str, Any]) -> str:
         return f"{min(bond['a'], bond['b'])}:{max(bond['a'], bond['b'])}"
@@ -455,7 +453,7 @@ class _NativeWriter:
                         e.set("Element", "6")
                     self.set_carbon_label_visibility(e, after["explicit_label"])
             if after["color"] != before["color"]:
-                color = self.color_index(after["color"])
+                color = self.palette.index(after["color"])
                 e.set("color", color)
                 for run in e.findall("./t/s"):
                     run.set("color", color)
@@ -636,7 +634,7 @@ class _NativeWriter:
                 "n",
                 id=self.fresh(),
                 p=f"{after['x'] + self.offset[0]:.12g} {after['y'] + self.offset[1]:.12g}",
-                color=self.color_index(after["color"]),
+                color=self.palette.index(after["color"]),
             )
             if atomic_numbers and key in atomic_numbers:
                 node.set("Element", str(atomic_numbers[key]))
@@ -728,7 +726,7 @@ class _NativeWriter:
             if native and before and bond_edit_keeps_stereo(before, bond):
                 e = self.byid[native]
                 if bond["color"] != before["color"]:
-                    e.set("color", self.color_index(bond["color"]))
+                    e.set("color", self.palette.index(bond["color"]))
                 if bond["style"] != before["style"]:
                     e.set(
                         "DoublePosition",
@@ -782,7 +780,7 @@ class _NativeWriter:
             e.set("E", end)
             e.set("Order", str(bond["order"]))
             e.set("Display", NATIVE_BOND_DISPLAYS[bond["style"]])
-            e.set("color", self.color_index(bond["color"]))
+            e.set("color", self.palette.index(bond["color"]))
             if native:
                 for endpoint, name in ATTACHMENT_ENDPOINTS:
                     if e.attrib[endpoint] in attachments:
@@ -883,13 +881,13 @@ class _NativeWriter:
                     )
 
                     if before["stroke_style"] == "none":
-                        update_shape(e, before, after, self.offset, self.color_index)
+                        update_shape(e, before, after, self.offset, self.palette.index)
                     else:
                         update_outlined_rectangle(e, before, after, self.offset)
                 elif collection == "arrows":
                     from chemvas.features.cdxml_editable_arrows import update_arrow
 
-                    update_arrow(e, before, after, self.offset, self.color_index)
+                    update_arrow(e, before, after, self.offset, self.palette.index)
                     # Update transitive legacy line copies as well. Their IDs may
                     # themselves be used by reaction metadata.
                     pending: set[str | None] = {identity}
@@ -922,7 +920,7 @@ class _NativeWriter:
                             if after.get("color") != before.get("color"):
                                 graphic.set(
                                     "color",
-                                    self.color_index(after.get("color") or "#000000"),
+                                    self.palette.index(after.get("color") or "#000000"),
                                 )
                 elif collection == "notes":
                     transform_native(
@@ -1050,7 +1048,7 @@ class _NativeWriter:
             self.root,
             self.state,
             fresh=self.fresh,
-            color_index=self.color_index,
+            color_index=self.palette.index,
             note_writer=self.note_writer,
             atom_native=self.atom_native,
         )
