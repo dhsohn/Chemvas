@@ -33,13 +33,17 @@ def layout_limit(reason: str, *, containment_only: bool = True) -> ValueError:
     )
 
 
-def validate_path(path: QPainterPath) -> None:
-    if path.elementCount() > MAX_PATH_ELEMENTS:
+def validate_path(path: QPainterPath) -> tuple[int, QRectF]:
+    """Return the element count and bounds used for validation."""
+    count = path.elementCount()
+    if count > MAX_PATH_ELEMENTS:
         raise layout_limit(
             f"layout path limit of {MAX_PATH_ELEMENTS} elements", containment_only=False
         )
-    if not all(math.isfinite(v) for v in path.boundingRect().getRect()):
+    rect = path.boundingRect()
+    if not all(math.isfinite(v) for v in rect.getRect()):
         raise ValueError("Cannot measure non-finite native content bounds.")
+    return count, rect
 
 
 @dataclass
@@ -62,13 +66,13 @@ def overlapping_bounds(paths: Sequence[QPainterPath]) -> Iterator[tuple[int, int
     total = 0
     bounds = []
     for path in paths:
-        validate_path(path)
-        total += path.elementCount()
+        count, rect = validate_path(path)
+        total += count
         if total > MAX_TOTAL_PATH_ELEMENTS:
             raise layout_limit(
                 f"layout total-path limit of {MAX_TOTAL_PATH_ELEMENTS} elements"
             )
-        bounds.append(path.boundingRect())
+        bounds.append(rect)
 
     def build(indices: list[int]) -> _Node:
         box = QRectF(bounds[indices[0]])
