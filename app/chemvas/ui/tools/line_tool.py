@@ -36,7 +36,7 @@ class LineTool(PreviewDragTool):
         return self._redraw_preview()
 
     def _end_point(self, current_pos: QPointF) -> QPointF:
-        click_end = self._click_end_or_none(current_pos)
+        click_end = self._click_end_or_none()
         if click_end is not None:
             return click_end
         # An existing endpoint is the most specific target, but never the end

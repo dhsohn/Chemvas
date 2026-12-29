@@ -46,6 +46,9 @@ class PreviewDragTool(Tool):
     @override
     def deactivate(self) -> None:
         self._clear_preview()
+        self._reset_drag()
+
+    def _reset_drag(self) -> None:
         self._start_pos = None
         self._preview_pos = None
         self._press_view_pos = None
@@ -55,7 +58,7 @@ class PreviewDragTool(Tool):
         clear_temporary_tool_overlay(self.canvas, preview_item=self._preview_item)
         self._preview_item = None
 
-    def _click_end_or_none(self, current_pos: QPointF) -> QPointF | None:
+    def _click_end_or_none(self) -> QPointF | None:
         """The end of a gesture below the system's screen-pixel drag distance.
 
         The press point goes through the snap funnel once, on press.
@@ -117,10 +120,7 @@ class PreviewDragTool(Tool):
         try:
             self._commit_drag(end_pos)
         finally:
-            self._start_pos = None
-            self._preview_pos = None
-            self._press_view_pos = None
-            self._drag_threshold_exceeded = False
+            self._reset_drag()
         return True
 
 
@@ -164,7 +164,7 @@ class ArrowTool(PreviewDragTool):
         return super().on_mouse_release(event)
 
     def _end_point(self, current_pos):
-        click_end = self._click_end_or_none(current_pos)
+        click_end = self._click_end_or_none()
         if click_end is not None:
             return click_end
         # Never take the end this drag started from, or a short drag from an
