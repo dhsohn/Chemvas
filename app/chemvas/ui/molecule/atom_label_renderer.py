@@ -186,12 +186,13 @@ class AtomLabelRenderer:
             detach_graphics_item(self.context.scene, dot)
 
     def position_label(self, item, x: float, y: float) -> None:
-        native = self.context.state.atom_graphics_state.native_labels.get(item.data(1))
-        if isinstance(item, NativeAtomLabelItem) and native is not None:
-            item.position_native(native, x, y)
-            return
-        offset = self.context.renderer.style.atom_label_offset_px
         atom_id = item.data(1)
+        if isinstance(item, NativeAtomLabelItem):
+            native = self.context.state.atom_graphics_state.native_labels.get(atom_id)
+            if native is not None:
+                item.position_native(native, x, y)
+                return
+        offset = self.context.renderer.style.atom_label_offset_px
         dx, dy = (
             self.context.bonds.line_geometry.terminal_label_offset(atom_id)
             if isinstance(atom_id, int)
@@ -450,12 +451,8 @@ class AtomLabelRenderer:
             self.draw_atom(atom_id)
             return True
         before = self._label_presentation_signature(item)
-        native = self.context.state.atom_graphics_state.native_labels.get(atom_id)
-        if (
-            isinstance(item, NativeAtomLabelItem)
-            and native is not None
-            and native.text == atom.element
-        ):
+        if isinstance(item, NativeAtomLabelItem):
+            assert native is not None
             item.apply_native(native, atom.color)
             item.position_native(native, atom.x, atom.y)
             return self._label_presentation_signature(item) != before
