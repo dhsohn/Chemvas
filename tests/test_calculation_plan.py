@@ -136,3 +136,25 @@ def test_plan_rejects_invalid_component_ids_before_graph_matching(ids):
     plan["states"][0]["members"][0]["component_atom_ids"] = ids  # type: ignore[index]
     with pytest.raises(ValueError, match="sorted unique integers"):
         validate_calculation_plan(_document_state(), plan)
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        ("duplicate", "roles do not match"),
+        ("missing", "roles must cover"),
+        ("spectators", "no reactive structure"),
+    ],
+)
+def test_plan_checks_role_coverage_and_reactivity(fault, message):
+    plan = _plan()
+    roles = plan["steps"][0]["reactant"]["roles"]  # type: ignore[index]
+    if fault == "duplicate":
+        roles.append(roles[0])
+    elif fault == "missing":
+        roles.pop()
+    else:
+        for role in roles:
+            role["role"] = "spectator"
+    with pytest.raises(ValueError, match=message):
+        validate_calculation_plan(_document_state(), plan)

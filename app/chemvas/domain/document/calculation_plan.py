@@ -273,9 +273,9 @@ def _parse_endpoint(
     raw_roles = value.get("roles")
     if not isinstance(raw_roles, list) or not raw_roles:
         raise ValueError(f"Step {step_id} {side} endpoint has no roles.")
-    member_by_ids = {member.component_atom_ids: member for member in state.members}
+    remaining = {member.component_atom_ids: member for member in state.members}
     roles: list[CalculationEndpointRole] = []
-    seen: set[tuple[int, ...]] = set()
+    has_reactive_structure = False
     permitted_roles = {side, "catalyst", "spectator"}
     for raw_role in raw_roles:
         if not isinstance(raw_role, Mapping) or set(raw_role) != {
@@ -284,9 +284,9 @@ def _parse_endpoint(
         }:
             raise ValueError(f"Step {step_id} {side} endpoint has an invalid role.")
         component_ids = _sorted_atom_ids(raw_role.get("component_atom_ids"))
-        member = member_by_ids.get(component_ids)
+        member = remaining.pop(component_ids, None)
         role = raw_role.get("role")
-        if member is None or component_ids in seen:
+        if member is None:
             raise ValueError(
                 f"Step {step_id} {side} roles do not match state {state_id}."
             )
@@ -296,17 +296,14 @@ def _parse_endpoint(
             raise ValueError(
                 f"Step {step_id} cannot mark a context-only component as {side}."
             )
-        seen.add(component_ids)
+        if member.inclusion == "included" and role in (side, "catalyst"):
+            has_reactive_structure = True
         roles.append(
             CalculationEndpointRole(component_atom_ids=component_ids, role=role)
         )
-    if seen != set(member_by_ids):
+    if remaining:
         raise ValueError(f"Step {step_id} {side} roles must cover state {state_id}.")
-    if not any(
-        role.role in {side, "catalyst"}
-        and member_by_ids[role.component_atom_ids].inclusion == "included"
-        for role in roles
-    ):
+    if not has_reactive_structure:
         raise ValueError(f"Step {step_id} {side} endpoint has no reactive structure.")
     try:
         kind, payload_json = canonicalize_precomplex_state(
