@@ -57,6 +57,8 @@ def test_inspect_components_uses_stable_atom_id_order_and_annotation_totals() ->
 
     assert [component.atom_ids for component in components] == [(2, 4), (8,)]
     assert components[0].formula_labels == (("C", 1), ("O", 1))
+    assert components[0].bounds == (0.0, 0.0, 1.0, 0.0)
+    assert components[1].bounds == (10.0, 1.0, 10.0, 1.0)
     assert components[0].bond_count == 1
     assert components[0].radical_electrons == 1
     assert components[1].formal_charge == -1

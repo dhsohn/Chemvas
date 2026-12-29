@@ -254,50 +254,39 @@ def _component_summary(
     model: MoleculeModel,
     index: int,
     atom_ids: tuple[int, ...],
-    annotations: Mapping[int, Mapping[str, int]] | None = None,
     *,
     bond_count: int,
     attachments_by_atom: Mapping[int, tuple[AliasAttachment, ...]],
 ) -> ComponentSummary:
-    active_annotations = (
-        annotations if annotations is not None else model.atom_annotations
-    )
-    labels = Counter(model.atoms[atom_id].element for atom_id in atom_ids)
-    xs = [model.atoms[atom_id].x for atom_id in atom_ids]
-    ys = [model.atoms[atom_id].y for atom_id in atom_ids]
+    first = model.atoms[atom_ids[0]]
+    left = right = first.x
+    top = bottom = first.y
+    labels: Counter[str] = Counter()
+    formal_charge = radical_electrons = 0
+    for atom_id in atom_ids:
+        atom = model.atoms[atom_id]
+        labels[atom.element] += 1
+        left = min(left, atom.x)
+        top = min(top, atom.y)
+        right = max(right, atom.x)
+        bottom = max(bottom, atom.y)
+        annotation = model.atom_annotations.get(atom_id)
+        formal_charge += modeled_atom_formal_charge(
+            atom.element,
+            annotation,
+            atom_id=atom_id,
+            attachments=attachments_by_atom.get(atom_id, ()),
+        )
+        if annotation:
+            radical_electrons += int(annotation.get("radical_electrons", 0))
     return ComponentSummary(
         index=index,
         atom_ids=atom_ids,
         bond_count=bond_count,
         formula_labels=tuple(sorted(labels.items())),
-        formal_charge=sum(
-            _modeled_atom_formal_charge(
-                model,
-                atom_id,
-                active_annotations.get(atom_id),
-                attachments_by_atom.get(atom_id, ()),
-            )
-            for atom_id in atom_ids
-        ),
-        radical_electrons=sum(
-            int(active_annotations.get(atom_id, {}).get("radical_electrons", 0))
-            for atom_id in atom_ids
-        ),
-        bounds=(min(xs), min(ys), max(xs), max(ys)),
-    )
-
-
-def _modeled_atom_formal_charge(
-    model: MoleculeModel,
-    atom_id: int,
-    annotation: Mapping[str, int] | None,
-    attachments: Sequence[AliasAttachment],
-) -> int:
-    return modeled_atom_formal_charge(
-        model.atoms[atom_id].element,
-        annotation,
-        atom_id=atom_id,
-        attachments=attachments,
+        formal_charge=formal_charge,
+        radical_electrons=radical_electrons,
+        bounds=(left, top, right, bottom),
     )
 
 
