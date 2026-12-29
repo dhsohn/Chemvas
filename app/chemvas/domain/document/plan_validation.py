@@ -39,7 +39,7 @@ def validate_calculation_plan(
     model = document_model(document_state)
     plan = calculation_plan_from_state(
         plan_state,
-        atom_ids=set(model.atoms),
+        atom_ids=model.atoms.keys(),
         bond_pairs=model_bond_pairs(model),
     )
     # Structural errors precede mark/alias and semantic errors, as they do at
@@ -90,7 +90,7 @@ def calculation_plan_save_warning(
     try:
         calculation_plan_from_state(
             plan_state,
-            atom_ids=set(model.atoms),
+            atom_ids=model.atoms.keys(),
             bond_pairs=model_bond_pairs(model),
         )
     except CalculationPlanGraphMismatchError:

@@ -116,10 +116,8 @@ def calculation_plan_from_state(
     ):
         raise ValueError("Invalid Chemvas calculation plan.")
 
-    components = {
-        frozenset(component)
-        for component in connected_atom_components(atom_ids, bond_pairs)
-    }
+    # Both graph components and validated member IDs are sorted unique tuples.
+    components = set(connected_atom_components(atom_ids, bond_pairs))
     states = _parse_states(value.get("states"), components)
     steps = _parse_steps(value.get("steps"), states, atom_ids)
     referenced_state_ids = {
@@ -138,7 +136,7 @@ def calculation_plan_from_state(
 
 def _parse_states(
     value: object,
-    components: set[frozenset[int]],
+    components: set[tuple[int, ...]],
 ) -> dict[str, CalculationState]:
     if not isinstance(value, list) or not value:
         raise ValueError("A calculation plan must contain at least one state.")
@@ -174,7 +172,7 @@ def _parse_states(
 
 def _parse_members(
     value: object,
-    components: set[frozenset[int]],
+    components: set[tuple[int, ...]],
     state_id: str,
 ) -> list[CalculationStateMember]:
     if not isinstance(value, list) or not value:
@@ -394,10 +392,10 @@ def _identifier(value: object, kind: str) -> str:
 
 def _component_atom_ids(
     value: object,
-    components: set[frozenset[int]],
+    components: set[tuple[int, ...]],
 ) -> tuple[int, ...]:
     parsed = _sorted_atom_ids(value)
-    if frozenset(parsed) not in components:
+    if parsed not in components:
         raise CalculationPlanGraphMismatchError(
             "Calculation members must reference one complete connected component."
         )
