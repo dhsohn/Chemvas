@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from chemvas.features.rendering import dotted_bond_dot_centers
+from chemvas.features.rendering import DotRow, dotted_bond_dot_centers
 
 
 def test_dotted_bond_centers_handle_zero_length_and_trim_scaling() -> None:
@@ -45,3 +45,12 @@ def test_dotted_bond_centers_place_multiple_dots_on_usable_segment() -> None:
     assert min(xs) >= 2.0
     assert max(xs) <= 18.0
     assert all(y == 0.0 for _x, y in centers)
+
+
+def test_dot_row_contacts_keep_gaps_and_exact_tangencies_clear() -> None:
+    row = DotRow((0, 0), (4, 0), 5)
+    assert row.touches((1, -1, 3, 1), 1)
+    assert row.touches((17, -1, 19, 1), 1)
+    assert not row.touches((3, -1, 5, 1), 1)
+    assert not row.touches((0, 1, 20, 2), 1)
+    assert DotRow((2, 0), (0, 0), 1).touches((1, -1, 3, 1), 1)

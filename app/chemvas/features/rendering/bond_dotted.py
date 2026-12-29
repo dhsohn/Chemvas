@@ -34,14 +34,23 @@ class DotRow:
                 max(box[0] - x, 0, x - box[2]), max(box[1] - y, 0, y - box[3])
             )
 
+        if self.count <= 1:
+            return distance(0) < radius
         lo, hi = 0, self.count - 1
         while lo < hi:
             mid = (lo + hi) // 2
-            if distance(mid) <= distance(mid + 1):
+            left = distance(mid)
+            if left < radius:
+                return True
+            right = distance(mid + 1)
+            if right < radius:
+                return True
+            if left <= right:
                 hi = mid
             else:
                 lo = mid + 1
-        return distance(lo) < radius
+        # The final index was one of the two centers just checked.
+        return False
 
 
 def dotted_radius(width: float) -> float:
