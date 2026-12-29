@@ -204,7 +204,7 @@ def apply_document_patch(
         payload = build_normalized_document_payload(candidate, document_version)
         # Validate the complete result, including alias attachment contracts
         # and dual mark/model annotation consistency, even without a plan.
-        inspect_components(candidate)
+        components = inspect_components(candidate)
         if candidate.get("calculation_plan") is not None:
             validate_calculation_plan(candidate, candidate["calculation_plan"])
     except ValueError as exc:
@@ -212,7 +212,7 @@ def apply_document_patch(
             "patched document would violate a document or Calculation Plan invariant: "
             f"{exc}"
         ) from exc
-    after = _counts(model, candidate)
+    after = _counts(model, candidate, component_count=len(components))
     return DocumentPatchResult(
         payload=payload,
         operations=tuple(evidence),
@@ -704,17 +704,24 @@ def _document_model(state: Mapping[str, object]) -> MoleculeModel:
     return deserialize_model_state(cast("Mapping[str, object]", model_state))
 
 
-def _counts(model: MoleculeModel, state: Mapping[str, object]) -> dict[str, int]:
-    return {
-        "notes": len(cast("list[object]", state.get("notes", []))),
-        "atoms": len(model.atoms),
-        "bonds": sum(item is not None for item in model.bonds),
-        "components": len(
+def _counts(
+    model: MoleculeModel,
+    state: Mapping[str, object],
+    *,
+    component_count: int | None = None,
+) -> dict[str, int]:
+    if component_count is None:
+        component_count = len(
             connected_atom_components(
                 model.atoms,
                 ((bond.a, bond.b) for bond in model.bonds if bond is not None),
             )
-        ),
+        )
+    return {
+        "notes": len(cast("list[object]", state.get("notes", []))),
+        "atoms": len(model.atoms),
+        "bonds": sum(item is not None for item in model.bonds),
+        "components": component_count,
     }
 
 

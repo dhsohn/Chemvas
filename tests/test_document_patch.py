@@ -260,6 +260,23 @@ def test_terminal_angle_rejects_unrepresentable_large_coordinate_rotation() -> N
     assert state == before
 
 
+def test_patch_counts_the_components_remaining_after_splitting_a_bond():
+    state = _state(
+        MoleculeModel(
+            atoms={0: Atom("O", 0.0, 0.0), 1: Atom("N", 10.0, 0.0)},
+            bonds=[Bond(0, 1)],
+        )
+    )
+    result = apply_document_patch(
+        state,
+        _patch({"op": "remove_bond", "a": 1, "b": 0}),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert result.before["components"] == 1
+    assert result.after == {"atoms": 2, "bonds": 0, "components": 2, "notes": 0}
+
+
 def test_inspection_deserializes_once_for_many_components(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
