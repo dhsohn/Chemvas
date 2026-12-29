@@ -211,6 +211,11 @@ class RestoreResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _valid_pid(pid: object, *, maximum: int = _MAX_PID) -> bool:
+    """Session records allow Windows DWORD PIDs even on hosts with signed pid_t."""
+    return type(pid) is int and 1 <= pid <= maximum
+
+
 def _pid_alive(pid: int) -> bool:
     """Best-effort liveness. Unknown → assume alive so we never restore (and
     delete) a session another running instance still owns."""
@@ -279,7 +284,7 @@ def _process_identity(pid: int) -> str | None:
     Unknown is deliberately ``None``: recovery combines this with the separate
     liveness probe and treats an unidentifiable live process as the owner.
     """
-    if type(pid) is not int or not 1 <= pid <= _MAX_PID:
+    if not _valid_pid(pid):
         return None
     if sys.platform == "win32":
         return _process_identity_windows(pid)
@@ -295,7 +300,7 @@ def _process_identity(pid: int) -> str | None:
 
 def _process_identity_linux(pid: int) -> str | None:
     """Linux boot id + /proc start ticks; together they survive pid reuse."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_POSIX_PID:
+    if not _valid_pid(pid, maximum=_MAX_POSIX_PID):
         return None
     try:
         boot_id = (
@@ -328,7 +333,7 @@ def _load_darwin_libproc():
 
 def _process_identity_darwin(pid: int) -> str | None:
     """Darwin process start time with microsecond precision via libproc."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_POSIX_PID:
+    if not _valid_pid(pid, maximum=_MAX_POSIX_PID):
         return None
     try:
         libproc = _load_darwin_libproc()
@@ -367,7 +372,7 @@ def _process_identity_darwin(pid: int) -> str | None:
 
 def _process_identity_posix(pid: int) -> str | None:
     """Portable fallback for non-Linux, non-Darwin POSIX systems."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_POSIX_PID:
+    if not _valid_pid(pid, maximum=_MAX_POSIX_PID):
         return None
     environment = dict(os.environ)
     environment["LC_ALL"] = "C"
@@ -393,7 +398,7 @@ def _process_identity_posix(pid: int) -> str | None:
 
 def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
     """Windows process creation FILETIME, queried without signalling it."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_PID:
+    if not _valid_pid(pid):
         return None
 
     import ctypes
@@ -976,8 +981,7 @@ class SessionSnapshotStore:
         if (
             type(version) is not int
             or version != _OWNER_SCHEMA_VERSION
-            or type(pid) is not int
-            or not 1 <= pid <= _MAX_PID
+            or not _valid_pid(pid)
             or not is_valid_process_identity(process_identity)
         ):
             return _OwnerRecord(exists=True)
@@ -1001,10 +1005,8 @@ class SessionSnapshotStore:
 
     def _write_owner_identity(self) -> None:
         owner_path = self._owner_path(self._dir)
-        if (
-            not is_valid_process_identity(self._process_identity)
-            or type(self._pid) is not int
-            or not 1 <= self._pid <= _MAX_PID
+        if not is_valid_process_identity(self._process_identity) or not _valid_pid(
+            self._pid
         ):
             owner_path.unlink(missing_ok=True)
             return
