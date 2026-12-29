@@ -1863,28 +1863,6 @@ def _documentary_caption_atom_ids(
     )
 
 
-def _check_documentary_aryl_caption_chemical_degree(
-    model: MoleculeModel,
-    caption_aryl_ids: frozenset[int],
-    documentary_bond_ids: frozenset[int],
-) -> None:
-    for aryl_id in caption_aryl_ids:
-        for bond_id, bond in enumerate(model.bonds):
-            if bond is None:
-                continue
-            if bond_id in documentary_bond_ids:
-                continue
-            if aryl_id not in (bond.a, bond.b):
-                continue
-            raise CdxmlUnsupportedObjectError(
-                "atom",
-                str(aryl_id),
-                "aryl_label export refuses any non-documentary bond on Ar; "
-                "page captions cannot retain native <b> encoding or omit "
-                "bonds that still exist in the document",
-            )
-
-
 @dataclass(frozen=True)
 class _CdxmlCaptionExportLayout:
     caption_aryl_ids: frozenset[int]
@@ -1911,16 +1889,12 @@ def _cdxml_caption_export_layout(
         label_bindings,
         atom_ids_in_export,
     )
-    _check_documentary_aryl_caption_chemical_degree(
-        model,
-        caption_aryl_ids,
-        documentary_bond_ids,
-    )
-    chemical_atom_ids = atom_ids_in_export - set(caption_aryl_ids)
+    chemical_atom_ids = atom_ids_in_export - caption_aryl_ids
     bond_pairs = _bond_pairs_for_export(
         model,
         chemical_atom_ids,
         documentary_bond_ids,
+        caption_aryl_ids,
     )
     components = connected_atom_components(chemical_atom_ids, bond_pairs)
     return _CdxmlCaptionExportLayout(
@@ -2132,16 +2106,31 @@ def _bond_pairs_for_export(
     model: MoleculeModel,
     atom_ids_in_export: set[int],
     documentary_bond_ids: frozenset[int],
-) -> list[tuple[int, int]]:
-    bond_pairs: list[tuple[int, int]] = []
+    caption_aryl_ids: frozenset[int],
+) -> Iterator[tuple[int, int]]:
+    bonded_captions: set[int] = set()
     for bond_id, bond in enumerate(model.bonds):
-        if bond is None:
-            continue
-        if bond_id in documentary_bond_ids:
+        if bond is None or bond_id in documentary_bond_ids:
             continue
         if bond.a in atom_ids_in_export and bond.b in atom_ids_in_export:
-            bond_pairs.append((bond.a, bond.b))
-    return bond_pairs
+            yield bond.a, bond.b
+        elif caption_aryl_ids:
+            # Even bonds crossing the export boundary invalidate a caption.
+            if bond.a in caption_aryl_ids:
+                bonded_captions.add(bond.a)
+            if bond.b in caption_aryl_ids:
+                bonded_captions.add(bond.b)
+
+    # Keep the original caption order when several attachments are invalid.
+    for aryl_id in caption_aryl_ids:
+        if aryl_id in bonded_captions:
+            raise CdxmlUnsupportedObjectError(
+                "atom",
+                str(aryl_id),
+                "aryl_label export refuses any non-documentary bond on Ar; "
+                "page captions cannot retain native <b> encoding or omit "
+                "bonds that still exist in the document",
+            )
 
 
 def _bond_scene_rank(
