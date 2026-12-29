@@ -603,7 +603,19 @@ def _remove_bond(
         _remove_atom_dependents(state, atom_id)
         del model.atoms[atom_id]
         model.atom_annotations.pop(atom_id, None)
-    ring_fills = cast("list[dict[str, Any]]", state.get("ring_fills", []))
+    return {
+        "op": "remove_bond",
+        "a": bond.a,
+        "b": bond.b,
+        "removed_atom_ids": list(removed_atom_ids),
+        "removed_ring_fill_count": _remove_broken_ring_fills(state, model),
+    }
+
+
+def _remove_broken_ring_fills(state: dict[str, Any], model: MoleculeModel) -> int:
+    ring_fills = cast("list[dict[str, Any]]", state.setdefault("ring_fills", []))
+    if not ring_fills:
+        return 0
     broken = set(
         broken_ring_fill_indices(
             [ring.get("atom_ids") for ring in ring_fills],
@@ -611,16 +623,11 @@ def _remove_bond(
             bond_pairs=model_bond_pairs(model),
         )
     )
-    state["ring_fills"] = [
-        ring for index, ring in enumerate(ring_fills) if index not in broken
-    ]
-    return {
-        "op": "remove_bond",
-        "a": bond.a,
-        "b": bond.b,
-        "removed_atom_ids": list(removed_atom_ids),
-        "removed_ring_fill_count": len(broken),
-    }
+    if broken:
+        state["ring_fills"] = [
+            ring for index, ring in enumerate(ring_fills) if index not in broken
+        ]
+    return len(broken)
 
 
 def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
