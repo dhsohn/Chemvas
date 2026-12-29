@@ -351,3 +351,19 @@ def test_contracted_label_replaces_atom_ink_but_preserves_bond_anchor():
         ContourBand(0.5, 1, 9, 11),
         ContourBand(4, 8, 4, 12),
     ]
+
+
+def test_plus_condition_stays_below_arrow_and_out_of_product_separators():
+    raw = (
+        _normalized_input()
+        .replace(b"<scheme ", b'<t id="52"><s size="10">+</s></t><scheme ')
+        .replace(b"<step ", b'<step ReactionStepObjectsBelowArrow="52" ')
+    )
+    root = ET.fromstring(assemble_reaction_cdxml(raw, max_width_pt=200))
+    separator = root.find("./page/t[@id='50']")
+    condition = root.find("./page/t[@id='52']")
+    assert separator is not None and condition is not None
+    x, y = map(float, separator.attrib["p"].split())
+    cx, cy = map(float, condition.attrib["p"].split())
+    assert cx < x
+    assert cy > y
