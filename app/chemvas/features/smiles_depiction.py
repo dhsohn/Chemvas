@@ -275,6 +275,13 @@ def verify_depiction(
         )
 
 
+def _drawn_bond_types() -> tuple[Chem.BondType, ...]:
+    """RDKit types in drawing order after aromatic bonds have been Kekulized."""
+    from rdkit import Chem
+
+    return Chem.BondType.SINGLE, Chem.BondType.DOUBLE, Chem.BondType.TRIPLE
+
+
 def _reject_unsupported_input(raw: Chem.Mol, name: str) -> None:
     from rdkit import Chem
 
@@ -298,12 +305,7 @@ def _reject_unsupported_input(raw: Chem.Mol, name: str) -> None:
                 f"{name} atom {index} uses non-tetrahedral stereo, which is not "
                 "supported"
             )
-    allowed = (
-        Chem.BondType.SINGLE,
-        Chem.BondType.DOUBLE,
-        Chem.BondType.TRIPLE,
-        Chem.BondType.AROMATIC,
-    )
+    allowed = (*_drawn_bond_types(), Chem.BondType.AROMATIC)
     for bond in raw.GetBonds():
         if bond.HasQuery() or bond.GetBondType() not in allowed:
             raise ValueError(
@@ -501,12 +503,9 @@ def _depiction(
 
     valences = [0] * molecule.GetNumAtoms()
     bonds: list[DrawnBond] = []
+    orders = {kind: order for order, kind in enumerate(_drawn_bond_types(), start=1)}
     for bond in molecule.GetBonds():
-        order = {
-            Chem.BondType.SINGLE: 1,
-            Chem.BondType.DOUBLE: 2,
-            Chem.BondType.TRIPLE: 3,
-        }[bond.GetBondType()]
+        order = orders[bond.GetBondType()]
         begin, end = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
         valences[begin] += order
         valences[end] += order
@@ -807,6 +806,7 @@ def _rebuilt_canonical_smiles(
             atom.SetNumExplicitHs(hydrogens)
         molecule.AddAtom(atom)
     valences = [0] * len(atoms)
+    bond_types = _drawn_bond_types()
     for drawn_bond in bonds:
         a, b = drawn_bond.a, drawn_bond.b
         if not (0 <= a < len(atoms) and 0 <= b < len(atoms)) or a == b:
@@ -824,11 +824,7 @@ def _rebuilt_canonical_smiles(
             )
         if molecule.GetBondBetweenAtoms(a, b) is not None:
             raise ValueError("drawn structure repeats a bond")
-        bond_type = (
-            Chem.BondType.SINGLE,
-            Chem.BondType.DOUBLE,
-            Chem.BondType.TRIPLE,
-        )[drawn_bond.order - 1]
+        bond_type = bond_types[drawn_bond.order - 1]
         count = molecule.AddBond(a, b, bond_type)
         bond = molecule.GetBondWithIdx(count - 1)
         if drawn_bond.style == "wedge":
