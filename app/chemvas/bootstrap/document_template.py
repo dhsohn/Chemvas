@@ -205,11 +205,10 @@ def insert_template(
             raise ValueError(
                 "inserted ring metadata differs from the native template plan"
             )
-        candidate = deepcopy(state)
+        # The new model is serialized independently. Copy only retained document data.
+        candidate: dict[str, Any] = deepcopy({**state, "model": None})
         candidate["model"] = serialize_model_state(model)
-        candidate["ring_fills"] = deepcopy(state.get("ring_fills", [])) + [
-            snapshot["ring_fills"][-1]
-        ]
+        candidate.setdefault("ring_fills", []).append(snapshot["ring_fills"][-1])
         candidate["last_smiles_input"] = None
     inspect_components(candidate)
     return candidate, added_atoms

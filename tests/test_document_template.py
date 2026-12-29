@@ -199,6 +199,10 @@ def test_free_insertion_preserves_existing_group_and_ring_metadata():
     )
     assert second["groups"] == state["groups"]
     assert second["ring_fills"][:1] == first["ring_fills"]
+    second["ring_fills"][0]["atom_ids"].clear()
+    second["groups"][0]["atoms"].clear()
+    assert len(first["ring_fills"][0]["atom_ids"]) == 6
+    assert first["groups"][0]["atoms"] == [0, 1]
 
 
 def test_insertion_preserves_existing_charge_stereo_and_heteroatom_records():
