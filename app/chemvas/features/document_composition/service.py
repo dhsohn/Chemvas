@@ -22,6 +22,7 @@ from chemvas.domain.document import (
     Atom,
     Bond,
     MoleculeModel,
+    bond_pair_key,
     build_document_payload,
     image_state_from_bytes,
     is_document_number,
@@ -226,7 +227,7 @@ def compose_document(
     raw_atoms = _list(root.get("atoms", []), "atoms", maximum=MAX_ATOMS)
     raw_bonds = _list(root.get("bonds", []), "bonds", maximum=MAX_BONDS)
     atoms, annotations, unspecified_labels = _atoms(raw_atoms)
-    bonds = _bonds(raw_bonds, atoms)
+    bonds, degrees = _bonds(raw_bonds, atoms)
     molecules: tuple[ComposedMolecule, ...] = ()
     if "molecules" in root:
         raw_atoms, raw_bonds, molecules = _append_molecules(
@@ -237,9 +238,9 @@ def compose_document(
             show_isolated_carbons=show_isolated_carbons,
         )
         atoms, annotations, unspecified_labels = _atoms(raw_atoms)
-        bonds = _bonds(raw_bonds, atoms)
+        bonds, degrees = _bonds(raw_bonds, atoms)
     if show_isolated_carbons:
-        _show_isolated_carbons(atoms, bonds, unspecified_labels)
+        _show_isolated_carbons(atoms, degrees, unspecified_labels)
     settings = _settings(root.get("settings"))
     notes = _notes(root.get("notes", []))
     arrows = _arrows(root.get("arrows", []))
@@ -676,13 +677,12 @@ def _images(
 
 def _show_isolated_carbons(
     atoms: Mapping[int, Atom],
-    bonds: list[Bond | None],
+    degrees: list[int],
     unspecified_labels: set[int],
 ) -> None:
-    bonded = {
-        endpoint for bond in bonds if bond is not None for endpoint in (bond.a, bond.b)
-    }
-    for atom_id in unspecified_labels - bonded:
+    for atom_id in unspecified_labels:
+        if degrees[atom_id]:
+            continue
         atom = atoms[atom_id]
         if atom.element.upper() == "C":
             atom.explicit_label = True
@@ -725,7 +725,9 @@ def _atoms(
     return atoms, annotations, unspecified_labels
 
 
-def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | None]:
+def _bonds(
+    raw_bonds: list[object], atoms: Mapping[int, Atom]
+) -> tuple[list[Bond | None], list[int]]:
     bonds: list[Bond | None] = []
     degrees = [0] * len(atoms)
     default_doubles: list[Bond] = []
@@ -739,7 +741,7 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
         b = _id(bond.get("b"), f"bond {index} b")
         if a == b or a not in atoms or b not in atoms:
             raise ValueError(f"bond {index} endpoints must reference distinct atoms")
-        pair = (a, b) if a < b else (b, a)
+        pair = bond_pair_key(a, b)
         if pair in seen_pairs:
             raise ValueError(f"bond {index} duplicates an existing atom pair")
         seen_pairs.add(pair)
@@ -774,7 +776,7 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
             parse_isotope_label(atom.element) is not None for atom in ends
         ):
             double.style = "double_center"
-    return bonds
+    return bonds, degrees
 
 
 def _settings(value: object) -> dict[str, object]:
