@@ -33,6 +33,9 @@ from chemvas.domain.document.state_values import (
 
 from .images import validate_image_states
 
+_REQUIRED_ATOM_KEYS = frozenset({"id", "element", "x", "y", "color", "explicit_label"})
+_ALLOWED_ATOM_KEYS = _REQUIRED_ATOM_KEYS | {"annotation"}
+
 
 def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
     """Whitelist-validate a decoded clipboard selection payload.
@@ -92,10 +95,7 @@ def _validate_clipboard_atoms(
     for atom_state in atoms:
         if not isinstance(atom_state, Mapping):
             raise ValueError("Invalid clipboard payload.")
-        required_keys = {"id", "element", "x", "y", "color", "explicit_label"}
-        if not required_keys <= set(atom_state) or not set(
-            atom_state
-        ) <= required_keys | {"annotation"}:
+        if not _REQUIRED_ATOM_KEYS <= set(atom_state) <= _ALLOWED_ATOM_KEYS:
             raise ValueError("Invalid clipboard payload.")
         atom_id = _validated_clipboard_id(atom_state.get("id"))
         if atom_id in atom_ids:
@@ -103,7 +103,8 @@ def _validate_clipboard_atoms(
         atom_positions[atom_id] = _validate_atom_fields(
             atom_state, error="Invalid clipboard payload."
         )
-        _validate_atom_annotation(atom_state.get("annotation", {}))
+        if "annotation" in atom_state:
+            _validate_atom_annotation(atom_state["annotation"])
         atom_ids.add(atom_id)
 
     return atom_ids, atom_positions
