@@ -274,22 +274,13 @@ class BondRenderer:
     ) -> None:
         self._relayout_bond_atom_labels(bond_id)
         with native_bond_style(self.context, bond_id):
-            self._update_bond_geometry(
+            needs_redraw = self.geometry_updater.update_or_request_redraw(
                 bond_id, allow_topology_rebuild=allow_topology_rebuild
             )
-
-    def _update_bond_geometry(
-        self, bond_id: int, *, allow_topology_rebuild: bool
-    ) -> None:
-        if allow_topology_rebuild and self.geometry_updater.topology_is_stale(bond_id):
-            # A gesture or history step just finished: keeping the mid-gesture
-            # item identity would freeze a hash-mark count that reopening the
-            # document will not reproduce. Mid-gesture callers keep the
-            # default, because the drag transaction tracks the live items.
-            self.redraw_bond(bond_id)
-            return
-        self.geometry_updater.update_bond_geometry(bond_id)
-        self._fit_hash_strokes(bond_id)
+            if needs_redraw:
+                self.redraw_bond(bond_id)
+            else:
+                self._fit_hash_strokes(bond_id)
 
     def redraw_connected_bonds(
         self, atom_id: int, skip_bond_id: int | None = None

@@ -61,12 +61,14 @@ class BondGeometryUpdateService:
             ):
                 raise TypeError("bond stroke item cannot retain its paint outline")
 
-    def topology_is_stale(self, bond_id: int) -> bool:
-        """True when a fresh build would not reproduce the current item count.
+    def update_or_request_redraw(
+        self, bond_id: int, *, allow_topology_rebuild: bool
+    ) -> bool:
+        """Apply one plan, returning True only when the renderer must rebuild.
 
-        Hash-mark counts derive from bond length; the in-place update reuses
-        the existing items, so a length change during a gesture freezes the
-        count until something rebuilds the bond.
+        During a gesture the transaction tracks the live items, so preserve
+        their count. At commit, plan with a fresh count and reuse that plan
+        whenever it still fits the existing items.
         """
         bond = self.context.model.bond_for_id(bond_id)
         if bond is None:
@@ -78,31 +80,20 @@ class BondGeometryUpdateService:
         b = self.context.model.atoms.get(bond.b)
         if a is None or b is None:
             return False
-        fresh = self.planner.primitives_for_bond(bond, a, b, topology_count=None)
-        return len(fresh) != len(items)
-
-    def update_bond_geometry(self, bond_id: int) -> None:
-        bond = self.context.model.bond_for_id(bond_id)
-        if bond is None:
-            return
-        items = self.context.state.bond_graphics_state.bond_items.get(bond_id)
-        if not items:
-            return
-        a = self.context.model.atoms.get(bond.a)
-        b = self.context.model.atoms.get(bond.b)
-        if a is None or b is None:
-            return
 
         primitives = self.planner.primitives_for_bond(
             bond,
             a,
             b,
-            topology_count=len(items),
+            topology_count=None if allow_topology_rebuild else len(items),
         )
+        if allow_topology_rebuild and len(primitives) != len(items):
+            return True
         self._validate_topology(items, primitives)
         for item, primitive in zip(items, primitives, strict=True):
             self._reset_item_origin(item)
             self._apply_primitive(item, primitive)
+        return False
 
 
 __all__ = ["BondGeometryUpdateService"]

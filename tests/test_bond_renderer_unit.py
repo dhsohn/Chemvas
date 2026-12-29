@@ -482,7 +482,13 @@ class BondRendererUnitTest(unittest.TestCase):
         # An unchanged length keeps the in-place path: same items, no churn.
         items = canvas.bond_items[0]
         item_ids = tuple(id(item) for item in items)
-        renderer.update_bond_geometry(0, allow_topology_rebuild=True)
+        planner = renderer.geometry_planner
+        with mock.patch.object(
+            planner, "primitives_for_bond", wraps=planner.primitives_for_bond
+        ) as plan:
+            renderer.update_bond_geometry(0, allow_topology_rebuild=True)
+            plan.assert_called_once()
+            self.assertIsNone(plan.call_args.kwargs["topology_count"])
         self.assertIs(canvas.bond_items[0], items)
         self.assertEqual(tuple(id(item) for item in items), item_ids)
 
