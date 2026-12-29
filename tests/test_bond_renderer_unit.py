@@ -660,6 +660,22 @@ class BondRendererUnitTest(unittest.TestCase):
             )
         self.assertEqual(bold_strip.call_args.args[-2:], (None, None))
 
+    def test_plain_strokes_skip_redundant_outline_invalidation(self) -> None:
+        item = BondStrokeItem(0, 0, 10, 0)
+        plain = item.shape()
+        polygon = QPolygonF([QPointF(0, 0), QPointF(10, 1), QPointF(10, -1)])
+        with mock.patch.object(
+            item, "prepareGeometryChange", wraps=item.prepareGeometryChange
+        ) as invalidate:
+            item.set_stroke_polygon(None)
+            invalidate.assert_not_called()
+            item.set_stroke_polygon(polygon)
+            self.assertEqual(item.stroke_polygon(), polygon)
+            item.set_stroke_polygon(None)
+            self.assertEqual(item.shape(), plain)
+            item.set_stroke_polygon(None)
+            self.assertEqual(invalidate.call_count, 2)
+
     def test_reset_item_origin_moves_item_back_to_origin(self) -> None:
         line = NoSelectLineItem(0.0, 0.0, 1.0, 0.0)
         line.setPos(3.0, -2.0)
