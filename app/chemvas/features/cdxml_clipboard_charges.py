@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
@@ -21,7 +22,7 @@ from chemvas.features.cdxml_native_transfer_policy import (
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from chemvas.features.cdxml_live_membership import LiveNativeMembership
 
@@ -48,12 +49,12 @@ def transfer_charges(
 ) -> dict[str, int]:
     """Update the detached payload and map replaced native images to their mark."""
     marks = payload["marks"]
-    marked: dict[int, _MarkCharge] = {}
+    marked: defaultdict[int, _MarkCharge] = defaultdict(_MarkCharge)
     for mark in marks:
         atom_id = mark.get("atom_id")
         if atom_id is None:
             continue
-        totals = marked.setdefault(atom_id, _MarkCharge())
+        totals = marked[atom_id]
         kind = mark["mark_kind"]
         if kind == "radical":
             totals.radicals += 1
@@ -61,7 +62,7 @@ def transfer_charges(
             totals.total += CHARGE_MARK_POLARITY[kind]
             totals.count += 1
     # Match by native identity. Unrelated images can share a glyph's pixels.
-    graphics: dict[str, list[ET.Element]] = {}
+    graphics: defaultdict[str, list[ET.Element]] = defaultdict(list)
     for identity in images:
         graphic = by_id.get(identity)
         if graphic is None or graphic.tag != "graphic":
@@ -69,7 +70,8 @@ def transfer_charges(
         for ref in graphic.findall("represent"):
             target = ref.get("object")
             if target and ref.get("attribute") == "Charge":
-                graphics.setdefault(target, []).append(graphic)
+                graphics[target].append(graphic)
+    unmarked = _MarkCharge()
     replacements = {}
     for atom in payload["atoms"]:
         atom_id = atom["id"]
@@ -87,8 +89,8 @@ def transfer_charges(
             stale_isotope=membership.dropped_baseline_chemistry(native),
         )
         charge = annotations.get(atom_id, {}).get("formal_charge", 0)
-        totals = marked.get(atom_id, _MarkCharge())
-        live = graphics.get(native, [])
+        totals = marked.get(atom_id, unmarked)
+        live = graphics.get(native, ())
         if live and totals.count:
             _refuse(
                 element,
@@ -206,7 +208,7 @@ def _element_for_signed_label(
 
 
 def _placed_graphic(
-    graphics: list[ET.Element],
+    graphics: Sequence[ET.Element],
     native: str,
     charge: int,
     images: Mapping[str, Mapping[str, Any]],
