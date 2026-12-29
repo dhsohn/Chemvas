@@ -98,11 +98,16 @@ def polygon_overlaps_box(
         near_y, far_y = (top, bottom) if ay >= 0 else (bottom, top)
         box_min = near_x * ax + near_y * ay
         box_max = far_x * ax + far_y * ay
-        projections = [x * ax + y * ay for x, y in polygon]
-        if (
-            min(max(projections), box_max) - max(min(projections), box_min)
-            <= _OVERLAP_TOLERANCE
-        ):
+        vertices = iter(polygon)
+        x, y = next(vertices)
+        poly_min = poly_max = x * ax + y * ay
+        for x, y in vertices:
+            projection = x * ax + y * ay
+            if projection < poly_min:
+                poly_min = projection
+            elif projection > poly_max:
+                poly_max = projection
+        if min(poly_max, box_max) - max(poly_min, box_min) <= _OVERLAP_TOLERANCE:
             return False
     return True
 
