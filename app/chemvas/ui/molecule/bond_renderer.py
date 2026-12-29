@@ -82,6 +82,19 @@ class BondRenderer:
     def ring_center_3d_for_bond(self, bond):
         return self.context.geometry.ring_center_3d_for_bond(bond)
 
+    def label_trimmed_dotted_path(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        a_id: int | None = None,
+        b_id: int | None = None,
+    ) -> QPainterPath:
+        """Trim a standalone dotted bond before placing dots along its axis."""
+        segment = self.line_geometry.label_trimmed_segment(a_id, b_id, x1, y1, x2, y2)
+        return self.dotted_bond_path(*segment, a_id, b_id)
+
     def dotted_bond_path(
         self,
         x1: float,

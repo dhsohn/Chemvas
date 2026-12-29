@@ -160,12 +160,10 @@ class BondGeometryPlanService:
         return tuple(self._line(segment) for segment in segments)
 
     def _dotted_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
-        segment = self.renderer.line_geometry.label_trimmed_segment(
-            bond.a, bond.b, a.x, a.y, b.x, b.y
+        path = self.renderer.label_trimmed_dotted_path(
+            a.x, a.y, b.x, b.y, bond.a, bond.b
         )
-        return (
-            BondPathPrimitive(self.renderer.dotted_bond_path(*segment, bond.a, bond.b)),
-        )
+        return (BondPathPrimitive(path),)
 
     def _dotted_double_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
         base_style = base_plain_double_style_for_dotted_variant(bond.style, bond.order)
