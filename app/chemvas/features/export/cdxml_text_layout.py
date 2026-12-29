@@ -5,13 +5,14 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
-    from collections.abc import Iterator
+    from collections.abc import Iterable, Iterator
 
 from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
@@ -304,18 +305,21 @@ def _new_caption_collisions(
     ordered: list[CaptionGeometry], selected: set[int], bounds: dict[int, Rect]
 ) -> Iterator[tuple[CaptionGeometry, CaptionGeometry]]:
     """Read live bounds in source order so each move affects subsequent pairs."""
-    selected_positions = [
+    remaining = deque(
         i for i, item in enumerate(ordered) if item.note_index in selected
-    ]
+    )
     for i, left in enumerate(ordered):
-        candidates = (
-            range(i + 1, len(ordered))
-            if left.note_index in selected
-            else selected_positions
-        )
+        if not remaining:
+            break
+        # Selected left captions compare with every later caption. Others
+        # need only the selected positions still ahead of them.
+        candidates: Iterable[int]
+        if remaining[0] == i:
+            remaining.popleft()
+            candidates = range(i + 1, len(ordered))
+        else:
+            candidates = remaining
         for j in candidates:
-            if j <= i:
-                continue
             right = ordered[j]
             if _overlap(
                 bounds[left.note_index], bounds[right.note_index]
