@@ -9,6 +9,7 @@ from .cdxml_consumer_scene import (
     _compare_points,
     _Scene,
 )
+from .cdxml_consumer_text import _text_content
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -128,13 +129,28 @@ def _native_hydrogen_default(scene: _Scene, node: ET.Element) -> str | None:
         return None
     kind = node.get("NodeType", "Element")
     text = node.find("t")
-    spelling = "" if text is None else "".join(s.text or "" for s in text.findall("s"))
     if kind == "GenericNickname":
-        return (
-            "0" if node.get("GenericNickname") == "ARY" and spelling == "ARY" else None
-        )
+        if (
+            node.get("GenericNickname") == "ARY"
+            and text is not None
+            and _text_content(text) == "ARY"
+        ):
+            return "0"
+        return None
     if kind != "Element" or scene.parents[node].tag != "fragment":
         return None
+    element, charge = node.get("Element", "6"), node.get("Charge", "0")
+    expected = _WITNESSED_LABELS.get((element, charge))
+    if expected is None:
+        if element != "6" or charge != "0" or text is not None:
+            return None
+    elif (
+        text is None
+        or text.get("InterpretChemically", "yes") != "yes"
+        or _text_content(text) != expected[0]
+    ):
+        return None
+
     bonds = scene.incident_bonds(node)
     if not bonds:
         return None
@@ -144,28 +160,18 @@ def _native_hydrogen_default(scene: _Scene, node: ET.Element) -> str | None:
         if order not in {"1", "2"}:
             return None
         total += int(order)
-    element, charge = node.get("Element", "6"), node.get("Charge", "0")
-    if element == "6" and charge == "0" and text is None and total in {1, 4}:
-        return str(4 - total)
-    expected = _WITNESSED_LABELS.get((element, charge))
+    if expected is None:
+        return str(4 - total) if total in {1, 4} else None
+    if total not in expected[1]:
+        return None
     exceptional = (element, charge, total) in {
         ("1", "0", 2),
         ("15", "1", 5),
         ("8", "-1", 2),
     }
-    if (
-        expected is not None
-        and spelling == expected[0]
-        and total in expected[1]
-        and text is not None
-        and text.get("InterpretChemically", "yes") == "yes"
-        and (
-            not exceptional
-            or _witnessed_exceptional_hydrogen_context(scene, node, bonds)
-        )
-    ):
-        return "0"
-    return None
+    if exceptional and not _witnessed_exceptional_hydrogen_context(scene, node, bonds):
+        return None
+    return "0"
 
 
 def _same_hydrogens(a: _Scene, x: ET.Element, b: _Scene, y: ET.Element) -> bool:
