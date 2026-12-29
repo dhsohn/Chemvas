@@ -107,6 +107,29 @@ class StructurePayloadLogicTest(unittest.TestCase):
                 bounds_getter=self._bounds_for,
             )
 
+    def test_mol_export_does_not_fall_back_for_a_deleted_bond_selection(self):
+        model = self._example_model()
+        model.bonds[0] = None
+
+        with self.assertRaisesRegex(ValueError, "There is no chemical structure"):
+            build_mol_export_payload(
+                model, set(), {0}, {}, bounds_getter=lambda _: self.fail("empty scope")
+            )
+
+    def test_bond_only_export_keeps_annotations_and_copies_the_selected_structure(self):
+        model = self._example_model()
+
+        exported, annotations = build_mol_export_payload(
+            model, set(), {1}, {2: ["minus"]}, bounds_getter=self._bounds_for
+        )
+
+        self.assertEqual([atom.element for atom in exported.atoms.values()], ["O", "N"])
+        self.assertEqual(annotations, {1: {"formal_charge": -1}})
+        exported.atoms[0].color = "#123456"
+        exported.bonds[0].style = "single"
+        self.assertEqual(model.atoms[1].color, "#000000")
+        self.assertEqual(model.bonds[1].style, "wedge")
+
     def test_build_mol_export_payload_falls_back_to_whole_model(self) -> None:
         model = self._example_model()
         mark_kinds_by_atom = {

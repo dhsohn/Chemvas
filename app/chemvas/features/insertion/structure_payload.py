@@ -38,6 +38,12 @@ def build_submodel(
     bounds_getter: BoundsGetter,
 ) -> tuple[MoleculeModel, Bounds, dict[int, int]]:
     selected_atoms = expand_atom_ids_for_structure(model, atom_ids, bond_ids)
+    return _submodel_from_atoms(model, selected_atoms, bounds_getter)
+
+
+def _submodel_from_atoms(
+    model: MoleculeModel, selected_atoms: set[int], bounds_getter: BoundsGetter
+) -> tuple[MoleculeModel, Bounds, dict[int, int]]:
     submodel = MoleculeModel()
     id_map: dict[int, int] = {}
 
@@ -92,17 +98,12 @@ def build_structure_payload(
     selected_atom_ids = expand_atom_ids_for_structure(model, atom_ids, bond_ids)
     if not selected_atom_ids:
         raise ValueError("There is no chemical structure to export.")
-    export_model, bounds, id_map = build_submodel(
-        model,
-        atom_ids,
-        bond_ids,
-        bounds_getter=bounds_getter,
+    export_model, bounds, id_map = _submodel_from_atoms(
+        model, selected_atom_ids, bounds_getter
     )
     if not export_model.atoms:
         raise ValueError("There is no chemical structure to export.")
-    atom_annotations = build_atom_annotations(
-        selected_atom_ids, id_map, mark_kinds_by_atom
-    )
+    atom_annotations = build_atom_annotations(id_map.keys(), id_map, mark_kinds_by_atom)
     return export_model, atom_annotations, bounds
 
 
@@ -114,22 +115,15 @@ def build_mol_export_payload(
     *,
     bounds_getter: BoundsGetter,
 ) -> tuple[MoleculeModel, AtomAnnotations]:
-    if atom_ids or bond_ids:
-        export_model, atom_annotations, _ = build_structure_payload(
-            model,
-            atom_ids,
-            bond_ids,
-            mark_kinds_by_atom,
-            bounds_getter=bounds_getter,
-        )
-    else:
-        export_model, atom_annotations, _ = build_structure_payload(
-            model,
-            set(model.atoms),
-            (),
-            mark_kinds_by_atom,
-            bounds_getter=bounds_getter,
-        )
+    if not atom_ids and not bond_ids:
+        atom_ids = model.atoms.keys()
+    export_model, atom_annotations, _ = build_structure_payload(
+        model,
+        atom_ids,
+        bond_ids,
+        mark_kinds_by_atom,
+        bounds_getter=bounds_getter,
+    )
     return export_model, atom_annotations
 
 
