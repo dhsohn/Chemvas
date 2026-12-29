@@ -98,13 +98,20 @@ def _minimum_origin(
     clearance: float,
 ) -> float:
     required = -math.inf
-    for old in prior_world_bands:
-        for new in local_bands:
+    by_left = sorted(local_bands, key=lambda band: band.left)
+    clearance_squared = clearance**2
+    # Later groups are usually farther right, giving a tighter bound sooner.
+    for old in reversed(prior_world_bands):
+        limit = old.right + clearance
+        for new in by_left:
+            # Even full horizontal clearance cannot move this or later bands farther.
+            if limit - new.left <= required:
+                break
             vertical = max(0.0, new.y_bottom - old.y_top, old.y_bottom - new.y_top)
             if vertical < clearance:
                 required = max(
                     required,
-                    old.right + math.sqrt(clearance**2 - vertical**2) - new.left,
+                    old.right + math.sqrt(clearance_squared - vertical**2) - new.left,
                 )
     if not math.isfinite(required):
         return 0.0

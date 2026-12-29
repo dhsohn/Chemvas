@@ -384,3 +384,17 @@ def test_partial_packing_moves_conditions_and_counterion_with_their_anchors():
     assert shifts["62"] < 0
     assert shifts["51"] == pytest.approx(shifts["62"])
     assert shifts["20"] == shifts["10"] == 0
+
+
+def test_packing_checks_earlier_protrusions_and_unsorted_local_bands():
+    from chemvas.features.reaction_assembly.contours import ContourBand
+    from chemvas.features.reaction_assembly.packing import _minimum_origin
+
+    assert (
+        _minimum_origin(
+            local_bands=(ContourBand(0, 2, 15, 19), ContourBand(3, 5, -2, 3)),
+            prior_world_bands=[ContourBand(3, 6, 0, 20), ContourBand(3, 5, 4, 10)],
+            clearance=5,
+        )
+        == 27
+    )
