@@ -2506,10 +2506,10 @@ def _serialize_fragments(
 
             show_label = z is None or atom.element != "C" or atom.explicit_label
             if show_label:
-                _add_atom_label(
-                    n,
+                label_element = _build_atom_label_element(
                     export,
                     atom_id,
+                    node_label=True,
                     isotope=label_plan.isotope,
                     # Native save/reopen proves these exact labels retain their
                     # typed graph. Identifier H labels and bound Ar fragments
@@ -2526,6 +2526,7 @@ def _serialize_fragments(
                         )
                     ),
                 )
+                n.append(label_element)
                 if label_plan.generic_nickname is not None:
                     neighbor_point = None
                     if label_plan.neighbor_id is not None:
@@ -3009,7 +3010,7 @@ def _build_atom_label_element(
     *,
     interpret_chemically: bool = False,
     node_label: bool = False,
-    isotope_label: bool = False,
+    isotope: tuple[str, int] | None = None,
 ) -> ET.Element:
     context = export.context
     item = context.state.atom_graphics_state.atom_items.get(atom_id)
@@ -3024,7 +3025,7 @@ def _build_atom_label_element(
         item,
         atom_id,
         trailing=alignment == "Right",
-        isotope_label=isotope_label,
+        isotope_label=isotope is not None,
     )
     font_id, pixel_size, face = export.label_font
     label_size = pixel_size * item_scale * export.scale
@@ -3057,17 +3058,15 @@ def _build_atom_label_element(
     t.set("InterpretChemically", "yes" if interpret_chemically else "no")
     t.set("CaptionLineHeight", "1")
 
-    s_el = ET.SubElement(t, "s")
-    s_el.set("font", font_id)
-    s_el.set("size", _font_size_attr(label_size))
-    s_el.set("color", color_ref)
+    style = {"font": font_id, "size": _font_size_attr(label_size), "color": color_ref}
     if face:
-        s_el.set("face", str(face))
-    s_el.text = _validate_xml_text(
-        atom_obj.element,
-        "atom",
-        str(atom_id),
-    )
+        style["face"] = str(face)
+    text = _validate_xml_text(atom_obj.element, "atom", str(atom_id))
+    if isotope is not None:
+        text, mass = isotope
+        mass_run = ET.SubElement(t, "s", style, face=str(face | _FACE_SUPERSCRIPT))
+        mass_run.text = str(mass)
+    ET.SubElement(t, "s", style).text = text
     return t
 
 
@@ -3089,32 +3088,6 @@ def _emit_documentary_aryl_caption(
         _documentary_aryl_caption_metadata(atom_id),
     )
     return t
-
-
-def _add_atom_label(
-    n: ET.Element,
-    export: _FragmentExport,
-    atom_id: int,
-    *,
-    isotope: tuple[str, int] | None = None,
-    interpret_chemically: bool = False,
-) -> None:
-    t = _build_atom_label_element(
-        export,
-        atom_id,
-        interpret_chemically=interpret_chemically,
-        node_label=True,
-        isotope_label=isotope is not None,
-    )
-    if isotope is not None:
-        symbol, mass = isotope
-        (symbol_run,) = t.findall("s")
-        symbol_run.text = symbol
-        mass_run = deepcopy(symbol_run)
-        mass_run.set("face", str(int(mass_run.get("face", "0")) | _FACE_SUPERSCRIPT))
-        mass_run.text = str(mass)
-        t.insert(0, mass_run)
-    n.append(t)
 
 
 def _atom_item_info(
