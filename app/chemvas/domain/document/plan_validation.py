@@ -16,10 +16,9 @@ from typing import TYPE_CHECKING
 from .calculation_plan import (
     CalculationPlanGraphMismatchError,
     calculation_plan_for_components,
-    calculation_plan_from_state,
 )
+from .graph import model_atom_components
 from .inspection import component_inventory, document_model, graph_index
-from .state_values import model_bond_pairs
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -85,11 +84,7 @@ def calculation_plan_save_warning(
     if plan_state is None:
         return None
     try:
-        calculation_plan_from_state(
-            plan_state,
-            atom_ids=model.atoms.keys(),
-            bond_pairs=model_bond_pairs(model),
-        )
+        calculation_plan_for_components(plan_state, model_atom_components(model))
     except CalculationPlanGraphMismatchError:
         return CALCULATION_PLAN_GRAPH_MISMATCH_WARNING
     except ValueError as exc:

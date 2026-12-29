@@ -15,7 +15,6 @@ from chemvas.domain.document import (
     atom_shows_itself,
     bond_pair_key,
     build_normalized_document_payload,
-    connected_atom_components,
     deserialize_model_state,
     is_document_number,
     is_hex_color,
@@ -26,6 +25,7 @@ from chemvas.domain.document import (
     validate_calculation_plan,
 )
 from chemvas.domain.document.graph import (
+    model_atom_components,
     reject_new_zero_length_bonds,
     zero_length_bonds,
 )
@@ -725,12 +725,7 @@ def _counts(
     component_count: int | None = None,
 ) -> dict[str, int]:
     if component_count is None:
-        component_count = len(
-            connected_atom_components(
-                model.atoms,
-                ((bond.a, bond.b) for bond in model.bonds if bond is not None),
-            )
-        )
+        component_count = len(model_atom_components(model))
     return {
         "notes": len(cast("list[object]", state.get("notes", []))),
         "atoms": len(model.atoms),

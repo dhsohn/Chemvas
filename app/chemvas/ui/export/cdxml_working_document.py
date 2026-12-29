@@ -14,7 +14,7 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import QBuffer, QIODevice, QRectF, Qt
 from PyQt6.QtGui import QImage, QPainter
 
-from chemvas.domain.document import connected_atom_components
+from chemvas.domain.document.graph import model_atom_components
 from chemvas.features.export import ExportPlan
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.export.export_cdxml import (
@@ -194,9 +194,7 @@ def _working_parts(
 ) -> dict[tuple[str, int], list[QGraphicsItem]]:
     # Keep each molecule whole. Other records and their children form one
     # visual unit, so a styled note or orbital is never partially dropped.
-    components = connected_atom_components(
-        context.model.atoms, ((b.a, b.b) for b in context.model.bonds if b is not None)
-    )
+    components = model_atom_components(context.model)
     atom_groups = {
         aid: index for index, component in enumerate(components) for aid in component
     }

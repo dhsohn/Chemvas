@@ -92,6 +92,14 @@ def connected_atom_components(
     return tuple(tuple(group) for group in groups.values())
 
 
+def model_atom_components(model: MoleculeModel) -> tuple[tuple[int, ...], ...]:
+    """Group live atoms without materializing a separate set of bond pairs."""
+    return connected_atom_components(
+        model.atoms,
+        ((bond.a, bond.b) for bond in model.bonds if bond is not None),
+    )
+
+
 def _bond_components(
     pairs: Collection[tuple[int, int]],
 ) -> Iterable[list[tuple[int, int]]]:
@@ -213,6 +221,7 @@ __all__ = [
     "UNEVEN_SHORT_RATIO",
     "AtomComponents",
     "connected_atom_components",
+    "model_atom_components",
     "reject_new_zero_length_bonds",
     "uneven_bond_lengths",
     "zero_length_bonds",
