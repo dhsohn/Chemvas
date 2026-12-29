@@ -524,14 +524,18 @@ class BondLineGeometryService:
             endpoint(x1, y1, ux, uy, cot_a, half),
         ]
 
-    def _stereo_label_trim(self, a_id, b_id, x1, y1, x2, y2):
+    def _stereo_stem(
+        self, a_id, b_id, x1, y1, x2, y2
+    ) -> tuple[tuple[float, float, float, float], float]:
         length = math.hypot(x2 - x1, y2 - y1) or 1.0
-        half_width = self.context.renderer.bold_bond_pen().widthF() / 2.0
+        width = self.context.renderer.bold_bond_pen().widthF()
+        half_width = width / 2.0
         ox = -(y2 - y1) / length * half_width
         oy = (x2 - x1) / length * half_width
-        return self.context.geometry.trim_line_for_labels(
+        stem = self._label_trimmed_axis(
             a_id, b_id, x1, y1, x2, y2, ((-ox, -oy), (ox, oy))
         )
+        return stem, width
 
     def wedge_triangle(
         self,
@@ -546,10 +550,10 @@ class BondLineGeometryService:
         tuple[float, float],
         tuple[float, float],
     ]:
-        t0, t1 = self._stereo_label_trim(a_id, b_id, x1, y1, x2, y2)
+        stem, width = self._stereo_stem(a_id, b_id, x1, y1, x2, y2)
         return wedge_triangle_from_segment(
-            trimmed_line_segment(x1, y1, x2, y2, t0=t0, t1=t1),
-            max_width=self.context.renderer.bold_bond_pen().widthF(),
+            stem,
+            max_width=width,
             shifts=self._wedge_end_shifts(a_id, b_id, x1 - x2, y1 - y2),
         )
 
@@ -611,9 +615,8 @@ class BondLineGeometryService:
         labels. Keep the established minimum of three items, including a fully
         clipped stem; in-place gesture updates deliberately retain their count.
         """
-        t0, t1 = self._stereo_label_trim(a_id, b_id, x1, y1, x2, y2)
-        start_x, start_y, end_x, end_y = trimmed_line_segment(
-            x1, y1, x2, y2, t0=t0, t1=t1
+        (start_x, start_y, end_x, end_y), _ = self._stereo_stem(
+            a_id, b_id, x1, y1, x2, y2
         )
         length = math.hypot(end_x - start_x, end_y - start_y)
         return max(3, int(length / max(self.context.renderer.hash_spacing(), 1e-6)))
@@ -628,11 +631,11 @@ class BondLineGeometryService:
         a_id: int | None = None,
         b_id: int | None = None,
     ) -> list[tuple[float, float, float, float]]:
-        t0, t1 = self._stereo_label_trim(a_id, b_id, x1, y1, x2, y2)
+        stem, width = self._stereo_stem(a_id, b_id, x1, y1, x2, y2)
         return hash_segments_from_segment(
-            trimmed_line_segment(x1, y1, x2, y2, t0=t0, t1=t1),
+            stem,
             count=count,
-            max_size=self.context.renderer.bold_bond_pen().widthF(),
+            max_size=width,
         )
 
 

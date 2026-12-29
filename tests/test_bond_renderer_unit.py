@@ -693,6 +693,18 @@ class BondRendererUnitTest(unittest.TestCase):
         self.assertEqual(segments[0], (2.0, -2.0, 8.0, -2.0))
         self.assertEqual(segments[1], (2.0, 2.0, 8.0, 2.0))
 
+    def test_stereo_shapes_measure_the_pen_once_per_stem(self) -> None:
+        renderer = self.canvas.renderer
+        geometry = self.renderer.line_geometry
+        with mock.patch.object(
+            renderer, "bold_bond_pen", wraps=renderer.bold_bond_pen
+        ) as pen:
+            geometry.wedge_triangle(0.0, 0.0, 10.0, 0.0, 0, 1)
+            pen.assert_called_once_with()
+            pen.reset_mock()
+            geometry.hash_segments(0.0, 0.0, 10.0, 0.0, 4, 0, 1)
+            pen.assert_called_once_with()
+
     def test_hash_segments_and_strip_polygon_cover_single_and_multiple_counts(
         self,
     ) -> None:
