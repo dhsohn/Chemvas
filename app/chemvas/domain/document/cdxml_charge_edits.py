@@ -32,7 +32,7 @@ MARK_SYMBOLS = {
     "minus": "Minus",
     "circled_minus": "CircleMinus",
 }
-_SYMBOL_CHARGES = {
+SYMBOL_CHARGES = {
     symbol: CHARGE_MARK_POLARITY[kind] for kind, symbol in MARK_SYMBOLS.items()
 }
 
@@ -186,7 +186,7 @@ def _deleted_charge_graphics(
             represent is None
             or graphic.tag != "graphic"
             or graphic.get("GraphicType") != "Symbol"
-            or graphic.get("SymbolType") not in _SYMBOL_CHARGES
+            or graphic.get("SymbolType") not in SYMBOL_CHARGES
             or list(graphic.iter()) != [graphic, represent]
             or represent.get("attribute") != "Charge"
             or key is None
@@ -195,7 +195,7 @@ def _deleted_charge_graphics(
             or not _plain_atom(node)
             or has_native_radical(node)
             or int(node.get("Charge", "0"))
-            != _SYMBOL_CHARGES[graphic.attrib["SymbolType"]]
+            != SYMBOL_CHARGES[graphic.attrib["SymbolType"]]
         ):
             raise ValueError(
                 "Deleting a native chemical annotation requires updating its atom property; the file was not replaced."

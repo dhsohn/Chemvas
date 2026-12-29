@@ -17,6 +17,7 @@ if TYPE_CHECKING:
     from chemvas.features.cdxml_preservation import PreservingImporter
 from PIL import Image, ImageDraw
 
+from chemvas.domain.document.cdxml_charge_edits import SYMBOL_CHARGES
 from chemvas.domain.document.images import MAX_IMAGE_BYTES, image_state_from_bytes
 from chemvas.domain.points import point_bounds
 from chemvas.features.cdxml_artwork_geometry import (
@@ -508,10 +509,10 @@ class _GraphicProjection:
             symbol = self.e.get("SymbolType", "")
             center = a
             radius = max(math.dist(a, b) * 0.4, 1.5)
-            if symbol in {"Plus", "Minus", "CirclePlus", "CircleMinus"}:
+            if symbol in SYMBOL_CHARGES:
                 cx, cy = center
                 self.paths.append(([(cx - radius, cy), (cx + radius, cy)], False, None))
-                if "Plus" in symbol:
+                if SYMBOL_CHARGES[symbol] > 0:
                     self.paths.append(
                         ([(cx, cy - radius), (cx, cy + radius)], False, None)
                     )

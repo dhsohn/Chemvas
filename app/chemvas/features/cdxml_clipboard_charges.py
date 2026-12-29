@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS
+from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS, SYMBOL_CHARGES
 from chemvas.domain.document.cdxml_labels import native_generic_nickname
 from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
@@ -22,9 +22,6 @@ if TYPE_CHECKING:
     from chemvas.features.cdxml_live_membership import LiveNativeMembership
 
 _KIND_BY_SYMBOL = {symbol: kind for kind, symbol in MARK_SYMBOLS.items()}
-_SYMBOL_CHARGE = {
-    symbol: CHARGE_MARK_POLARITY[kind] for kind, symbol in MARK_SYMBOLS.items()
-}
 _DEFAULT_OFFSET = (8.0, -8.0)
 _SUFFIX = "Nothing was copied, so Cut will not delete the selection."
 _CHARGE_GLYPHS = frozenset([*TRAILING_SIGN, *CIRCLED_SIGN, "±"])
@@ -226,7 +223,7 @@ def _placed_graphic(
     symbol = graphic.get("SymbolType", "")
     if (
         graphic.get("GraphicType") != "Symbol"
-        or _SYMBOL_CHARGE.get(symbol) != charge
+        or SYMBOL_CHARGES.get(symbol) != charge
         or not _sole_charge_represent(graphic, native)
     ):
         _refuse(
