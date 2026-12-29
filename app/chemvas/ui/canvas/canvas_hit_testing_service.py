@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
@@ -39,6 +40,9 @@ from chemvas.ui.canvas.spatial_index_state import (
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+_STROKE_PICK_KINDS = VALID_ARROW_KINDS | {"ts_bracket"}
 
 
 def arrow_label_side_at(item, pos: QPointF) -> str | None:
@@ -319,26 +323,21 @@ class CanvasHitTestingService:
             # margin, but picking must not reach through a covering shape.
             if item is stop_at:
                 break
-            if not isinstance(item, QGraphicsPathItem) or item.data(0) not in {
-                *VALID_ARROW_KINDS,
-                "ts_bracket",
-            }:
+            if (
+                not isinstance(item, QGraphicsPathItem)
+                or item.data(0) not in _STROKE_PICK_KINDS
+            ):
                 continue
             # Flatten in view coordinates, so the same reach works for zoom,
             # perspective scaling and translated or rotated scene items.
             path = view_transform.map(item.mapToScene(item.path()))
-            distance = min(
-                (
-                    self.distance_point_to_segment(
-                        point, polygon[index - 1], polygon[index]
-                    )
-                    for polygon in path.toSubpathPolygons()
-                    for index in range(1, len(polygon))
-                ),
-                default=math.inf,
-            )
-            if distance < best_distance:
-                nearest, best_distance = item, distance
+            for polygon in path.toSubpathPolygons():
+                for start, end in pairwise(polygon):
+                    distance = self.distance_point_to_segment(point, start, end)
+                    if distance == 0:
+                        return item
+                    if distance < best_distance:
+                        nearest, best_distance = item, distance
         return nearest
 
     def item_at_event(self, event, *, prefer_marks: bool = False):
