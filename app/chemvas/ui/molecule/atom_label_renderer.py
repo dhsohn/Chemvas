@@ -43,7 +43,6 @@ class AtomLabelRenderer:
     def __init__(self, context: SceneRenderContext) -> None:
         self.context = context
         self._relayout_batch_active = False
-        self._pending_relayout_atom_ids: set[int] = set()
         self._pending_relayout_bond_ids: set[int] = set()
         self._processed_relayout_bond_ids: set[int] = set()
         self._resolving_collisions = False
@@ -490,24 +489,12 @@ class AtomLabelRenderer:
             # callback returns. Relayout these endpoints synchronously so that
             # primitive sees both fresh ends, while deferring any newly
             # affected incident bonds to the owning outer batch.
-            changed_atom_ids = self._relayout_atom_ids(requested_atom_ids)
-            if changed_atom_ids:
-                self._pending_relayout_bond_ids.update(
-                    self._incident_bond_ids(changed_atom_ids)
-                )
+            self._relayout_atom_ids(requested_atom_ids)
             return
-        self._pending_relayout_atom_ids.update(requested_atom_ids)
         self._relayout_batch_active = True
         try:
-            while self._pending_relayout_atom_ids or self._pending_relayout_bond_ids:
-                pending_atom_ids = sorted(self._pending_relayout_atom_ids)
-                self._pending_relayout_atom_ids.clear()
-                changed_atom_ids = self._relayout_atom_ids(pending_atom_ids)
-                if changed_atom_ids:
-                    self._pending_relayout_bond_ids.update(
-                        self._incident_bond_ids(changed_atom_ids)
-                    )
-
+            self._relayout_atom_ids(requested_atom_ids)
+            while self._pending_relayout_bond_ids:
                 pending_bond_ids = sorted(self._pending_relayout_bond_ids)
                 self._pending_relayout_bond_ids.clear()
                 for bond_id in pending_bond_ids:
@@ -520,18 +507,17 @@ class AtomLabelRenderer:
                         continue
                     self.context.bonds.update_bond_geometry(bond_id)
         finally:
-            self._pending_relayout_atom_ids.clear()
             self._pending_relayout_bond_ids.clear()
             self._processed_relayout_bond_ids.clear()
             self._relayout_batch_active = False
         self.resolve_terminal_label_collisions(skip_bond_ids=requested_skip_bond_ids)
 
-    def _relayout_atom_ids(self, atom_ids: Iterable[int]) -> set[int]:
-        return {
-            atom_id
-            for atom_id in sorted(set(atom_ids))
-            if self.relayout_atom_label(atom_id)
+    def _relayout_atom_ids(self, atom_ids: set[int]) -> None:
+        changed = {
+            atom_id for atom_id in sorted(atom_ids) if self.relayout_atom_label(atom_id)
         }
+        if changed:
+            self._pending_relayout_bond_ids.update(self._incident_bond_ids(changed))
 
     def _incident_bond_ids(self, atom_ids: set[int]) -> set[int]:
         return {
