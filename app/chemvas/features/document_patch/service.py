@@ -728,7 +728,8 @@ def _counts(
     return {
         "notes": len(cast("list[object]", state.get("notes", []))),
         "atoms": len(model.atoms),
-        "bonds": sum(item is not None for item in model.bonds),
+        # Patch models start compact and removals delete slots outright.
+        "bonds": len(model.bonds),
         "components": component_count,
     }
 
