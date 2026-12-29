@@ -451,7 +451,7 @@ class SceneGeometry:
             *shortcut_mark_offset(
                 (atom.x, atom.y),
                 _bounds(local_ink.boundingRect()),
-                [_bounds(item_export_bounds(other)) for other in existing],
+                (_bounds(item_export_bounds(other)) for other in existing),
                 bond_length=context.renderer.style.bond_length_px,
                 click_offset=tuple_offset,
                 preferred=_xy(preferred),

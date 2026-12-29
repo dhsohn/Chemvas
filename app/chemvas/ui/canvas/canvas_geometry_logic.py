@@ -258,13 +258,12 @@ def shortcut_mark_offset(
 
     def fits(dx: float, dy: float) -> bool:
         cx, cy = atom[0] + dx, atom[1] + dy
-        return not any(
-            left + cx < oright
-            and right + cx > ol
-            and top + cy < ob
-            and bottom + cy > ot
-            for ol, ot, oright, ob in expanded
-        )
+        x1, x2 = left + cx, right + cx
+        y1, y2 = top + cy, bottom + cy
+        for ol, ot, oright, ob in expanded:
+            if x1 < oright and x2 > ol and y1 < ob and y2 > ot:
+                return False
+        return True
 
     fallback = None
     if preferred is not None and fits(*preferred):
