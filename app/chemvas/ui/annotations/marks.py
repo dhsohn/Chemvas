@@ -95,3 +95,22 @@ class MarkItem:
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:
             self.publish_mark_center()
         return QGraphicsItem.itemChange(cast("QGraphicsItem", self), change, value)
+
+
+def mark_color_override(item: QGraphicsItem) -> str | None:
+    if isinstance(item, MarkItem) and (mark := item.bound_mark()) is not None:
+        return mark.color
+    return (item.data(1) or {}).get("color")
+
+
+def set_mark_color_override(item: QGraphicsItem, color: str | None) -> None:
+    if isinstance(item, MarkItem) and (mark := item.bound_mark()) is not None:
+        if mark.color != color:
+            item.marks.records[item.record_id] = replace(mark, color=color)
+        return
+    data = dict(item.data(1) or {})
+    if color is None:
+        data.pop("color", None)
+    else:
+        data["color"] = color
+    item.setData(1, data)

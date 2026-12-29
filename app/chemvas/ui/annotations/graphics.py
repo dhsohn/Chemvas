@@ -33,7 +33,11 @@ from chemvas.features.annotations import (
     normalized_bracket_kind,
     orbital_geometry,
 )
-from chemvas.ui.annotations.marks import MarkItem, mark_item_center
+from chemvas.ui.annotations.marks import (
+    MarkItem,
+    mark_item_center,
+    set_mark_color_override,
+)
 from chemvas.ui.annotations.shape_geometry import (
     DEFAULT_SHAPE_KIND,
     DEFAULT_STROKE_STYLE,
@@ -203,12 +207,7 @@ class AnnotationGraphics:
             item.setPen(pen)
         else:
             raise ValueError("Unsupported mark graphics item.")
-        data = dict(item.data(1) or {})
-        if color is None:
-            data.pop("color", None)
-        else:
-            data["color"] = color
-        item.setData(1, data)
+        set_mark_color_override(item, color)
 
     def build_mark_item(self, kind: str):
         if kind == "radical":
