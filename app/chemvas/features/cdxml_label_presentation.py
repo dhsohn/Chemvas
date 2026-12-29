@@ -96,6 +96,52 @@ class NativeAtomLabel:
     rotation: float = 0.0
     automatic_display: bool = True
     chemvas_formula: bool = False
+    marks: tuple[tuple[NativeAtomLabel, str], ...] = ()
+
+
+def _attached_marks(
+    root: ET.Element, node: ET.Element, fonts: dict[str, str]
+) -> tuple[tuple[NativeAtomLabel, str], ...]:
+    """Read the visible signs stored separately from the chemical definition."""
+    marks = []
+    for tag in node.findall("objecttag[@Name='chemvasMark']"):
+        text = tag.find("t")
+        if (
+            text is None
+            or not text.get("p")
+            or any(e.get("Visible") == "no" for e in (node, tag, text))
+        ):
+            continue
+        runs = tuple(label_run(root, fonts, run) for run in text.findall("s"))
+        glyph = "".join(run[0] for run in runs)
+        if glyph not in {"+", "-", "−"}:
+            continue
+        run = text.find("s")
+        assert run is not None
+        color_index = int(run.get("color", text.get("color", node.get("color", "3"))))
+        if color_index in {0, 1}:
+            color = ("#000000", "#ffffff")[color_index]
+        elif root.find("colortable") is None and color_index in {2, 3}:
+            color = ("#ffffff", "#000000")[color_index - 2]
+        else:
+            palette = root.findall("colortable/color")
+            if not 2 <= color_index < len(palette) + 2:
+                raise ValueError("CDXML references a missing color")
+            entry = palette[color_index - 2]
+            color = "#" + "".join(
+                f"{round(float(entry.attrib[k]) * 255):02x}" for k in ("r", "g", "b")
+            )
+        mark = NativeAtomLabel(
+            glyph,
+            label_offset(node, text),
+            runs,
+            "Left",
+            text.get("Justification", "Left"),
+            None,
+            automatic_display=False,
+        )
+        marks.append((mark, color))
+    return tuple(marks)
 
 
 def native_atom_labels(state: dict[str, Any]) -> dict[int, NativeAtomLabel]:
@@ -142,6 +188,7 @@ def native_atom_labels(state: dict[str, Any]) -> dict[int, NativeAtomLabel]:
             else None,
             float(text.get("RotationAngle", "0")) / 65536,
             automatic_display=automatic_display,
+            marks=_attached_marks(root, node, fonts),
             # Chemvas writes the logical formula and paired baselines,
             # without ChemDraw's LabelAlignment or formula face bits.
             chemvas_formula=(

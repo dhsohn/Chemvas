@@ -21,7 +21,7 @@ The `.cdxml` format remains the default working-document format.
 | Atoms  | Pure elements (periodic table), colour, explicit C, Charge annotation; the 20 verified group labels (`Me`, `Et`, `Ph`, `tBu`, `t-Bu`, `i-Pr`, `OH`, `NH2`, `SH`, `OMe`, `CF3`, `CO2Me`, `Boc`, `OAc`, `Ms`, `OMs`, `Tf`, `OTf`, `OTs`, `PPh3`) as `Nickname` nodes with their full internal graph (see Atom labels) |
 | Bonds  | single/1, double_center/2 (`Center`), side-placed double/2 and double_outer/2 (`Left`/`Right` chosen from drawn lines, including benzene and ring doubles), triple/3, legacy order-2/3 bonds stored with single style, wedge/1 (`WedgeBegin`), hash/1 (`WedgedHashBegin`) with narrow end at begin atom; bold_in/1 and bold_out/1 (`Bold`, see Native bold bonds); wavy/1 (`Wavy`, see Native wavy bonds) |
 | Lines  | Headless solid, bold and dashed lines (`LineType="Dashed"`, consumer dash pattern), endpoint-order BoundingBox |
-| Arrows | Arrow as grouped line components (shaft + head), M/L path commands only |
+| Arrows | Arrow as grouped line components (shaft + head), M/L path commands only. Conditions above and below use independent editable captions under the note rules. Working snapshots retain the attachment. |
 | TS brackets | `square_pair`, `square_left` as grouped unheaded arrows on the drawn M/L vertices; `dagger`, `double_dagger` as one `<t>` with the exact glyph (see Dashed lines and TS brackets) |
 | Shapes | rect, circle; stroke-only, fill-only, or same colour    |
 | Notes  | Per-line `<t>` with per-run resolved font family, size, bold face, colour; script lines use positioned sub/superscript runs |
@@ -35,7 +35,7 @@ The `.cdxml` format remains the default working-document format.
 | Bonds    | bold_center, non-single bold, chemical dotted with an order other than the exact integer 1, double_either; bonds where drawn side line or narrow begin orientation cannot be confirmed; mismatched style/order |
 | Lines    | Wavy lines (the `wavy` bond style is supported); mirrored |
 | TS brackets | Parentheses, braces; transformed, translucent or outlined items; items not painting their record; dagger glyph fallback |
-| Arrows   | Curved, double, other kinds, labels, mirrored           |
+| Arrows   | Curved, double, other kinds, mirrored, missing, duplicate or orphan labels, unsupported text formatting           |
 | Shapes   | Ellipse, rounded_rect, dashed/dotted stroke, translucent fill, mixed colours |
 | Notes    | Italic, underline (all styles including dash/dot/wave), overline, strikeout, unsupported vertical alignment, non-mixed-case capitalization (uppercase, small caps), custom word spacing, non-default font stretch, lists, tables, non-conformal or projective transforms, non-400/700 weights, non-left alignment, boxes/borders, unavailable glyph outlines, ambiguous mixed-font clusters or surrogate mappings |
 | Stacking | Overlapping interleaved fragment ink; actual note/fragment ink contact across fragment layers; line, arrow or dagger TS bracket bounding contact; square-bracket stroke contact that reverses paint order; unproved child-mark ink overlap; atom/bond scene items split by another atom/bond; INT16 drawable `Z` overflow (32767) |
@@ -369,6 +369,10 @@ baseline after save/reopen but its font and glyph extent changed. This mapping d
 not guarantee identical glyph geometry on a consumer with different fonts.
 
 ## Atom-attached text marks
+
+For a matching unit formal charge the overlap check uses the glyph outline.
+An empty corner of a plus may overlap the atom label box. Chemvas displays
+visible `chemvasMark` signs with their labelled parent atom on native import.
 
 Visible atom-attached plus/minus marks preserve their source glyph, font and mapped
 baseline as a node-child objecttag with a relative offset. ChemDraw 25 preserved

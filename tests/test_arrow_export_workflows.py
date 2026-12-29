@@ -126,3 +126,58 @@ def test_saved_arrow_has_same_gui_and_cli_fit(canvas, app, tmp_path, capsys):
     assert read_document(source).state == json.loads(json.dumps(before))
     documents.apply_state(read_document(source).state)
     assert snapshot_canvas_document_state(canvas) == before
+
+
+@pytest.mark.parametrize("scope", ["sheet", "selection"])
+def test_arrow_cdxml_exports_visible_conditions_once(canvas, app, tmp_path, scope):
+    arrow, _ = _labelled_arrow(canvas)
+    documents = canvas.services.canvas_document_session_service
+    before = snapshot_canvas_document_state(canvas)
+    arrow.setSelected(True)
+    output = tmp_path / "conditions.cdxml"
+    documents.export_figure(str(output), fmt="cdxml", scope=scope, sizing="col1")
+    root = ET.fromstring(output.read_bytes())
+    captions = root.findall("page/t")
+    assert ["".join(t.itertext()) for t in captions] == [
+        "K",
+        "2",
+        "CO",
+        "3",
+        "DMSO, rt",
+        "68%, 96% ee",
+    ]
+    assert [s.text for t in captions for s in t.findall("s[@face='32']")] == ["2", "3"]
+    shaft_y = float(root.find("page/group/arrow").get("Tail3D").split()[1])
+    ys = [float(t.get("p").split()[1]) for t in captions]
+    assert max(ys[:4]) < ys[4] < shaft_y < ys[5]
+    assert snapshot_canvas_document_state(canvas) == before
+    working = tmp_path / "editable.cdxml"
+    documents.save_to_file(str(working))
+    assert len(ET.fromstring(working.read_bytes()).findall("page/t")) == len(captions)
+    documents.apply_state(read_document(working).state)
+    assert snapshot_canvas_document_state(canvas) == before
+
+
+@pytest.mark.parametrize("failure", ["hidden", "orphan", "duplicate", "italic"])
+def test_arrow_cdxml_rejects_damaged_or_unsupported_labels(
+    canvas, app, tmp_path, failure
+):
+    from chemvas.ui.export.export_cdxml import CdxmlUnsupportedObjectError
+
+    arrow, _ = _labelled_arrow(canvas)
+    child, other = arrow.childItems()
+    if failure == "hidden":
+        child.hide()
+    elif failure == "orphan":
+        child.setParentItem(None)
+        arrow.hide()
+    elif failure == "duplicate":
+        child.setData(1, other.data(1))
+    else:
+        child.setHtml("<i>unsupported</i>")
+    output = tmp_path / "conditions.cdxml"
+    with pytest.raises(CdxmlUnsupportedObjectError, match="arrow|italic"):
+        canvas.services.canvas_document_session_service.export_figure(
+            str(output), fmt="cdxml"
+        )
+    assert not output.exists()
