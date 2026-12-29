@@ -93,9 +93,6 @@ class BondLineGeometryService:
         a_id: int | None = None,
         b_id: int | None = None,
     ) -> list[tuple[float, float, float, float]]:
-        dx = x2 - x1
-        dy = y2 - y1
-        length = math.hypot(dx, dy) or 1.0
         positions = getattr(self.context.state, "display_atom_positions", None)
         has_display_override = bool(
             positions and (a_id in positions or b_id in positions)
@@ -106,31 +103,32 @@ class BondLineGeometryService:
         if offset_unit is not None:
             nx, ny = offset_unit[0], offset_unit[1]
         else:
+            dx, dy = x2 - x1, y2 - y1
+            length = math.hypot(dx, dy) or 1.0
             nx = -dy / length
             ny = dx / length
         # Pairs painted through this path are always centered.
-        offsets = bond_line_offsets(
+        distances = bond_line_offsets(
             count, self.context.renderer.bond_spacing(), "Center"
         )
+        offsets = tuple((nx * d, ny * d) for d in distances)
+        ax, ay, bx, by = self._label_trimmed_axis(a_id, b_id, x1, y1, x2, y2, offsets)
+        return [(ax + ox, ay + oy, bx + ox, by + oy) for ox, oy in offsets]
+
+    def _label_trimmed_axis(
+        self,
+        a_id: int | None,
+        b_id: int | None,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        offsets: tuple[tuple[float, float], ...],
+    ) -> tuple[float, float, float, float]:
         t0, t1 = self.context.geometry.trim_line_for_labels(
-            a_id,
-            b_id,
-            x1,
-            y1,
-            x2,
-            y2,
-            tuple((nx * offset, ny * offset) for offset in offsets),
+            a_id, b_id, x1, y1, x2, y2, offsets
         )
-        base_x1 = x1 + dx * t0
-        base_y1 = y1 + dy * t0
-        base_x2 = x1 + dx * t1
-        base_y2 = y1 + dy * t1
-        segments = []
-        for offset in offsets:
-            ox = nx * offset
-            oy = ny * offset
-            segments.append((base_x1 + ox, base_y1 + oy, base_x2 + ox, base_y2 + oy))
-        return segments
+        return trimmed_line_segment(x1, y1, x2, y2, t0=t0, t1=t1)
 
     def _native_double_distances(self, style: str) -> tuple[float, float]:
         variant = normalized_plain_double_style(style, 2)
@@ -464,7 +462,6 @@ class BondLineGeometryService:
         self, x1, y1, x2, y2, *, style, normal, a_id=None, b_id=None
     ):
         """Shared native axis/side placement for rings, chains and previews."""
-        dx, dy = x2 - x1, y2 - y1
         # Ring callers supply an inward normal. Explicit CDXML sides instead
         # follow the directed B–E axis, even on a clockwise ring.
         if self._has_directed_side(a_id, b_id):
@@ -472,15 +469,7 @@ class BondLineGeometryService:
         inner_nx, inner_ny = normal
         distances = self._native_double_distances(style)
         offsets = tuple((inner_nx * d, inner_ny * d) for d in distances)
-        t0, t1 = self.context.geometry.trim_line_for_labels(
-            a_id, b_id, x1, y1, x2, y2, offsets
-        )
-        base_segment = (
-            x1 + dx * t0,
-            y1 + dy * t0,
-            x1 + dx * t1,
-            y1 + dy * t1,
-        )
+        base_segment = self._label_trimmed_axis(a_id, b_id, x1, y1, x2, y2, offsets)
         begin = self._neighbor_vectors(a_id, b_id)
         end = self._neighbor_vectors(b_id, a_id)
         # Neither stroke of a centered pair starts at the atom, so both run on
