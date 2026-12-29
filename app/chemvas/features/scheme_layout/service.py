@@ -437,7 +437,12 @@ def merged_layout_groups(
     may retain an existing sole-member group. The source state is never mutated.
     """
     blocks = [block for row in request.rows for block in row.blocks]
-    block_members = [_block_members(block) for block in blocks]
+    # Validated blocks are disjoint. An unassigned member has owner None.
+    block_by_member = {
+        member: index
+        for index, block in enumerate(blocks)
+        for member in _block_members(block)
+    }
     moved_connectors = {
         reference for row in request.rows for reference in row.connectors
     }
@@ -449,18 +454,19 @@ def merged_layout_groups(
             (kind, index)
             for kind, index in cast("list[tuple[str, int]]", raw_group["items"])
         }
-        overlapping = [target for target in block_members if members & target]
-        if overlapping:
-            if len(overlapping) != 1 or not members <= overlapping[0]:
-                raise ValueError(
-                    "layout would split an existing group; include every group member "
-                    "in one block or leave the group untouched"
-                )
+        owners = {block_by_member.get(member) for member in members}
+        if len(owners) > 1:
+            raise ValueError(
+                "layout would split an existing group; include every group member "
+                "in one block or leave the group untouched"
+            )
+        if owners and None not in owners:
             continue
-        if members & moved_connectors and len(members) != 1:
+        connectors = members & moved_connectors
+        if connectors and len(members) != 1:
             subject = (
                 "arrow"
-                if any(kind == "arrows" for kind, _ in members & moved_connectors)
+                if any(kind == "arrows" for kind, _ in connectors)
                 else "plus connector"
             )
             raise ValueError(
