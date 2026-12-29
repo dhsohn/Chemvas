@@ -263,15 +263,12 @@ def _normalize_annotation(values: Mapping[str, int]) -> dict[str, int]:
     return normalized
 
 
-def _component_atom_ids(model: MoleculeModel) -> tuple[tuple[int, ...], ...]:
-    return connected_atom_components(
-        model.atoms,
-        ((bond.a, bond.b) for bond in model.bonds if bond is not None),
-    )
-
-
 def graph_index(model: MoleculeModel) -> GraphIndex:
-    components = _component_atom_ids(model)
+    attachment_inventory = alias_attachment_inventory(model)
+    components = connected_atom_components(
+        model.atoms,
+        ((bond.a, bond.b) for bond in attachment_inventory.bonds),
+    )
     component_by_atom = {
         atom_id: index
         for index, atom_ids in enumerate(components)
@@ -279,7 +276,6 @@ def graph_index(model: MoleculeModel) -> GraphIndex:
     }
     bond_counts = [0] * len(components)
     indexed_bonds: list[tuple[int, Bond]] = []
-    attachment_inventory = alias_attachment_inventory(model)
     for bond in attachment_inventory.bonds:
         first_component = component_by_atom.get(bond.a)
         second_component = component_by_atom.get(bond.b)

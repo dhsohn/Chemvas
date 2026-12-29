@@ -117,7 +117,7 @@ def test_bonded_component_apis_precompute_bonds_and_alias_attachments_once(
     assert len(inspected) == component_count
     assert all(component.bond_count == 1 for component in inspected)
     assert all(component.formal_charge == 1 for component in inspected)
-    assert bonds.iterations == 2
+    assert bonds.iterations == 1
 
 
 @pytest.mark.parametrize(
