@@ -19,7 +19,7 @@ from chemvas.domain.atom_aliases import (
     modeled_atom_formal_charge,
 )
 
-from .cdxml_charge_edits import charge_edit_plan
+from .cdxml_charge_edits import ChargeEditPlan, charge_edit_plan
 from .cdxml_source import parse_native_xml
 from .graph import connected_atom_components
 from .marks import CHARGE_MARK_POLARITY, annotation_totals
@@ -28,6 +28,7 @@ from .state import deserialize_model_state
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
 
+    from .cdxml_source import CdxmlSource
     from .model import Bond, MoleculeModel
 
 
@@ -99,38 +100,62 @@ def document_annotations(
     native_root: ET.Element | None = None,
 ) -> dict[int, dict[str, int]]:
     """Inspect marks, optionally reusing this state's unmodified native tree."""
+    marks = _document_marks(state)
+    source = state.get("cdxml_source")
+    if not isinstance(source, Mapping):
+        return _resolve_annotations(model, marks, {}, {})
+    if native_root is None:
+        native_root = parse_native_xml(cast("str", source["xml"]))
+    plan = charge_edit_plan(state, native_root, for_write=False)
+    return _native_annotations(model, marks, source["atoms"], native_root, plan)
+
+
+def validated_native_charge_plan(
+    state: Mapping[str, object], root: ET.Element
+) -> ChargeEditPlan:
+    """Check native write constraints and model consistency before editing XML."""
+    plan = charge_edit_plan(state, root, for_write=True)
+    # A successful write plan already has the effective charges. Inspection
+    # alone also permits edits that cannot be represented on a native node.
+    source = cast("CdxmlSource", state["cdxml_source"])
+    _native_annotations(
+        document_model(state), _document_marks(state), source["atoms"], root, plan
+    )
+    return plan
+
+
+def _document_marks(state: Mapping[str, object]) -> Sequence[object]:
     marks = state.get("marks", ())
     if not isinstance(marks, Sequence) or isinstance(marks, (str, bytes)):
         raise ValueError("Invalid Chemvas document state: marks are invalid.")
+    return cast("Sequence[object]", marks)
+
+
+def _native_annotations(
+    model: MoleculeModel,
+    marks: Sequence[object],
+    native_atoms: Mapping[str, str],
+    root: ET.Element,
+    plan: ChargeEditPlan,
+) -> dict[int, dict[str, int]]:
     native_charges: dict[int, int] = {}
     native_radicals: dict[int, int] = {}
-    source = state.get("cdxml_source")
-    if isinstance(source, Mapping):
-        root = native_root
-        if root is None:
-            root = parse_native_xml(cast("str", source["xml"]))
-        plan = charge_edit_plan(state, root, for_write=False)
-        for key, charge in plan.charges.items():
-            if int(key) in model.atoms:
-                native_charges[int(key)] = charge
-        # Native symbols and atom captions are display projections. Read the
-        # multiplicity from the owning node, including when no symbol was drawn.
-        nodes = {node.get("id"): node for node in root.iter("n")}
-        for key, native in source["atoms"].items():
-            atom_id = int(key)
-            if atom_id not in model.atoms:
-                continue
-            radical = nodes[native].get("Radical")
-            if radical in ("Doublet", "2"):
-                native_radicals[atom_id] = 1
-            elif radical in ("Triplet", "3"):
-                native_radicals[atom_id] = 2
-    return _resolve_annotations(
-        model,
-        cast("Sequence[object]", marks),
-        native_charges,
-        native_radicals,
-    )
+    for key, charge in plan.charges.items():
+        if int(key) in model.atoms:
+            native_charges[int(key)] = charge
+    # Native symbols and atom captions are display projections. Read the
+    # multiplicity from the owning node, including when no symbol was drawn.
+    nodes = {node.get("id"): node for node in root.iter("n")}
+    for key, native in native_atoms.items():
+        atom_id = int(key)
+        if atom_id not in model.atoms:
+            continue
+        radical = nodes[native].get("Radical")
+        if radical in ("Doublet", "2"):
+            native_radicals[atom_id] = 1
+        elif radical in ("Triplet", "3"):
+            native_radicals[atom_id] = 2
+    return _resolve_annotations(model, marks, native_charges, native_radicals)
 
 
 def _electronic_mark_totals(
@@ -306,4 +331,5 @@ __all__ = [
     "graph_index",
     "inspect_component_inventory",
     "inspect_components",
+    "validated_native_charge_plan",
 ]

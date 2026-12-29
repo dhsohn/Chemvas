@@ -11,7 +11,6 @@ from chemvas.domain.atom_aliases import (
     AMBIGUOUS_ELEMENT_LABELS,
     ATOM_ALIAS_DEFINITIONS,
 )
-from chemvas.domain.document.cdxml_charge_edits import charge_edit_plan
 from chemvas.domain.document.cdxml_source import validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATTACHMENT_ENDPOINTS,
@@ -28,7 +27,7 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
     stereo_edit_seeds,
 )
 from chemvas.domain.document.graph import AtomComponents
-from chemvas.domain.document.inspection import document_annotations, document_model
+from chemvas.domain.document.inspection import validated_native_charge_plan
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_label_presentation import native_label_font
@@ -321,12 +320,7 @@ class _NativeWriter:
         self.source = self.state["cdxml_source"]
         self.root = validate_cdxml_source(self.source, self.state)
         self.palette = NativeColorPalette(self.root)
-        self.charge_plan = charge_edit_plan(self.state, self.root, for_write=True)
-        # Model-only charge/radical edits have no native form; the shared
-        # resolver rejects any that marks and native Charge do not match.
-        document_annotations(
-            self.state, document_model(self.state), native_root=self.root
-        )
+        self.charge_plan = validated_native_charge_plan(self.state, self.root)
         page = self.root.find("page")
         assert page is not None
         self.page = page
