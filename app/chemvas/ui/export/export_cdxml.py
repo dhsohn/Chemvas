@@ -18,6 +18,7 @@ from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache
+from itertools import combinations
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import (
@@ -1670,29 +1671,30 @@ def _check_fragment_pair_interleave(
     frag_items: dict[int, list[QGraphicsItem]],
     painted_bounds: Callable[[QGraphicsItem], QRectF],
 ) -> None:
-    # Reuse each component's list across overlapping rank ranges.
-    measured: dict[int, list[QRectF]] = {}
+    @cache
+    def bounds(component: int) -> tuple[list[QRectF], _Rect]:
+        rects = [painted_bounds(item) for item in frag_items[component]]
+        # Use both endpoints for negative Qt extents. Keep the edges directly
+        # so a large span cannot round away a narrow overlap.
+        xs = [x for rect in rects for x in (rect.left(), rect.right())]
+        ys = [y for rect in rects for y in (rect.top(), rect.bottom())]
+        return rects, (min(xs), min(ys), max(xs), max(ys))
 
-    def bounds(component: int) -> list[QRectF]:
-        if component not in measured:
-            measured[component] = [
-                painted_bounds(item) for item in frag_items.get(component, [])
-            ]
-        return measured[component]
-
-    for i, (min_i, max_i, comp_i) in enumerate(frag_ranges):
-        for min_j, max_j, comp_j in frag_ranges[i + 1 :]:
-            if min_i < max_j and min_j < max_i:
-                for bi in bounds(comp_i):
-                    for bj in bounds(comp_j):
-                        if bi.intersects(bj):
-                            raise CdxmlUnsupportedObjectError(
-                                "fragment",
-                                str(comp_i),
-                                "two fragments interleave in z-order and "
-                                "overlap spatially; CDXML cannot represent "
-                                "this stacking",
-                            )
+    for (min_i, max_i, comp_i), (min_j, max_j, comp_j) in combinations(frag_ranges, 2):
+        if min_i >= max_j or min_j >= max_i:
+            continue
+        first, (left, top, right, bottom) = bounds(comp_i)
+        second, (x1, y1, x2, y2) = bounds(comp_j)
+        if right <= x1 or x2 <= left or bottom <= y1 or y2 <= top:
+            continue
+        if any(a.intersects(b) for a in first for b in second):
+            raise CdxmlUnsupportedObjectError(
+                "fragment",
+                str(comp_i),
+                "two fragments interleave in z-order and "
+                "overlap spatially; CDXML cannot represent "
+                "this stacking",
+            )
 
 
 def _check_fragment_interleaving(

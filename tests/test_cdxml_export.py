@@ -4320,3 +4320,18 @@ def test_charge_plus_empty_corner_may_overlap_but_stroke_must_clear_atom():
         assert note_paint_scene_path(mark).intersects(box)
         with pytest.raises(CdxmlUnsupportedObjectError, match="interleaves"):
             preflight_cdxml(context, items, plan)
+
+
+@pytest.mark.parametrize("extent", [(5, 5, -4, -4), (1, 1, 4, 4)])
+def test_fragment_bounds_preserve_overlap_with_reversed_or_widely_spaced_edges(extent):
+    from PyQt6.QtCore import QRectF
+
+    from chemvas.ui.export.export_cdxml import _check_fragment_pair_interleave
+
+    first = [QRectF(*extent), QRectF(-1e18, -1e18, 1, 1)]
+    second = [QRectF(2, 2, 1, 1)]
+    assert first[0].intersects(second[0])
+    with pytest.raises(CdxmlUnsupportedObjectError, match="interleave"):
+        _check_fragment_pair_interleave(
+            [(0, 2, 0), (1, 3, 1)], {0: first, 1: second}, lambda rect: rect
+        )
