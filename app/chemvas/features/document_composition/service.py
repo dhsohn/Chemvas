@@ -31,6 +31,7 @@ from chemvas.domain.document import (
     serialize_model_state,
     serialize_settings,
 )
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.document.graph import reject_new_zero_length_bonds
 from chemvas.domain.document.inspection import (
     document_annotations,
@@ -110,7 +111,6 @@ _SHAPE_REQUIRED = frozenset(
 _SHAPE_ALLOWED = _SHAPE_REQUIRED | {"fill", "fill_alpha", "z"}
 _RING_REQUIRED = frozenset(("atom_ids", "color", "alpha"))
 _TS_BRACKET_REQUIRED = frozenset(("bracket_kind", "left", "top", "right", "bottom"))
-_DEFAULT_BOND_STYLE = {1: "single", 2: "double", 3: "triple"}
 _IMAGE_REQUIRED = frozenset(("source", "x", "y"))
 _IMAGE_ALLOWED = _IMAGE_REQUIRED | {"width", "height", "opacity", "lock_aspect", "z"}
 
@@ -776,7 +776,7 @@ def _bonds(
         if type(order) is not int or order not in VALID_BOND_ORDERS:
             raise ValueError(f"bond {index} order must be 1, 2, or 3")
         normalized_order = cast("int", order)
-        style = bond.get("style", _DEFAULT_BOND_STYLE[normalized_order])
+        style = bond.get("style", DEFAULT_BOND_STYLE_BY_ORDER[normalized_order])
         if not isinstance(style, str) or style not in VALID_BOND_STYLES:
             raise ValueError(f"bond {index} style is not supported")
         reason = incompatible_bond_style_reason(style, normalized_order)

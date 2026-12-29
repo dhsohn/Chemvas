@@ -13,9 +13,10 @@ from copy import deepcopy
 from functools import cached_property
 from html import escape
 from itertools import chain
-from typing import Any, NoReturn
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.document.cdxml_source import (
     native_bond_key,
     native_objects_with_ids,
@@ -27,6 +28,9 @@ from chemvas.features.cdxml_graphics import ChemistryGeometry
 from chemvas.features.cdxml_reference_policy import REFERENCE_KEYS
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import style_for_recorded_double_position
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # Connectivity is projected to ordinary editable strokes. The original
 # order string remains authoritative for native display and serialization.
@@ -370,8 +374,8 @@ class PreservingImporter:
             self.unsupported(e, "bond order")
         order = orders[native_order]
         display = e.get("Display", "Solid")
-        styles = {
-            "Solid": {1: "single", 2: "double", 3: "triple"},
+        styles: dict[str, Mapping[int, str]] = {
+            "Solid": DEFAULT_BOND_STYLE_BY_ORDER,
             "WedgeBegin": {1: "wedge"},
             "WedgeEnd": {1: "wedge"},
             "WedgedHashBegin": {1: "hash"},

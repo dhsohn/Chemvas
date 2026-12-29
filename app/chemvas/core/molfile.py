@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import AMBIGUOUS_ELEMENT_LABELS, ATOM_ALIAS_DEFINITIONS
 from chemvas.domain.document import Bond, MoleculeModel
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ELEMENT_SYMBOLS
 
 if TYPE_CHECKING:
@@ -32,7 +33,6 @@ _STEREO_BY_STYLE = {"wedge": 1, "hash": 6, "double_either": 3}
 # Import-side inverses. A plain bond takes the canvas style that matches its
 # order; stereo flags map back to the styles the writer encodes.
 _STYLE_BY_STEREO = {stereo: style for style, stereo in _STEREO_BY_STYLE.items()}
-_STYLE_BY_ORDER = {1: "single", 2: "double", 3: "triple"}
 
 # MDL radical codes -> unpaired electron counts. Code 1 is a singlet and cannot
 # be represented by the current annotation model without losing multiplicity.
@@ -596,7 +596,7 @@ def _parse_bond_line(
     end = _parse_bond_atom_index(line[3:6], line_number, atom_count)
     order = _parse_bond_field(line[6:9], line_number, "order")
     stereo = _parse_bond_field(line[9:12], line_number, "stereo flag")
-    if order not in _STYLE_BY_ORDER:
+    if order not in DEFAULT_BOND_STYLE_BY_ORDER:
         raise MolfileParseError(
             f"Cannot import MOL: bond line {line_number} has unsupported bond "
             f"order {order}; Chemvas supports orders 1, 2, and 3."
@@ -619,7 +619,7 @@ def _parse_bond_line(
             f"{order}; stereo bonds must be single."
         )
     _reject_unsupported_bond_fields(line, line_number)
-    style = _STYLE_BY_STEREO.get(stereo, _STYLE_BY_ORDER[order])
+    style = _STYLE_BY_STEREO.get(stereo, DEFAULT_BOND_STYLE_BY_ORDER[order])
     return begin - 1, end - 1, order, style
 
 

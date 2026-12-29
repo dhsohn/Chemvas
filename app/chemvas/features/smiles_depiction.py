@@ -13,6 +13,7 @@ from dataclasses import dataclass, replace
 from typing import TYPE_CHECKING, Any
 
 from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.domain.points import point_bounds
@@ -510,7 +511,7 @@ def _depiction(
         valences[begin] += order
         valences[end] += order
         direction = bond.GetBondDir()
-        style = {1: "single", 2: "double", 3: "triple"}[order]
+        style = DEFAULT_BOND_STYLE_BY_ORDER[order]
         if order == 1 and direction == Chem.BondDir.BEGINWEDGE:
             style = "wedge"
         elif order == 1 and direction == Chem.BondDir.BEGINDASH:
