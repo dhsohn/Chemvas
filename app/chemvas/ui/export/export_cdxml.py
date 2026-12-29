@@ -1578,17 +1578,11 @@ def _preflight_roles(
 # ── Fragment interleaving check ─────────────────────────────────────
 
 
-def _atom_scene_rank_map(
-    context: SceneRenderContext, scene_rank: Mapping[int, int]
-) -> dict[int, int]:
-    atom_rank_map: dict[int, int] = {}
-    for item in context.scene.items():
-        if item.data(0) == "atom":
-            aid = item.data(1)
-            if isinstance(aid, int):
-                atom_rank_map[aid] = scene_rank.get(id(item), 0)
-
-    return atom_rank_map
+@dataclass(frozen=True)
+class _FragmentPaintOrder:
+    scene_rank: dict[int, int]
+    item_ranks: dict[tuple[str, int], list[int]]
+    anchor_ranks: dict[int, int]
 
 
 def _check_item_fragment_interleave(
@@ -1706,29 +1700,42 @@ def _check_fragment_interleaving(
     export_items: list[QGraphicsItem],
     export_set: set[QGraphicsItem],
     layout: _CdxmlCaptionExportLayout,
-) -> None:
+) -> _FragmentPaintOrder:
     from PyQt6.QtCore import Qt as QtCore_Qt
 
     model = context.model
     documentary_bond_ids = layout.documentary_bond_ids
-    components = layout.components
     atom_to_comp = layout.atom_to_comp
 
+    scene_order = context.scene.items(QtCore_Qt.SortOrder.AscendingOrder)
+    scene_pos = {id(item): rank for rank, item in enumerate(scene_order)}
+    item_ranks: dict[tuple[str, int], list[int]] = {}
     frag_items: dict[int, list[QGraphicsItem]] = {}
-    for item in context.scene.items():
+    atom_ranks: dict[int, int] = {}
+    # Preserve topmost-first fragment checks and the lowest rank per atom.
+    for item in reversed(scene_order):
         role = item.data(0)
+        if role not in ("atom", "bond"):
+            continue
+        key = item.data(1)
+        if not isinstance(key, int):
+            continue
+        rank = scene_pos[id(item)]
+        item_ranks.setdefault((role, key), []).append(rank)
         if role == "atom":
-            aid = item.data(1)
-            if isinstance(aid, int) and aid in atom_to_comp:
-                frag_items.setdefault(atom_to_comp[aid], []).append(item)
-        elif role == "bond":
-            bid = item.data(1)
-            if isinstance(bid, int) and bid in documentary_bond_ids:
-                continue
-            if isinstance(bid, int) and 0 <= bid < len(model.bonds):
-                bond = model.bonds[bid]
-                if bond is not None and bond.a in atom_to_comp:
-                    frag_items.setdefault(atom_to_comp[bond.a], []).append(item)
+            atom_ranks[key] = rank
+            if key in atom_to_comp:
+                frag_items.setdefault(atom_to_comp[key], []).append(item)
+        elif key not in documentary_bond_ids and 0 <= key < len(model.bonds):
+            bond = model.bonds[key]
+            if bond is not None and bond.a in atom_to_comp:
+                frag_items.setdefault(atom_to_comp[bond.a], []).append(item)
+
+    anchor_ranks = {
+        index: max(atom_ranks.get(aid, 0) for aid in component)
+        for index, component in enumerate(layout.components)
+    }
+    order = _FragmentPaintOrder(scene_pos, item_ranks, anchor_ranks)
 
     # Attach every mark before checking any of them against its siblings.
     attached_marks: list[tuple[QGraphicsItem, int, int, int]] = []
@@ -1744,7 +1751,7 @@ def _check_fragment_interleaving(
             attached_marks.append((item, owner, mark_comp_idx, sign))
 
     if not frag_items:
-        return
+        return order
 
     # Reuse painted bounds only within this read of the scene.
     painted_bounds = cache(_painted_bounds)
@@ -1774,20 +1781,12 @@ def _check_fragment_interleaving(
                     "mark ink interleaves with fragment paint; child objecttag has no independently proved paint order",
                 )
 
-    scene_order = list(context.scene.items(QtCore_Qt.SortOrder.AscendingOrder))
-    scene_pos = {id(it): i for i, it in enumerate(scene_order)}
-
     frag_ranges: list[tuple[int, int, int]] = []
     for comp_idx, items_list in frag_items.items():
         ranks = [scene_pos.get(id(it), 0) for it in items_list]
         if ranks:
             frag_ranges.append((min(ranks), max(ranks), comp_idx))
 
-    atom_ranks = _atom_scene_rank_map(context, scene_pos)
-    frag_anchor_ranks = {
-        index: max(atom_ranks.get(aid, 0) for aid in component)
-        for index, component in enumerate(components)
-    }
     _check_item_fragment_interleave(
         export_items,
         frag_ranges,
@@ -1795,13 +1794,14 @@ def _check_fragment_interleaving(
         scene_pos,
         export_set,
         _ts_bracket_reach(context, export_items),
-        frag_anchor_ranks,
+        anchor_ranks,
         charge_ink,
         painted_bounds,
         documentary_bond_ids=documentary_bond_ids,
         documentary_caption_aryl_ids=layout.caption_aryl_ids,
     )
     _check_fragment_pair_interleave(frag_ranges, frag_items, painted_bounds)
+    return order
 
 
 def _chemvas_objecttag_name(suffix: str) -> str:
@@ -2334,18 +2334,6 @@ _Z_TAGS = frozenset({"n", "b", "t", "graphic", "arrow"})
 _Z_MAX = 32767  # INT16
 
 
-def _fragment_item_ranks(
-    context: SceneRenderContext, scene_rank: dict[int, int]
-) -> dict[tuple[str, int], list[int]]:
-    ranks: dict[tuple[str, int], list[int]] = {}
-    for item in context.scene.items():
-        role = item.data(0)
-        key = item.data(1)
-        if role in ("atom", "bond") and isinstance(key, int):
-            ranks.setdefault((role, key), []).append(scene_rank.get(id(item), 0))
-    return ranks
-
-
 def _paint_range(
     item_ranks: dict[tuple[str, int], list[int]], role: str, object_id: int
 ) -> tuple[int, int]:
@@ -2417,17 +2405,15 @@ def _serialize_fragments(
     ox: float,
     oy: float,
     context: SceneRenderContext,
-    scene_rank: dict[int, int],
+    order: _FragmentPaintOrder,
     label_plans: Mapping[int, _LabelPlan],
     paint_ranges: dict[int, tuple[int, int]] | None = None,
     attached_marks: Mapping[int, list[QGraphicsTextItem]] | None = None,
 ) -> list[tuple[int, ET.Element]]:
     atom_cdxml_ids: dict[int, int] = {}
-    item_ranks = _fragment_item_ranks(context, scene_rank)
+    item_ranks = order.item_ranks
     if paint_ranges is None:
         paint_ranges = {}
-
-    atom_rank_map = _atom_scene_rank_map(context, scene_rank)
 
     result: list[tuple[int, ET.Element]] = []
 
@@ -2445,7 +2431,7 @@ def _serialize_fragments(
         frag = ET.Element("fragment")
         frag.set("id", str(frag_cdxml_id))
 
-        frag_rank = max(atom_rank_map.get(aid, 0) for aid in component)
+        frag_rank = order.anchor_ranks[index]
 
         for atom_id in component:
             atom = model.atoms[atom_id]
@@ -2620,8 +2606,6 @@ def serialize_cdxml(
     """
     _check_background(background)
 
-    from PyQt6.QtCore import Qt as QtCore_Qt
-
     s = _uniform_scale(plan)
     ox, oy = plan.source_x, plan.source_y
 
@@ -2632,12 +2616,6 @@ def serialize_cdxml(
     model = context.model
     export_items = export_item_closure(list(items))
     export_set = set(export_items)
-
-    scene_rank: dict[int, int] = {}
-    for rank, scene_item in enumerate(
-        context.scene.items(QtCore_Qt.SortOrder.AscendingOrder)
-    ):
-        scene_rank[id(scene_item)] = rank
 
     atom_ids_in_export = visible_atom_ids(export_items)
     label_plans = dict(_export_label_plans(context, atom_ids_in_export, label_bindings))
@@ -2651,7 +2629,10 @@ def serialize_cdxml(
     attached_marks = _validated_attached_marks(
         context, export_items, export_layout.chemical_atom_ids
     )
-    _check_fragment_interleaving(context, export_items, export_set, export_layout)
+    order = _check_fragment_interleaving(
+        context, export_items, export_set, export_layout
+    )
+    scene_rank = order.scene_rank
     contact_by_bond = {
         contact.bond_id: contact for contact in export_layout.authorized_contacts
     }
@@ -2705,7 +2686,7 @@ def serialize_cdxml(
         ox,
         oy,
         context,
-        scene_rank,
+        order,
         label_plans,
         paint_ranges,
         attached_marks=attached_marks,
