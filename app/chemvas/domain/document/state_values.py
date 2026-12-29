@@ -37,7 +37,7 @@ def model_bond_pairs(model: MoleculeModel) -> set[tuple[int, int]]:
 
 def ring_atom_ids_form_cycle(
     ring_atom_ids: Collection[int],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
 ) -> bool:
     """Public wrapper of the ring-cycle rule used by document validation.

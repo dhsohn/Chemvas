@@ -233,7 +233,7 @@ def snapshot_ring_fills(canvas) -> list[dict]:
     if not document.order:
         return []
     model = canvas.model
-    atom_ids = set(model.atoms)
+    atom_ids = model.atoms.keys()
     bond_pairs = model_bond_pairs(model)
     ring_fills: list[dict] = []
     for record_id in document.order:
