@@ -151,6 +151,35 @@ def test_bond_lookup_preserves_fast_indexed_path_for_valid_entries() -> None:
     )
 
 
+def test_skipping_only_shared_bond_preserves_indexes_and_repair_mode():
+    index = {1: {0}, 2: {0}}
+    bonds = [_bond(1, 2), _bond(2, 1)]
+    assert (
+        bond_id_between_indexed_atoms(
+            index,
+            _BondsThatMustNotBeScanned(),
+            1,
+            2,
+            bond_for_id=bonds.__getitem__,
+            skip_bond_id=0,
+        )
+        is None
+    )
+    assert (
+        bond_id_between_indexed_atoms(
+            index,
+            bonds,
+            1,
+            2,
+            bond_for_id=bonds.__getitem__,
+            skip_bond_id=0,
+            scan_index_misses=True,
+        )
+        == 1
+    )
+    assert index == {1: {0}, 2: {0}}
+
+
 def test_bond_lookup_scans_stale_disjoint_entries_only_in_repair_mode() -> None:
     bonds = [_bond(1, 3), _bond(2, 4), _bond(1, 2)]
     atom_bond_ids = {1: {0}, 2: {1}, 3: {0}, 4: {1}}
