@@ -218,22 +218,30 @@ def test_batch_placement_reuses_rings_and_restarts_directions_per_atom(monkeypat
         for atom_id in model.atoms
     }
     searches = 0
+    scans = 0
+    adjacency = annotation_marks.adjacency_for_bonds
     find_rings = annotation_marks.find_rings
+
+    def count_scans(bonds):
+        nonlocal scans
+        scans += 1
+        return adjacency(bonds)
 
     def count_searches(bonds):
         nonlocal searches
         searches += 1
         return find_rings(bonds)
 
+    monkeypatch.setattr(annotation_marks, "adjacency_for_bonds", count_scans)
     monkeypatch.setattr(annotation_marks, "find_rings", count_searches)
     placement = AnnotationMarkPlacement(model)
     assert list(placement.marks_for_atom(0, {})) == []
-    assert searches == 0
+    assert searches == scans == 0
     annotation = {"formal_charge": -7, "radical_electrons": 3}
     for atom_id, marks in expected.items():
         assert list(placement.marks_for_atom(atom_id, annotation)) == marks
         assert marks[8][1] == marks[0][1]
-    assert searches == 1
+    assert searches == scans == 1
 
 
 @pytest.mark.parametrize(

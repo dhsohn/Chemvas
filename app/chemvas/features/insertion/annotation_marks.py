@@ -6,7 +6,7 @@ from itertools import cycle, islice
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document.marks import normalized_atom_annotation
-from chemvas.features.graph import find_rings
+from chemvas.features.graph import adjacency_for_bonds, find_rings
 
 if TYPE_CHECKING:
     from collections.abc import Iterator, Mapping
@@ -80,10 +80,14 @@ _DIRECTIONS = (
 
 
 class AnnotationMarkPlacement:
-    """Share ring discovery within one placement pass over an unchanged model."""
+    """Share neighbors and rings within one placement pass over an unchanged model."""
 
     def __init__(self, model: MoleculeModel) -> None:
         self._model = model
+
+    @cached_property
+    def _neighbors(self) -> dict[int, set[int]]:
+        return adjacency_for_bonds(self._model.bonds)
 
     @cached_property
     def _rings_by_atom(self) -> dict[int, list[list[int]]]:
@@ -105,10 +109,8 @@ class AnnotationMarkPlacement:
         candidates = list(_DIRECTIONS)
         atom = model.atoms[atom_id]
         occupied = []
-        for bond in model.bonds:
-            if bond is None or atom_id not in (bond.a, bond.b):
-                continue
-            neighbor = model.atoms.get(bond.b if bond.a == atom_id else bond.a)
+        for neighbor_id in self._neighbors.get(atom_id, ()):
+            neighbor = model.atoms.get(neighbor_id)
             if neighbor is None:
                 continue
             dx, dy = neighbor.x - atom.x, neighbor.y - atom.y
