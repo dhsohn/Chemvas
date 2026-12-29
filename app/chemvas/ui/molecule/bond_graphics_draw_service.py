@@ -3,6 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from chemvas.features.graph import bond_matches_atoms
 from chemvas.features.rendering import (
     BOLD_BOND_STYLES,
     is_bold_double_bond_style,
@@ -117,7 +118,7 @@ class BondGraphicsDrawService:
             neighbor = self.context.model.bond_for_id(bond_id)
             if neighbor is None or neighbor.style not in BOLD_BOND_STYLES:
                 continue
-            if {neighbor.a, neighbor.b} == {vertex_id, other_id}:
+            if bond_matches_atoms(neighbor, vertex_id, other_id):
                 continue
             far_id = neighbor.b if neighbor.a == vertex_id else neighbor.a
             far = self.context.model.atoms.get(far_id)
@@ -129,21 +130,29 @@ class BondGraphicsDrawService:
             score = -(ax * fdx / flen + ay * fdy / flen)
             if score > best_score:
                 best_score = score
-                best = neighbor
-        return best
+                best = neighbor, far
+        if best is None:
+            return None
+        neighbor, far = best
+        if neighbor.a == vertex_id:
+            return neighbor, vertex, far
+        if neighbor.b == vertex_id:
+            return neighbor, far, vertex
+        # A stale adjacency entry can point to an unrelated bond.
+        other = self.context.model.atoms.get(neighbor.b)
+        return (neighbor, far, other) if other is not None else None
 
     def _miter_corners(
         self, vx, vy, nx, ny, outer_off, dx, dy, vertex_id, other_id, bold_width
     ) -> tuple[QPointF, QPointF]:
         """Resolve the adjoining strip once for both corners at this vertex."""
-        neighbor = self._bold_neighbor(vertex_id, other_id, dx, dy)
-        nb_a = self.context.model.atoms.get(neighbor.a) if neighbor else None
-        nb_b = self.context.model.atoms.get(neighbor.b) if neighbor else None
-        if nb_a is None or nb_b is None:
+        match = self._bold_neighbor(vertex_id, other_id, dx, dy)
+        if match is None:
             return (
                 self.point_factory(vx + nx * outer_off, vy + ny * outer_off),
                 self.point_factory(vx - nx * outer_off, vy - ny * outer_off),
             )
+        neighbor, nb_a, nb_b = match
         nbnx, nbny = self._bold_strip_normal(neighbor, nb_a, nb_b)
         far = nb_b if neighbor.a == vertex_id else nb_a
         fx, fy = far.x - vx, far.y - vy
