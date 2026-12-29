@@ -22,7 +22,8 @@ from .cdxml_stereo_descriptors import (
     ENHANCED_STEREO,
     OUTER_ATOM_ATTRIBUTES,
 )
-from .state_values import _is_number
+from .graph import AtomComponents
+from .state_values import _is_number, bond_pair_key
 
 
 def _require(condition: bool) -> None:
@@ -441,25 +442,24 @@ def _validate_definition(definition: Any) -> None:
             port = i
     if port is None:
         raise ValueError("Invalid native clipboard structure.")
-    neighbors: list[set[int]] = [set() for _ in nodes]
+    components = AtomComponents(range(len(nodes)))
+    pairs: set[tuple[int, int]] = set()
+    port_degree = 0
     for edge in edges:
         _require(isinstance(edge, list) and len(edge) == 3)
         a, b, token = edge
         _require(all(type(v) is int and 0 <= v < len(nodes) for v in (a, b)))
+        pair = bond_pair_key(a, b)
         _require(
-            a != b and b not in neighbors[a] and token in ("1", "2", "3", "1.5", "2.5")
+            a != b and pair not in pairs and token in ("1", "2", "3", "1.5", "2.5")
         )
-        neighbors[a].add(b)
-        neighbors[b].add(a)
-    _require(len(neighbors[port]) == 1)
-    seen = {port}
-    pending = [port]
-    while pending:
-        for neighbor in neighbors[pending.pop()]:
-            if neighbor not in seen:
-                pending.append(neighbor)
-                seen.add(neighbor)
-    _require(len(seen) == len(nodes))
+        pairs.add(pair)
+        components.join(a, b)
+        if port in pair:
+            port_degree += 1
+    _require(port_degree == 1)
+    root = components.root(port)
+    _require(all(components.root(node_id) == root for node_id in components.atom_ids))
 
     if "node_attributes" in definition:
         _definition_attributes(
