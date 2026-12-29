@@ -256,31 +256,40 @@ _SEPARATE = {
 }
 
 
+_NODE_GEOMETRY = (
+    ("BoundingBox", 4),
+    ("Center3D", 3),
+    ("MajorAxisEnd3D", 3),
+    ("MinorAxisEnd3D", 3),
+)
+
+
 def validate_chemistry(
     source: _Scene, x: ET.Element, measured: _Scene, y: ET.Element
 ) -> None:
     defaults = _DEFAULTS[x.tag]
-    fields = (x.attrib.keys() | y.attrib.keys()) - _SEPARATE
     if x.tag == "n":
-        fields.discard("NumHydrogens")
         if not _same_hydrogens(source, x, measured, y):
             raise ValueError("CDXML consumer reference changed hydrogen count")
         if "p" in x.attrib or "p" in y.attrib:
             _compare_points(x.get("p", ""), y.get("p", ""), 2, "n geometry")
-        for key, count in (
-            ("BoundingBox", 4),
-            ("Center3D", 3),
-            ("MajorAxisEnd3D", 3),
-            ("MinorAxisEnd3D", 3),
-        ):
-            fields.discard(key)
+        for key, count in _NODE_GEOMETRY:
             if key in x.attrib:
                 _compare_points(x.attrib[key], y.get(key, ""), count, "n geometry")
-    if x.tag in {"fragment", "b"}:
+    elif x.tag == "b":
+        _validate_bond_spacing(source, x, measured, y)
+
+    # Identical records still require numeric and inherited spacing checks.
+    if x.attrib == y.attrib:
+        return
+    fields = (x.attrib.keys() | y.attrib.keys()) - _SEPARATE
+    if x.tag == "n":
+        fields.discard("NumHydrogens")
+        for key, _ in _NODE_GEOMETRY:
+            fields.discard(key)
+    else:
         # Both forms are compared at each bond after inheritance.
         fields -= {"BondSpacing", "BondSpacingAbs"}
-    if x.tag == "b":
-        _validate_bond_spacing(source, x, measured, y)
     for key in fields:
         default = defaults.get(key)
         if x.get(key, default) != y.get(key, default):
