@@ -418,21 +418,6 @@ class BondLineGeometryService:
             values.append((px - ax, py - ay))
         return tuple(values)
 
-    def _stroke_endpoint_cotangent(
-        self,
-        atom_id: int | None,
-        other_id: int | None,
-        vx: float,
-        vy: float,
-        nx: float,
-        ny: float,
-    ) -> float:
-        return miter_cotangent(
-            (vx, vy),
-            (nx, ny),
-            self._neighbor_vectors(atom_id, other_id, on_vertex=True),
-        )
-
     def native_double_segments(
         self, x1, y1, x2, y2, *, style, normal, a_id=None, b_id=None
     ):
@@ -456,7 +441,8 @@ class BondLineGeometryService:
         """Paint the native flat inset and bounded primary-axis end mitres."""
         x1, y1, x2, y2 = segment
         dx, dy = b.x - a.x, b.y - a.y
-        length = math.hypot(dx, dy) or 1.0
+        axis_length = math.hypot(dx, dy)
+        length = axis_length or 1.0
         stroke_dx, stroke_dy = x2 - x1, y2 - y1
         stroke_length = math.hypot(stroke_dx, stroke_dy)
         nx, ny = (
@@ -465,16 +451,20 @@ class BondLineGeometryService:
             else (-dy / length, dx / length)
         )
         half = self.context.renderer.bond_line_width() / 2.0
-        on_axis = abs((x1 - a.x) * nx + (y1 - a.y) * ny) < 1e-7
+        can_miter = axis_length > 1e-9 and abs((x1 - a.x) * nx + (y1 - a.y) * ny) < 1e-7
         max_shift = min(6.0 * half, 0.45 * length)
         cot_a = (
-            self._stroke_endpoint_cotangent(a_id, b_id, dx, dy, nx, ny)
-            if on_axis and math.hypot(x1 - a.x, y1 - a.y) < 1e-7
+            miter_cotangent(
+                (dx, dy), (nx, ny), self._neighbor_vectors(a_id, b_id, on_vertex=True)
+            )
+            if can_miter and math.hypot(x1 - a.x, y1 - a.y) < 1e-7
             else 0.0
         )
         cot_b = (
-            self._stroke_endpoint_cotangent(b_id, a_id, -dx, -dy, nx, ny)
-            if on_axis and math.hypot(x2 - b.x, y2 - b.y) < 1e-7
+            miter_cotangent(
+                (-dx, -dy), (nx, ny), self._neighbor_vectors(b_id, a_id, on_vertex=True)
+            )
+            if can_miter and math.hypot(x2 - b.x, y2 - b.y) < 1e-7
             else 0.0
         )
         ux, uy = dx / length, dy / length
