@@ -79,26 +79,27 @@ def enhanced_group(attrs: dict[str, Any]) -> tuple[str, int] | None:
     return kind, int(group)
 
 
-def _attributes(
-    records: Any, targets: dict[str, Any], allowed: tuple[str, ...]
+def _validate_stereo_attribute(name: str, value: Any, allowed: tuple[str, ...]) -> None:
+    _require(name in allowed)
+    if name == "NumHydrogens":
+        _require(type(value) is int and 0 <= value <= 255)
+        return
+    letters = (
+        ("N", "U", "R", "S", "r", "s", "u")
+        if "AS" in allowed
+        else ("N", "U", "E", "Z", "e", "z", "u")
+    )
+    _require(isinstance(value, str) and value in letters)
+
+
+def _definition_attributes(
+    records: Any, targets: set[str], allowed: tuple[str, ...]
 ) -> None:
     _require(isinstance(records, dict) and bool(records))
     for key, attrs in records.items():
         _require(key in targets and isinstance(attrs, dict) and bool(attrs))
         for name, value in attrs.items():
-            _require(name in allowed)
-            if name == "NumHydrogens":
-                _require(type(value) is int and 0 <= value <= 255)
-            else:
-                _require(
-                    isinstance(value, str)
-                    and value
-                    in (
-                        ("N", "U", "R", "S", "r", "s", "u")
-                        if "AS" in allowed
-                        else ("N", "U", "E", "Z", "e", "z", "u")
-                    )
-                )
+            _validate_stereo_attribute(name, value, allowed)
 
 
 _GEOMETRIES = {
@@ -211,15 +212,12 @@ def _bond_attributes(records: Any, bonds: dict[str, Any], degree: Counter[int]) 
                 _require(other["a"] in (a, b) or other["b"] in (a, b))
                 _require(ref not in seen)
                 seen.add(ref)
-        if stereo:
-            _attributes({key: stereo}, bonds, BOND_STEREO_DESCRIPTORS)
+        for name, value in stereo.items():
+            _validate_stereo_attribute(name, value, BOND_STEREO_DESCRIPTORS)
 
 
-def _validate_stored_atom_attributes(
-    key: str, attrs: dict[str, Any], atoms: dict[str, Any]
-) -> None:
+def _validate_stored_atom_attributes(attrs: dict[str, Any]) -> None:
     """Stereo letters and hydrogen counts stay separate from query tokens."""
-    rest: dict[str, Any] = {}
     for name, value in attrs.items():
         if name in ("trailing_label", "plain_label"):
             _require(value is True)
@@ -243,9 +241,7 @@ def _validate_stored_atom_attributes(
         elif name in ATOM_QUERY_VALUES:
             _require(isinstance(value, str) and value in ATOM_QUERY_VALUES[name])
         else:
-            rest[name] = value
-    if rest:
-        _attributes({key: rest}, atoms, OUTER_ATOM_ATTRIBUTES)
+            _validate_stereo_attribute(name, value, OUTER_ATOM_ATTRIBUTES)
 
 
 def validate_clipboard_structure(payload: Any) -> None:
@@ -377,7 +373,7 @@ def validate_clipboard_structure(payload: Any) -> None:
                 )
                 attrs = {k: v for k, v in attrs.items() if k not in ENHANCED_STEREO}
             if attrs:
-                _validate_stored_atom_attributes(key, attrs, atoms)
+                _validate_stored_atom_attributes(attrs)
     if "bond_attributes" in data:
         _bond_attributes(data["bond_attributes"], bonds, degree)
     for key, definition in definitions.items():
@@ -429,14 +425,14 @@ def validate_clipboard_structure(payload: Any) -> None:
         _require(len(seen) == len(nodes))
 
         if "node_attributes" in definition:
-            _attributes(
+            _definition_attributes(
                 definition["node_attributes"],
-                {str(i): n for i, n in enumerate(nodes) if n[2]},
+                {str(i) for i, n in enumerate(nodes) if n[2]},
                 ATOM_STEREO_DESCRIPTORS,
             )
         if "edge_attributes" in definition:
-            _attributes(
+            _definition_attributes(
                 definition["edge_attributes"],
-                {str(i): e for i, e in enumerate(edges)},
+                {str(i) for i in range(len(edges))},
                 BOND_STEREO_DESCRIPTORS,
             )
