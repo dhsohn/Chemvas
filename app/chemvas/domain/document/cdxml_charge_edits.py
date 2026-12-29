@@ -14,6 +14,7 @@ from __future__ import annotations
 import re
 from collections.abc import Mapping
 from dataclasses import dataclass
+from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
 from .cdxml_stereo_descriptors import has_native_radical
@@ -57,11 +58,6 @@ def charge_edit_plan(
         if "id" in e.attrib and e.tag not in {"font", "objecttag"}
     }
     native_atoms: Mapping[str, str] = source["atoms"]
-    atom_keys = {native: str(key) for key, native in native_atoms.items()}
-    atoms = {str(k): v for k, v in state["model"]["atoms"].items()}
-    annotations = {
-        str(k): v for k, v in (state["model"].get("atom_annotations") or {}).items()
-    }
     represents: dict[str, int] = {}
     for reference in root.iter("represent"):
         target = reference.get("object")
@@ -73,48 +69,18 @@ def charge_edit_plan(
         if "Charge" in byid[native].attrib
     }
 
-    images = state.get("images", [])
-    bindings = source.get("items", {}).get("images", [None] * len(images))
-    current = {
-        identity
-        for identity, _ in zip(bindings, images, strict=True)
-        if identity is not None
-    }
-    deleted: dict[str, str] = {}
-    for identity in source.get("baseline_items", {}).get("images", []):
-        if identity is None or identity in current:
-            continue
-        graphic = byid[identity]
-        if graphic.find(".//represent") is None:
-            continue
-        represent = graphic.find("represent")
-        target = represent.get("object", "") if represent is not None else ""
-        key = atom_keys.get(target)
-        node = byid.get(target)
-        if (
-            represent is None
-            or graphic.tag != "graphic"
-            or graphic.get("GraphicType") != "Symbol"
-            or graphic.get("SymbolType") not in _SYMBOL_CHARGES
-            or list(graphic.iter()) != [graphic, represent]
-            or represent.get("attribute") != "Charge"
-            or key is None
-            or node is None
-            or represents[target] != 1
-            or not _plain_atom(node)
-            or has_native_radical(node)
-            or int(node.get("Charge", "0"))
-            != _SYMBOL_CHARGES[graphic.attrib["SymbolType"]]
-        ):
-            raise ValueError(
-                "Deleting a native chemical annotation requires updating its atom property; the file was not replaced."
-            )
-        deleted[identity] = key
-
+    deleted = _deleted_charge_graphics(state, byid, represents)
     marks = state.get("marks", [])
+    atoms = (
+        {str(k): v for k, v in state["model"]["atoms"].items()}
+        if marks or deleted
+        else {}
+    )
     marked: dict[str, list[int]] = {}
     for identity, mark in zip(
-        source.get("items", {}).get("marks", [None] * len(marks)), marks, strict=True
+        source.get("items", {}).get("marks", repeat(None, len(marks))),
+        marks,
+        strict=True,
     ):
         if identity is not None or not isinstance(mark, Mapping):
             continue
@@ -128,6 +94,12 @@ def charge_edit_plan(
             raise ValueError("Invalid Chemvas document state: mark atom is invalid.")
         marked.setdefault(key, []).append(CHARGE_MARK_POLARITY[kind])
 
+    if not marked and not deleted:
+        return ChargeEditPlan(charges, {}, frozenset())
+
+    annotations = {
+        str(k): v for k, v in (state["model"].get("atom_annotations") or {}).items()
+    }
     cleared = set(deleted.values())
     edits: dict[str, int] = {}
     for key in sorted(cleared | set(marked)):
@@ -181,6 +153,56 @@ def charge_edit_plan(
         else:
             charges.pop(key, None)
     return ChargeEditPlan(charges, edits, frozenset(deleted))
+
+
+def _deleted_charge_graphics(
+    state: Mapping[str, Any],
+    byid: Mapping[str, ET.Element],
+    represents: Mapping[str, int],
+) -> dict[str, str]:
+    """Resolve removed native symbols to their model atoms before applying marks."""
+    source = state["cdxml_source"]
+    images = state.get("images", [])
+    bindings = source.get("items", {}).get("images", repeat(None, len(images)))
+    current = {
+        identity
+        for identity, _ in zip(bindings, images, strict=True)
+        if identity is not None
+    }
+    deleted: dict[str, str] = {}
+    atom_keys: dict[str, str] | None = None
+    for identity in source.get("baseline_items", {}).get("images", []):
+        if identity is None or identity in current:
+            continue
+        graphic = byid[identity]
+        if graphic.find(".//represent") is None:
+            continue
+        represent = graphic.find("represent")
+        target = represent.get("object", "") if represent is not None else ""
+        if atom_keys is None:
+            atom_keys = {native: str(key) for key, native in source["atoms"].items()}
+        key = atom_keys.get(target)
+        node = byid.get(target)
+        if (
+            represent is None
+            or graphic.tag != "graphic"
+            or graphic.get("GraphicType") != "Symbol"
+            or graphic.get("SymbolType") not in _SYMBOL_CHARGES
+            or list(graphic.iter()) != [graphic, represent]
+            or represent.get("attribute") != "Charge"
+            or key is None
+            or node is None
+            or represents[target] != 1
+            or not _plain_atom(node)
+            or has_native_radical(node)
+            or int(node.get("Charge", "0"))
+            != _SYMBOL_CHARGES[graphic.attrib["SymbolType"]]
+        ):
+            raise ValueError(
+                "Deleting a native chemical annotation requires updating its atom property; the file was not replaced."
+            )
+        deleted[identity] = key
+    return deleted
 
 
 def _plain_atom(node: ET.Element) -> bool:
