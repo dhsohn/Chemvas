@@ -215,6 +215,17 @@ def test_combined_budget_is_checked_before_decoding_any_image(
         validate_image_states([image])
 
 
+@pytest.mark.parametrize("changes", [{"opacity": 2}, {"pixel_width": 9}, {"width": 0}])
+def test_verified_source_does_not_exempt_changed_image_fields(changes):
+    image = image_state_from_bytes(_raster())
+    validate_image_states([image])
+    changed = image | changes
+    with pytest.raises(ValueError):
+        validate_image_state(changed)
+    with pytest.raises(ValueError):
+        validate_image_states([image, changed])
+
+
 def test_unknown_group_image_reference_is_rejected() -> None:
     canvas = _canvas()
     canvas["images"] = [image_state_from_bytes(_raster())]
