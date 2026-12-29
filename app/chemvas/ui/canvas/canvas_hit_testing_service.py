@@ -13,7 +13,6 @@ from chemvas.features.selection import (
     AtomHitCandidate,
     BondHitCandidate,
     StructureHit,
-    bond_pick_candidates,
     build_cached_bond_grid,
     distance_point_to_segment,
     grid_candidates,
@@ -410,13 +409,15 @@ class CanvasHitTestingService:
         cell_size = spatial_cell_size_or_for(self.canvas, self.grid_cell_size())
         if cell_size <= 0:
             return None
-        grid = self.canvas.runtime_state.spatial_index_state.bond_grid
-        if grid is None:
-            candidates = bond_pick_candidates(
+        index = self.canvas.runtime_state.spatial_index_state
+        if index.local_bonds is not None:
+            candidates = index.local_bonds.candidates(
                 self.canvas.model, pos.x(), pos.y(), max_dist, cell_size
             )
         else:
-            candidates = grid_candidates(grid, pos.x(), pos.y(), max_dist, cell_size)
+            candidates = grid_candidates(
+                index.bond_grid, pos.x(), pos.y(), max_dist, cell_size
+            )
         return nearest_bond_id(self.canvas.model, candidates, pos, max_dist)
 
     distance_point_to_segment = staticmethod(distance_point_to_segment)

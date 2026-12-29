@@ -271,6 +271,25 @@ def _grid_candidates(grid: Any, bounds: tuple[int, int, int, int]) -> Iterable[i
     )
 
 
+class BondPickCache:
+    """Retain one local candidate list for a single spatial index generation."""
+
+    def __init__(self) -> None:
+        self._bounds: tuple[int, int, int, int] | None = None
+        self._ids: tuple[int, ...] = ()
+
+    def candidates(
+        self, model: Any, x: float, y: float, max_dist: float, cell_size: float
+    ) -> Iterable[int]:
+        bounds = _pick_bounds(x, y, max_dist, cell_size)
+        if bounds != self._bounds:
+            grid = build_bond_grid(model, cell_size, bounds=bounds)
+            # Match nearest_bond_id's first visit order, including ties.
+            self._ids = tuple(dict.fromkeys(_grid_candidates(grid, bounds)))
+            self._bounds = bounds
+        return self._ids
+
+
 def bond_pick_candidates(
     model: Any, x: float, y: float, max_dist: float, cell_size: float
 ) -> Iterable[int]:
@@ -442,6 +461,7 @@ def mark_precedes_atom(
 __all__ = [
     "AtomHitCandidate",
     "BondHitCandidate",
+    "BondPickCache",
     "SelectionHitRequest",
     "SelectionRect",
     "SelectionSnapshot",

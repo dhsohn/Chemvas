@@ -364,3 +364,34 @@ def test_long_diagonal_uses_local_grid_and_recovers_after_move():
     service.mark_spatial_index_dirty()
     assert service.find_bond_near(QPointF(0, 0), 5) == 2
     assert state.bond_grid is not None
+
+
+def test_local_bond_cache_rechecks_distances_and_invalidates_on_grid_rebuild():
+    state = CanvasSpatialIndexState()
+    model = MoleculeModel(
+        atoms={
+            0: Atom("C", -2000, -2000),
+            1: Atom("O", 2000, 2000),
+            2: Atom("C", 0, 15),
+            3: Atom("C", 20, 15),
+        },
+        bonds=[Bond(0, 1), Bond(2, 3)],
+    )
+    canvas = SimpleNamespace(
+        renderer=SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0)),
+        model=model,
+        runtime_state=canvas_runtime_state(spatial_index_state=state),
+    )
+    service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
+    with mock.patch.object(model, "atom_for_id", wraps=model.atom_for_id) as lookup:
+        assert service.find_bond_near(QPointF(5, 5), 3) == 0
+        lookup.reset_mock()
+        assert service.find_bond_near(QPointF(5, 15), 3) == 1
+        assert lookup.call_count == 4
+    model.atoms[2].y = model.atoms[3].y = 100
+    service.mark_spatial_index_dirty()
+    assert service.find_bond_near(QPointF(5, 15), 3) is None
+    model.atoms[2].y = model.atoms[3].y = 15
+    service.mark_spatial_index_dirty()
+    assert service.find_bond_near(QPointF(5, 15), 3) == 1
+    assert service.find_bond_near(QPointF(5, 100), 3) is None
