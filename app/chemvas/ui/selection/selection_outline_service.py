@@ -298,8 +298,7 @@ class SelectionOutlineService:
         parts = selection_bond_parts(
             parts,
             bond=bond,
-            atom_a=self.canvas.model.atom_for_id(bond.a),
-            atom_b=self.canvas.model.atom_for_id(bond.b),
+            atom_for_id=self.canvas.model.atom_for_id,
             trim_line=lambda *args: (
                 self.canvas.render_context.geometry.trim_line_for_labels(*args)
             ),

@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import math
 from typing import TYPE_CHECKING, Any
 
+from chemvas.features.rendering import trimmed_line_segment
 from chemvas.features.selection import selected_atom_ids_with_bond_endpoints
 from chemvas.ui.canvas.canvas_atom_graphics_state import visible_atom_item_for
 from chemvas.ui.canvas.graphics_items import AtomLabelItem
@@ -114,56 +116,55 @@ def selection_bond_parts(
     parts: list[dict[str, Any]],
     *,
     bond: Any,
-    atom_a: Any,
-    atom_b: Any,
+    atom_for_id: Callable[[int], Any],
     trim_line: Callable[..., tuple[float, float]],
     in_ring: bool,
 ) -> list[dict[str, Any]]:
     """Choose the native selection band over already materialized bond parts."""
-    import math
-
     if not parts:
         return []
     if in_ring and not parts[0]["empty"]:
         return parts[:1]
-    if bond.order >= 2 and all("line" in part for part in parts):
-        if atom_a is not None and atom_b is not None:
-            t0, t1 = trim_line(bond.a, bond.b, atom_a.x, atom_a.y, atom_b.x, atom_b.y)
-            x1 = atom_a.x + (atom_b.x - atom_a.x) * t0
-            y1 = atom_a.y + (atom_b.y - atom_a.y) * t0
-            x2 = atom_a.x + (atom_b.x - atom_a.x) * t1
-            y2 = atom_a.y + (atom_b.y - atom_a.y) * t1
-            length = math.hypot(x2 - x1, y2 - y1)
-            if length > 1e-6:
-                nx, ny = -(y2 - y1) / length, (x2 - x1) / length
-                mid_x, mid_y = (x1 + x2) * 0.5, (y1 + y2) * 0.5
-                offsets = [
-                    (x - mid_x) * nx + (y - mid_y) * ny
-                    for part in parts
-                    for x, y in (part["line"][:2], part["line"][2:])
-                ]
-                # Full-length bands from the outermost line to the other one
-                # leave both as much room as a single bond has. Wide spacing
-                # needs more of them, or the outline would split in two.
-                first, spread = min(offsets), max(offsets) - min(offsets)
-                width = max(part["width"] for part in parts)
-                steps = max(1, math.ceil(spread / (width * 0.75)))
-                return [
-                    {
-                        "line": (
-                            x1 + nx * offset,
-                            y1 + ny * offset,
-                            x2 + nx * offset,
-                            y2 + ny * offset,
-                        ),
-                        "width": width,
-                        "empty": False,
-                    }
-                    for offset in (
-                        first + spread * step / steps for step in range(steps + 1)
-                    )
-                ]
-    return parts
+    if bond.order < 2 or not all("line" in part for part in parts):
+        return parts
+    atom_a = atom_for_id(bond.a)
+    atom_b = atom_for_id(bond.b)
+    if atom_a is None or atom_b is None:
+        return parts
+
+    axis = atom_a.x, atom_a.y, atom_b.x, atom_b.y
+    t0, t1 = trim_line(bond.a, bond.b, *axis)
+    x1, y1, x2, y2 = trimmed_line_segment(*axis, t0=t0, t1=t1)
+    length = math.hypot(x2 - x1, y2 - y1)
+    if length <= 1e-6 or math.isnan(length):
+        return parts
+    nx, ny = -(y2 - y1) / length, (x2 - x1) / length
+    mid_x, mid_y = (x1 + x2) * 0.5, (y1 + y2) * 0.5
+    offsets = [
+        (x - mid_x) * nx + (y - mid_y) * ny
+        for part in parts
+        for x, y in (part["line"][:2], part["line"][2:])
+    ]
+    # Full-length bands from the outermost line to the other one
+    # leave both as much room as a single bond has. Wide spacing
+    # needs more of them, or the outline would split in two.
+    first = min(offsets)
+    spread = max(offsets) - first
+    width = max(part["width"] for part in parts)
+    steps = max(1, math.ceil(spread / (width * 0.75)))
+    return [
+        {
+            "line": (
+                x1 + nx * offset,
+                y1 + ny * offset,
+                x2 + nx * offset,
+                y2 + ny * offset,
+            ),
+            "width": width,
+            "empty": False,
+        }
+        for offset in (first + spread * step / steps for step in range(steps + 1))
+    ]
 
 
 __all__ = [

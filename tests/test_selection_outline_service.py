@@ -262,13 +262,19 @@ class SelectionOutlineServiceTest(unittest.TestCase):
         )
         canvas.renderer.style.bond_spacing_px = 4.0
         service = _outline_service(canvas)
-        with mock.patch.object(
-            service,
-            "selection_line_stroke_path",
-            wraps=service.selection_line_stroke_path,
-        ) as stroke:
+        with (
+            mock.patch.object(
+                service,
+                "selection_line_stroke_path",
+                wraps=service.selection_line_stroke_path,
+            ) as stroke,
+            mock.patch.object(
+                canvas.model, "atom_for_id", wraps=canvas.model.atom_for_id
+            ) as lookup,
+        ):
             self.assertFalse(service.selection_path_for_bond(0).isEmpty())
             self.assertEqual(stroke.call_count, len(items))
+            lookup.assert_not_called()
 
     def test_overlay_adders_append_scene_outlines(self) -> None:
         scene = QGraphicsScene()
