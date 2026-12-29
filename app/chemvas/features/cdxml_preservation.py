@@ -49,6 +49,17 @@ def _css_string_literal(value: str) -> str:
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
 
 
+def _native_id_summary(root: ET.Element) -> tuple[int, bool]:
+    """Return the next numeric object ID and whether any object IDs collide."""
+    ids = [
+        element.attrib["id"]
+        for element in root.iter()
+        if element.get("id") and element.tag not in {"font", "objecttag"}
+    ]
+    highest = max((int(value) for value in ids if value.isdigit()), default=0)
+    return highest + 1, len(set(ids)) != len(ids)
+
+
 def _separate_graph_ids(page: ET.Element, next_id: int) -> None:
     """Handle graph writers numbering nodes and bonds in separate namespaces.
 
@@ -144,22 +155,12 @@ class PreservingImporter:
         for e in root.iter():
             if e.tag not in known:
                 self.unsupported(e, "unrecognized native object")
-        ids = [
-            e.attrib["id"]
-            for e in root.iter()
-            if e.get("id") and e.tag not in {"font", "objecttag"}
-        ]
-        next_id = max((int(v) for v in ids if v.isdigit()), default=0) + 1
-        if len(set(ids)) != len(ids):
+        next_id, duplicates = _native_id_summary(root)
+        if duplicates:
             _separate_graph_ids(self.page, next_id)
-            ids = [
-                e.attrib["id"]
-                for e in root.iter()
-                if e.get("id") and e.tag not in {"font", "objecttag"}
-            ]
-            if len(set(ids)) != len(ids):
+            next_id, duplicates = _native_id_summary(root)
+            if duplicates:
                 raise ValueError("Duplicate native CDXML object IDs.")
-            next_id = max((int(v) for v in ids if v.isdigit()), default=0) + 1
         # Text inside an object tag can be visible without a native ID. Give
         # such objects a stable ID in the owned XML, never in the input file.
         for e in root.iter():

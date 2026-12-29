@@ -515,6 +515,22 @@ def test_missing_molecular_area_color_is_refused(index):
         parse_cdxml_document(raw)
 
 
+def test_flat_graph_collisions_move_only_atoms_and_keep_bond_ordering():
+    raw = (
+        b'<CDXML><fonttable><font id="99" name="Arial"/></fonttable><page>'
+        b'<fragment id="12"><n id="1" p="0 0" BondOrdering="1"/>'
+        b'<n id="2" p="20 0"/><b id="1" B="1" E="2"/></fragment></page></CDXML>'
+    )
+    state = parse_cdxml_document(raw).state
+    root = native(state)
+    assert root.find('.//n[@id="13"]').get("BondOrdering") == "1"
+    bond = root.find('.//b[@id="1"]')
+    assert (bond.get("B"), bond.get("E")) == ("13", "2")
+
+    with pytest.raises(ValueError, match="Duplicate native CDXML object IDs"):
+        parse_cdxml_document(raw.replace(b'id="2"', b'id="1"'))
+
+
 def test_anonymous_bonds_keep_distinct_bindings_through_edits_and_reopen():
     raw = (
         b'<CDXML><page><fragment><n id="1" p="0 0"/><n id="2" p="20 0"/>'
