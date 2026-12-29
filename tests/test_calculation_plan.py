@@ -173,3 +173,15 @@ def test_plan_permits_an_empty_atom_mapping():
     plan["steps"][0]["atom_correspondence"] = []  # type: ignore[index]
     parsed = validate_calculation_plan(_document_state(), plan)
     assert parsed.steps[0].atom_correspondence == ()
+
+
+def test_unreferenced_state_is_reported_only_after_step_validation():
+    plan = _plan()
+    states = plan["states"]
+    assert isinstance(states, list)
+    states.append({**states[0], "id": "unused"})
+    with pytest.raises(ValueError, match="referenced by a step"):
+        validate_calculation_plan(_document_state(), plan)
+    plan["steps"][0]["product"]["state_id"] = "missing"  # type: ignore[index]
+    with pytest.raises(ValueError, match="references missing state"):
+        validate_calculation_plan(_document_state(), plan)

@@ -120,13 +120,6 @@ def calculation_plan_from_state(
     components = set(connected_atom_components(atom_ids, bond_pairs))
     states = _parse_states(value.get("states"), components)
     steps = _parse_steps(value.get("steps"), states)
-    referenced_state_ids = {
-        endpoint.state_id
-        for step in steps
-        for endpoint in (step.reactant, step.product)
-    }
-    if referenced_state_ids != set(states):
-        raise ValueError("Every calculation state must be referenced by a step.")
     return CalculationPlan(
         states=tuple(states.values()),
         steps=tuple(steps),
@@ -211,6 +204,7 @@ def _parse_steps(
         raise ValueError("A calculation plan must contain at least one step.")
     steps: list[CalculationStep] = []
     seen_step_ids: set[str] = set()
+    unreferenced = set(states)
     for raw_step in value:
         if not isinstance(raw_step, Mapping) or set(raw_step) != {
             "id",
@@ -243,6 +237,8 @@ def _parse_steps(
             product_state=states[product.state_id],
             step_id=step_id,
         )
+        unreferenced.discard(reactant.state_id)
+        unreferenced.discard(product.state_id)
         steps.append(
             CalculationStep(
                 id=step_id,
@@ -251,6 +247,8 @@ def _parse_steps(
                 atom_correspondence=tuple(correspondence),
             )
         )
+    if unreferenced:
+        raise ValueError("Every calculation state must be referenced by a step.")
     return steps
 
 
