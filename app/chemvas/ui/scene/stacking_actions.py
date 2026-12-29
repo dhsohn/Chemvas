@@ -5,6 +5,9 @@ from __future__ import annotations
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+    from typing import Any
+
     from chemvas.ui.window.main_window_like import MainWindowLike
 
 
@@ -32,11 +35,9 @@ def stacked_depths(
     ]
 
 
-def _stackable_objects(canvas) -> list:
-    from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
-
-    lists = document_item_lists_for(canvas)
-    return [*lists["images"], *lists["shapes"]]
+def _stackable_objects(canvas) -> Iterator[Any]:
+    yield from canvas.runtime_state.scene_items("image_items")
+    yield from canvas.runtime_state.scene_items("shape_items")
 
 
 def has_stackable_selection(canvas) -> bool:
@@ -53,7 +54,7 @@ def stack_selection(canvas, *, front: bool) -> bool:
     )
     from chemvas.ui.molecule.native_edit_guard import guarded_native_edit
 
-    objects = _stackable_objects(canvas)
+    objects = list(_stackable_objects(canvas))
     depths = stacked_depths(
         [item.zValue() for item in objects],
         {index for index, item in enumerate(objects) if item.isSelected()},

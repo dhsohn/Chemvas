@@ -5,7 +5,6 @@ from __future__ import annotations
 from types import SimpleNamespace
 from typing import TYPE_CHECKING
 
-from chemvas.ui.canvas import canvas_document_state
 from chemvas.ui.scene import (
     image_actions,
     scene_group_operations,
@@ -170,28 +169,31 @@ def _item(selected: bool) -> SimpleNamespace:
     return SimpleNamespace(isSelected=lambda: selected)
 
 
-def test_stacking_needs_a_selected_image_or_shape(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    lists = {"images": [_item(False)], "shapes": [_item(False)]}
-    monkeypatch.setattr(
-        canvas_document_state, "document_item_lists_for", lambda _c: lists
+def test_stacking_needs_a_selected_image_or_shape() -> None:
+    lists = {"image_items": [_item(False)], "shape_items": [_item(False)]}
+    canvas = SimpleNamespace(
+        runtime_state=SimpleNamespace(scene_items=lists.__getitem__)
     )
-    assert not stacking_actions.has_stackable_selection(object())
+    assert not stacking_actions.has_stackable_selection(canvas)
 
-    lists["shapes"].append(_item(True))
-    assert stacking_actions.has_stackable_selection(object())
+    lists["shape_items"].append(_item(True))
+    assert stacking_actions.has_stackable_selection(canvas)
+    del lists["shape_items"]
+    lists["image_items"].append(_item(True))
+    assert stacking_actions.has_stackable_selection(canvas)
 
 
-def test_image_properties_needs_a_selected_image(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    lists = {"images": [None, _item(False)]}
-    monkeypatch.setattr(image_actions, "document_item_lists_for", lambda _c: lists)
-    assert not image_actions.has_selected_image(object())
+def test_image_properties_needs_a_selected_image() -> None:
+    lists = {"image_items": [None, _item(False)]}
+    canvas = SimpleNamespace(
+        runtime_state=SimpleNamespace(scene_items=lists.__getitem__)
+    )
+    assert not image_actions.has_selected_image(canvas)
 
-    lists["images"].append(_item(True))
-    assert image_actions.has_selected_image(object())
+    selected = [_item(True), _item(True)]
+    lists["image_items"].extend(selected)
+    assert image_actions.has_selected_image(canvas)
+    assert image_actions.selected_images_for(canvas) == selected
 
 
 def test_transform_needs_selected_atoms_or_items(
