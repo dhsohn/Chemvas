@@ -79,3 +79,17 @@ def test_public_guard_handles_attached_default_without_a_color_table(run_color):
         error = "undefined color" if run_color == "4" else "changed text color"
         with pytest.raises(ValueError, match=error):
             validate_consumer_objects(source, native, fonts)
+
+
+def test_palette_rows_are_resolved_only_when_used_and_per_document():
+    for red in (0.25, 0.75):
+        root = ET.fromstring(
+            f'<CDXML><colortable><color r="{red}" g="0" b="1"/>'
+            '<color r="2" g="0" b="1"/></colortable>'
+            '<page color="2"><graphic/><graphic color="3"/></page></CDXML>'
+        )
+        scene = _Scene(root)
+        page = root.find("page")
+        assert scene.color(page) == scene.color(page[0]) == (red, 0, 1)
+        with pytest.raises(ValueError, match="color components"):
+            scene.color(page[1])

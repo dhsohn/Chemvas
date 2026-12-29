@@ -78,6 +78,13 @@ class _Scene:
                 raise ValueError("CDXML reference has an invalid font table")
             self.fonts[identity] = name
         self.colors = self.root.findall("./colortable/color")
+        self._palette: dict[int, tuple[float, ...]] = {
+            0: (0.0, 0.0, 0.0),
+            1: (1.0, 1.0, 1.0),
+        }
+        if self.root.find("./colortable") is None:
+            # An omitted table supplies standard colors. An empty one does not.
+            self._palette.update({2: self._palette[1], 3: self._palette[0]})
 
     def inherited(self, item: ET.Element, key: str, default: str) -> str:
         current: ET.Element | None = item
@@ -107,13 +114,11 @@ class _Scene:
                 index = int(self.inherited(item, attribute, default))
         except ValueError as exc:
             raise ValueError("CDXML reference has an invalid color") from exc
-        if index < 2:
-            if index < 0:
-                raise ValueError("CDXML reference has an invalid color")
-            return (float(index),) * 3
-        if self.root.find("./colortable") is None and index in (2, 3):
-            # Without a table, the standard background/foreground are white/black.
-            return (float(3 - index),) * 3
+        if index < 0:
+            raise ValueError("CDXML reference has an invalid color")
+        if index in self._palette:
+            return self._palette[index]
+        # Resolve only referenced rows so unused colors cannot fail validation.
         try:
             row = self.colors[index - 2]
         except IndexError as exc:
@@ -121,6 +126,7 @@ class _Scene:
         components = numbers(" ".join(row.get(k, "") for k in ("r", "g", "b")), 3)
         if any(not 0 <= value <= 1 for value in components):
             raise ValueError("CDXML reference color components must be within 0..1")
+        self._palette[index] = components
         return components
 
     def alignment(self, text: ET.Element) -> str:
