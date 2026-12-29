@@ -791,6 +791,41 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
         )
 
 
+def _add_drawn_bonds(molecule: Chem.RWMol, bonds: Sequence[DrawnBond]) -> list[int]:
+    """Validate and add drawn bonds, returning bond-order sums for hydrogen counts."""
+    from rdkit import Chem
+
+    atom_count = molecule.GetNumAtoms()
+    valences = [0] * atom_count
+    bond_types = _drawn_bond_types()
+    for drawn_bond in bonds:
+        a, b = drawn_bond.a, drawn_bond.b
+        if not (0 <= a < atom_count and 0 <= b < atom_count) or a == b:
+            raise ValueError("drawn bond endpoints are outside the molecule")
+        if drawn_bond.order not in (1, 2, 3):
+            raise ValueError(f"drawn bond order {drawn_bond.order} is not 1, 2 or 3")
+        if drawn_bond.style in _STEREO_BOND_STYLES and drawn_bond.order != 1:
+            raise ValueError("drawn wedge or hash bond is not a single bond")
+        if (
+            drawn_bond.style not in _PLAIN_BOND_STYLES
+            and drawn_bond.style not in _STEREO_BOND_STYLES
+        ):
+            raise ValueError(
+                f"drawn bond style {drawn_bond.style!r} has no SMILES form"
+            )
+        if molecule.GetBondBetweenAtoms(a, b) is not None:
+            raise ValueError("drawn structure repeats a bond")
+        bond_type = bond_types[drawn_bond.order - 1]
+        count = molecule.AddBond(a, b, bond_type)
+        if drawn_bond.style == "wedge":
+            molecule.GetBondWithIdx(count - 1).SetBondDir(Chem.BondDir.BEGINWEDGE)
+        elif drawn_bond.style == "hash":
+            molecule.GetBondWithIdx(count - 1).SetBondDir(Chem.BondDir.BEGINDASH)
+        valences[a] += drawn_bond.order
+        valences[b] += drawn_bond.order
+    return valences
+
+
 def _rebuilt_canonical_smiles(
     parsed: ParsedSmiles,
     atoms: Sequence[DrawnAtom],
@@ -818,34 +853,7 @@ def _rebuilt_canonical_smiles(
         else:
             atom.SetNumExplicitHs(hydrogens)
         molecule.AddAtom(atom)
-    valences = [0] * len(atoms)
-    bond_types = _drawn_bond_types()
-    for drawn_bond in bonds:
-        a, b = drawn_bond.a, drawn_bond.b
-        if not (0 <= a < len(atoms) and 0 <= b < len(atoms)) or a == b:
-            raise ValueError("drawn bond endpoints are outside the molecule")
-        if drawn_bond.order not in (1, 2, 3):
-            raise ValueError(f"drawn bond order {drawn_bond.order} is not 1, 2 or 3")
-        if drawn_bond.style in _STEREO_BOND_STYLES and drawn_bond.order != 1:
-            raise ValueError("drawn wedge or hash bond is not a single bond")
-        if (
-            drawn_bond.style not in _PLAIN_BOND_STYLES
-            and drawn_bond.style not in _STEREO_BOND_STYLES
-        ):
-            raise ValueError(
-                f"drawn bond style {drawn_bond.style!r} has no SMILES form"
-            )
-        if molecule.GetBondBetweenAtoms(a, b) is not None:
-            raise ValueError("drawn structure repeats a bond")
-        bond_type = bond_types[drawn_bond.order - 1]
-        count = molecule.AddBond(a, b, bond_type)
-        bond = molecule.GetBondWithIdx(count - 1)
-        if drawn_bond.style == "wedge":
-            bond.SetBondDir(Chem.BondDir.BEGINWEDGE)
-        elif drawn_bond.style == "hash":
-            bond.SetBondDir(Chem.BondDir.BEGINDASH)
-        valences[a] += drawn_bond.order
-        valences[b] += drawn_bond.order
+    valences = _add_drawn_bonds(molecule, bonds)
     for index in implied:
         drawn = atoms[index]
         molecule.GetAtomWithIdx(index).SetNumExplicitHs(
