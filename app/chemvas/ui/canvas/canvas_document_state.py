@@ -29,7 +29,7 @@ from chemvas.ui.annotations.state import (
 from chemvas.ui.canvas.canvas_calculation_plan_state import calculation_plan_for
 from chemvas.ui.canvas.canvas_group_state import (
     clear_groups_for,
-    register_group_for,
+    restore_group_for,
 )
 from chemvas.ui.canvas.sheet_setup_access import (
     sheet_orientation_for,
@@ -37,6 +37,7 @@ from chemvas.ui.canvas.sheet_setup_access import (
 )
 
 if TYPE_CHECKING:
+    from chemvas.domain.document.groups import SceneGroup
     from chemvas.ui.canvas.canvas_view import CanvasView
 
 
@@ -197,20 +198,26 @@ def _snapshot_groups(canvas) -> list[dict]:
     return snapshot_groups(groups, canvas.model.atoms, item_refs)
 
 
+def document_groups_for(state: dict, *, model, runtime) -> dict[int, SceneGroup]:
+    """Resolve saved member indices in document order for editing and export."""
+    records = state.get("groups")
+    if not records:
+        return {}
+    item_lists = {
+        key: runtime.document_collection(name).order
+        for key, name in GROUP_COLLECTION_STATES.items()
+    }
+    groups = restored_groups(records, model.atoms, item_lists)
+    return dict(enumerate(groups, start=1))
+
+
 def restore_document_groups(canvas, state: dict) -> None:
     clear_groups_for(canvas)
-    records = state.get("groups") or []
-    if not records:
-        return
-    for group in restored_groups(
-        records,
-        canvas.model.atoms,
-        {
-            key: canvas.runtime_state.document_collection(name).order
-            for key, name in GROUP_COLLECTION_STATES.items()
-        },
-    ):
-        register_group_for(canvas, group.atom_ids, group.item_ids)
+    groups = document_groups_for(
+        state, model=canvas.model, runtime=canvas.runtime_state
+    )
+    for group_id, group in groups.items():
+        restore_group_for(canvas, group_id, group)
 
 
 def snapshot_ring_fills(canvas) -> list[dict]:

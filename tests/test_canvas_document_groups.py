@@ -146,6 +146,24 @@ class CanvasDocumentGroupsTest(unittest.TestCase):
             {require_scene_record_id(arrow_item), require_scene_record_id(note_item)},
         )
 
+    def test_restore_assigns_consecutive_ids_only_to_live_groups(self) -> None:
+        canvas, *_ = _canvas_with_items(object())
+        restore_document_groups(
+            canvas,
+            {
+                "groups": [
+                    {"atoms": [42], "items": [["notes", 99]]},
+                    {"atoms": [2], "items": []},
+                    {"atoms": [1], "items": []},
+                ]
+            },
+        )
+        groups = canvas.runtime_state.group_state.groups
+        self.assertEqual(
+            [(i, group.atom_ids) for i, group in groups.items()], [(1, {2}), (2, {1})]
+        )
+        self.assertEqual(canvas.runtime_state.group_state.next_group_id, 3)
+
     def test_snapshot_and_restore_group_with_standalone_mark(self) -> None:
         scene_obj = object()
         canvas, _, _, mark_item = _canvas_with_items(scene_obj)
