@@ -33,10 +33,10 @@ def line_polygon(arrow: ET.Element, width: str) -> list[tuple[float, float]]:
     tx, ty, _ = numbers(arrow.get("Tail3D", ""), 3, context="paint")
     hx, hy, _ = numbers(arrow.get("Head3D", ""), 3, context="paint")
     stroke = numbers(width, 1, context="paint")[0]
-    return _stroke_polygon(tx, ty, hx, hy, stroke) or []
+    return stroke_polygon(tx, ty, hx, hy, stroke) or []
 
 
-def _stroke_polygon(
+def stroke_polygon(
     tx: float, ty: float, hx: float, hy: float, stroke: float
 ) -> list[tuple[float, float]] | None:
     """Flat-capped shaft used for arrow lines and centered bond strokes."""
@@ -105,16 +105,6 @@ def polygon_overlaps_box(
         ):
             return False
     return True
-
-
-def stroke_overlaps_box(
-    tx: float, ty: float, hx: float, hy: float, stroke: float, rect: tuple[float, ...]
-) -> bool:
-    """A straight flat-capped stroke and an axis-aligned rectangle."""
-    polygon = _stroke_polygon(tx, ty, hx, hy, stroke)
-    if polygon is None:
-        return False
-    return polygon_overlaps_box(polygon, rect)
 
 
 def validate_relative_order(

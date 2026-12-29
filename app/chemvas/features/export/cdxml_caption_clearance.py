@@ -29,7 +29,7 @@ from .cdxml_bond_geometry import (
     iter_painted_bond,
 )
 from .cdxml_consumer_scene import _Scene, number_fields, numbers
-from .cdxml_paint_order import polygon_overlaps_box, stroke_overlaps_box
+from .cdxml_paint_order import polygon_overlaps_box, stroke_polygon
 from .cdxml_text_geometry import TextGeometry
 
 if TYPE_CHECKING:
@@ -55,8 +55,6 @@ class Obstacle:
             return self.dots.touches(box, self.stroke / 2)
         if self.polygon is not None:
             return polygon_overlaps_box(self.polygon, box, bounds=self.bounds)
-        if self.stroke:
-            return stroke_overlaps_box(*self.bounds, self.stroke, box)
         left, top, right, bottom = self.bounds
         return left < box[2] and right > box[0] and top < box[3] and bottom > box[1]
 
@@ -112,10 +110,21 @@ def _filled_obstacle(kind: str, points: Points) -> Obstacle:
     return Obstacle(kind, bounds, polygon=points)
 
 
+def _stroke_obstacles(kind: str, segment: Rect, width: float) -> Iterator[Obstacle]:
+    """Build the flat-capped polygon and its bounds once for all caption lines."""
+    polygon = stroke_polygon(*segment, width)
+    if polygon is not None:
+        yield _filled_obstacle(kind, tuple(polygon))
+
+
 def _bond_obstacles(pieces: Iterator[BondStroke | BondFill]) -> Iterator[Obstacle]:
     for piece in pieces:
         if isinstance(piece, BondFill):
             yield _filled_obstacle("bond", piece.points)
+        elif piece.dots is None:
+            yield from _stroke_obstacles(
+                "bond", (*piece.start, *piece.end), piece.width
+            )
         elif piece.width > 0:
             yield Obstacle(
                 "bond", (*piece.start, *piece.end), piece.width, dots=piece.dots
@@ -161,11 +170,14 @@ def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
                 )
             elif stroke > 0:
                 for a, b in pairwise([(x, y), (x, v), (u, v), (u, y), (x, y)]):
-                    yield Obstacle("graphic", (*a, *b), stroke)
+                    yield from _stroke_obstacles("graphic", (*a, *b), stroke)
                 if "RoundEdge" not in obj.get("RectangleType", ""):
                     yield from _rectangle_corners(x, y, u, v, stroke)
             return
-        yield Obstacle("line", (x, y, u, v), stroke)
+        if stroke:
+            yield from _stroke_obstacles("line", (x, y, u, v), stroke)
+        else:
+            yield Obstacle("line", (x, y, u, v))
         if obj.get("ArrowType") != "FullHead":
             return
         paths = arrow_head(obj, width, metric, (x, y), (u, v))
@@ -177,7 +189,7 @@ def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
         pen = width if filled else stroke
         if pen > 0:
             for a, b in pairwise(points):
-                yield Obstacle("arrow", (*a, *b), pen)
+                yield from _stroke_obstacles("arrow", (*a, *b), pen)
 
 
 def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
