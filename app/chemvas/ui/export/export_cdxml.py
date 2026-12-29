@@ -1611,7 +1611,7 @@ def _preflight_roles(
 @dataclass(frozen=True)
 class _FragmentPaintOrder:
     scene_rank: dict[int, int]
-    item_ranks: dict[tuple[str, int], list[int]]
+    item_ranges: dict[tuple[str, int], tuple[int, int]]
     anchor_ranks: dict[int, int]
 
 
@@ -1740,7 +1740,7 @@ def _check_fragment_interleaving(
 
     scene_order = context.scene.items(QtCore_Qt.SortOrder.AscendingOrder)
     scene_pos = {id(item): rank for rank, item in enumerate(scene_order)}
-    item_ranks: dict[tuple[str, int], list[int]] = {}
+    item_ranges: dict[tuple[str, int], tuple[int, int]] = {}
     frag_items: dict[int, list[QGraphicsItem]] = {}
     atom_ranks: dict[int, int] = {}
     # Preserve topmost-first fragment checks and the lowest rank per atom.
@@ -1752,7 +1752,10 @@ def _check_fragment_interleaving(
         if not isinstance(key, int):
             continue
         rank = scene_pos[id(item)]
-        item_ranks.setdefault((role, key), []).append(rank)
+        # Topmost first, so only the lower end of each range changes.
+        item_key = (role, key)
+        previous = item_ranges.get(item_key)
+        item_ranges[item_key] = (rank, rank if previous is None else previous[1])
         if role == "atom":
             atom_ranks[key] = rank
             if key in atom_to_comp:
@@ -1766,7 +1769,7 @@ def _check_fragment_interleaving(
         index: max(atom_ranks.get(aid, 0) for aid in component)
         for index, component in enumerate(layout.components)
     }
-    order = _FragmentPaintOrder(scene_pos, item_ranks, anchor_ranks)
+    order = _FragmentPaintOrder(scene_pos, item_ranges, anchor_ranks)
 
     # Attach every mark before checking any of them against its siblings.
     attached_marks: list[tuple[QGraphicsItem, int, int, int]] = []
@@ -2316,16 +2319,16 @@ _Z_MAX = 32767  # INT16
 
 
 def _paint_range(
-    item_ranks: dict[tuple[str, int], list[int]], role: str, object_id: int
+    item_ranges: dict[tuple[str, int], tuple[int, int]], role: str, object_id: int
 ) -> tuple[int, int]:
-    ranks = item_ranks.get((role, object_id))
-    if not ranks:
+    bounds = item_ranges.get((role, object_id))
+    if bounds is None:
         raise CdxmlUnsupportedObjectError(
             role,
             str(object_id),
             "no scene item paints this object, so its z-order cannot be fixed",
         )
-    return min(ranks), max(ranks)
+    return bounds
 
 
 def _fragment_z_leaves(
@@ -2415,7 +2418,7 @@ def _serialize_fragments(
     ids, colors, fonts = export.ids, export.colors, export.fonts
     s, ox, oy = export.scale, export.ox, export.oy
     atom_cdxml_ids: dict[int, int] = {}
-    item_ranks = order.item_ranks
+    item_ranges = order.item_ranges
     if paint_ranges is None:
         paint_ranges = {}
 
@@ -2447,7 +2450,7 @@ def _serialize_fragments(
             n = ET.SubElement(frag, "n")
             n.set("id", str(node_id))
             n.set("p", _pt_attr(ax, ay))
-            paint_ranges[id(n)] = _paint_range(item_ranks, "atom", atom_id)
+            paint_ranges[id(n)] = _paint_range(item_ranges, "atom", atom_id)
 
             label_plan = label_plans[atom_id]
             z = label_plan.atomic_number
@@ -2532,7 +2535,7 @@ def _serialize_fragments(
             display, position, spacing = _resolved_bond_encoding(context, bond, bond_id)
             b_el = ET.SubElement(frag, "b")
             b_el.set("id", str(ids.next()))
-            paint_ranges[id(b_el)] = _paint_range(item_ranks, "bond", bond_id)
+            paint_ranges[id(b_el)] = _paint_range(item_ranges, "bond", bond_id)
             b_el.set("B", str(atom_cdxml_ids[bond.a]))
             b_el.set("E", str(atom_cdxml_ids[bond.b]))
 
