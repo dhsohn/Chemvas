@@ -330,7 +330,7 @@ def _reject_cumulene_stereo(smiles: str, written: Chem.Mol, name: str) -> None:
     """Refuse stereo on cumulated double bonds, which RDKit drops silently."""
     from rdkit import Chem
 
-    double: dict[int, list[int]] = {atom.GetIdx(): [] for atom in written.GetAtoms()}
+    double: list[list[int]] = [[] for _ in range(written.GetNumAtoms())]
     directed: set[int] = set()
     for bond in written.GetBonds():
         a, b = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
@@ -339,21 +339,21 @@ def _reject_cumulene_stereo(smiles: str, written: Chem.Mol, name: str) -> None:
             double[b].append(a)
         elif bond.GetBondDir() != Chem.BondDir.NONE:
             directed.update((a, b))
-    for atom in written.GetAtoms():
-        index = atom.GetIdx()
-        if (
-            atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED
-            and atom.GetDegree() == 2
-            and len(double[index]) == 2
-        ):
-            raise ValueError(
-                f"{name} smiles {smiles!r} uses allene stereo, which cannot be "
-                "drawn; remove '@' from the cumulated carbon"
-            )
-        if len(double[index]) != 1 or index not in directed:
+    for index, neighbors in enumerate(double):
+        if len(neighbors) == 2:
+            atom = written.GetAtomWithIdx(index)
+            if (
+                atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED
+                and atom.GetDegree() == 2
+            ):
+                raise ValueError(
+                    f"{name} smiles {smiles!r} uses allene stereo, which cannot be "
+                    "drawn; remove '@' from the cumulated carbon"
+                )
+        if len(neighbors) != 1 or index not in directed:
             continue
         # Walk from this end of the cumulated chain to the other.
-        previous, current, count = index, double[index][0], 1
+        previous, current, count = index, neighbors[0], 1
         while len(double[current]) == 2:
             following = next(near for near in double[current] if near != previous)
             previous, current, count = current, following, count + 1
