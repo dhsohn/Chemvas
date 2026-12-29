@@ -13,6 +13,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from dataclasses import dataclass
+from functools import cached_property
 from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
@@ -47,6 +48,22 @@ class ChargeEditPlan:
     deleted_graphics: frozenset[str]
 
 
+@dataclass(frozen=True)
+class _ChargeSource:
+    root: ET.Element
+    by_id: Mapping[str, ET.Element]
+
+    @cached_property
+    def representation_counts(self) -> dict[str, int]:
+        """Only charge edits that can conflict with artwork need this scan."""
+        counts: dict[str, int] = {}
+        for reference in self.root.iter("represent"):
+            target = reference.get("object")
+            if target is not None:
+                counts[target] = counts.get(target, 0) + 1
+        return counts
+
+
 def charge_edit_plan(
     state: Mapping[str, Any], root: ET.Element, *, for_write: bool = True
 ) -> ChargeEditPlan:
@@ -54,18 +71,14 @@ def charge_edit_plan(
     source = state["cdxml_source"]
     byid = dict(native_objects_with_ids(root))
     native_atoms: Mapping[str, str] = source["atoms"]
-    represents: dict[str, int] = {}
-    for reference in root.iter("represent"):
-        target = reference.get("object")
-        if target is not None:
-            represents[target] = represents.get(target, 0) + 1
+    xml = _ChargeSource(root, byid)
     charges = {
         str(key): int(byid[native].attrib["Charge"])
         for key, native in native_atoms.items()
         if "Charge" in byid[native].attrib
     }
 
-    deleted = _deleted_charge_graphics(state, byid, represents)
+    deleted = _deleted_charge_graphics(state, xml)
     marks = state.get("marks", [])
     atoms = (
         {str(k): v for k, v in state["model"]["atoms"].items()}
@@ -129,7 +142,7 @@ def charge_edit_plan(
             and (
                 before
                 or has_native_radical(node)
-                or native in represents
+                or native in xml.representation_counts
                 or not _plain_atom(node)
             )
         ):
@@ -166,8 +179,7 @@ def sole_charge_reference(graphic: ET.Element) -> ET.Element | None:
 
 def _deleted_charge_graphics(
     state: Mapping[str, Any],
-    byid: Mapping[str, ET.Element],
-    represents: Mapping[str, int],
+    xml: _ChargeSource,
 ) -> dict[str, str]:
     """Resolve removed native symbols to their model atoms before applying marks."""
     source = state["cdxml_source"]
@@ -183,7 +195,7 @@ def _deleted_charge_graphics(
     for identity in source.get("baseline_items", {}).get("images", []):
         if identity is None or identity in current:
             continue
-        graphic = byid[identity]
+        graphic = xml.by_id[identity]
         represent = sole_charge_reference(graphic)
         if represent is None and graphic.find(".//represent") is None:
             continue
@@ -191,7 +203,7 @@ def _deleted_charge_graphics(
         if atom_keys is None:
             atom_keys = {native: str(key) for key, native in source["atoms"].items()}
         key = atom_keys.get(target)
-        node = byid.get(target)
+        node = xml.by_id.get(target)
         if (
             represent is None
             or graphic.tag != "graphic"
@@ -199,7 +211,7 @@ def _deleted_charge_graphics(
             or graphic.get("SymbolType") not in SYMBOL_CHARGES
             or key is None
             or node is None
-            or represents[target] != 1
+            or xml.representation_counts[target] != 1
             or not _plain_atom(node)
             or has_native_radical(node)
             or int(node.get("Charge", "0"))
