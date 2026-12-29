@@ -30,10 +30,7 @@ from chemvas.ui.canvas.canvas_group_state import (
     clear_groups_for,
     restore_group_for,
 )
-from chemvas.ui.canvas.sheet_setup_access import (
-    sheet_orientation_for,
-    sheet_size_for,
-)
+from chemvas.ui.canvas.sheet_setup_access import sheet_setup_for
 
 if TYPE_CHECKING:
     from chemvas.domain.document.groups import SceneGroup
@@ -49,6 +46,7 @@ def snapshot_canvas_settings(canvas: CanvasView) -> dict:
     """Copy the current document settings independently of the scene contents."""
     tool_settings = canvas.runtime_state.tool_settings_state
     text_style = canvas.runtime_state.text_style_state
+    size, orientation, custom_size = sheet_setup_for(canvas)
     return serialize_settings(
         bond_length_px=canvas.renderer.style.bond_length_px,
         arrow_line_width=tool_settings.arrow_line_width,
@@ -68,9 +66,9 @@ def snapshot_canvas_settings(canvas: CanvasView) -> dict:
         note_border_color=text_style.note_border_color.name(),
         note_border_width=text_style.note_border_width,
         note_padding=text_style.note_padding,
-        sheet_size=sheet_size_for(canvas),
-        sheet_orientation=sheet_orientation_for(canvas),
-        sheet_custom_size_mm=canvas.runtime_state.sheet_setup_state.custom_size_mm,
+        sheet_size=size,
+        sheet_orientation=orientation,
+        sheet_custom_size_mm=custom_size,
     )
 
 
