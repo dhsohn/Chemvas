@@ -109,14 +109,17 @@ def _validate_objects(source: _Scene, measured: _Scene, *, layout: bool) -> None
         validate_order(source, measured, matched_arrows)
 
 
-def validate_consumer_paint_colors(producer: ET.Element, native: ET.Element) -> None:
+def validate_consumer_paint_colors(
+    producer: ET.Element | _Scene, native: ET.Element | _Scene
+) -> None:
     """Verify corresponding logical paint colors without accepting other fidelity.
 
     Native line aliases retain the existing strict arrow checks. Text content,
     object inventory and ownership are required so palette recovery cannot hide
     an intentional recoloring or assign a producer color to a different object.
     """
-    source, measured = _Scene(producer), _Scene(native)
+    source = producer if isinstance(producer, _Scene) else _Scene(producer)
+    measured = native if isinstance(native, _Scene) else _Scene(native)
 
     _validate_objects(source, measured, layout=False)
     validate_text_colors(source, measured)

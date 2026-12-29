@@ -139,8 +139,7 @@ def _palette_analysis(colors: list[RGB]) -> list[dict[str, Any]]:
     return rows
 
 
-def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
-    source, target = _Scene(producer), _Scene(native)
+def _font_analysis(source: _Scene, target: _Scene) -> dict[str, Any]:
     left, right = source.texts(), target.texts()
     changes = []
     changed_text = []
@@ -193,12 +192,19 @@ def _inspect_producer(producer: bytes) -> tuple[ET.Element, list[RGB], dict[str,
 
 
 def _inspect_native(
-    source: ET.Element, native: bytes, report: dict[str, Any]
+    source: ET.Element, native: bytes, report: dict[str, Any], *, recover: bool = False
 ) -> ET.Element:
     target = _root(native)
     report["native_sha256"] = hashlib.sha256(native).hexdigest()
     report["native_creation_program"] = target.get("CreationProgram", "")
-    report["fonts"] = _font_analysis(source, target)
+    producer_scene, native_scene = _Scene(source), _Scene(target)
+    report["fonts"] = _font_analysis(producer_scene, native_scene)
+    if recover:
+        if target.get("CreationProgram") != NATIVE_COLOR_PROFILE:
+            raise ValueError(
+                "Palette recovery requires the measured ChemDraw 25.0.2.14 profile"
+            )
+        validate_consumer_paint_colors(producer_scene, native_scene)
     return target
 
 
@@ -224,12 +230,7 @@ def recover_native_cdxml_palette(
     edits or prove save history; it only rejects nonmatching palette numbers.
     """
     source, colors, report = _inspect_producer(producer)
-    target = _inspect_native(source, native, report)
-    if target.get("CreationProgram") != NATIVE_COLOR_PROFILE:
-        raise ValueError(
-            "Palette recovery requires the measured ChemDraw 25.0.2.14 profile"
-        )
-    validate_consumer_paint_colors(source, target)
+    target = _inspect_native(source, native, report, recover=True)
     authorized = set(colors)
     if len(target.findall("colortable")) != 1:
         raise ValueError("Palette recovery requires one explicit native color table")
