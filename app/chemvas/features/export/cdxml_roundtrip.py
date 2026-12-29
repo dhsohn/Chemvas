@@ -12,7 +12,7 @@ from typing import Any
 from xml.parsers import expat
 
 from .cdxml_consumer_scene import _Scene
-from .cdxml_consumer_text import paired_styles, text_runs
+from .cdxml_consumer_text import paired_spans, text_runs
 from .cdxml_consumer_validation import (
     parse_consumer_xml,
     validate_consumer_paint_colors,
@@ -157,10 +157,15 @@ def _font_analysis(source: _Scene, target: _Scene) -> dict[str, Any]:
         if text != other:
             changed_text.append(list(key))
             continue
+        # Validate both sets of runs before skipping identical typography.
+        original_spans = source.style_spans(runs)
+        measured_spans = target.style_spans(other_runs)
+        if original_spans == measured_spans:
+            continue
         fields = ("font", "size", "face")
         pairs: list[set[tuple[str | float, str | float]]] = [set() for _ in fields]
         counts = [0] * len(fields)
-        for length, before, after in paired_styles(source, runs, target, other_runs):
+        for length, before, after in paired_spans(original_spans, measured_spans):
             original: tuple[str | float, ...] = before[:3]
             measured: tuple[str | float, ...] = after[:3]
             for i, pair in enumerate(zip(original, measured, strict=True)):
