@@ -263,6 +263,41 @@ class _PatchContext:
     model: MoleculeModel
     conflicts: Mapping[int, str]
 
+    _ring_points: dict[int, list[tuple[list[object], int]]] | None = None
+
+    def move_ring_points(self, atom_id: int, x: float, y: float) -> None:
+        if self._ring_points is None:
+            self._ring_points = {}
+            for ring in self.state.get("ring_fills", []):
+                points = ring.get("points", [])
+                for index, raw_id in enumerate(ring.get("atom_ids", [])):
+                    member = _state_atom_id(raw_id)
+                    if member is not None:
+                        self._ring_points.setdefault(member, []).append((points, index))
+        for points, index in self._ring_points.get(atom_id, ()):
+            points[index] = [x, y]
+
+    def remove_broken_ring_fills(self) -> int:
+        ring_fills = cast(
+            "list[dict[str, Any]]", self.state.setdefault("ring_fills", [])
+        )
+        if not ring_fills:
+            return 0
+        atom_ids = self.model.atoms.keys()
+        bond_pairs = model_bond_pairs(self.model)
+        intact = [
+            ring
+            for ring in ring_fills
+            if ring_fill_is_intact(
+                ring.get("atom_ids"), atom_ids=atom_ids, bond_pairs=bond_pairs
+            )
+        ]
+        removed = len(ring_fills) - len(intact)
+        if removed:
+            self.state["ring_fills"] = intact
+            self._ring_points = None
+        return removed
+
     @cached_property
     def marks_by_atom(self) -> dict[int, list[dict[str, Any]]]:
         # Patch operations move marks but never change their attachment IDs.
@@ -450,7 +485,7 @@ def _set_atom_position(
     if dx == 0.0 and dy == 0.0:
         raise ValueError("move_atom must change the atom position")
     atom.x, atom.y = x, y
-    _move_ring_points(context.state, atom_id, x, y)
+    context.move_ring_points(atom_id, x, y)
     for mark in context.marks_by_atom.get(atom_id, ()):
         mark["x"] = float(mark["x"]) + dx
         mark["y"] = float(mark["y"]) + dy
@@ -634,27 +669,8 @@ def _remove_bond(
         "a": bond.a,
         "b": bond.b,
         "removed_atom_ids": list(removed_atom_ids),
-        "removed_ring_fill_count": _remove_broken_ring_fills(state, model),
+        "removed_ring_fill_count": context.remove_broken_ring_fills(),
     }
-
-
-def _remove_broken_ring_fills(state: dict[str, Any], model: MoleculeModel) -> int:
-    ring_fills = cast("list[dict[str, Any]]", state.setdefault("ring_fills", []))
-    if not ring_fills:
-        return 0
-    atom_ids = model.atoms.keys()
-    bond_pairs = model_bond_pairs(model)
-    intact = [
-        ring
-        for ring in ring_fills
-        if ring_fill_is_intact(
-            ring.get("atom_ids"), atom_ids=atom_ids, bond_pairs=bond_pairs
-        )
-    ]
-    removed = len(ring_fills) - len(intact)
-    if removed:
-        state["ring_fills"] = intact
-    return removed
 
 
 def _remove_atom_dependents(state: dict[str, Any], atom_ids: tuple[int, ...]) -> None:
@@ -687,15 +703,6 @@ def _remove_atom_dependents(state: dict[str, Any], atom_ids: tuple[int, ...]) ->
             state["groups"] = remaining_groups
         else:
             del state["groups"]
-
-
-def _move_ring_points(state: dict[str, Any], atom_id: int, x: float, y: float) -> None:
-    for ring in cast("list[dict[str, Any]]", state.get("ring_fills", [])):
-        atom_ids = cast("list[object]", ring.get("atom_ids", []))
-        points = cast("list[object]", ring.get("points", []))
-        for index, raw_atom_id in enumerate(atom_ids):
-            if _state_atom_id(raw_atom_id) == atom_id:
-                points[index] = [x, y]
 
 
 def _move_perspective_coordinate(

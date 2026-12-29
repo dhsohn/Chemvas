@@ -907,3 +907,37 @@ def test_patch_checks_retained_plan_against_the_same_inspection(monkeypatch):
     )
     assert result.calculation_plan_present
     deserialize.assert_called_once()
+
+
+def test_moving_shared_vertex_after_breaking_one_ring_only_updates_survivor():
+    coords = [(0, 0), (1, 0), (0, 1), (-1, 0)]
+    state = _state(
+        MoleculeModel(
+            atoms={i: Atom("C", *point) for i, point in enumerate(coords)},
+            bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 0), Bond(2, 3), Bond(3, 0)],
+        )
+    )
+    state["ring_fills"] = [
+        {
+            "points": [list(coords[i]) for i in ids],
+            "atom_ids": ids,
+            "color": None,
+            "alpha": 0.2,
+        }
+        for ids in ([0, 1, 2], [2, 3, 0])
+    ]
+    before = deepcopy(state)
+    result = apply_document_patch(
+        state,
+        _patch(
+            {"op": "move_atom", "atom_id": 0, "x": 0, "y": -1},
+            {"op": "remove_bond", "a": 0, "b": 1},
+            {"op": "move_atom", "atom_id": 0, "x": 0, "y": -2},
+        ),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert result.operations[1]["removed_ring_fill_count"] == 1
+    [remaining] = result.payload["state"]["ring_fills"]
+    assert remaining["points"] == [[0, 1], [-1, 0], [0, -2]]
+    assert state == before
