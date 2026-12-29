@@ -50,27 +50,25 @@ def _witnessed_exceptional_hydrogen_context(
         )
     ):
         return False
-    ports = fragment.get("ConnectionOrder", "").split()
-    external = [
+    ports = fragment.get("ConnectionOrder", "").split(None, degree)
+    ordered = owner.get("BondOrdering", "").split(None, degree)
+    if len(ports) != degree or len(ordered) != degree:
+        return False
+    port_ids = set(ports)
+    external = {
         n.get("id")
         for n in fragment.findall("n")
         if n.get("NodeType") == "ExternalConnectionPoint"
-    ]
-    ordered = owner.get("BondOrdering", "").split()
-    outer = [
-        b
-        for b in scene.parents[owner].findall("b")
-        if owner.get("id") in (b.get("B"), b.get("E"))
-    ]
+    }
+    ordered_ids = set(ordered)
+    outer = scene.incident_bonds(owner)
     if (
-        len(ports) != degree
-        or len(set(ports)) != degree
-        or set(ports) != set(external)
-        or set(ports) != {b.get("E") for b in bonds}
-        or len(ordered) != degree
-        or len(set(ordered)) != degree
+        len(port_ids) != degree
+        or port_ids != external
+        or port_ids != {b.get("E") for b in bonds}
+        or len(ordered_ids) != degree
         or len(outer) != degree
-        or set(ordered) != {b.get("id") for b in outer}
+        or ordered_ids != {b.get("id") for b in outer}
     ):
         return False
     signature = sorted(
