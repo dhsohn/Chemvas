@@ -131,6 +131,11 @@ def _is_old_orphan(child: Path) -> bool:
         return False
 
 
+def _referenced_snapshots(entries: Sequence[DocEntry]) -> set[str]:
+    """Names still owned by a manifest, including retained recovery entries."""
+    return {entry.snapshot for entry in entries if entry.snapshot is not None}
+
+
 def _is_snapshot_name(name: str) -> bool:
     # The original format used a single index, later versions add a generation.
     return re.fullmatch(r"doc-[0-9]+(?:-[0-9]+)?\.json", name) is not None
@@ -581,9 +586,7 @@ class SessionSnapshotStore:
         self._committed_entries = committed_entries
         self._last_signature = signature
         # Only the latest committed manifest defines the live snapshots.
-        self._pending_prune = {
-            entry.snapshot for entry in entries if entry.snapshot is not None
-        }
+        self._pending_prune = _referenced_snapshots(entries)
         self._retry_prune(recoverable)
         return recoverable
 
@@ -636,9 +639,7 @@ class SessionSnapshotStore:
             else:
                 return
         else:
-            keep = {
-                entry.snapshot for entry in manifest.docs if entry.snapshot is not None
-            }
+            keep = _referenced_snapshots(manifest.docs)
             published_intended = (
                 intended_manifest is not None
                 and manifest.pid == intended_manifest.pid
@@ -794,7 +795,12 @@ class SessionSnapshotStore:
                     )
                 _finish_session_dir_removal(path)
                 continue
-            kept = [entry for entry in manifest.docs if entry.snapshot not in recovered]
+            recovered_names = frozenset(recovered)
+            kept = [
+                entry
+                for entry in manifest.docs
+                if entry.snapshot not in recovered_names
+            ]
             if not any(entry.dirty for entry in kept) and _contains_only_session_files(
                 path, allow_snapshots=True
             ):
@@ -803,11 +809,14 @@ class SessionSnapshotStore:
             if kept != manifest.docs:
                 manifest.docs = kept
                 self._commit_manifest(path, manifest)
-            referenced = {entry.snapshot for entry in kept}
+            referenced = _referenced_snapshots(kept)
             for snapshot in path.glob("doc-*.json"):
                 if (
                     snapshot.name not in referenced
-                    and (snapshot.name in recovered or _is_snapshot_name(snapshot.name))
+                    and (
+                        snapshot.name in recovered_names
+                        or _is_snapshot_name(snapshot.name)
+                    )
                     and not snapshot.is_symlink()
                     and snapshot.is_file()
                 ):
