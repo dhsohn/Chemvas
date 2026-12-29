@@ -140,9 +140,9 @@ class BondTool(Tool):
         if self._preview_items and self._preview_signature == chain.points:
             return
         self._clear_preview_items()
-        points = [QPointF(x, y) for x, y in chain.points]
+        points = (QPointF(x, y) for x, y in chain.points)
         end_atom = self.context.find_atom_near(
-            points[-1].x(), points[-1].y(), bond_endpoint_tolerance(self.canvas)
+            *chain.points[-1], bond_endpoint_tolerance(self.canvas)
         )
         last = chain.bond_count - 1
         items: list = []
@@ -156,7 +156,7 @@ class BondTool(Tool):
             )
             if segment:
                 items.extend(segment)
-        added = list(add_bond_preview_items_for(self.canvas, items)) if items else []
+        added = add_bond_preview_items_for(self.canvas, items) if items else []
         self._preview_items = [*added, self._chain_count_label(chain)]
         self._preview_signature = chain.points
         self._angle_guide = (chain.points[0], chain.axis_end)
