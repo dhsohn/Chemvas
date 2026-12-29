@@ -136,21 +136,21 @@ def _stroke_width(
 ) -> float:
     flags = int(item.get("CurveType", "0")) if item.tag == "curve" else 0
     if bold_graphic(item, curve_flags=flags):
-        return numbers(scene.inherited(item, "BoldWidth", "2"), 1)[0]
+        return scene.scalar(scene.inherited(item, "BoldWidth", "2"))
     if line_width is not None:
         return line_width
-    return numbers(scene.inherited(item, "LineWidth", "0.6"), 1)[0]
+    return scene.scalar(scene.inherited(item, "LineWidth", "0.6"))
 
 
 def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
     def metric(name: str, default: str) -> float:
-        return numbers(obj.get(name, default), 1)[0]
+        return scene.scalar(obj.get(name, default))
 
     def point3(name: str) -> tuple[float, float]:
         x, y, _ = numbers(obj.get(name, ""), 3)
         return x, y
 
-    width = numbers(scene.inherited(obj, "LineWidth", "0.6"), 1)[0]
+    width = scene.scalar(scene.inherited(obj, "LineWidth", "0.6"))
     stroke = _stroke_width(scene, obj, width)
     if obj.tag == "arrow":
         paths = arrow_paths(obj, width, metric, point3)

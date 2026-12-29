@@ -97,6 +97,7 @@ class _Scene:
         self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
         self._incident: dict[ET.Element, dict[str | None, list[ET.Element]]] = {}
+        self._scalars: dict[str, float] = {}
         self._inherited: dict[ET.Element, dict[str, str | None]] = {}
         _validate_object_ids(self.root)
         self.fonts: dict[str, str] = {}
@@ -113,6 +114,14 @@ class _Scene:
         if self.root.find("./colortable") is None:
             # An omitted table supplies standard colors. An empty one does not.
             self._palette.update({2: self._palette[1], 3: self._palette[0]})
+
+    def scalar(self, raw: str) -> float:
+        """Reuse validated widths and font sizes within this document."""
+        value = self._scalars.get(raw)
+        if value is None:
+            value = numbers(raw, 1)[0]
+            self._scalars[raw] = value
+        return value
 
     def inherited(self, item: ET.Element, key: str, default: str) -> str:
         if key in item.attrib:
@@ -262,7 +271,7 @@ class _Scene:
             identity = run.get("font", "")
             if identity not in self.fonts:
                 raise ValueError("CDXML consumer reference has an undefined font ID")
-            size = numbers(run.get("size", ""), 1)[0]
+            size = self.scalar(run.get("size", ""))
             if size <= 0:
                 raise ValueError("CDXML consumer font size must be positive")
             try:
