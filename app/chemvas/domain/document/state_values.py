@@ -145,7 +145,7 @@ def _is_point_3d(value: object) -> bool:
 
 def _is_atom_id_cycle(
     value: object,
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
     *,
     clipboard: bool = False,

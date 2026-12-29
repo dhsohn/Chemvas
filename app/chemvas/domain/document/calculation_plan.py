@@ -9,7 +9,7 @@ plan state itself; the parsed values below are never written back.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from .graph import connected_atom_components
@@ -98,7 +98,7 @@ class CalculationPlan:
 def calculation_plan_from_state(
     value: object,
     *,
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
 ) -> CalculationPlan:
     if not isinstance(value, Mapping) or set(value) != {
@@ -208,7 +208,7 @@ def _parse_members(
 def _parse_steps(
     value: object,
     states: Mapping[str, CalculationState],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
 ) -> list[CalculationStep]:
     if not isinstance(value, list) or not value:
         raise ValueError("A calculation plan must contain at least one step.")
@@ -334,7 +334,7 @@ def _parse_correspondence(
     *,
     reactant_state: CalculationState,
     product_state: CalculationState,
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     step_id: str,
 ) -> list[CalculationAtomCorrespondence]:
     if not isinstance(value, list):
