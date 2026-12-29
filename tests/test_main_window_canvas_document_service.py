@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -79,6 +80,20 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
         self.service.remove_canvas(self.window, second)
         self.assertEqual(self.window.windowTitle(), "Canvas 1 — Chemvas[*]")
         self.assertTrue(self.window.isWindowModified())
+
+    def test_reuse_rejects_clean_structure_without_serializing_it(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+        self.service.mark_clean(canvas)
+        session = canvas.services.canvas_document_session_service
+        with mock.patch.object(session, "snapshot_state", side_effect=AssertionError):
+            self.assertIsNone(self.service.reusable_open_target(self.window))
+
+    def test_reuse_preserves_unsaved_settings_on_empty_canvas(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        self.assertIs(self.service.reusable_open_target(self.window), canvas)
+        canvas.renderer.set_bond_length(42.0)
+        self.assertIsNone(self.service.reusable_open_target(self.window))
 
     def test_open_state_reuses_only_clean_untitled_single_canvas(self) -> None:
         first = active_canvas_for_window(self.window)
