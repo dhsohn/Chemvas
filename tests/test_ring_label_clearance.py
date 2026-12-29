@@ -302,3 +302,41 @@ def test_document_ring_order_stays_live_with_cached_topology(canvas):
     records.remove(100)
     assert geometry._ring_atom_ids_for_bond(bond) == fallback
     assert canvas.render_context.state.graph_state.graph_version == revision
+
+
+def test_delete_undo_repaints_shared_double_after_restoring_ring_order(canvas):
+    from chemvas.ui.history.history_commands import DeletedSceneItemOrder
+    from chemvas.ui.history.history_operations import CanvasHistoryOperations
+
+    services = canvas.services
+    add = services.canvas_atom_mutation_service.add_atom
+    left, right = add("C", -20, 0), add("C", 20, 0)
+    top, bottom = add("C", 0, -20), add("C", 0, 20)
+    edge = services.canvas_bond_mutation_service.add_bond(left, right, 2)
+    canvas.bond_renderer.add_bond_graphics(edge)
+    for other in (top, bottom):
+        for endpoint in (left, right):
+            index = services.canvas_bond_mutation_service.add_bond(other, endpoint)
+            canvas.bond_renderer.add_bond_graphics(index)
+        ids = [left, right, other]
+        points = [
+            QPointF(canvas.model.atoms[i].x, canvas.model.atoms[i].y) for i in ids
+        ]
+        item = services.canvas_ring_fill_scene_service.create_ring_fill_item(
+            points, ids
+        )
+        services.scene_item_controller.attach_scene_item(item)
+
+    def inner_y():
+        return (
+            canvas.runtime_state.bond_graphics_state.bond_items[edge][1]
+            .line()
+            .center()
+            .y()
+        )
+
+    first, second = canvas.runtime_state.ring_state.order
+    assert inner_y() < 0
+    order = DeletedSceneItemOrder({"ring_items": [(0, second), (1, first)]}, [])
+    CanvasHistoryOperations(canvas).restore_scene_item_order(order)
+    assert inner_y() > 0

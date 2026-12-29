@@ -40,6 +40,7 @@ from chemvas.ui.molecule.atom_label_access import add_or_update_atom_label
 from chemvas.ui.molecule.bond_length_graphics_refresh import (
     refresh_bond_length_graphics_for,
 )
+from chemvas.ui.molecule.bond_renderer_access import update_bond_geometry_for
 from chemvas.ui.scene.annotation_style_service import apply_annotation_style_for
 from chemvas.ui.scene.scene_item_access import (
     remove_scene_item,
@@ -411,6 +412,28 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
             ("bond", runtime.bond_graphics_state.bond_items),
         )
 
+    def _restore_ring_order(self, ids: list[int]) -> None:
+        # Fills are attached in temporary order during undo. Only a shared
+        # edge that changes its first ring can change its inward direction.
+        rings = self.__canvas.runtime_state.ring_state
+
+        def owners() -> dict[tuple[int, int], int]:
+            result: dict[tuple[int, int], int] = {}
+            for key in rings.order:
+                atoms = rings.records[key].atom_ids
+                for index, a in enumerate(atoms):
+                    b = atoms[index - 1]
+                    result.setdefault((min(a, b), max(a, b)), key)
+            return result
+
+        before = owners()
+        rings.reorder(ids)
+        changed = {edge for edge, key in owners().items() if before[edge] != key}
+        if changed:
+            for index, bond in enumerate(self.__canvas.model.bonds):
+                if bond and (min(bond.a, bond.b), max(bond.a, bond.b)) in changed:
+                    update_bond_geometry_for(self.__canvas, index)
+
     def restore_scene_item_order(self, order: DeletedSceneItemOrder) -> None:
         for name, entries in order.collections.items():
             document = self.__canvas.runtime_state.document_collection(name)
@@ -419,7 +442,10 @@ class CanvasHistoryOperations(HistoryTransactionOperations[DocumentSavepoint]):
                 ids.remove(key)
             for index, key in entries:
                 ids.insert(index, key)
-            document.reorder(ids)
+            if name == "ring_items" and ids != list(document.order):
+                self._restore_ring_order(ids)
+            else:
+                document.reorder(ids)
         registry = mark_registry_for(self.__canvas)
         for atom_id, entries in order.mark_bindings.items():
             if not entries:
