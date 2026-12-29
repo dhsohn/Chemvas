@@ -190,6 +190,8 @@ def depiction_candidates(
     candidates: list[MoleculeDepiction] = []
     seen: set[tuple[tuple[float, float], ...]] = set()
     with rdBase.BlockLogs():
+        # Layout and orientation preserve atom indices and connectivity.
+        fragments = sorted(Chem.GetMolFrags(parsed.molecule), key=min)
         backends = ["rdkit", "rdkit-templates"]
         if rdDepictor.IsCoordGenSupportAvailable():
             backends.insert(0, "coordgen")
@@ -223,6 +225,7 @@ def depiction_candidates(
                     depiction = _depiction(
                         laid_out,
                         positions,
+                        fragments=fragments,
                         name=f"{backend}-{suffix}" if suffix else backend,
                         sx=sx * scale,
                         sy=sy * scale,
@@ -467,6 +470,7 @@ def _depiction(
     laid_out: Chem.Mol,
     positions: Sequence[tuple[float, float]],
     *,
+    fragments: Sequence[Sequence[int]],
     name: str,
     sx: float,
     sy: float,
@@ -522,7 +526,7 @@ def _depiction(
     atoms = _fragments_in_row(
         atoms,
         bonds,
-        Chem.GetMolFrags(molecule),
+        fragments,
         bond_length=bond_length,
     )
     left, top, right, bottom = drawn_atom_bounds(atoms)
@@ -554,7 +558,7 @@ def _fragments_in_row(
     spans = _atom_spans(atoms, bonds, bond_length=bond_length)
     placed = list(atoms)
     cursor = 0.0
-    for fragment in sorted(fragments, key=min):
+    for fragment in fragments:
         left = min(spans[index][0] for index in fragment)
         right = max(spans[index][1] for index in fragment)
         ys = [atoms[index].y for index in fragment]
