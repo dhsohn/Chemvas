@@ -69,6 +69,30 @@ def test_orphans_keep_candidate_order_and_deduplicate() -> None:
     ) == (5, 2)
 
 
+def test_orphan_scan_stops_when_all_candidates_are_accounted_for():
+    class GuardedBonds(list):
+        def __iter__(self):
+            yield from super().__iter__()
+            raise AssertionError("scanned unrelated bonds")
+
+    assert (
+        orphaned_atom_ids(
+            GuardedBonds(_bonds((0, 1), (1, 2))),
+            candidate_atom_ids=iter([0, 1, 2]),
+            removed_atom_ids={0},
+            removed_bond_ids={0},
+            keeps_visible=_never_visible,
+        )
+        == ()
+    )
+    assert (
+        orphaned_atom_ids(
+            GuardedBonds(), candidate_atom_ids=(), keeps_visible=_never_visible
+        )
+        == ()
+    )
+
+
 def test_fills_that_no_longer_form_a_bonded_cycle_are_broken() -> None:
     atom_ids = {0, 1, 2, 3}
     bond_pairs = {(0, 1), (1, 2), (0, 2)}

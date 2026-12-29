@@ -61,17 +61,22 @@ def orphaned_atom_ids(
     The result keeps the candidates' order so callers build history in the
     same sequence they always did.
     """
+    candidates = tuple(candidate_atom_ids)
+    pending = set(candidates)
+    pending.difference_update(removed_atom_ids)
+    if not pending:
+        return ()
     removed_bonds = set(removed_bond_ids)
-    removed_atoms = set(removed_atom_ids)
-    surviving: set[int] = set()
     for bond_id, bond in enumerate(bonds):
         if bond is None or bond_id in removed_bonds:
             continue
-        surviving.add(bond.a)
-        surviving.add(bond.b)
+        pending.discard(bond.a)
+        pending.discard(bond.b)
+        if not pending:
+            return ()
     orphaned: dict[int, None] = {}
-    for atom_id in candidate_atom_ids:
-        if atom_id in orphaned or atom_id in removed_atoms or atom_id in surviving:
+    for atom_id in candidates:
+        if atom_id not in pending or atom_id in orphaned:
             continue
         if atom_exists is not None and not atom_exists(atom_id):
             continue
