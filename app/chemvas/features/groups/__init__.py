@@ -106,21 +106,26 @@ def group_extensions(
         if (bond := bonds[bond_id]) is not None
         for atom_id in (bond.a, bond.b)
     }
+    if not touched:
+        return {}
     adjacency = adjacency_for_bonds(bonds)
-    updates: dict[int, set[int]] = {}
+    additions: dict[int, set[int]] = {}
     while touched:
-        component = reachable_from({min(touched)}, adjacency)
-        touched -= component
+        component = reachable_from({touched.pop()}, adjacency)
+        touched.difference_update(component)
         owners = group_ids_for_members(groups, component, ())
         if len(owners) > 1:
             raise ValueError(GROUP_CONNECTION_MESSAGE)
         if owners:
-            owner = next(iter(owners))
-            updates.setdefault(owner, set(groups[owner].atom_ids)).update(component)
+            owner = owners.pop()
+            new_atoms = component - groups[owner].atom_ids
+            if new_atoms:
+                additions.setdefault(owner, set()).update(new_atoms)
+    # A group can own several disconnected molecules. Copy its membership
+    # once, after collecting all additions, leaving the undo snapshot intact.
     return {
-        group_id: atom_ids
-        for group_id, atom_ids in sorted(updates.items())
-        if atom_ids != groups[group_id].atom_ids
+        group_id: groups[group_id].atom_ids | new_atoms
+        for group_id, new_atoms in sorted(additions.items())
     }
 
 

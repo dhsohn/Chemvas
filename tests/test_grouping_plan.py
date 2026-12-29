@@ -4,7 +4,7 @@ import pytest
 
 from chemvas.domain.document import Bond
 from chemvas.domain.document.groups import SceneGroup
-from chemvas.features.groups import grouping_plan
+from chemvas.features.groups import group_extensions, grouping_plan
 
 
 def test_grouping_preserves_first_occurrence_across_absorption_rounds():
@@ -54,3 +54,20 @@ def test_molecule_counts_as_one_object_regardless_of_selected_atoms():
     plan = grouping_plan({}, bonds, {1, 4}, [])
     assert plan is not None
     assert plan.atom_ids == {1, 2, 3, 4}
+
+
+def test_group_extensions_combine_disconnected_changes_without_mutating_owners():
+    groups = {7: SceneGroup({1, 3}), 2: SceneGroup({5}), 4: SceneGroup({7, 8})}
+    bonds = [Bond(1, 2), Bond(3, 4), Bond(5, 6), Bond(7, 8), None]
+    updates = group_extensions(groups, bonds, [3, 1, 2, 0, 1, 4])
+    assert list(updates) == [2, 7]
+    assert updates == {2: {5, 6}, 7: {1, 2, 3, 4}}
+    assert groups[7].atom_ids == {1, 3}
+
+
+def test_deleted_bonds_do_not_trigger_a_graph_scan():
+    class IndexedBonds(list):
+        def __iter__(self):
+            raise AssertionError("deleted bond triggered a graph scan")
+
+    assert group_extensions({1: SceneGroup({1})}, IndexedBonds([None]), [0]) == {}
