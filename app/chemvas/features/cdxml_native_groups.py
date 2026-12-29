@@ -196,6 +196,14 @@ def editor_groups_from_native(
     ]
 
 
+def _first_member(record: Mapping[str, Any]) -> int | tuple[str, int]:
+    """Validated groups are nonempty and disjoint, so one member identifies a candidate."""
+    if record["atoms"]:
+        return int(record["atoms"][0])
+    kind, index = record["items"][0]
+    return kind, index
+
+
 def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[str]]:
     """Native members of each group import mapped, from immutable provenance.
 
@@ -222,6 +230,7 @@ def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[st
         collection: list(baseline_items.get(collection, []))
         for collection in _ITEM_COLLECTIONS
     }
+    baseline_by_member = {_first_member(group): group for group in baseline_groups}
     imported: dict[str, frozenset[str]] = {}
     for native_id, record in native_group_records(
         page,
@@ -230,7 +239,7 @@ def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[st
         bindings=bindings,
         by_id=by_id,
     ):
-        if record not in baseline_groups:
+        if baseline_by_member.get(_first_member(record)) != record:
             continue
         members = {str(node_native[index]) for index in record["atoms"]}
         members.update(
@@ -325,20 +334,21 @@ def sync_native_groups_on_save(
     }
     for bindings in items.values():
         live.update(native for native in bindings if native is not None)
-    editor_sets = [
-        _native_ids(group, atom_native=atom_native, items=items)
-        for group in state.get("groups") or []
-    ]
+    # A covering group must contain any chosen remaining member. Keep all
+    # candidates because multiple editor references can share a native ID.
+    groups_by_member: dict[str, list[frozenset[str]]] = {}
+    for editor_group in state.get("groups") or []:
+        native_ids = _native_ids(editor_group, atom_native=atom_native, items=items)
+        for member in native_ids:
+            groups_by_member.setdefault(member, []).append(native_ids)
     unwrapped: set[str] = set()
     for native_id, members in imported.items():
         remaining = members & live
         group = by_id.get(native_id)
-        if (
-            len(remaining) < 2
-            or group is None
-            or parents.get(group) is not page
-            or any(remaining <= editor_set for editor_set in editor_sets)
-        ):
+        if len(remaining) < 2 or group is None or parents.get(group) is not page:
+            continue
+        candidates = groups_by_member.get(next(iter(remaining)), ())
+        if any(remaining <= candidate for candidate in candidates):
             continue
         _unwrap_group(group, parents, by_id)
         unwrapped.add(native_id)
