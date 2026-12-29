@@ -102,3 +102,20 @@ def test_mark_insertion_and_document_save_keep_the_same_annotation_fields(
         == expected
     )
     assert raw == before
+
+
+def test_interleaved_marks_preserve_explicit_zero_and_ignore_unattached_marks():
+    model = MoleculeModel()
+    a = model.add_atom("C", 0, 0)
+    b = model.add_atom("N", 20, 0)
+    marks = [
+        _mark("circled_plus", a),
+        _mark("radical", b),
+        _mark("minus", a),
+        {**_mark("minus", b), "atom_id": None},
+        _mark("radical", b),
+    ]
+    assert document_annotations({"marks": marks}, model) == {
+        a: {"formal_charge": 0},
+        b: {"radical_electrons": 2},
+    }

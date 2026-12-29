@@ -22,7 +22,7 @@ from chemvas.domain.atom_aliases import (
 from .cdxml_charge_edits import ChargeEditPlan, charge_edit_plan
 from .cdxml_source import parse_native_xml
 from .graph import connected_atom_components
-from .marks import CHARGE_MARK_POLARITY, annotation_totals
+from .marks import CHARGE_MARK_POLARITY
 from .state import deserialize_model_state
 
 if TYPE_CHECKING:
@@ -161,7 +161,7 @@ def _native_annotations(
 def _electronic_mark_totals(
     model: MoleculeModel, marks: Sequence[object]
 ) -> dict[int, dict[str, int]]:
-    kinds_by_atom: dict[int, list[str]] = {}
+    mark_totals: dict[int, dict[str, int]] = {}
     for raw_mark in marks:
         if not isinstance(raw_mark, Mapping):
             raise ValueError("Invalid Chemvas document state: mark entry is invalid.")
@@ -173,20 +173,15 @@ def _electronic_mark_totals(
             raise ValueError("Invalid Chemvas document state: mark atom is invalid.")
         if not isinstance(kind, str):
             raise ValueError("Invalid Chemvas document state: mark kind is invalid.")
-        if kind not in CHARGE_MARK_POLARITY and kind != "radical":
+        if kind == "radical":
+            field, delta = "radical_electrons", 1
+        elif kind in CHARGE_MARK_POLARITY:
+            field, delta = "formal_charge", CHARGE_MARK_POLARITY[kind]
+        else:
             continue
-        kinds_by_atom.setdefault(atom_id, []).append(kind)
-
-    mark_totals: dict[int, dict[str, int]] = {}
-    for atom_id, kinds in kinds_by_atom.items():
-        formal_charge, radical_electrons = annotation_totals(kinds)
-        values = {}
         # A cancelled pair of charge marks is explicit, unlike a radical alone.
-        if any(kind in CHARGE_MARK_POLARITY for kind in kinds):
-            values["formal_charge"] = formal_charge
-        if radical_electrons:
-            values["radical_electrons"] = radical_electrons
-        mark_totals[atom_id] = values
+        values = mark_totals.setdefault(atom_id, {})
+        values[field] = values.get(field, 0) + delta
     return mark_totals
 
 
