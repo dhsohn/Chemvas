@@ -320,6 +320,9 @@ def _reassign_through_menu(canvas, app, mark, target, accept):
 
     def choose_atom():
         dialog = app.activeModalWidget()
+        if dialog is None:
+            return
+        dialog_timer.stop()
         try:
             assert isinstance(dialog, MarkReassignmentDialog)
             dialog.atoms.setCurrentIndex(dialog.atoms.findData(target))
@@ -346,7 +349,7 @@ def _reassign_through_menu(canvas, app, mark, target, accept):
                 if action.text() == "Reassign to atom…"
             )
             menu.setActiveAction(action)
-            QTimer.singleShot(20, choose_atom)
+            dialog_timer.start(10)
             QTest.keyClick(menu, Qt.Key.Key_Return)
             completed.append("menu")
         except Exception as error:
@@ -363,6 +366,9 @@ def _reassign_through_menu(canvas, app, mark, target, accept):
         if popup is not None:
             popup.close()
 
+    # The menu can process timers before the modal dialog opens.
+    dialog_timer = QTimer()
+    dialog_timer.timeout.connect(choose_atom)
     watchdog = QTimer()
     watchdog.setSingleShot(True)
     watchdog.timeout.connect(timeout)
@@ -375,6 +381,7 @@ def _reassign_through_menu(canvas, app, mark, target, accept):
             Qt.MouseButton.RightButton,
         )
     finally:
+        dialog_timer.stop()
         watchdog.stop()
     assert not errors
     assert sorted(completed) == ["dialog", "menu"]
