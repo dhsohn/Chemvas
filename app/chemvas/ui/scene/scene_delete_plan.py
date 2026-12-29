@@ -88,11 +88,12 @@ def build_delete_selection_plan(
         for bond_id in selection.bond_ids
         if 0 <= bond_id < len(bonds) and bonds[bond_id] is not None
     }
-    for bond_id, bond in enumerate(bonds):
-        if bond is None:
-            continue
-        if bond.a in selection.atom_ids or bond.b in selection.atom_ids:
-            bonds_to_remove.add(bond_id)
+    if selection.atom_ids:
+        for bond_id, bond in enumerate(bonds):
+            if bond is not None and (
+                bond.a in selection.atom_ids or bond.b in selection.atom_ids
+            ):
+                bonds_to_remove.add(bond_id)
 
     # Marks selected for this same deletion cannot keep an endpoint visible:
     # they die with it, so counting them would leave an invisible orphan.
@@ -117,12 +118,12 @@ def build_delete_selection_plan(
     # Bound and standalone marks share one scene-item history owner. Keep the
     # original objects, including marks selected both directly and via an atom.
     marks = list(selection.mark_items)
-    mark_ids = {id(mark) for mark in marks}
-    for atom_id in sorted(atom_ids_to_remove):
+    ordered_atoms = sorted(atom_ids_to_remove)
+    for atom_id in ordered_atoms:
         for mark in marks_by_atom.get(atom_id, []):
-            if id(mark) not in mark_ids:
+            if id(mark) not in selected_mark_item_ids:
                 marks.append(mark)
-                mark_ids.add(id(mark))
+                selected_mark_item_ids.add(id(mark))
 
     scene_items: list[QGraphicsItem] = []
     scene_items.extend(selection.ring_items)
@@ -135,7 +136,7 @@ def build_delete_selection_plan(
 
     return DeleteSelectionPlan(
         bond_ids_to_remove=sorted(bonds_to_remove, reverse=True),
-        atom_ids=sorted(atom_ids_to_remove),
+        atom_ids=ordered_atoms,
         scene_items=scene_items,
         mark_owner_ids={
             owner_id
@@ -163,6 +164,8 @@ def hover_delete_target(
 ) -> tuple[str, int] | None:
     """Native Delete strips a bonded label before removing its atom."""
     if atom_id is not None:
+        if not atom_has_visible_label(atom_id):
+            return "atom", atom_id
         has_bond = any(
             bond is not None
             and atom_id in (getattr(bond, "a", None), getattr(bond, "b", None))
@@ -171,7 +174,7 @@ def hover_delete_target(
         # Delete strips a bonded atom's label first. A lone labelled atom
         # has nothing to fall back to: hiding its label would leave an
         # invisible carbon on the sheet, so it is deleted outright.
-        if atom_has_visible_label(atom_id) and has_bond:
+        if has_bond:
             return "label", atom_id
         return "atom", atom_id
     if bond_id is not None:
