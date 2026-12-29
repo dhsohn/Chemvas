@@ -209,22 +209,36 @@ def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) ->
         )
 
 
-def _coordinate_scale(
-    model: MoleculeModel, bonds: Sequence[Bond], fallback_bond_length: float
+def _average_bond_length(
+    model: MoleculeModel,
+    bonds: Sequence[Bond | None],
+    *,
+    fallback: float,
+    require_finite: bool,
 ) -> float:
     lengths = []
     for bond in bonds:
+        if bond is None:
+            continue
         a = model.atoms[bond.a]
         b = model.atoms[bond.b]
         distance = math.hypot(a.x - b.x, a.y - b.y)
-        if not math.isfinite(distance):
+        if require_finite and not math.isfinite(distance):
             raise MolfileLimitError(
                 "Cannot export to MOL: a bond length is outside the finite V2000 "
                 "coordinate scaling range."
             )
         if distance > 0.0:
             lengths.append(distance)
-    average = sum(lengths) / len(lengths) if lengths else fallback_bond_length
+    return sum(lengths) / len(lengths) if lengths else fallback
+
+
+def _coordinate_scale(
+    model: MoleculeModel, bonds: Sequence[Bond], fallback_bond_length: float
+) -> float:
+    average = _average_bond_length(
+        model, bonds, fallback=fallback_bond_length, require_finite=True
+    )
     if not math.isfinite(average) or average <= 0.0:
         raise MolfileLimitError(
             "Cannot export to MOL: bond lengths are outside the finite V2000 "
@@ -434,16 +448,9 @@ def fit_molfile_model(
     atom_ids = sorted(model.atoms)
     if not atom_ids:
         return
-    lengths = []
-    for bond in model.bonds:
-        if bond is None:
-            continue
-        a = model.atoms[bond.a]
-        b = model.atoms[bond.b]
-        distance = math.hypot(a.x - b.x, a.y - b.y)
-        if distance > 0.0:
-            lengths.append(distance)
-    average = sum(lengths) / len(lengths) if lengths else _TARGET_BOND_LENGTH
+    average = _average_bond_length(
+        model, model.bonds, fallback=_TARGET_BOND_LENGTH, require_finite=False
+    )
     scale = bond_length / average
     center_x, center_y = _coordinate_center(model, atom_ids)
     for atom in model.atoms.values():
