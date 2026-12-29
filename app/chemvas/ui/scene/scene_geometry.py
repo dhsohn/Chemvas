@@ -374,7 +374,8 @@ class SceneGeometry:
         label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
         if not isinstance(label, AtomLabelItem):
             return offset
-        ink = label.export_scene_bounding_rect()
+        label_path = label.export_scene_glyph_path()
+        ink = label_path.boundingRect()
         if ink.isEmpty():
             return offset
         if kind in {"plus", "minus", "radical"}:
@@ -382,7 +383,7 @@ class SceneGeometry:
             # their rectangles overlap. The pick halo is not painted.
             center = QPointF(atom.x, atom.y) + offset
             symbol = self.context.decorations.plain_mark_ink(kind).translated(center)
-            if not symbol.intersects(label.mapToScene(label.glyph_path())):
+            if not symbol.intersects(label_path):
                 return offset
             shift = mark_clearance_shift(
                 ink.adjusted(-1, -1, 1, 1),
