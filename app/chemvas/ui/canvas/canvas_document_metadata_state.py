@@ -205,18 +205,21 @@ def validate_document_file_path(path: str | None) -> None:
         raise ValueError(msg)
 
 
-def document_is_dirty_for(canvas: Any, state: dict) -> bool:
+def document_is_dirty_for(canvas: Any, state: dict | Callable[[], dict]) -> bool:
     return document_dirty_status_for(canvas, state)[0]
 
 
-def document_dirty_status_for(canvas: Any, state: dict) -> tuple[bool, str | None]:
+def document_dirty_status_for(
+    canvas: Any, state: dict | Callable[[], dict]
+) -> tuple[bool, str | None]:
     """Return dirtiness and the digest already computed for this exact snapshot."""
     clean_digest = canvas.runtime_state.document_metadata_state.clean_digest
     if clean_digest == _RECOVERED_DIRTY_DIGEST:
         return True, None
     if clean_digest is None:
         return False, None
-    digest = canonical_document_digest(state)
+    # Without a saved baseline, the result is independent of document contents.
+    digest = canonical_document_digest(state() if callable(state) else state)
     return digest != clean_digest, digest
 
 

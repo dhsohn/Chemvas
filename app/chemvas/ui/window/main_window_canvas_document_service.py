@@ -186,7 +186,7 @@ class MainWindowCanvasDocumentService:
 
     def is_dirty(self, canvas: CanvasView) -> bool:
         return document_is_dirty_for(
-            canvas, canvas.services.canvas_document_session_service.snapshot_state()
+            canvas, canvas.services.canvas_document_session_service.snapshot_state
         )
 
     def mark_clean(self, canvas: CanvasView) -> None:

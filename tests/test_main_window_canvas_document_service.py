@@ -146,6 +146,20 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
             )
         self.assertEqual(self.window.tab_references.canvas_count(), 1)
 
+    def test_recovered_dirty_status_skips_snapshot_until_saved(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        session = canvas.services.canvas_document_session_service
+        self.service.mark_dirty(canvas)
+        with mock.patch.object(
+            session, "snapshot_state", wraps=session.snapshot_state
+        ) as snapshot:
+            self.assertTrue(self.service.is_dirty(canvas))
+            snapshot.assert_not_called()
+            self.service.mark_clean(canvas)
+            snapshot.reset_mock()
+            self.assertFalse(self.service.is_dirty(canvas))
+            snapshot.assert_called_once_with()
+
     def test_dirty_state_uses_snapshot_digest(self) -> None:
         canvas = active_canvas_for_window(self.window)
         self.assertFalse(self.service.is_dirty(canvas))
