@@ -768,7 +768,9 @@ class BondRendererUnitTest(unittest.TestCase):
             self.renderer.line_geometry._double_neighbor_target(0, 1, 0.0, 0.0)
         )
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(0.0, 0.0, 10.0, 0.0, 0, 1),
+            self.renderer.line_geometry._automatic_double_normal(
+                0.0, 0.0, 10.0, 0.0, 0, 1
+            ),
             (0.0, 1.0),
         )
 
@@ -1075,7 +1077,7 @@ class BondRendererUnitTest(unittest.TestCase):
             )
         self.assertFalse(midpoint_path.isEmpty())
 
-    def test_double_neighbor_target_and_plain_double_normal_cover_invalid_and_offset_fallbacks(
+    def test_double_neighbor_target_and_automatic_double_normal_cover_invalid_and_offset_fallbacks(
         self,
     ) -> None:
         self.assertIsNone(
@@ -1103,11 +1105,13 @@ class BondRendererUnitTest(unittest.TestCase):
         self.canvas.graph_state.atom_bond_ids = {}
         self.canvas.model.atoms[1] = Atom("C", 8.0, -6.0)
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(0.0, 0.0, 10.0, 0.0, 0, 1),
+            self.renderer.line_geometry._automatic_double_normal(
+                0.0, 0.0, 10.0, 0.0, 0, 1
+            ),
             (0.6, 0.8),
         )
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(
+            self.renderer.line_geometry._automatic_double_normal(
                 0.0, 0.0, 10.0, 0.0, None, 1
             ),
             (0.0, 1.0),
@@ -1119,7 +1123,9 @@ class BondRendererUnitTest(unittest.TestCase):
 
         self.canvas.model.atoms[1] = Atom("C", 10.0, 0.0)
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(0.0, 0.0, 10.0, 0.0, 0, 1),
+            self.renderer.line_geometry._automatic_double_normal(
+                0.0, 0.0, 10.0, 0.0, 0, 1
+            ),
             self.canvas._normal,
         )
 

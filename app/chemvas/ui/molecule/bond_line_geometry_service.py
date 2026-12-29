@@ -150,7 +150,7 @@ class BondLineGeometryService:
                 return bond.style if bond is not None else None
         return None
 
-    def _acyclic_double_position(
+    def _automatic_double_position(
         self, style: str, a_id: int | None, b_id: int | None
     ) -> str:
         """Resolve default placement for non-ring strokes and terminal labels."""
@@ -159,8 +159,6 @@ class BondLineGeometryService:
         # Bold and dotted variants also pass a normalized plain position here.
         # Keep the original family and explicit side tokens authoritative.
         if self._source_bond_style(a_id, b_id) not in ("single", DOUBLE_STYLE_DEFAULT):
-            return style
-        if self._has_directed_side(a_id, b_id):
             return style
         for atom_id in (a_id, b_id):
             atom = self.context.model.atoms.get(atom_id)
@@ -200,11 +198,15 @@ class BondLineGeometryService:
         )
         ax, ay = positions.get(bond.a, (a.x, a.y)) if positions else (a.x, a.y)
         bx, by = positions.get(bond.b, (b.x, b.y)) if positions else (b.x, b.y)
-        nx, ny = self._plain_double_normal(
-            ax, ay, bx, by, bond.a, bond.b, display_positions=positions
-        )
-        position = self._acyclic_double_position(
-            double_position_for_style(bond.style, bond.order), bond.a, bond.b
+        position, (nx, ny) = self._plain_double_layout(
+            ax,
+            ay,
+            bx,
+            by,
+            bond.a,
+            bond.b,
+            style=double_position_for_style(bond.style, bond.order),
+            display_positions=positions,
         )
         distances = self._native_double_distances(position)
         shift = sum(distances) / 2.0
@@ -281,7 +283,28 @@ class BondLineGeometryService:
         source = self._source_bond_style(a_id, b_id)
         return source is not None and source != original
 
-    def _plain_double_normal(
+    def _plain_double_layout(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        a_id: int | None,
+        b_id: int | None,
+        *,
+        style: str,
+        display_positions: dict[int, tuple[float, float]] | None = None,
+    ) -> tuple[str, tuple[float, float]]:
+        """Resolve the stroke position and normal together for lines and labels."""
+        if self._has_directed_side(a_id, b_id):
+            return style, self.context.geometry.line_normal(x1, y1, x2, y2, None)
+        return self._automatic_double_position(
+            style, a_id, b_id
+        ), self._automatic_double_normal(
+            x1, y1, x2, y2, a_id, b_id, display_positions=display_positions
+        )
+
+    def _automatic_double_normal(
         self,
         x1: float,
         y1: float,
@@ -292,8 +315,6 @@ class BondLineGeometryService:
         *,
         display_positions: dict[int, tuple[float, float]] | None = None,
     ) -> tuple[float, float]:
-        if self._has_directed_side(a_id, b_id):
-            return self.context.geometry.line_normal(x1, y1, x2, y2, None)
         target = self._double_neighbor_target(
             a_id, b_id, x1, y1, display_positions=display_positions
         )
@@ -328,14 +349,16 @@ class BondLineGeometryService:
         tuple[float, float, float, float],
         tuple[float, float],
     ]:
-        inner_nx, inner_ny = self._plain_double_normal(x1, y1, x2, y2, a_id, b_id)
+        position, normal = self._plain_double_layout(
+            x1, y1, x2, y2, a_id, b_id, style=style
+        )
         return self.native_double_segments(
             x1,
             y1,
             x2,
             y2,
-            style=self._acyclic_double_position(style, a_id, b_id),
-            normal=(inner_nx, inner_ny),
+            style=position,
+            normal=normal,
             a_id=a_id,
             b_id=b_id,
         )
@@ -367,9 +390,11 @@ class BondLineGeometryService:
             else double_position_for_style(bond.style, bond.order)
         )
         if position == DOUBLE_STYLE_DEFAULT:
-            if self.context.geometry.ring_center_for_bond(bond) is not None:
+            if self.context.geometry.ring_center_for_bond(
+                bond
+            ) is not None or self._has_directed_side(bond.a, bond.b):
                 return False
-            position = self._acyclic_double_position(position, bond.a, bond.b)
+            position = self._automatic_double_position(position, bond.a, bond.b)
         return position == DOUBLE_STYLE_CENTER
 
     def _neighbor_vectors(self, atom_id, other_id, *, on_vertex: bool = False):
