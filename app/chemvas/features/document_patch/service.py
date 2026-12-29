@@ -599,8 +599,9 @@ def _remove_bond(
             atom_shows_itself(model.atoms[atom_id]) or atom_id in marked_atom_ids
         ),
     )
+    if removed_atom_ids:
+        _remove_atom_dependents(state, removed_atom_ids)
     for atom_id in removed_atom_ids:
-        _remove_atom_dependents(state, atom_id)
         del model.atoms[atom_id]
         model.atom_annotations.pop(atom_id, None)
     return {
@@ -630,7 +631,7 @@ def _remove_broken_ring_fills(state: dict[str, Any], model: MoleculeModel) -> in
     return len(broken)
 
 
-def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
+def _remove_atom_dependents(state: dict[str, Any], atom_ids: tuple[int, ...]) -> None:
     """Drop what the desktop editor drops with a bare atom: its stored
     perspective coordinate and its group membership (an emptied group goes).
     Marks cannot be attached, since an attached mark keeps the atom."""
@@ -640,8 +641,9 @@ def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
     if isinstance(perspective, dict):
         coordinates = perspective.get("atom_coords_3d")
         if isinstance(coordinates, dict):
-            coordinates.pop(atom_id, None)
-            coordinates.pop(str(atom_id), None)
+            for atom_id in atom_ids:
+                coordinates.pop(atom_id, None)
+                coordinates.pop(str(atom_id), None)
             if not coordinates:
                 del state["perspective"]
     groups = state.get("groups")
@@ -651,7 +653,7 @@ def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
             atoms = [
                 member
                 for member in cast("list[object]", group.get("atoms", []))
-                if _state_atom_id(member) != atom_id
+                if _state_atom_id(member) not in atom_ids
             ]
             if atoms or group.get("items"):
                 remaining_groups.append({**group, "atoms": atoms})

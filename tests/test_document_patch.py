@@ -535,6 +535,34 @@ def _remove(state, a, b):
     )
 
 
+def test_remove_bond_cleans_both_endpoints_and_preserves_group_order():
+    state = _state(
+        MoleculeModel(
+            atoms={i: Atom("C", i * 20, 0) for i in range(4)},
+            bonds=[Bond(1, 0), Bond(2, 3)],
+        )
+    )
+    state["perspective"] = {
+        "atom_coords_3d": {0: [0, 0, 0], "1": [20, 0, 0]},
+        "projection_center_3d": [10, 0, 0],
+        "projection_anchor_2d": [10, 0],
+    }
+    state["notes"] = [{"text": "kept", "x": 0, "y": 40}]
+    state["groups"] = [
+        {"atoms": [3, "0", 2], "items": []},
+        {"atoms": [1], "items": [["notes", 0]]},
+    ]
+    original = deepcopy(state)
+    result = _remove(state, 0, 1)
+    assert state == original
+    assert result.operations[0]["removed_atom_ids"] == [1, 0]
+    assert "perspective" not in result.payload["state"]
+    assert result.payload["state"]["groups"] == [
+        {"atoms": [3, 2], "items": []},
+        {"atoms": [], "items": [["notes", 0]]},
+    ]
+
+
 def test_remove_bond_removes_a_bare_implicit_carbon_with_its_dependents() -> None:
     state = _two_atom_state(Atom("C", 20, 0))
     state["perspective"] = {
