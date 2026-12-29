@@ -64,10 +64,6 @@ class AtomLabelMergeService:
         for bond_id in self._retarget_bonds(removed, atom_id):
             self._delete_bond(bond_id, merge_info)
         self._delete_duplicate_bonds(merge_info)
-        # Ring removal looks bonds up in the graph. Refresh that index before
-        # the lookup, then again after the merged atoms are gone.
-        if self._has_ring_fills():
-            self.graph_service.rebuild_bond_adjacency()
         self._reconcile_ring_fills(removed, atom_id, merge_info)
         for other_id in merge_ids:
             self.canvas.model.pop_atom(other_id)
@@ -192,11 +188,6 @@ class AtomLabelMergeService:
         self.canvas.model.clear_bond(bond_id)
         merge_info["deleted_bond_ids"].append(bond_id)
 
-    def _has_ring_fills(self) -> bool:
-        runtime = getattr(self.canvas, "runtime_state", None)
-        document = getattr(runtime, "ring_state", None) if runtime is not None else None
-        return bool(document is not None and document.order)
-
     def _reconcile_ring_fills(
         self, removed: set[int], survivor_id: int, merge_info: dict
     ) -> None:
@@ -209,14 +200,21 @@ class AtomLabelMergeService:
         from chemvas.domain.document import model_bond_pairs, ring_fill_is_intact
         from chemvas.domain.document.ring_fills import RingFill
 
+        affected = [
+            record_id
+            for record_id in document.order
+            if not removed.isdisjoint(document.records[record_id].atom_ids)
+        ]
+        if not affected:
+            return
+        # Ring removal looks up retargeted bonds before merged atoms are gone.
+        self.graph_service.rebuild_bond_adjacency()
         live = set(self.canvas.model.atoms) - removed
         bond_pairs = model_bond_pairs(self.canvas.model)
         views = runtime.scene_items_state.ring_items
         broken: list = []
-        for record_id in list(document.order):
+        for record_id in affected:
             ring = document.records[record_id]
-            if not any(atom_id in removed for atom_id in ring.atom_ids):
-                continue
             remapped = tuple(
                 survivor_id if atom_id in removed else atom_id
                 for atom_id in ring.atom_ids
