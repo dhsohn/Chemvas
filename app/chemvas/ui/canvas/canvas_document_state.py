@@ -218,38 +218,28 @@ def snapshot_ring_fills(canvas) -> list[dict]:
     # atom coordinates (the validator requires an exact match), and rings whose
     # atoms no longer form a bonded cycle are dropped instead of making the
     # whole save fail validation.
+    document = canvas.runtime_state.ring_state
+    if not document.order:
+        return []
     model = canvas.model
     atom_ids = set(model.atoms)
     bond_pairs = model_bond_pairs(model)
     ring_fills: list[dict] = []
-    document = canvas.runtime_state.ring_state
     for record_id in document.order:
-        ring_state = ring_fill_to_state(document.records[record_id], model.atoms)
-        ring_atom_ids = ring_state["atom_ids"]
-        if not isinstance(ring_atom_ids, (list, tuple)):
+        ring = document.records[record_id]
+        if not all(isinstance(atom_id, int) for atom_id in ring.atom_ids):
             continue
-        ring_atom_ids = [
-            atom_id for atom_id in ring_atom_ids if isinstance(atom_id, int)
-        ]
-        if len(ring_atom_ids) != len(document.records[record_id].atom_ids):
+        if not ring_atom_ids_form_cycle(ring.atom_ids, atom_ids, bond_pairs):
             continue
-        if not ring_atom_ids_form_cycle(ring_atom_ids, atom_ids, bond_pairs):
-            continue
-        alpha = ring_state["alpha"]
-        color = ring_state["color"]
-        ring_fills.append(
-            {
-                "points": [
-                    (model.atoms[atom_id].x, model.atoms[atom_id].y)
-                    for atom_id in ring_atom_ids
-                ],
-                "atom_ids": list(ring_atom_ids),
-                "color": color if color is None or is_hex_color(color) else None,
-                "alpha": min(max(float(alpha), 0.0), 1.0)
-                if isinstance(alpha, (int, float))
-                else 1.0,
-            }
+        state = ring_fill_to_state(ring, model.atoms)
+        del state["kind"]
+        color = ring.color
+        alpha = ring.alpha
+        state["color"] = color if color is None or is_hex_color(color) else None
+        state["alpha"] = (
+            min(max(float(alpha), 0.0), 1.0) if isinstance(alpha, (int, float)) else 1.0
         )
+        ring_fills.append(state)
     return ring_fills
 
 

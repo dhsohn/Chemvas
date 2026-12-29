@@ -33,6 +33,7 @@ from chemvas.ui.canvas.canvas_atom_graphics_state import (
 from chemvas.ui.canvas.canvas_calculation_plan_state import CanvasCalculationPlanState
 from chemvas.ui.canvas.canvas_document_state import (
     snapshot_canvas_document_state,
+    snapshot_ring_fills,
 )
 from chemvas.ui.canvas.canvas_group_state import CanvasGroupState
 from chemvas.ui.canvas.canvas_rotation_state import CanvasRotationState
@@ -67,6 +68,40 @@ class _SceneItem:
 
 
 class CanvasDocumentStateTest(unittest.TestCase):
+    def test_snapshot_skips_graph_scan_without_ring_fills(self):
+        canvas = SimpleNamespace(
+            runtime_state=SimpleNamespace(ring_state=AnnotationCollection())
+        )
+        self.assertEqual(snapshot_ring_fills(canvas), [])
+
+    def test_snapshot_projects_only_live_rings_and_normalizes_appearance(self):
+        rings = AnnotationCollection(
+            order=[1, 2, 3],
+            records={
+                1: RingFill((1, 2, 9), None, 1),
+                2: RingFill((1, 2, 3), "invalid", 1.5),
+                3: RingFill((1, 2, 2), None, 1),
+            },
+        )
+        canvas = SimpleNamespace(
+            runtime_state=SimpleNamespace(ring_state=rings),
+            model=MoleculeModel(
+                atoms={i: Atom("C", i, i * i) for i in (1, 2, 3)},
+                bonds=[Bond(1, 2), Bond(2, 3), Bond(3, 1)],
+            ),
+        )
+        self.assertEqual(
+            snapshot_ring_fills(canvas),
+            [
+                {
+                    "points": [(1, 1), (2, 4), (3, 9)],
+                    "atom_ids": [1, 2, 3],
+                    "color": None,
+                    "alpha": 1.0,
+                }
+            ],
+        )
+
     def test_snapshot_skips_disposed_unmigrated_items_and_reads_bracket_document(
         self,
     ) -> None:
