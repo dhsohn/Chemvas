@@ -180,13 +180,17 @@ def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
 
 def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
     positions = {}
+    labeled = set()
     for node in scene.root.iter("n"):
         if "p" in node.attrib:
             x, y = numbers(node.attrib["p"], 2)
             positions[node.get("id")] = (x, y)
             if scene.inherited(node, "Visible", "yes") != "no":
                 yield Obstacle("atom", (x, y, x, y))
-        for label in node.findall("t"):
+        labels = node.findall("t")
+        if labels or node.get("Element", "6") != "6":
+            labeled.add(node.get("id"))
+        for label in labels:
             if scene.inherited(label, "Visible", "yes") == "no":
                 continue
             if label.get("BoundingBox"):
@@ -195,7 +199,7 @@ def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
                 x, y = numbers(label.attrib["p"], 2)
                 yield Obstacle("atom label", (x, y, x, y))
 
-    yield from _molecular_bonds(scene, positions)
+    yield from _molecular_bonds(scene, positions, labeled)
     for obj in scene.root.iter():
         if (
             obj.tag not in {"arrow", "graphic", "curve", "embeddedobject"}
@@ -223,20 +227,17 @@ def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
 
 
 def _molecular_bonds(
-    scene: _Scene, positions: dict[str | None, tuple[float, float]]
+    scene: _Scene,
+    positions: dict[str | None, tuple[float, float]],
+    labeled: set[str | None],
 ) -> Iterator[Obstacle]:
     adjacent: dict[str, list[str]] = defaultdict(list)
     for bond in scene.root.iter("b"):
         begin, end_id = bond.attrib["B"], bond.attrib["E"]
         adjacent[begin].append(end_id)
         adjacent[end_id].append(begin)
-    ids = {key: i for i, key in enumerate(positions)}
-    keys = list(positions)
-    labeled = {
-        node.get("id")
-        for node in scene.root.iter("n")
-        if node.find("t") is not None or node.get("Element", "6") != "6"
-    }
+    ids: dict[str | None, int] = {}
+    coordinates: list[tuple[float, float]] = []
     rings: dict[tuple[int, int], list[int]] | None = None
 
     def vectors(key: str, other: str) -> Points:
@@ -250,7 +251,7 @@ def _molecular_bonds(
         )
 
     def double_layout(item: ET.Element, a: str, b: str) -> BondLayout:
-        nonlocal rings
+        nonlocal rings, ids, coordinates
         targets: Points = ()
         if item.get("Display") == "Wavy":
             return BondLayout()
@@ -260,6 +261,8 @@ def _molecular_bonds(
             or item.get("Display") == "Bold"
         ):
             if rings is None:
+                ids = {key: i for i, key in enumerate(positions)}
+                coordinates = list(positions.values())
                 edges = (
                     Bond(
                         ids[e.attrib["B"]],
@@ -271,10 +274,10 @@ def _molecular_bonds(
                     for e in scene.root.iter("b")
                     if e.attrib["B"] in ids and e.attrib["E"] in ids
                 )
-                rings = build_ring_edge_index(ids.values(), edges)
+                rings = build_ring_edge_index(range(len(ids)), edges)
             ring = rings.get((min(ids[a], ids[b]), max(ids[a], ids[b])))
             targets = (
-                tuple(positions[keys[i]] for i in ring)
+                tuple(coordinates[i] for i in ring)
                 if ring
                 else tuple(
                     positions[k]

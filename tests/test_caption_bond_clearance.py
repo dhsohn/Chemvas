@@ -247,3 +247,13 @@ def test_dotted_radius_and_gaps(order, y):
     )
     assert _rejects(document, (144.9, y + 22.1, 145.1, y + 22.2), -20)
     assert not _rejects(document, (149.9, y + 20, 150.1, y + 20.1), -20)
+
+
+@pytest.mark.parametrize("label", ['Element="7"/>', '><t Visible="no"/></n>'])
+def test_labeled_junction_suppresses_bold_join_even_with_hidden_text(label):
+    document = _bond(
+        f'<n id="1" p="100 100" {label}<n id="2" p="200 100"/><n id="3" p="100 200"/>'
+        '<b id="4" B="1" E="2" Display="Bold"/><b id="5" B="3" E="1" Display="Bold"/>',
+        BoldWidth="10",
+    )
+    assert not _rejects(document, (96, 66, 98, 68), 30)
