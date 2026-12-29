@@ -279,7 +279,7 @@ def _refuse_unwrap(group: ET.Element, detail: str) -> None:
 def _unwrap_group(
     group: ET.Element,
     parents: dict[ET.Element, ET.Element],
-    by_id: dict[str | None, ET.Element],
+    by_id: dict[str, ET.Element],
 ) -> None:
     unsupported = sorted(
         key
@@ -305,14 +305,14 @@ def _unwrap_group(
         children[-1].tail = group.tail
     parent.remove(group)
     del parents[group]
-    by_id.pop(group.get("id"), None)
+    by_id.pop(group.attrib["id"], None)
 
 
 def sync_native_groups_on_save(
     page: ET.Element,
     *,
     parents: dict[ET.Element, ET.Element],
-    by_id: dict[str | None, ET.Element],
+    by_id: dict[str, ET.Element],
     state: Mapping[str, Any],
     source: Mapping[str, Any],
 ) -> set[str]:

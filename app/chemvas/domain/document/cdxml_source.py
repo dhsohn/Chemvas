@@ -12,7 +12,7 @@ from __future__ import annotations
 import xml.etree.ElementTree as ET
 from copy import deepcopy
 from itertools import islice
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, cast
 from xml.parsers import expat
 
 if TYPE_CHECKING:
@@ -152,8 +152,22 @@ def parse_native_xml(xml: str) -> ET.Element:
     return root
 
 
+class ValidatedNativeTree(NamedTuple):
+    """A freshly parsed source tree and its unique object IDs for one operation."""
+
+    root: ET.Element
+    by_id: dict[str, ET.Element]
+
+
 def validate_cdxml_source(source: object, state: Mapping[str, object]) -> ET.Element:
-    """Validate retained provenance and return its freshly parsed native tree.
+    """Validate retained provenance and return its freshly parsed native tree."""
+    return validated_native_tree(source, state).root
+
+
+def validated_native_tree(
+    source: object, state: Mapping[str, object]
+) -> ValidatedNativeTree:
+    """Validate retained provenance and keep the object index for the caller.
 
     Bindings are checked against what the native writer relies on, not only
     that their IDs exist: atom and bond keys name baseline records, an atom
@@ -204,7 +218,7 @@ def validate_cdxml_source(source: object, state: Mapping[str, object]) -> ET.Ele
     _validate_canvas_state(baseline)
     _validate_item_bindings(source["baseline_items"], baseline, ids)
     _validate_structure_bindings(source, baseline, root, by_id)
-    return root
+    return ValidatedNativeTree(root, by_id)
 
 
 def _validate_structure_bindings(

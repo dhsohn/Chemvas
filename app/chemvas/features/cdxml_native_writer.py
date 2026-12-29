@@ -15,7 +15,7 @@ from chemvas.domain.document.cdxml_labels import (
     native_generic_nickname,
     native_hydrogen_count,
 )
-from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
+from chemvas.domain.document.cdxml_source import native_bond_key, validated_native_tree
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATTACHMENT_ENDPOINTS,
     BOND_QUERIES,
@@ -156,8 +156,7 @@ def native_label_conflicts(state: Mapping[str, object]) -> dict[int, str]:
     source = state.get("cdxml_source")
     if not isinstance(source, dict):
         return {}
-    root = validate_cdxml_source(source, state)
-    nodes = {node.get("id"): node for node in root.iter("n")}
+    nodes = validated_native_tree(source, state).by_id
     bindings = source["atoms"]
     conflicts: dict[int, str] = {}
     for key, atom in source["baseline"]["model"]["atoms"].items():
@@ -329,17 +328,12 @@ class _NativeWriter:
 
             self.note_writer = write_note
         self.source = self.state["cdxml_source"]
-        self.root = validate_cdxml_source(self.source, self.state)
+        self.root, self.byid = validated_native_tree(self.source, self.state)
         self.palette = NativeColorPalette(self.root)
         self.charge_plan = validated_native_charge_plan(self.state, self.root)
         page = self.root.find("page")
         assert page is not None
         self.page = page
-        self.byid = {
-            e.get("id"): e
-            for e in self.root.iter()
-            if e.tag not in {"font", "objecttag"}
-        }
         self.parents = {
             child: parent for parent in self.root.iter() for child in parent
         }
