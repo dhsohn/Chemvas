@@ -46,6 +46,8 @@ from chemvas.ui.export.layout_spatial import (
 from chemvas.ui.scene.scene_item_access import item_is_unavailable_for_scene_operation
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from chemvas.domain.document import MoleculeModel
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
@@ -93,6 +95,22 @@ def check_scene_layout(
     warnings.extend(_graph_warnings(model, paths))
     warnings.extend(_obscured_bond_warnings(context, paths))
     warnings.extend(_drawing_warnings(context))
+    warnings.extend(_collision_warnings(entries, model))
+    return _layout_report(warnings, sheet_only=False)
+
+
+@dataclass
+class _CollisionEntry:
+    ref: dict[str, object]
+    path: QPainterPath
+    element_count: int
+    bounds: QRectF
+
+
+def _collision_warnings(
+    entries: list[_CollisionEntry], model: MoleculeModel
+) -> Iterator[dict[str, object]]:
+    """Validate the full candidate budget before intersecting painted paths."""
     candidates = []
     elements = 0
     complexity = 0
@@ -109,7 +127,6 @@ def check_scene_layout(
         right_count = entries[right].element_count
         elements += left_count + right_count
         complexity += left_count * right_count
-    # Complete broad-phase validation before allocating intersections or warnings.
     if elements > MAX_INTERSECTION_ELEMENTS:
         raise layout_limit(
             f"layout intersection limit of {MAX_INTERSECTION_ELEMENTS} path elements"
@@ -119,18 +136,9 @@ def check_scene_layout(
             f"layout intersection-complexity limit of {MAX_INTERSECTION_COMPLEXITY}"
         )
     for left, right, (code, refs, message) in candidates:
-        overlap = entries[left].path.intersected(entries[right].path)
-        if _positive_path(overlap):
-            warnings.append(_warning(code, refs, overlap.boundingRect(), message))
-    return _layout_report(warnings, sheet_only=False)
-
-
-@dataclass
-class _CollisionEntry:
-    ref: dict[str, object]
-    path: QPainterPath
-    element_count: int
-    bounds: QRectF
+        bounds = entries[left].path.intersected(entries[right].path).boundingRect()
+        if bounds.width() > _GEOMETRY_EPSILON and bounds.height() > _GEOMETRY_EPSILON:
+            yield _warning(code, refs, bounds, message)
 
 
 def _collision_entries(
@@ -771,11 +779,6 @@ def _stroke_path(path: QPainterPath, pen: Any) -> QPainterPath:
     painted = stroker.createStroke(path)
     validate_path(painted)
     return painted
-
-
-def _positive_path(path: QPainterPath) -> bool:
-    bounds = path.boundingRect()
-    return bounds.width() > _GEOMETRY_EPSILON and bounds.height() > _GEOMETRY_EPSILON
 
 
 def _warning(
