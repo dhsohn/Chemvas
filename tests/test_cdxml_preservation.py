@@ -11,6 +11,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.main_window import build_main_window
+from chemvas.domain.document.cdxml_source import parse_native_xml, validate_cdxml_source
 from chemvas.features.cdxml_document import (
     embed_document,
     parse_cdxml_document,
@@ -297,6 +298,26 @@ def test_delete_undo_recreates_native_arrow_and_caption_presentation(grouped):
         window.services.canvas_document_service.mark_clean(canvas)
         window.close()
         app.processEvents()
+
+
+def test_native_object_limit_includes_the_root_and_page():
+    def xml(count):
+        return "<CDXML><page>" + "<n/>" * count + "</page></CDXML>"
+
+    assert parse_native_xml(xml(99_998)).tag == "CDXML"
+    with pytest.raises(ValueError, match="Too many native CDXML objects"):
+        parse_native_xml(xml(99_999))
+
+
+def test_native_object_ids_ignore_fonts_and_objecttags_but_reject_duplicates():
+    state = imported()
+    source = state["cdxml_source"]
+    # The fixture already has a font and a fragment with the same ID.
+    source["xml"] = source["xml"].replace("</page>", '<objecttag id="4"/></page>')
+    validate_cdxml_source(source, state)
+    source["xml"] = source["xml"].replace("</page>", '<n id="4"/></page>')
+    with pytest.raises(ValueError, match="Duplicate native CDXML object IDs"):
+        validate_cdxml_source(source, state)
 
 
 def test_malformed_baseline_bindings_rejected_before_save():
