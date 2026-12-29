@@ -495,11 +495,9 @@ def _validate_ring_fields(
         raise ValueError(error)
     if any(not _is_int(atom_id) or atom_id < 0 for atom_id in ring_atom_ids):
         raise ValueError(f"{error} atom_ids must contain non-negative integers.")
-    if not _is_atom_id_cycle(ring_atom_ids, atom_ids, bond_pairs, clipboard=clipboard):
+    if not _is_atom_id_cycle(ring_atom_ids, atom_ids, bond_pairs):
         raise ValueError(error)
-    if not _ring_points_match_atom_positions(
-        points, ring_atom_ids, atom_positions, clipboard=clipboard
-    ):
+    if not _ring_points_match_atom_positions(points, ring_atom_ids, atom_positions):
         raise ValueError(error)
     color = ring_state.get("color")
     if color is not None and not _is_hex_color(color):

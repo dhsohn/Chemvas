@@ -7,7 +7,7 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Mapping, Sequence
 
     from .model import MoleculeModel
 
@@ -45,7 +45,11 @@ def ring_atom_ids_form_cycle(
     Snapshot code uses this to drop ring fills that no longer describe a real
     bonded cycle, so a stale ring can never make saving fail validation.
     """
-    return _is_atom_id_cycle(list(ring_atom_ids), atom_ids, bond_pairs)
+    try:
+        parsed_ids = [_validated_id(atom_id) for atom_id in ring_atom_ids]
+    except ValueError:
+        return False
+    return _is_atom_id_cycle(parsed_ids, atom_ids, bond_pairs)
 
 
 def _validated_id(value: object) -> int:
@@ -144,19 +148,11 @@ def _is_point_3d(value: object) -> bool:
 
 
 def _is_atom_id_cycle(
-    value: object,
+    parsed_ids: Sequence[int],
     atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
-    *,
-    clipboard: bool = False,
 ) -> bool:
-    if not isinstance(value, (list, tuple)):
-        return False
-    try:
-        validate_id = _validated_clipboard_id if clipboard else _validated_id
-        parsed_ids = [validate_id(atom_id) for atom_id in value]
-    except ValueError:
-        return False
+    """Check connectivity after the caller has validated the IDs."""
     if len(parsed_ids) < 3 or len(set(parsed_ids)) != len(parsed_ids):
         return False
     if any(atom_id not in atom_ids for atom_id in parsed_ids):
@@ -168,26 +164,12 @@ def _is_atom_id_cycle(
 
 
 def _ring_points_match_atom_positions(
-    points: object,
-    ring_atom_ids: object,
+    points: Sequence[Sequence[int | float | Decimal]],
+    ring_atom_ids: Sequence[int],
     atom_positions: Mapping[int, AtomPosition],
-    *,
-    clipboard: bool = False,
 ) -> bool:
-    if not isinstance(points, (list, tuple)) or not isinstance(
-        ring_atom_ids, (list, tuple)
-    ):
-        return False
-    validate_id = _validated_clipboard_id if clipboard else _validated_id
-    try:
-        parsed_ids = [validate_id(atom_id) for atom_id in ring_atom_ids]
-    except ValueError:
-        return False
-    if len(points) != len(parsed_ids):
-        return False
-    for point, atom_id in zip(points, parsed_ids, strict=True):
-        if not _is_point(point):
-            return False
+    """Compare already validated points and IDs without parsing them again."""
+    for point, atom_id in zip(points, ring_atom_ids, strict=True):
         expected = atom_positions.get(atom_id)
         if expected is None:
             return False
@@ -199,9 +181,9 @@ def _ring_points_match_atom_positions(
     return True
 
 
-def _coordinate_matches(value: object, expected: int | float | Decimal) -> bool:
-    if not _is_number(value):
-        return False
+def _coordinate_matches(
+    value: int | float | Decimal, expected: int | float | Decimal
+) -> bool:
     return (
         abs(Decimal(str(value)) - Decimal(str(expected))) <= POINT_COORDINATE_TOLERANCE
     )
