@@ -196,7 +196,6 @@ def _validate_clipboard_ring(
         atom_ids,
         bond_pairs,
         atom_positions,
-        required_keys=frozenset(("kind", "points", "atom_ids", "color", "alpha")),
         clipboard=True,
         error="Invalid clipboard payload.",
     )
@@ -222,7 +221,7 @@ def _validate_clipboard_scene_item(item_state: Mapping[str, object]) -> None:
     if kind == "note":
         _validate_note_fields(
             item_state,
-            required_keys=frozenset(("kind", "text", "x", "y")),
+            clipboard=True,
             error="Invalid clipboard payload.",
         )
         return
@@ -242,9 +241,6 @@ def _validate_clipboard_scene_item(item_state: Mapping[str, object]) -> None:
         _validate_orbital_fields(
             item_state,
             kind_key="orbital_kind",
-            required_keys=frozenset(
-                ("kind", "orbital_kind", "center", "scale", "rotation")
-            ),
             error="Invalid clipboard payload.",
         )
         return

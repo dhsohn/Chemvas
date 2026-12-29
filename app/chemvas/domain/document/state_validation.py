@@ -246,9 +246,12 @@ def _validate_bond_fields(
 def _validate_note_fields(
     note_state: Mapping[str, object],
     *,
-    required_keys: frozenset[str],
+    clipboard: bool,
     error: str,
 ) -> None:
+    required_keys = {"text", "x", "y"}
+    if clipboard:
+        required_keys.add("kind")
     keys = set(note_state)
     if not required_keys <= keys or not keys <= required_keys | {
         "html",
@@ -431,10 +434,9 @@ def _validate_orbital_fields(
     orbital_state: Mapping[str, object],
     *,
     kind_key: str,
-    required_keys: frozenset[str],
     error: str,
 ) -> None:
-    if set(orbital_state) != required_keys:
+    if set(orbital_state) != {"kind", kind_key, "center", "scale", "rotation"}:
         raise ValueError(error)
     if not _is_valid_choice(orbital_state.get(kind_key), VALID_ORBITAL_KINDS):
         raise ValueError(error)
@@ -452,10 +454,12 @@ def _validate_ring_fields(
     bond_pairs: set[tuple[int, int]],
     atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
     *,
-    required_keys: frozenset[str],
     clipboard: bool,
     error: str,
 ) -> None:
+    required_keys = {"points", "atom_ids", "color", "alpha"}
+    if clipboard:
+        required_keys.add("kind")
     if set(ring_state) != required_keys:
         raise ValueError(error)
     points = ring_state.get("points")
@@ -525,7 +529,6 @@ def _validate_ring_fill_states(
             atom_ids,
             bond_pairs,
             atom_positions,
-            required_keys=frozenset(("points", "atom_ids", "color", "alpha")),
             clipboard=False,
             error=f"Invalid Chemvas file. state.ring_fills[{index}]:",
         )
@@ -535,7 +538,7 @@ def _validate_note_states(states: object) -> None:
     for index, note_state in enumerate(_validated_scene_state_list(states)):
         _validate_note_fields(
             note_state,
-            required_keys=frozenset(("text", "x", "y")),
+            clipboard=False,
             error=f"Invalid Chemvas file. state.notes[{index}]:",
         )
 
@@ -574,7 +577,6 @@ def _validate_orbital_states(states: object) -> None:
         _validate_orbital_fields(
             orbital_state,
             kind_key="kind",
-            required_keys=frozenset(("kind", "center", "scale", "rotation")),
             error="Invalid Chemvas file.",
         )
 
