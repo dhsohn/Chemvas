@@ -290,3 +290,17 @@ def test_length_check_uses_each_components_scale_and_exempts_the_whole_component
 
     assert uneven_bond_lengths(model) == [(4, 5, 3.0, 1.0), (24, 25, 3.0, 10.0)]
     assert uneven_bond_lengths(model, exempt_atoms=iter([0])) == [(24, 25, 3.0, 10.0)]
+
+
+def test_uniform_length_range_skips_component_grouping(monkeypatch):
+    from chemvas.domain.document import graph
+
+    def unexpected_grouping(*args):
+        raise AssertionError("Every possible length ratio is within tolerance")
+
+    monkeypatch.setattr(graph, "_bond_components", unexpected_grouping)
+    model = MoleculeModel(
+        atoms={i: Atom("C", x, 0) for i, x in enumerate((0, 1, 2, 3, 4, 6))},
+        bonds=[Bond(i, i + 1) for i in range(5)],
+    )
+    assert uneven_bond_lengths(model) == []

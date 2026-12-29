@@ -142,6 +142,15 @@ def uneven_bond_lengths(
     if len(lengths) < UNEVEN_MIN_BONDS:
         return []
     exempt = set(exempt_atoms)
+    # Every component median lies between these extremes unless averaging
+    # the middle two values overflows for an even-sized component.
+    shortest, longest = min(lengths.values()), max(lengths.values())
+    if (
+        math.isfinite(longest + longest)
+        and shortest / longest >= UNEVEN_SHORT_RATIO
+        and longest / shortest <= UNEVEN_LONG_RATIO
+    ):
+        return []
     found = []
     for pairs in _bond_components(lengths):
         if len(pairs) < UNEVEN_MIN_BONDS:
