@@ -650,6 +650,18 @@ class MolfileParserErrorTest(unittest.TestCase):
         with self.assertRaisesRegex(MolfileParseError, "invalid"):
             parse_molfile("\n".join(lines) + "\n")
 
+    def test_first_invalid_pair_precedes_later_malformed_bond(self) -> None:
+        for endpoints, reason in (("  2  1", "already bonded"), ("  2  2", "distinct")):
+            with self.subTest(endpoints=endpoints):
+                lines = write_molfile(_ethanol()).splitlines()
+                lines[3] = lines[3][:3] + "  3" + lines[3][6:]
+                lines[8] = endpoints + lines[8][6:]
+                lines.insert(9, "malformed")
+                with self.assertRaisesRegex(
+                    MolfileParseError, f"bond line 9 is invalid .*{reason}"
+                ):
+                    parse_molfile("\n".join(lines))
+
     def test_charge_outside_mdl_range_raises(self) -> None:
         lines = write_molfile(_ethanol()).splitlines()
         lines.insert(-1, "M  CHG  1   1  16")

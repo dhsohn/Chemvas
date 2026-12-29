@@ -6,7 +6,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import AMBIGUOUS_ELEMENT_LABELS, ATOM_ALIAS_DEFINITIONS
-from chemvas.domain.document import Bond, MoleculeModel
+from chemvas.domain.document import Bond, MoleculeModel, bond_pair_key
 from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ELEMENT_SYMBOLS
 from chemvas.domain.points import point_bounds
@@ -406,19 +406,25 @@ def parse_molfile(text: str) -> MoleculeModel:
         element, x, y = _parse_atom_line(line, line_number)
         # MDL y grows upward; canvas y grows downward, so negate it back.
         model.add_atom(element, x, -y)
+    # Check each row against earlier pairs so the first invalid line wins.
+    pairs: set[tuple[int, int]] = set()
     for line_number, line in enumerate(
         lines[atom_block_end:bond_block_end], start=atom_block_end + 1
     ):
         begin, end, order, style = _parse_bond_line(line, line_number, atom_count)
-        try:
-            bond_id = model.add_bond(begin, end, order)
-        except ValueError as exc:
+        if begin == end:
             raise MolfileParseError(
-                f"Cannot import MOL: bond line {line_number} is invalid ({exc})"
-            ) from exc
-        bond = model.bonds[bond_id]
-        if bond is not None:
-            bond.style = style
+                f"Cannot import MOL: bond line {line_number} is invalid "
+                "(Bond endpoints must be distinct.)"
+            )
+        pair = bond_pair_key(begin, end)
+        if pair in pairs:
+            raise MolfileParseError(
+                f"Cannot import MOL: bond line {line_number} is invalid "
+                "(Bond endpoints are already bonded.)"
+            )
+        pairs.add(pair)
+        model.bonds.append(Bond(a=begin, b=end, order=order, style=style))
     _parse_property_block(
         lines,
         bond_block_end,
