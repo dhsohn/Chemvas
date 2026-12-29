@@ -765,29 +765,30 @@ def _settings(value: object) -> dict[str, object]:
 
 
 def _notes(value: object) -> list[dict[str, object]]:
-    notes: list[dict[str, object]] = []
-    for index, raw_note in enumerate(_list(value, "notes", maximum=MAX_SCENE_ITEMS)):
-        note = _mapping(raw_note, f"note {index}")
-        _keys(
-            note, required=_NOTE_REQUIRED, allowed=_NOTE_ALLOWED, name=f"note {index}"
-        )
-        if ("text" in note) == ("runs" in note):
-            raise ValueError(f"note {index} requires exactly one of text or runs")
-        state: dict[str, object] = {
-            "x": _number(note.get("x"), f"note {index} x"),
-            "y": _number(note.get("y"), f"note {index} y"),
-        }
-        if "rotation" in note:
-            state["rotation"] = _number(note["rotation"], f"note {index} rotation")
-        if "runs" in note:
-            state["text"], state["html"] = _note_runs(note, index)
-        else:
-            text = _text(note.get("text"), f"note {index} text")
-            state["text"] = text
-            if "style" in note:
-                state["html"] = _styled_note_html(text, note.get("style"), index)
-        notes.append(state)
-    return notes
+    entries = _list(value, "notes", maximum=MAX_SCENE_ITEMS)
+    return [compose_note_state(note, index=index) for index, note in enumerate(entries)]
+
+
+def compose_note_state(raw_note: object, *, index: int = 0) -> dict[str, object]:
+    """Validate and serialize one composition note, including styled text runs."""
+    note = _mapping(raw_note, f"note {index}")
+    _keys(note, required=_NOTE_REQUIRED, allowed=_NOTE_ALLOWED, name=f"note {index}")
+    if ("text" in note) == ("runs" in note):
+        raise ValueError(f"note {index} requires exactly one of text or runs")
+    state: dict[str, object] = {
+        "x": _number(note.get("x"), f"note {index} x"),
+        "y": _number(note.get("y"), f"note {index} y"),
+    }
+    if "rotation" in note:
+        state["rotation"] = _number(note["rotation"], f"note {index} rotation")
+    if "runs" in note:
+        state["text"], state["html"] = _note_runs(note, index)
+    else:
+        text = _text(note.get("text"), f"note {index} text")
+        state["text"] = text
+        if "style" in note:
+            state["html"] = _styled_note_html(text, note.get("style"), index)
+    return state
 
 
 def _styled_note_html(text: str, value: object, index: int) -> str:
@@ -1162,5 +1163,6 @@ __all__ = [
     "DepictionScorer",
     "compose_document",
     "compose_document_state",
+    "compose_note_state",
     "verify_composed_molecules",
 ]

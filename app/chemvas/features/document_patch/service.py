@@ -38,7 +38,7 @@ from chemvas.domain.document.source_digest import validate_source_digest
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
 from chemvas.features.cdxml_native_writer import native_label_conflicts
-from chemvas.features.document_composition import compose_document_state
+from chemvas.features.document_composition import compose_note_state
 from chemvas.features.graph import first_matching_bond_id
 from chemvas.features.rendering import incompatible_bond_style_reason
 
@@ -348,7 +348,7 @@ def _apply_note_operation(
             raise ValueError(f"note_index must equal next_note_index {len(notes)}")
         from chemvas.domain.document.cdxml_source import append_unbound_note
 
-        appended = append_unbound_note(state, _compose_note(operation["note"]))
+        appended = append_unbound_note(state, compose_note_state(operation["note"]))
         if appended != note_index:
             raise ValueError(f"note_index must equal next_note_index {appended}")
         return {"op": op, "note_index": note_index}
@@ -368,7 +368,7 @@ def _apply_note_operation(
         frozenset(("text", "runs", "style")),
         "update_note content",
     )
-    replacement = _compose_note(
+    replacement = compose_note_state(
         {
             **content,
             "x": note["x"],
@@ -380,21 +380,6 @@ def _apply_note_operation(
         raise ValueError("update_note must change note content or style")
     notes[note_index] = replacement
     return {"op": op, "note_index": note_index}
-
-
-def _compose_note(value: object) -> dict[str, object]:
-    # The composition owner validates text/runs/style and produces sanitized
-    # note HTML. Do not introduce a second rich-text serializer for patches.
-    composed = compose_document_state(
-        {
-            "format": "chemvas-document-composition",
-            "version": 2,
-            "atoms": [],
-            "bonds": [],
-            "notes": [value],
-        }
-    )
-    return cast("dict[str, object]", composed["notes"][0])
 
 
 def _add_atom(
