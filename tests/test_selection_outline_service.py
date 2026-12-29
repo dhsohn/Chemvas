@@ -276,6 +276,30 @@ class SelectionOutlineServiceTest(unittest.TestCase):
         # One pass to identify overlay bonds and at most one to distribute them.
         self.assertLessEqual(lookup.call_count, 2 * len(bonds))
 
+    def test_rotation_frame_keeps_bond_endpoints_and_arrow_from_one_selection(
+        self,
+    ) -> None:
+        scene = _FakeScene()
+        arrow = _FakeItem("arrow")
+        scene.selectedItems = mock.Mock(
+            side_effect=[
+                [_FakeItem("bond", data1=0), arrow],
+                [_FakeItem("atom", data1=3)],
+            ]
+        )
+        canvas = _make_canvas(
+            scene=scene,
+            model=MoleculeModel(
+                atoms={i: Atom("C", i, 0) for i in (1, 2, 3)},
+                bonds=[Bond(1, 2)],
+            ),
+        )
+        service = _outline_service(canvas)
+        service.selection_frame_rect = mock.Mock(return_value=None)
+        service.current_selection_frame_rect()
+        scene.selectedItems.assert_called_once_with()
+        service.selection_frame_rect.assert_called_once_with({1, 2}, [arrow])
+
     def test_non_ring_hatches_are_stroked_once_each(self) -> None:
         items = [QGraphicsLineItem(x, -1, x, 1) for x in range(0, 20, 4)]
         canvas = _make_canvas(

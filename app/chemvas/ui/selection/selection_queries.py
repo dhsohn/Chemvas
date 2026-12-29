@@ -317,7 +317,11 @@ def selection_items_for_copy_for(canvas) -> list:
 
 
 def selected_atom_ids_for_transform_for(canvas) -> set[int]:
-    atom_ids, bond_ids = selected_ids_for(canvas)
+    return _transform_atom_ids_from_items(canvas, scene_selected_items_for(canvas))
+
+
+def _transform_atom_ids_from_items(canvas, items) -> set[int]:
+    atom_ids, bond_ids = selected_ids_from_items_for(canvas, items)
     for bond_id in bond_ids:
         bond = canvas.model.bond_for_id(bond_id)
         if bond is None:
@@ -341,12 +345,11 @@ def atom_bound_marks_for(canvas, atom_ids: set[int]) -> list:
 
 def rotation_targets_for(canvas) -> tuple[set[int], list, list]:
     """What a rotation turns: atoms, the marks bound to them, and other items."""
-    atom_ids = selected_atom_ids_for_transform_for(canvas)
+    selected = selected_items_for_transform_for(canvas)
+    atom_ids = _transform_atom_ids_from_items(canvas, selected)
     items = [
         item
-        for item in independent_selection_items(
-            selected_items_for_transform_for(canvas), atom_ids
-        )
+        for item in independent_selection_items(selected, atom_ids)
         if item.data(0) in ROTATION_ITEM_KINDS
     ]
     return atom_ids, atom_bound_marks_for(canvas, atom_ids), items
