@@ -4,8 +4,11 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from chemvas.domain.points import point_bounds
+
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Iterator
 
 Point = tuple[float, float]
 Rect = tuple[float, float, float, float]
@@ -57,15 +60,21 @@ def fragment_atom_bounds(fragment: ET.Element) -> Rect:
         left, top, right, bottom = _numbers(value, count=4)
         if right > left and bottom > top:
             return left, top, right, bottom
-    points = [parse_point(n.attrib["p"]) for n in fragment.findall("n")]
-    for t in fragment.findall("./n/t"):
-        if value := t.get("BoundingBox"):
-            left, top, right, bottom = _numbers(value, count=4)
-            points.extend(((left, top), (right, bottom)))
-    if not points:
+    bounds = point_bounds(_fragment_points(fragment))
+    if bounds is None:
         raise ValueError("fragment has no positioned atoms")
-    xs, ys = zip(*points, strict=True)
-    return min(xs) - 4, min(ys) - 4, max(xs) + 4, max(ys) + 4
+    left, top, right, bottom = bounds
+    return left - 4, top - 4, right + 4, bottom + 4
+
+
+def _fragment_points(fragment: ET.Element) -> Iterator[Point]:
+    for atom in fragment.iterfind("n"):
+        yield parse_point(atom.attrib["p"])
+    for text in fragment.iterfind("./n/t"):
+        if value := text.get("BoundingBox"):
+            left, top, right, bottom = _numbers(value, count=4)
+            yield left, top
+            yield right, bottom
 
 
 def fragment_local_origin(fragment: ET.Element) -> Point:

@@ -317,3 +317,17 @@ def test_native_incomplete_ring_curve_and_drawable_control() -> None:
         len(parse_cdxml_document(ET.tostring(root)).state["images"])
         == len(baseline) + 1
     )
+
+
+def test_fragment_bounds_fallback_includes_labels_but_skips_nested_atoms():
+    from chemvas.features.reaction_assembly.geometry import fragment_atom_bounds
+
+    fragment = ET.fromstring(
+        '<fragment BoundingBox="0 0 0 0">'
+        '<n p="1 2"><t BoundingBox="-10 -8 12 16"/>'
+        '<fragment><n p="100 200"/></fragment></n>'
+        '<n p="24 3"/></fragment>'
+    )
+    assert fragment_atom_bounds(fragment) == (-14, -12, 28, 20)
+    with pytest.raises(ValueError, match="fragment has no positioned atoms"):
+        fragment_atom_bounds(ET.Element("fragment"))
