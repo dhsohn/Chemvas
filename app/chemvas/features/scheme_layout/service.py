@@ -10,7 +10,6 @@ from typing import Literal, cast, override
 from chemvas.domain.document import (
     CANVAS_FILE_VERSION,
     build_document_payload,
-    deserialize_model_state,
     is_document_number,
     is_hex_color,
 )
@@ -92,7 +91,11 @@ def validate_layout_request(
             "adjust this document manually. No perspective or source data was removed."
         )
     build_document_payload(dict(state), CANVAS_FILE_VERSION)
-    model = deserialize_model_state(cast("Mapping[str, object]", state["model"]))
+    # The document check above validates compact bonds and decimal IDs.
+    # Keep endpoint order for diagnostics without rebuilding the editable model.
+    model = cast("Mapping[str, object]", state["model"])
+    atom_ids = {int(key) for key in cast("Mapping[str | int, object]", model["atoms"])}
+    bonds = cast("list[Mapping[str, str | int]]", model["bonds"])
     rows: list[LayoutRow] = []
     atom_owners: dict[int, int] = {}
     item_owners: set[tuple[str, int]] = set()
@@ -119,7 +122,7 @@ def validate_layout_request(
                 )
             block = _block(raw_block, f"{name} block {block_index}", state, mode)
             for atom_id in block.atoms:
-                if atom_id not in model.atoms:
+                if atom_id not in atom_ids:
                     raise ValueError(f"unknown atom reference {atom_id}")
                 if atom_id in atom_owners:
                     raise ValueError(f"duplicate atom reference {atom_id}")
@@ -152,17 +155,16 @@ def validate_layout_request(
         for part_index, part in enumerate(block.parts)
         for atom in part
     }
-    for bond in model.bonds:
-        if bond is None:
-            continue
-        if atom_owners.get(bond.a) != atom_owners.get(bond.b):
+    for bond in bonds:
+        a, b = int(bond["a"]), int(bond["b"])
+        if atom_owners.get(a) != atom_owners.get(b):
             raise ValueError(
-                f"blocks must contain whole connected structures; bond {bond.a}–{bond.b} "
+                f"blocks must contain whole connected structures; bond {a}–{b} "
                 "would cross a block boundary"
             )
-        if part_owners and part_owners.get(bond.a) != part_owners.get(bond.b):
+        if part_owners and part_owners.get(a) != part_owners.get(b):
             raise ValueError(
-                f"parts must not cut bonds; bond {bond.a}–{bond.b} crosses a part boundary"
+                f"parts must not cut bonds; bond {a}–{b} crosses a part boundary"
             )
     caption_alignment, arrow_color = _arrangement_style(root, rows)
     result = LayoutRequest(

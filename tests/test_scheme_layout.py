@@ -326,6 +326,18 @@ def test_row_arrow_cannot_escape_mixed_group() -> None:
         _validate(state, _request())
 
 
+def test_layout_normalizes_decimal_ids_and_preserves_bond_diagnostic_order():
+    state = _state()
+    model = state["model"]
+    model["atoms"] = {str(key).zfill(3): atom for key, atom in model["atoms"].items()}
+    model["bonds"][0].update(a="001", b="000")
+    request = _request()
+    assert _validate(state, request) == _validate(_state(), request)
+    request["rows"][0]["blocks"][0]["atoms"] = [0]
+    with pytest.raises(ValueError, match="bond 1–0 would cross"):
+        _validate(state, request)
+
+
 def test_explicit_block_can_include_several_complete_components() -> None:
     request = _request()
     request["rows"][0]["blocks"][0]["atoms"] = [0, 1, 4, 5]
