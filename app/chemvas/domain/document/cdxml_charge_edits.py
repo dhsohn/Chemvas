@@ -17,6 +17,7 @@ from dataclasses import dataclass
 from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
+from .cdxml_source import native_objects_with_ids
 from .cdxml_stereo_descriptors import has_native_radical
 from .marks import CHARGE_MARK_POLARITY
 
@@ -52,11 +53,7 @@ def charge_edit_plan(
 ) -> ChargeEditPlan:
     """Resolve charge edits against the unmodified source XML in ``root``."""
     source = state["cdxml_source"]
-    byid = {
-        e.attrib["id"]: e
-        for e in root.iter()
-        if "id" in e.attrib and e.tag not in {"font", "objecttag"}
-    }
+    byid = dict(native_objects_with_ids(root))
     native_atoms: Mapping[str, str] = source["atoms"]
     represents: dict[str, int] = {}
     for reference in root.iter("represent"):

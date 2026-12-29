@@ -5,7 +5,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from typing import Any, NoReturn
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.domain.document.clipboard_structure import validate_clipboard_structure
 from chemvas.domain.document.clipboard_validation import (
     validate_clipboard_selection_payload,
@@ -64,11 +67,7 @@ def preserve_native_clipboard_selection(
         annotations = document_annotations(state, model, native_root=root)
     except ValueError as exc:
         _refuse_selection(str(exc))
-    by_id = {
-        element.attrib["id"]: element
-        for element in root.iter()
-        if "id" in element.attrib and element.tag not in {"font", "objecttag"}
-    }
+    by_id = dict(native_objects_with_ids(root))
     images = _images_by_native(source, state.get("images") or [])
     membership = current_live_native_membership(source, model)
     retain_structure(

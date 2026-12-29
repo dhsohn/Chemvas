@@ -16,7 +16,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from chemvas.domain.document.cdxml_source import native_bond_key, parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_bond_key,
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     bond_edit_keeps_stereo,
     has_elemental_coordination,
@@ -129,11 +133,7 @@ def _broken_labels(
     if not isinstance(xml, str):
         return ()
     root = parse_native_xml(xml)
-    by_id = {
-        element.attrib["id"]: element
-        for element in root.iter()
-        if "id" in element.attrib and element.tag not in {"font", "objecttag"}
-    }
+    by_id = dict(native_objects_with_ids(root))
     removed, bond_natives = _removed_native_ids(
         source, model.bonds, by_id, removed_atoms, removed_bonds
     )

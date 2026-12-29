@@ -16,7 +16,14 @@ from typing import TYPE_CHECKING, Any, TypedDict, cast
 from xml.parsers import expat
 
 if TYPE_CHECKING:
-    from collections.abc import Container, Iterable, Mapping, MutableMapping, Sequence
+    from collections.abc import (
+        Container,
+        Iterable,
+        Iterator,
+        Mapping,
+        MutableMapping,
+        Sequence,
+    )
 
 from .state_values import _is_number, bond_pair_key
 
@@ -36,6 +43,14 @@ class CdxmlSource(TypedDict):
     items: dict[str, list[str | None]]
     baseline: dict[str, Any]
     baseline_items: dict[str, list[str | None]]
+
+
+def native_objects_with_ids(root: ET.Element) -> Iterator[tuple[str, ET.Element]]:
+    """Yield object bindings in XML order, leaving duplicate handling to callers."""
+    for element in root.iter():
+        identity = element.get("id")
+        if identity is not None and element.tag not in {"font", "objecttag"}:
+            yield identity, element
 
 
 def native_bond_key(a: int, b: int) -> str:
@@ -157,10 +172,7 @@ def validate_cdxml_source(source: object, state: Mapping[str, object]) -> ET.Ele
         raise ValueError("Invalid CDXML source fields.")
     root = parse_native_xml(source["xml"])
     by_id: dict[str, ET.Element] = {}
-    for element in root.iter():
-        identity = element.get("id")
-        if identity is None or element.tag in {"font", "objecttag"}:
-            continue
+    for identity, element in native_objects_with_ids(root):
         if identity in by_id:
             raise ValueError("Duplicate native CDXML object IDs.")
         by_id[identity] = element
