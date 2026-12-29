@@ -2785,7 +2785,8 @@ def serialize_cdxml(
     z_elements.extend(note_elements)
 
     z_elements.sort(key=lambda x: x[0])
-    _assign_z([el for _, el in z_elements], paint_ranges)
+    page_objects = [el for _, el in z_elements]
+    _assign_z(page_objects, paint_ranges)
 
     color_el = colors.to_element()
     font_el = fonts.to_element()
@@ -2804,15 +2805,14 @@ def serialize_cdxml(
     if background == "white":
         page.set("bgcolor", "2")
 
-    if not z_elements:
+    if not page_objects:
         raise CdxmlUnsupportedObjectError(
             "page",
             "1",
             "export would produce an empty page with no content",
         )
 
-    for _, el in z_elements:
-        page.append(el)
+    page.extend(page_objects)
 
     _indent_preserving_text(root)
     if layout_reference is not None:
@@ -2823,9 +2823,7 @@ def serialize_cdxml(
             page_height=plan.out_h_pt,
             producer_xml=ET.tostring(root, encoding="utf-8", xml_declaration=True),
         )
-    _indent_preserving_text(root)
-    xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    return xml_bytes
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> None:
