@@ -220,35 +220,6 @@ def _overlap(a: Rect, b: Rect) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _anchor_pad(text: ET.Element) -> float:
-    """Side bearings can leave the pen just outside tight glyph ink."""
-    sizes = [
-        numbers(run.get("size", ""), 1)[0] for run in text.findall("s") if run.text
-    ]
-    return max(_ROUNDING, max(sizes, default=0.0))
-
-
-def _anchor_meets_ink(x: float, y: float, ink: Rect, text: ET.Element) -> bool:
-    pad = _anchor_pad(text) + 1e-9
-    return ink[0] - pad <= x <= ink[2] + pad and ink[1] - pad <= y <= ink[3] + pad
-
-
-def _require_measured_anchors(
-    captions: list[CaptionGeometry], inks: dict[int, list[Rect]]
-) -> None:
-    """Reject ink that does not belong to the producer baseline.
-
-    Fitting a distant box onto the page would drag that baseline with it.
-    """
-    for caption in captions:
-        for source, ink in zip(caption.texts, inks[caption.note_index], strict=True):
-            x, y = numbers(source.get("p", ""), 2)
-            if not _anchor_meets_ink(x, y, ink, source):
-                raise ValueError(
-                    "CDXML consumer reference has a displaced caption bounding box"
-                )
-
-
 def _commit_caption_positions(
     captions: list[CaptionGeometry],
     offsets: dict[int, list[float]],
@@ -289,14 +260,16 @@ def _style_spans(text: ET.Element) -> list[tuple[int, _CaptionStyle]]:
     return styles
 
 
-def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
+def _validate_text(source: ET.Element, measured: ET.Element) -> tuple[Rect, bool]:
+    """Return the translated ink box and whether it meets the source anchor."""
     if _text_content(source) != _text_content(measured):
         raise ValueError("CDXML consumer reference changed caption text")
     if "LineStarts" in measured.attrib:
         raise ValueError("CDXML consumer reference rewrapped a caption line")
-    a, b = _style_spans(source), _style_spans(measured)
+    source_styles, measured_styles = _style_spans(source), _style_spans(measured)
     if any(
-        abs(sa - sb) > 0.051 or fa != fb for _, (sa, fa), (sb, fb) in paired_spans(a, b)
+        abs(sa - sb) > 0.051 or fa != fb
+        for _, (sa, fa), (sb, fb) in paired_spans(source_styles, measured_styles)
     ):
         raise ValueError("CDXML consumer reference changed caption size or face")
     original = numbers(source.get("p", ""), 2)
@@ -312,11 +285,17 @@ def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
     if a_angle != b_angle:
         raise ValueError("CDXML consumer reference changed caption rotation")
     # Relate the measured box to the unrounded producer baseline.
-    return _translated(
+    ink = _translated(
         TextGeometry.measure(measured).box,
         original[0] - baseline[0],
         original[1] - baseline[1],
     )
+    # Side bearings can leave the pen just outside tight glyph ink.
+    largest = max((size for _, (size, _) in source_styles), default=0.0)
+    pad = max(_ROUNDING, largest) + 1e-9
+    x, y = original
+    anchored = ink[0] - pad <= x <= ink[2] + pad and ink[1] - pad <= y <= ink[3] + pad
+    return ink, anchored
 
 
 def _new_caption_collisions(
@@ -394,6 +373,7 @@ def reflow_cdxml_captions(
         raise ValueError("CDXML layout reference selects a missing or hidden note")
     bounds: dict[int, Rect] = {}
     inks: dict[int, list[Rect]] = {}
+    all_anchored = True
     offsets = {c.note_index: [0.0, 0.0] for c in captions}
     for caption in captions:
         rects = []
@@ -401,7 +381,9 @@ def reflow_cdxml_captions(
             measured = by_id.get(source.get("id", ""))
             if measured is None or measured.tag != "t":
                 raise ValueError("CDXML consumer reference is missing a caption")
-            rects.append(_validate_text(source, measured))
+            ink, anchored = _validate_text(source, measured)
+            rects.append(ink)
+            all_anchored = all_anchored and anchored
         inks[caption.note_index] = rects
         bounds[caption.note_index] = _union(rects)
     layout_width = min(page_width, actual_frame[2])
@@ -416,7 +398,10 @@ def reflow_cdxml_captions(
         ):
             raise ValueError("CDXML consumer caption cannot fit the fixed page")
     # Over-wide boxes keep the fit error above. A merely distant box is not ink.
-    _require_measured_anchors(captions, inks)
+    if not all_anchored:
+        raise ValueError(
+            "CDXML consumer reference has a displaced caption bounding box"
+        )
     for index in selected:
         box = bounds[index]
         dx = max(
