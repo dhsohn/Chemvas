@@ -357,6 +357,12 @@ def _parse_entry(
     )
 
 
+def _contact_literal(field: str, value: object, expected: str) -> str:
+    if type(value) is not str or value != expected:
+        raise ValueError(f"{field} must be {expected!r}, got {value!r}")
+    return value
+
+
 def _parse_contact(raw_contact: object, index: int) -> CdxmlDocumentaryContact:
     where = f"documentary_contacts[{index}]"
     if type(raw_contact) is not dict:
@@ -374,27 +380,26 @@ def _parse_contact(raw_contact: object, index: int) -> CdxmlDocumentaryContact:
     if a == b:
         raise ValueError(f"label bindings: {where} must name distinct endpoints")
     native_order = raw_contact["native_order"]
-    if type(native_order) is not int or native_order != 1:
-        raise ValueError(f"label bindings: {where}.native_order must be the integer 1")
-    native_style = raw_contact["native_style"]
-    if type(native_style) is not str or native_style != "dotted":
+    if type(native_order) is not int or native_order != _NATIVE_DOCUMENTARY_ORDER:
         raise ValueError(
-            f"label bindings: {where}.native_style must be 'dotted', "
-            f"got {native_style!r}"
+            f"label bindings: {where}.native_order must be the integer {_NATIVE_DOCUMENTARY_ORDER}"
         )
-    classification = raw_contact["classification"]
-    if type(classification) is not str or classification != _TS_CONTACT_CLASS:
-        raise ValueError(
-            f"label bindings: {where}.classification must be "
-            f"{_TS_CONTACT_CLASS!r}, got {classification!r}"
-        )
+    native_style = _contact_literal(
+        f"label bindings: {where}.native_style",
+        raw_contact["native_style"],
+        _NATIVE_DOCUMENTARY_STYLE,
+    )
+    classification = _contact_literal(
+        f"label bindings: {where}.classification",
+        raw_contact["classification"],
+        _TS_CONTACT_CLASS,
+    )
     contact_id = raw_contact.get("contact_id")
     if contact_id is not None:
         if type(contact_id) is not str or not contact_id:
             raise ValueError(
                 f"label bindings: {where}.contact_id must be a non-empty string"
             )
-    if contact_id is not None:
         _validate_metadata_xml_text(contact_id, f"label bindings: {where}.contact_id")
     return CdxmlDocumentaryContact(
         bond_id=bond_id,
@@ -462,18 +467,12 @@ def authorize_documentary_contact_for_export(
         raise ValueError(
             f"{where}.native_order must be the integer {_NATIVE_DOCUMENTARY_ORDER}"
         )
-    native_style = contact.native_style
-    if type(native_style) is not str or native_style != _NATIVE_DOCUMENTARY_STYLE:
-        raise ValueError(
-            f"{where}.native_style must be {_NATIVE_DOCUMENTARY_STYLE!r}, "
-            f"got {native_style!r}"
-        )
-    classification = contact.classification
-    if type(classification) is not str or classification != _TS_CONTACT_CLASS:
-        raise ValueError(
-            f"{where}.classification must be {_TS_CONTACT_CLASS!r}, "
-            f"got {classification!r}"
-        )
+    native_style = _contact_literal(
+        f"{where}.native_style", contact.native_style, _NATIVE_DOCUMENTARY_STYLE
+    )
+    classification = _contact_literal(
+        f"{where}.classification", contact.classification, _TS_CONTACT_CLASS
+    )
     contact_id = contact.contact_id
     if contact_id is not None and (type(contact_id) is not str or not contact_id):
         raise ValueError(f"{where}.contact_id must be a non-empty string")
