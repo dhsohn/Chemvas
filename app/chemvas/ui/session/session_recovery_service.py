@@ -42,6 +42,7 @@ from chemvas.ui.session.session_snapshot_store import (
 if TYPE_CHECKING:
     from collections.abc import Callable, Sequence
 
+    from chemvas.features.session import RestoredDoc
     from chemvas.ui.canvas.canvas_view import CanvasView
     from chemvas.ui.window.main_window_like import MainWindowLike
 
@@ -184,57 +185,21 @@ class SessionRecoveryService:
                 for document in result.docs:
                     if not document.dirty:
                         continue
-                    key = (id(store), document.recovery_key)
-                    if (
-                        document.recovery_key is not None
-                        and key in self._opened_recoveries
-                    ):
+                    key = (
+                        (id(store), document.recovery_key)
+                        if document.recovery_key is not None
+                        else None
+                    )
+                    if key is not None and key in self._opened_recoveries:
                         continue
-                    display_name = document.display_name
-                    if document.file_path:
-                        display_name = f"{display_name} (recovered copy)"
                     blank = (
                         self._reusable_canvas(first_window) if recovered == 0 else None
                     )
-                    # A copy that replaces the blank canvas may take over its
-                    # name. Any other name is claimed before a new window
-                    # allocates its own untitled name.
-                    claimed = (
-                        blank is None
-                        or blank.runtime_state.document_metadata_state.display_name
-                        != display_name
+                    reference_window = self._open_recovered_document(
+                        document, reference_window, blank
                     )
-                    if claimed:
-                        display_name = claim_document_name(display_name)
-                    window: MainWindowLike | None = None
-                    try:
-                        window = (
-                            first_window
-                            if blank is not None
-                            else self._open_new_window(reference_window)
-                        )
-                        services = self._services_for_window(window)
-                        canvas = services.canvas_document_service.open_state(
-                            window,
-                            state=document.state,
-                            file_path=None,
-                            display_name=display_name,
-                        )
-                        if document.protected_import_source_path:
-                            canvas.runtime_state.document_metadata_state.protected_import_source_path = document.protected_import_source_path
-                    except Exception:
-                        # A retry opens this copy under the same name, and a
-                        # window opened for it does not stay behind blank.
-                        if claimed:
-                            release_document_name(display_name)
-                        if window is not None and blank is None:
-                            window.close_after_confirmation()
-                        raise
-                    reference_window = window
-                    services.canvas_document_service.mark_dirty(canvas)
-                    services.canvas_document_service.refresh_tab_title(window, canvas)
-                    if document.recovery_key is not None:
-                        self._opened_recoveries.add((id(store), document.recovery_key))
+                    if key is not None:
+                        self._opened_recoveries.add(key)
                     recovered += 1
                 pending.append((store, result.release))
         except Exception:
@@ -256,6 +221,52 @@ class SessionRecoveryService:
         if recovered:
             self._show_recovered_note(first_window, recovered)
         return recovered
+
+    def _open_recovered_document(
+        self,
+        document: RestoredDoc,
+        reference_window: MainWindowLike,
+        blank: CanvasView | None,
+    ) -> MainWindowLike:
+        display_name = document.display_name
+        if document.file_path:
+            display_name = f"{display_name} (recovered copy)"
+        # A copy that replaces the blank canvas may take over its
+        # name. Any other name is claimed before a new window
+        # allocates its own untitled name.
+        claimed = (
+            blank is None
+            or blank.runtime_state.document_metadata_state.display_name != display_name
+        )
+        if claimed:
+            display_name = claim_document_name(display_name)
+        window: MainWindowLike | None = None
+        try:
+            window = (
+                reference_window
+                if blank is not None
+                else self._open_new_window(reference_window)
+            )
+            services = self._services_for_window(window)
+            canvas = services.canvas_document_service.open_state(
+                window,
+                state=document.state,
+                file_path=None,
+                display_name=display_name,
+            )
+            if document.protected_import_source_path:
+                canvas.runtime_state.document_metadata_state.protected_import_source_path = document.protected_import_source_path
+        except Exception:
+            # A retry opens this copy under the same name, and a
+            # window opened for it does not stay behind blank.
+            if claimed:
+                release_document_name(display_name)
+            if window is not None and blank is None:
+                window.close_after_confirmation()
+            raise
+        services.canvas_document_service.mark_dirty(canvas)
+        services.canvas_document_service.refresh_tab_title(window, canvas)
+        return window
 
     def recover_with_dialog(self, window: MainWindowLike) -> None:
         if self._recovering or is_quit_pending():
