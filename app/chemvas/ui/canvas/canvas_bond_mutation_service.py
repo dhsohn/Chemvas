@@ -65,23 +65,24 @@ class CanvasBondMutationService:
         old_atom_ids = (
             {existing_bond.a, existing_bond.b} if existing_bond is not None else set()
         )
-        topology_changed = existing_bond is None or old_atom_ids != {bond.a, bond.b}
+        new_atom_ids = {bond.a, bond.b}
+        # Reversing a directional bond updates the indexes without changing cycles.
+        endpoints_changed = existing_bond is None or (
+            existing_bond.a != bond.a or existing_bond.b != bond.b
+        )
+        topology_changed = old_atom_ids != new_atom_ids
         refresh_rings = (
             existing_bond is not None
             and topology_changed
             and graph_service.bond_in_cycle(bond_id)
         )
-        if existing_bond is not None and (
-            existing_bond.a != bond.a or existing_bond.b != bond.b
-        ):
+        if existing_bond is not None and endpoints_changed:
             graph_service.remove_bond_index(bond_id, existing_bond.a, existing_bond.b)
             graph_service.remove_bond_neighbors(
                 existing_bond.a, existing_bond.b, skip_bond_id=bond_id
             )
         self.context.model.set_bond(bond_id, bond)
-        if existing_bond is None or (
-            existing_bond.a != bond.a or existing_bond.b != bond.b
-        ):
+        if endpoints_changed:
             graph_service.add_bond_neighbors(bond.a, bond.b)
             graph_service.add_bond_index(bond_id, bond.a, bond.b)
         # Reuse the forward-edit refresh: it transfers the live selected flag
@@ -90,7 +91,7 @@ class CanvasBondMutationService:
         if topology_changed:
             refresh_rings = graph_service.bond_in_cycle(bond_id) or refresh_rings
         self._relayout_atom_labels(
-            old_atom_ids | {bond.a, bond.b}, refresh_ring_bonds=refresh_rings
+            old_atom_ids | new_atom_ids, refresh_ring_bonds=refresh_rings
         )
         self.hit_testing_service.mark_spatial_index_dirty()
 

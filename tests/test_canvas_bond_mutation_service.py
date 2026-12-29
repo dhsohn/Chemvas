@@ -159,6 +159,21 @@ class CanvasBondMutationServiceTest(unittest.TestCase):
             canvas.runtime_state.bond_graphics_state.bond_items[0], [old_item]
         )
 
+    def test_reversing_bond_restores_direction_without_rechecking_cycles(self):
+        graph = _graph_service()
+        canvas = SimpleNamespace(
+            services=_services(graph=graph, hit_testing=_hit_testing_service()),
+            model=MoleculeModel(bonds=[Bond(1, 2, 1)]),
+            bond_renderer=SimpleNamespace(redraw_bond=mock.Mock()),
+            runtime_state=_runtime_state(),
+        )
+        service = _service_for(canvas)
+        service.restore_bond_from_state(0, {"a": 2, "b": 1, "style": "bold_in"})
+        graph.remove_bond_index.assert_called_once_with(0, 1, 2)
+        graph.add_bond_index.assert_called_once_with(0, 2, 1)
+        graph.bond_in_cycle.assert_not_called()
+        self.assertEqual((canvas.model.bonds[0].a, canvas.model.bonds[0].b), (2, 1))
+
     def test_restore_bond_from_state_extends_sparse_bond_list(self) -> None:
         graph = _graph_service()
         hit_testing = _hit_testing_service()
