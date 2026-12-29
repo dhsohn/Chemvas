@@ -152,18 +152,24 @@ def note_chrome_dirty_for(
     if session is None or session.item is not item:
         state = snapshot(canvas)
         items = attached_canvas_scene_items(canvas, canvas.runtime_state.note_items())
-        if item not in items or metadata.clean_non_notes_digest is None:
+        if metadata.clean_non_notes_digest is None:
             return document_is_dirty_for(canvas, state)
-        index = items.index(item)
-        notes = _note_fingerprints(state)
+        try:
+            index = items.index(item)
+        except ValueError:
+            return document_is_dirty_for(canvas, state)
+        notes = state.get("notes", [])
         clean = metadata.clean_notes
         session = _NoteChromeSession(
             item=item,
             other_dirty=(
-                _non_notes_digest(state) != metadata.clean_non_notes_digest
-                or len(notes) != len(clean)
-                or notes[:index] != clean[:index]
-                or notes[index + 1 :] != clean[index + 1 :]
+                len(notes) != len(clean)
+                or _non_notes_digest(state) != metadata.clean_non_notes_digest
+                or any(
+                    canonical_document_digest(note) != clean[position]
+                    for position, note in enumerate(notes)
+                    if position != index
+                )
             ),
             clean_note=clean[index] if index < len(clean) else None,
         )
