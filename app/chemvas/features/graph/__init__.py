@@ -283,14 +283,16 @@ def build_bond_adjacency_index(
     bonds: Iterable[BondLike | None],
 ) -> tuple[dict[int, set[int]], dict[int, set[int]]]:
     atom_neighbors: dict[int, set[int]] = {atom_id: set() for atom_id in atom_ids}
-    atom_bond_ids: dict[int, set[int]] = {atom_id: set() for atom_id in atom_ids}
+    atom_bond_ids: dict[int, set[int]] = {atom_id: set() for atom_id in atom_neighbors}
     for bond_id, bond in enumerate(bonds):
         if bond is None:
             continue
-        atom_neighbors.setdefault(bond.a, set()).add(bond.b)
-        atom_neighbors.setdefault(bond.b, set()).add(bond.a)
-        atom_bond_ids.setdefault(bond.a, set()).add(bond_id)
-        atom_bond_ids.setdefault(bond.b, set()).add(bond_id)
+        for endpoint, other in ((bond.a, bond.b), (bond.b, bond.a)):
+            if endpoint not in atom_neighbors:
+                atom_neighbors[endpoint] = set()
+                atom_bond_ids[endpoint] = set()
+            atom_neighbors[endpoint].add(other)
+            atom_bond_ids[endpoint].add(bond_id)
     return atom_neighbors, atom_bond_ids
 
 
