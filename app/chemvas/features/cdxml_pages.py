@@ -24,6 +24,7 @@ import hashlib
 import re
 import xml.etree.ElementTree as ET
 from copy import deepcopy
+from itertools import chain
 from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.domain.document import MAX_DOCUMENT_BYTES
@@ -574,8 +575,7 @@ def _renumber_added_ids(
     edited_ids = list(_object_ids(page))
     if len(set(edited_ids)) != len(edited_ids):
         raise ValueError("Duplicate native CDXML object IDs in the edited page.")
-    page_ids = {key for key, owner in owners.items() if owner == index}
-    collisions = [key for key in edited_ids if key not in page_ids and key in owners]
+    collisions = [key for key in edited_ids if key in owners and owners[key] != index]
     if not collisions:
         return
     # Provenance already names this page, so a complete redraw may legitimately
@@ -583,15 +583,19 @@ def _renumber_added_ids(
     # none of its objects and is a copy of another page's content is refused.
     if (
         not identified
-        and page_ids
-        and page_ids.isdisjoint(edited_ids)
+        and not any(owners.get(key) == index for key in edited_ids)
+        and index in owners.values()
         and any(_same_content(page, other) for other in other_pages)
     ):
         raise ValueError(
             f"Edited CDXML page does not derive from page {index + 1}. The document was not changed."
         )
     allocated = max(
-        (int(key) for key in (*owners, *edited_ids) if key.isascii() and key.isdigit()),
+        (
+            int(key)
+            for key in chain(owners, edited_ids)
+            if key.isascii() and key.isdigit()
+        ),
         default=0,
     )
     mapping: dict[str, str] = {}
