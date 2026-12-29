@@ -31,7 +31,7 @@ from chemvas.ui.scene.scene_delete_plan import structure_removal_ids
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from chemvas.domain.document import Bond, MoleculeModel
     from chemvas.features.cdxml_live_membership import LiveNativeMembership
@@ -134,7 +134,6 @@ def _broken_labels(
         for element in root.iter()
         if "id" in element.attrib and element.tag not in {"font", "objecttag"}
     }
-    parents = {child: parent for parent in root.iter() for child in parent}
     removed, bond_natives = _removed_native_ids(
         source, model.bonds, by_id, removed_atoms, removed_bonds
     )
@@ -153,9 +152,7 @@ def _broken_labels(
     stale_circular = _rewritten_bonds(source, model.bonds, membership)
     replaced = _replaced_children(by_id, membership)
     found: set[str] = set()
-    for element in root.iter():
-        if _within_removed(element, parents, excluded, replaced):
-            continue
+    for element in _surviving_elements(root, excluded, replaced):
         identity = element.get("id")
         for key in STRUCTURE_REFERENCE_KEYS:
             if removed.isdisjoint(element.get(key, "").split()):
@@ -291,19 +288,20 @@ def _replaced_children(
     }
 
 
-def _within_removed(
-    element: ET.Element,
-    parents: dict[ET.Element, ET.Element],
-    removed: set[str],
+def _surviving_elements(
+    root: ET.Element,
+    excluded: set[str],
     replaced: set[ET.Element],
-) -> bool:
-    current: ET.Element | None = element
-    while current is not None:
-        identity = current.get("id")
-        if current in replaced or (identity and identity in removed):
-            return True
-        current = parents.get(current)
-    return False
+) -> Iterator[ET.Element]:
+    """Walk in document order, skipping entire deleted or replaced subtrees."""
+    pending = [root]
+    while pending:
+        element = pending.pop()
+        identity = element.get("id")
+        if element in replaced or (identity and identity in excluded):
+            continue
+        yield element
+        pending.extend(reversed(element))
 
 
 def _label_order(label: str) -> tuple[int, int, str]:

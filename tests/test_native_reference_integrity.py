@@ -8,6 +8,7 @@ earlier edit made obsolete does not block a later deletion.
 from __future__ import annotations
 
 import os
+import xml.etree.ElementTree as ET
 from unittest.mock import Mock, patch
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
@@ -26,6 +27,7 @@ from chemvas.features.cdxml_reference_policy import (
     STRUCTURE_REFERENCE_KEYS,
 )
 from chemvas.ui.canvas.input_view_access import set_zoom_for
+from chemvas.ui.scene import scene_delete_native_policy as policy
 from chemvas.ui.scene.scene_clipboard_controller import SceneClipboardController
 from tests.test_cdxml_stereo_descriptors import NATIVE
 from tests.test_native_bond_clipboard import RAW
@@ -43,6 +45,24 @@ from tests.test_native_deletion_preflight import (
     _watch,
     canvas,  # noqa: F401
 )
+
+
+def test_deletion_prunes_removed_and_replaced_subtrees_in_document_order():
+    root = ET.fromstring(
+        '<CDXML><page><group id="1"><n id="2"/></group>'
+        '<n id="3"><fragment><n id="4"/></fragment><t/></n>'
+        '<group><b id="5"/></group></page></CDXML>'
+    )
+    page = root[0]
+    node = page[1]
+    assert list(policy._surviving_elements(root, {"1"}, {node[0]})) == [
+        root,
+        page,
+        node,
+        node[1],
+        page[2],
+        page[2][0],
+    ]
 
 
 def _with_page(raw: bytes, extra: str) -> bytes:
