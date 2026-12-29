@@ -102,6 +102,17 @@ class ParsedSmiles:
     molecule: Any
 
 
+def _smiles_parser_params() -> Chem.SmilesParserParams:
+    from rdkit import Chem
+
+    params = Chem.SmilesParserParams()
+    # The bundled stubs mistype these boolean attributes.
+    params.allowCXSMILES = False  # type: ignore[assignment]
+    params.parseName = False  # type: ignore[assignment]
+    params.sanitize = False  # type: ignore[assignment]
+    return params
+
+
 def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
     """Validate one SMILES string, raising ``ValueError`` with ``name``."""
     if not isinstance(smiles, str) or not smiles.strip():
@@ -119,11 +130,7 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
     from rdkit import Chem, rdBase
 
     with rdBase.BlockLogs():
-        params = Chem.SmilesParserParams()
-        # The bundled stubs mistype these boolean attributes.
-        params.allowCXSMILES = False  # type: ignore[assignment]
-        params.parseName = False  # type: ignore[assignment]
-        params.sanitize = False  # type: ignore[assignment]
+        params = _smiles_parser_params()
         raw = Chem.MolFromSmiles(smiles, params)
         if raw is None:
             raise ValueError(f"{name} smiles {smiles!r} could not be parsed")
@@ -132,7 +139,11 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
         if raw.GetNumAtoms() > MAX_MOLECULE_ATOMS:
             raise ValueError(f"{name} may contain at most {MAX_MOLECULE_ATOMS} atoms")
         _reject_unsupported_input(raw, name)
-        _reject_cumulene_stereo(smiles, name)
+        # Both stereo checks need the original marks before hydrogen removal.
+        written_params = _smiles_parser_params()
+        written_params.removeHs = False  # type: ignore[assignment]
+        written = Chem.MolFromSmiles(smiles, written_params)
+        _reject_cumulene_stereo(smiles, written, name)
         try:
             Chem.SanitizeMol(raw)
         except Exception as exc:  # RDKit raises several sanitization types.
@@ -147,7 +158,7 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
         if molecule.GetNumAtoms() > MAX_MOLECULE_ATOMS:
             raise ValueError(f"{name} may contain at most {MAX_MOLECULE_ATOMS} atoms")
         _reject_unsupported_stereo(molecule, name)
-        _reject_axial_stereo(smiles, molecule, name)
+        _reject_axial_stereo(smiles, written, molecule, name)
         for atom in molecule.GetAtoms():
             if atom.GetSymbol() not in ATOMIC_NUMBERS:
                 raise ValueError(
@@ -315,17 +326,10 @@ def _reject_unsupported_input(raw: Chem.Mol, name: str) -> None:
             )
 
 
-def _reject_cumulene_stereo(smiles: str, name: str) -> None:
+def _reject_cumulene_stereo(smiles: str, written: Chem.Mol, name: str) -> None:
     """Refuse stereo on cumulated double bonds, which RDKit drops silently."""
     from rdkit import Chem
 
-    params = Chem.SmilesParserParams()
-    params.allowCXSMILES = False  # type: ignore[assignment]
-    params.parseName = False  # type: ignore[assignment]
-    params.sanitize = False  # type: ignore[assignment]
-    # Removing hydrogens also clears the marks looked for here.
-    params.removeHs = False  # type: ignore[assignment]
-    written = Chem.MolFromSmiles(smiles, params)
     double: dict[int, list[int]] = {atom.GetIdx(): [] for atom in written.GetAtoms()}
     directed: set[int] = set()
     for bond in written.GetBonds():
@@ -360,7 +364,9 @@ def _reject_cumulene_stereo(smiles: str, name: str) -> None:
             )
 
 
-def _reject_axial_stereo(smiles: str, molecule: Chem.Mol, name: str) -> None:
+def _reject_axial_stereo(
+    smiles: str, written: Chem.Mol, molecule: Chem.Mol, name: str
+) -> None:
     """Refuse stereo across a ring and its exocyclic double bond.
 
     In ``C/C=C1\\CC[C@H](C)CC1`` the marks depend on each other. The SMILES
@@ -368,12 +374,6 @@ def _reject_axial_stereo(smiles: str, molecule: Chem.Mol, name: str) -> None:
     """
     from rdkit import Chem
 
-    params = Chem.SmilesParserParams()
-    params.allowCXSMILES = False  # type: ignore[assignment]
-    params.parseName = False  # type: ignore[assignment]
-    params.sanitize = False  # type: ignore[assignment]
-    params.removeHs = False  # type: ignore[assignment]
-    written = Chem.MolFromSmiles(smiles, params)
     Chem.SanitizeMol(written)
     Chem.SetBondStereoFromDirections(written)
     centres = sum(
