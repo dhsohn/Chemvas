@@ -1075,3 +1075,15 @@ def test_documented_version_3_example_composes(tmp_path) -> None:
     atoms = read_document(output).state["model"]["atoms"]
     assert atoms["0"]["element"] == "NH2"
     assert atoms["0"]["explicit_label"] is False
+
+
+@pytest.mark.parametrize("a,b", [(1, 2), (2, 1)])
+def test_verification_rejects_bonds_crossing_molecule_boundaries(a, b):
+    result = compose_document(
+        _composition({"smiles": "CC"}, {"smiles": "CO"}, {"smiles": "C"})
+    )
+    result.state["model"]["bonds"].append(
+        {"a": a, "b": b, "order": 1, "style": "single", "color": "#000000"}
+    )
+    with pytest.raises(ValueError, match="molecule 0 failed verification.*outside"):
+        verify_composed_molecules(result.state, result.molecules)

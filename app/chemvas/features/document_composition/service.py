@@ -299,6 +299,39 @@ def verify_composed_molecules(
     _verify_model_molecules(model, molecules, shown_positions=shown_positions)
 
 
+def _bonds_by_molecule(
+    model: MoleculeModel, molecules: tuple[ComposedMolecule, ...]
+) -> list[list[Bond]]:
+    """Keep document order and expose cross-molecule bonds to both checks."""
+    # For one or two drawings, scanning directly costs less than indexing atoms.
+    if len(molecules) <= 2:
+        result = []
+        for molecule in molecules:
+            first = molecule.first_atom_id
+            members = range(first, first + molecule.atom_count)
+            result.append(
+                [
+                    bond
+                    for bond in model.bonds
+                    if bond is not None and (bond.a in members or bond.b in members)
+                ]
+            )
+        return result
+
+    owners: dict[int, set[int]] = {}
+    grouped: list[list[Bond]] = [[] for _ in molecules]
+    for index, molecule in enumerate(molecules):
+        first = molecule.first_atom_id
+        for atom_id in range(first, first + molecule.atom_count):
+            owners.setdefault(atom_id, set()).add(index)
+    empty: set[int] = set()
+    for bond in model.bonds:
+        if bond is not None:
+            for index in owners.get(bond.a, empty) | owners.get(bond.b, empty):
+                grouped[index].append(bond)
+    return grouped
+
+
 def _verify_model_molecules(
     model: MoleculeModel,
     molecules: tuple[ComposedMolecule, ...],
@@ -306,8 +339,9 @@ def _verify_model_molecules(
     shown_positions: Mapping[int, tuple[float, float]] | None = None,
 ) -> None:
     annotations = model.atom_annotations
-    bonds = [bond for bond in model.bonds if bond is not None]
-    for molecule in molecules:
+    grouped = _bonds_by_molecule(model, molecules)
+    positions = shown_positions or {}
+    for molecule, bonds in zip(molecules, grouped, strict=True):
         first = molecule.first_atom_id
         members = range(first, first + molecule.atom_count)
         drawn_atoms: list[DrawnAtom] = []
@@ -319,7 +353,7 @@ def _verify_model_molecules(
                     "drawing"
                 )
             annotation = annotations.get(atom_id, {})
-            x, y = (shown_positions or {}).get(atom_id, (atom.x, atom.y))
+            x, y = positions.get(atom_id, (atom.x, atom.y))
             drawn_atoms.append(
                 DrawnAtom(
                     atom.element,
@@ -333,7 +367,6 @@ def _verify_model_molecules(
         drawn_bonds = [
             DrawnBond(bond.a - first, bond.b - first, bond.order, bond.style)
             for bond in bonds
-            if bond.a in members or bond.b in members
         ]
         try:
             verify_depiction(molecule.parsed, drawn_atoms, drawn_bonds)
