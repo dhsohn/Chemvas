@@ -28,10 +28,10 @@ from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.graphics_items import NoSelectRectItem
 from chemvas.ui.scene.scene_group_operations import (
     _group_has_scene_members,
-    _is_groupable_standalone_item,
     _structure_items_for_atom_ids,
     group_selection_targets_for,
     notes_only_group_member_notes_for,
+    scene_group_selection_for,
 )
 from chemvas.ui.scene.scene_item_access import attached_canvas_scene_items
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
@@ -43,14 +43,11 @@ from chemvas.ui.selection.selection_outline_service import (
     SelectionOutlineService,
 )
 from chemvas.ui.selection.selection_queries import (
-    TRANSFORM_SELECTION_EXCLUDED_KINDS,
     scene_selected_items_for,
-    selected_atom_ids_for_transform_for,
-    selected_mark_atom_ids_for,
-    selected_scene_items_for,
     selected_scene_notes_for,
     selection_scene_for,
     selection_snapshot_for,
+    selection_target_item,
 )
 from chemvas.ui.selection.selection_structure_targets import (
     STRUCTURE_OVERLAY_KINDS,
@@ -812,46 +809,22 @@ class SelectionController:
         state = self.canvas.runtime_state.group_state
         if state.expanding or not state.groups:
             return
-        atom_ids = {
-            atom_id
-            for atom_id in selected_atom_ids_for_transform_for(self.canvas)
-            if atom_id in self.canvas.model.atoms
-        }
-        # Trigger only from Qt scene selection. Explicit note selection must not
-        # anchor a group: the rubber band never deselects notes, so a note trigger
-        # would make a once-touched group impossible to marquee-deselect.
-        trigger_items = [
-            item
-            for item in scene_selected_items_for(self.canvas)
-            if _is_groupable_standalone_item(self.canvas, item)
-        ]
-        # Selected atom-bound marks stand in for their atoms when matching groups,
-        # but stay out of `atom_ids` so the atoms still count as missing and get
-        # selected by the expansion below.
-        trigger_atom_ids = atom_ids | selected_mark_atom_ids_for(self.canvas)
-        group_ids = group_ids_for_members_for(
-            self.canvas, trigger_atom_ids, trigger_items
-        )
-        # Notes-only groups have no shrink path here (the stale-note reconciliation
-        # skips them), so a Qt-selected note must not scene-expand them or a
-        # marquee that once touched the note could never deselect the group; their
-        # unit behaviour lives entirely in the explicit note-selection paths.
-        group_ids = {
-            group_id
-            for group_id in group_ids
-            if _group_has_scene_members(self.canvas, state.groups[group_id])
-        }
+        # Explicit notes cannot anchor a group because a rubber band never
+        # deselects them. Include them only when finding missing members.
+        selected = scene_selected_items_for(self.canvas)
+        atom_ids, group_ids = scene_group_selection_for(self.canvas, selected)
         member_atom_ids: set[int] = set()
         member_items: list = []
         for group_id in group_ids:
             group = state.groups[group_id]
-            member_atom_ids.update(group.atom_ids)
+            member_atom_ids.update(
+                atom_id
+                for atom_id in group.atom_ids
+                if atom_id in self.canvas.model.atoms
+            )
             member_items.extend(group_projections(self.canvas, group.item_ids))
-        member_atom_ids &= set(self.canvas.model.atoms)
-        selected_items = selected_scene_items_for(
-            self.canvas, excluded_kinds=TRANSFORM_SELECTION_EXCLUDED_KINDS
-        )
-        selected_ids = set(map(id, selected_items))
+        selected_ids = {id(item) for item in selected if selection_target_item(item)}
+        selected_ids.update(map(id, selected_scene_notes_for(self.canvas)))
         missing_atoms = member_atom_ids - atom_ids
         missing_items = [item for item in member_items if id(item) not in selected_ids]
         stale_notes = self._stale_group_notes(state, group_ids)

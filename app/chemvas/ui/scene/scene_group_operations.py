@@ -25,13 +25,12 @@ from chemvas.ui.history.history_commands import (
     UngroupSceneItemsCommand,
 )
 from chemvas.ui.selection.selection_queries import (
-    TRANSFORM_SELECTION_EXCLUDED_KINDS,
     append_selected_item_ids,
+    mark_atom_ids_from_items,
     scene_selected_items_for,
-    selected_atom_ids_for_transform_for,
-    selected_mark_atom_ids_for,
-    selected_scene_items_for,
+    selected_items_for_transform_for,
     selected_scene_notes_for,
+    transform_atom_ids_from_items,
 )
 from chemvas.ui.selection.selection_style_access import (
     GROUP_BOX_PADDING_RATIO,
@@ -130,23 +129,35 @@ def _is_groupable_standalone_item(canvas, item) -> bool:
     return False
 
 
-def _selected_group_members_for(canvas) -> tuple[set[int], list]:
+def _group_members_from_items(canvas, selected) -> tuple[set[int], set[int], list]:
     atom_ids = {
         atom_id
-        for atom_id in selected_atom_ids_for_transform_for(canvas)
+        for atom_id in transform_atom_ids_from_items(canvas, selected)
         if atom_id in canvas.model.atoms
     }
-    # A selected atom-bound mark stands in for its atom (charges travel with the
-    # atom), so grouping/ungrouping via the mark reaches the atom's group.
-    atom_ids |= selected_mark_atom_ids_for(canvas)
-    items = [
-        item
-        for item in selected_scene_items_for(
-            canvas, excluded_kinds=TRANSFORM_SELECTION_EXCLUDED_KINDS
-        )
-        if _is_groupable_standalone_item(canvas, item)
-    ]
-    return atom_ids, items
+    items = [item for item in selected if _is_groupable_standalone_item(canvas, item)]
+    # A bound mark triggers its atom's group, but the atom may still need
+    # selecting when the group expands.
+    return atom_ids, mark_atom_ids_from_items(canvas, selected), items
+
+
+def _selected_group_members_for(canvas) -> tuple[set[int], list]:
+    atom_ids, owners, items = _group_members_from_items(
+        canvas, selected_items_for_transform_for(canvas)
+    )
+    return atom_ids | owners, items
+
+
+def scene_group_selection_for(canvas, selected) -> tuple[set[int], set[int]]:
+    """Match groups from Qt selection alone, excluding notes-only groups."""
+    atom_ids, owners, items = _group_members_from_items(canvas, selected)
+    groups = canvas.runtime_state.group_state.groups
+    matches = group_ids_for_members_for(canvas, atom_ids | owners, items)
+    return atom_ids, {
+        group_id
+        for group_id in matches
+        if _group_has_scene_members(canvas, groups[group_id])
+    }
 
 
 def _grouping_plan_for(canvas):
@@ -295,7 +306,7 @@ def _group_has_scene_members(canvas, group) -> bool:
     )
 
 
-def selected_group_rects_for(canvas) -> list:
+def selected_group_rects_for(canvas, *, scene_items=None) -> list:
     """Scene rects of groups intersecting the current selection.
 
     The selection outline draws one ChemDraw-style dashed box per selected
@@ -306,29 +317,9 @@ def selected_group_rects_for(canvas) -> list:
     state = canvas.runtime_state.group_state
     if not state.groups:
         return []
-    atom_ids = {
-        atom_id
-        for atom_id in selected_atom_ids_for_transform_for(canvas)
-        if atom_id in canvas.model.atoms
-    }
-    trigger_items = [
-        item
-        for item in scene_selected_items_for(canvas)
-        if _is_groupable_standalone_item(canvas, item)
-    ]
-    group_ids = group_ids_for_members_for(
-        canvas,
-        atom_ids | selected_mark_atom_ids_for(canvas),
-        trigger_items,
-    )
-    # A notes-only group must never be scene-triggered (e.g. by a lingering
-    # Qt-selected note): its box is gated exclusively by the full note-service
-    # selection check below, so it never claims notes a drag would not move.
-    group_ids = {
-        group_id
-        for group_id in group_ids
-        if _group_has_scene_members(canvas, state.groups[group_id])
-    }
+    if scene_items is None:
+        scene_items = scene_selected_items_for(canvas)
+    _, group_ids = scene_group_selection_for(canvas, scene_items)
     selected_notes = selected_scene_notes_for(canvas)
     if selected_notes:
         for group_id, group in state.groups.items():
@@ -404,6 +395,7 @@ __all__ = [
     "group_selection_targets_for",
     "group_updates_for_atom_merge",
     "notes_only_group_member_notes_for",
+    "scene_group_selection_for",
     "selected_group_rects_for",
     "selection_forms_group_for",
     "ungroup_selection_for",

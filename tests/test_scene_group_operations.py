@@ -494,7 +494,12 @@ class SceneGroupOperationsTest(unittest.TestCase):
             canvas, {atom_a}, [require_scene_record_id(item) for item in [arrow]]
         )
 
-        rects = selected_group_rects_for(canvas)
+        scene = canvas.scene()
+        with mock.patch.object(
+            scene, "selectedItems", wraps=scene.selectedItems
+        ) as read:
+            rects = selected_group_rects_for(canvas)
+            read.assert_called_once_with()
 
         self.assertEqual(len(rects), 1)
         rect = rects[0]

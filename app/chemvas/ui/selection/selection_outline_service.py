@@ -102,7 +102,7 @@ class SelectionOutlineService:
         items = scene_selected_items_for(self.canvas)
         # Notes carry their own selection state, so a notes-only group has no
         # scene-selected items yet still needs its dashed group box.
-        group_rects = selected_group_rects_for(self.canvas)
+        group_rects = selected_group_rects_for(self.canvas, scene_items=items)
         if not items and not group_rects:
             self.clear_selection_outlines()
             emit_selection_info_for(self.canvas)
