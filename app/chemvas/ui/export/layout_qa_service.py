@@ -103,12 +103,10 @@ def check_scene_layout(
         candidates.append((left, right, rule))
         if len(candidates) > MAX_LAYOUT_WORK_UNITS:
             raise layout_limit(f"layout work limit of {MAX_LAYOUT_WORK_UNITS}")
-        elements += (
-            entries[left].path.elementCount() + entries[right].path.elementCount()
-        )
-        complexity += (
-            entries[left].path.elementCount() * entries[right].path.elementCount()
-        )
+        left_count = entries[left].element_count
+        right_count = entries[right].element_count
+        elements += left_count + right_count
+        complexity += left_count * right_count
     # Complete broad-phase validation before allocating intersections or warnings.
     if elements > MAX_INTERSECTION_ELEMENTS:
         raise layout_limit(
@@ -129,6 +127,7 @@ def check_scene_layout(
 class _CollisionEntry:
     ref: dict[str, object]
     path: QPainterPath
+    element_count: int
 
 
 def _collision_entries(
@@ -139,14 +138,14 @@ def _collision_entries(
 
     def add(ref: dict[str, object], path: QPainterPath) -> None:
         nonlocal total_elements
-        validate_path(path)
-        total_elements += path.elementCount()
+        count, _ = validate_path(path)
+        total_elements += count
         if total_elements > MAX_TOTAL_PATH_ELEMENTS:
             raise layout_limit(
                 f"layout total-path limit of {MAX_TOTAL_PATH_ELEMENTS} elements"
             )
         if not path.isEmpty():
-            entries.append(_CollisionEntry(ref, path))
+            entries.append(_CollisionEntry(ref, path, count))
 
     for atom_id, item in sorted(context.state.atom_graphics_state.atom_items.items()):
         if item.isVisible() and item.effectiveOpacity() > 0.0:
