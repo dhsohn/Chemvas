@@ -9,6 +9,7 @@ from chemvas.domain.atom_aliases import AMBIGUOUS_ELEMENT_LABELS, ATOM_ALIAS_DEF
 from chemvas.domain.document import Bond, MoleculeModel
 from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ELEMENT_SYMBOLS
+from chemvas.domain.points import point_bounds
 
 if TYPE_CHECKING:
     from collections.abc import Mapping, Sequence
@@ -241,11 +242,12 @@ def _coordinate_scale(
 def _coordinate_center(
     model: MoleculeModel, atom_ids: Sequence[int]
 ) -> tuple[float, float]:
-    if not atom_ids:
+    atoms = (model.atoms[atom_id] for atom_id in atom_ids)
+    bounds = point_bounds((atom.x, atom.y) for atom in atoms)
+    if bounds is None:
         return (0.0, 0.0)
-    xs = [model.atoms[atom_id].x for atom_id in atom_ids]
-    ys = [model.atoms[atom_id].y for atom_id in atom_ids]
-    return (_safe_midpoint(min(xs), max(xs)), _safe_midpoint(min(ys), max(ys)))
+    left, top, right, bottom = bounds
+    return _safe_midpoint(left, right), _safe_midpoint(top, bottom)
 
 
 def _safe_midpoint(low: float, high: float) -> float:
