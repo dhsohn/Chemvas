@@ -570,3 +570,35 @@ def test_negative_controls_do_not_rotate(make_context):
         ctx.state.atom_graphics_state.atom_items[atom_id] = native_item
     ctx.atom_labels.resolve_terminal_label_collisions()
     assert ctx.state.display_atom_positions == {}
+
+
+def test_native_bond_redraw_keeps_document_clearance(make_context, monkeypatch):
+    """A per-bond stroke width must never move labels elsewhere in the scene."""
+    from chemvas.ui.molecule import atom_label_renderer
+
+    model = MoleculeModel(
+        atoms={0: Atom("C", 0, 0), 1: Atom("Cl", 30, 0), 2: Atom("N", 33, 3)},
+        bonds=[Bond(0, 1, 1, style="single")],
+    )
+    context = make_context(model)
+    render_molecule(context)
+    original = dict(context.state.display_atom_positions)
+    document_width = context.renderer.bond_line_width()
+    context.state.bond_graphics_state.native_metrics[0, 1] = {
+        "bond_line_width": document_width / 3,
+        "bond_spacing_px": 3.0,
+    }
+    solve = atom_label_renderer.compute_terminal_label_display_positions
+    widths = []
+
+    def observe(scene):
+        widths.append(scene.renderer.bond_line_width())
+        return solve(scene)
+
+    monkeypatch.setattr(
+        atom_label_renderer, "compute_terminal_label_display_positions", observe
+    )
+    context.bonds.redraw_bond(0)
+    context.bonds.update_bond_geometry(0)
+    assert widths and set(widths) == {document_width}
+    assert context.state.display_atom_positions == original
