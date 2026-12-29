@@ -238,12 +238,12 @@ def validate_artwork(
                 1,
                 "curve stroke",
             )
-    if (
-        len(x)
-        or len(y)
-        or x.text != y.text
-        or any(
-            x.get(k) != y.get(k) for k in (x.attrib.keys() | y.attrib.keys()) - separate
-        )
+    if len(x) or len(y) or x.text != y.text:
+        raise ValueError(f"CDXML consumer reference changed {x.tag} data")
+    # Equal attributes still require the geometry and payload checks above.
+    if x.attrib == y.attrib:
+        return
+    if any(
+        x.get(k) != y.get(k) for k in (x.attrib.keys() | y.attrib.keys()) - separate
     ):
         raise ValueError(f"CDXML consumer reference changed {x.tag} data")
