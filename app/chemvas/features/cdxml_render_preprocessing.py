@@ -161,17 +161,21 @@ def maybe_preprocess_external_cdxml(text: str, root: ET.Element) -> str:
     if page is None or len(page) != 1 or page[0].tag != "fragment":
         return text
     fragment = page[0]
-    if any(child.tag not in {"n", "b"} for child in fragment):
-        return text
-    nodes = fragment.findall("n")
-    if not nodes or any(node.find("fragment") is not None for node in nodes):
-        return text
-    if any(node.get("p") is not None for node in nodes):
-        if not all(node.get("p") is not None for node in nodes):
+    positioned = None
+    unlabeled_oxygen = False
+    for node in fragment:
+        if node.tag == "b":
+            continue
+        if node.tag != "n" or node.find("fragment") is not None:
             return text
-        if not any(
-            node.get("Element") == "8" and node.find("t") is None for node in nodes
-        ):
+        has_position = node.get("p") is not None
+        if positioned is not None and positioned != has_position:
             return text
+        positioned = has_position
+        if has_position and node.get("Element") == "8" and node.find("t") is None:
+            unlabeled_oxygen = True
+    # A complete drawing only needs depiction for an implicit hydroxyl.
+    if positioned is None or (positioned and not unlabeled_oxygen):
+        return text
     depicted, _ = depict_standard_cdxml(text)
     return depicted
