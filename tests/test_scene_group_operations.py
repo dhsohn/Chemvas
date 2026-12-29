@@ -45,6 +45,7 @@ from chemvas.ui.scene.scene_group_operations import (
     selected_group_rects_for,
     ungroup_selection_for,
 )
+from chemvas.ui.scene.scene_record_ids import new_scene_record_id
 
 
 class _History:
@@ -113,7 +114,7 @@ def _add_bond(canvas, a: int, b: int, *, selected: bool = False):
 
 def _add_arrow(canvas, *, selected: bool = False):
     item = canvas.add_scene_item("arrow", selected=selected)
-    record_id = len(canvas.runtime_state.arrow_state.records) + 1
+    record_id = new_scene_record_id()
     item.setData(3, record_id)
     canvas.runtime_state.arrow_state.records[record_id] = Arrow(
         kind="arrow", start=(0.0, 0.0), end=(5.0, 5.0)
@@ -660,6 +661,24 @@ class SceneGroupOperationsTest(unittest.TestCase):
             note_b, additive=True
         )
         self.assertFalse(canvas.runtime_state.group_state.expanding)
+
+    def test_annotation_group_toggle_skips_unrelated_structure_graphics(self) -> None:
+        class UnrelatedBonds(list):
+            def __iter__(self):
+                raise AssertionError("annotation group scanned unrelated bonds")
+
+        canvas = _Canvas()
+        arrow = _add_arrow(canvas)
+        note = _add_note(canvas, selected=True)
+        register_group_for(
+            canvas, set(), [require_scene_record_id(item) for item in (arrow, note)]
+        )
+        canvas.model.bonds = UnrelatedBonds()
+        service = canvas.selection_controller
+        service.expand_note_selection_to_groups(note)
+        self.assertTrue(arrow.isSelected())
+        service.deselect_groups_for_note(note)
+        self.assertFalse(arrow.isSelected())
 
     def test_expand_note_selection_selects_mixed_group_and_skips_reentry(self) -> None:
         canvas = _Canvas()

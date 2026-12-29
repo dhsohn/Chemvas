@@ -231,6 +231,8 @@ def ungroup_selection_for(canvas) -> bool:
 
 
 def _structure_items_for_atom_ids(canvas, atom_ids: set[int]) -> list:
+    if not atom_ids:
+        return []
     items: list = []
     registry = mark_registry_for(canvas)
     for atom_id in atom_ids:

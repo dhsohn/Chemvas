@@ -689,7 +689,7 @@ class SelectionController:
         return selected
 
     def expand_note_selection_to_groups(self, note) -> None:
-        """Expand an explicit explicit note selection to its complete group.
+        """Expand an explicit note selection to its complete group.
 
         Keeping this entry point separate from ``expand_selection_to_groups``
         is intentional: a Qt-selected note from a rubber band must not become a
@@ -699,35 +699,29 @@ class SelectionController:
         state = self.canvas.runtime_state.group_state
         if state.expanding or not state.groups:
             return
+        note_id = require_scene_record_id(note)
         target_group = next(
-            (
-                group
-                for group in state.groups.values()
-                if require_scene_record_id(note) in group.item_ids
-            ),
+            (group for group in state.groups.values() if note_id in group.item_ids),
             None,
         )
         if target_group is None:
             return
-        members = group_projections(self.canvas, target_group.item_ids)
-        member_notes = [member for member in members if member.data(0) == "note"]
-        selected_notes = selected_scene_notes_for(self.canvas)
-        missing = [
-            member
-            for member in member_notes
-            if not any(member is selected for selected in selected_notes)
-        ]
-        has_scene_members = _group_has_scene_members(self.canvas, target_group)
-        if not missing and not has_scene_members:
+        atom_ids = {a for a in target_group.atom_ids if a in self.canvas.model.atoms}
+        selected_ids = set(map(id, selected_scene_notes_for(self.canvas)))
+        missing = []
+        objects = []
+        for member in group_projections(self.canvas, target_group.item_ids):
+            if member.data(0) != "note":
+                objects.append(member)
+            elif id(member) not in selected_ids:
+                missing.append(member)
+        if not (missing or atom_ids or objects):
             return
         state.expanding = True
         try:
-            if has_scene_members:
-                atom_ids = target_group.atom_ids & set(self.canvas.model.atoms)
+            if atom_ids or objects:
                 scene_items = _structure_items_for_atom_ids(self.canvas, atom_ids)
-                scene_items.extend(
-                    member for member in members if member.data(0) != "note"
-                )
+                scene_items.extend(objects)
                 self.set_items_selected(scene_items, True)
             for member in missing:
                 self.select_note(member, additive=True)
@@ -745,10 +739,11 @@ class SelectionController:
         state = self.canvas.runtime_state.group_state
         if state.expanding or not state.groups:
             return
+        note_id = require_scene_record_id(note)
         target_groups = [
             group
             for group in state.groups.values()
-            if require_scene_record_id(note) in group.item_ids
+            if note_id in group.item_ids
             and _group_has_scene_members(self.canvas, group)
         ]
         if not target_groups:
@@ -756,7 +751,9 @@ class SelectionController:
         state.expanding = True
         try:
             for group in target_groups:
-                live_atom_ids = group.atom_ids & set(self.canvas.model.atoms)
+                live_atom_ids = {
+                    a for a in group.atom_ids if a in self.canvas.model.atoms
+                }
                 members = group_projections(self.canvas, group.item_ids)
                 scene_items = _structure_items_for_atom_ids(self.canvas, live_atom_ids)
                 # Notes are included: attach_scene_item makes them Qt-selectable,
@@ -764,11 +761,11 @@ class SelectionController:
                 # selection and keep triggering the group box.
                 scene_items.extend(members)
                 self.set_items_selected(scene_items, False)
-                selected_notes = selected_scene_notes_for(self.canvas)
+                selected_ids = set(map(id, selected_scene_notes_for(self.canvas)))
                 for member in members:
                     if member.data(0) != "note" or member is note:
                         continue
-                    if any(member is selected for selected in selected_notes):
+                    if id(member) in selected_ids:
                         self.canvas.runtime_state.selection_state.remove_selected_note(
                             member
                         )
