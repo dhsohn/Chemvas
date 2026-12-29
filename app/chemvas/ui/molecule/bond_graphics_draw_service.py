@@ -229,14 +229,10 @@ class BondGraphicsDrawService:
         a_id: int | None = None,
         b_id: int | None = None,
     ):
-        t0, t1 = self.renderer.trim_line_for_labels(a_id, b_id, x1, y1, x2, y2)
-        start_x = x1 + (x2 - x1) * t0
-        start_y = y1 + (y2 - y1) * t0
-        end_x = x1 + (x2 - x1) * t1
-        end_y = y1 + (y2 - y1) * t1
-        path = self.renderer.dotted_bond_path(
-            start_x, start_y, end_x, end_y, a_id, b_id
+        segment = self.renderer.line_geometry.label_trimmed_segment(
+            a_id, b_id, x1, y1, x2, y2
         )
+        path = self.renderer.dotted_bond_path(*segment, a_id, b_id)
         return [self.renderer.graphics.path_fill(path)]
 
     def draw_wedge_bond(

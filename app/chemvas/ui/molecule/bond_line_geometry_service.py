@@ -12,6 +12,7 @@ from chemvas.features.graph import bond_matches_atoms
 from chemvas.features.rendering import (
     DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_DEFAULT,
+    LineSegment,
     base_plain_double_style_for_dotted_variant,
     dotted_bond_dot_centers,
     dotted_radius,
@@ -112,10 +113,10 @@ class BondLineGeometryService:
             count, self.context.renderer.bond_spacing(), "Center"
         )
         offsets = tuple((nx * d, ny * d) for d in distances)
-        ax, ay, bx, by = self._label_trimmed_axis(a_id, b_id, x1, y1, x2, y2, offsets)
+        ax, ay, bx, by = self.label_trimmed_segment(a_id, b_id, x1, y1, x2, y2, offsets)
         return [(ax + ox, ay + oy, bx + ox, by + oy) for ox, oy in offsets]
 
-    def _label_trimmed_axis(
+    def label_trimmed_segment(
         self,
         a_id: int | None,
         b_id: int | None,
@@ -123,8 +124,8 @@ class BondLineGeometryService:
         y1: float,
         x2: float,
         y2: float,
-        offsets: tuple[tuple[float, float], ...],
-    ) -> tuple[float, float, float, float]:
+        offsets: tuple[tuple[float, float], ...] = (),
+    ) -> LineSegment:
         t0, t1 = self.context.geometry.trim_line_for_labels(
             a_id, b_id, x1, y1, x2, y2, offsets
         )
@@ -469,7 +470,7 @@ class BondLineGeometryService:
         inner_nx, inner_ny = normal
         distances = self._native_double_distances(style)
         offsets = tuple((inner_nx * d, inner_ny * d) for d in distances)
-        base_segment = self._label_trimmed_axis(a_id, b_id, x1, y1, x2, y2, offsets)
+        base_segment = self.label_trimmed_segment(a_id, b_id, x1, y1, x2, y2, offsets)
         begin = self._neighbor_vectors(a_id, b_id)
         end = self._neighbor_vectors(b_id, a_id)
         # Neither stroke of a centered pair starts at the atom, so both run on
@@ -532,7 +533,7 @@ class BondLineGeometryService:
         half_width = width / 2.0
         ox = -(y2 - y1) / length * half_width
         oy = (x2 - x1) / length * half_width
-        stem = self._label_trimmed_axis(
+        stem = self.label_trimmed_segment(
             a_id, b_id, x1, y1, x2, y2, ((-ox, -oy), (ox, oy))
         )
         return stem, width

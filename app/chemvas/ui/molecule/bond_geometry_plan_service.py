@@ -95,13 +95,8 @@ class BondGeometryPlanService:
             (-normal[0] * half, -normal[1] * half),
             (normal[0] * half, normal[1] * half),
         )
-        t0, t1 = self.renderer.trim_line_for_labels(a_id, b_id, *segment, offsets)
-        x1, y1, x2, y2 = segment
-        segment = (
-            x1 + (x2 - x1) * t0,
-            y1 + (y2 - y1) * t0,
-            x1 + (x2 - x1) * t1,
-            y1 + (y2 - y1) * t1,
+        segment = self.renderer.line_geometry.label_trimmed_segment(
+            a_id, b_id, *segment, offsets
         )
         return BondPolygonPrimitive(
             self.renderer.graphics_drawer.bold_strip_polygon(
@@ -165,12 +160,8 @@ class BondGeometryPlanService:
         return tuple(self._line(segment) for segment in segments)
 
     def _dotted_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
-        t0, t1 = self.renderer.trim_line_for_labels(bond.a, bond.b, a.x, a.y, b.x, b.y)
-        segment = (
-            a.x + (b.x - a.x) * t0,
-            a.y + (b.y - a.y) * t0,
-            a.x + (b.x - a.x) * t1,
-            a.y + (b.y - a.y) * t1,
+        segment = self.renderer.line_geometry.label_trimmed_segment(
+            bond.a, bond.b, a.x, a.y, b.x, b.y
         )
         return (
             BondPathPrimitive(self.renderer.dotted_bond_path(*segment, bond.a, bond.b)),
@@ -284,20 +275,10 @@ class BondGeometryPlanService:
         )
 
     def _single_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
-        t0, t1 = self.renderer.trim_line_for_labels(bond.a, bond.b, a.x, a.y, b.x, b.y)
-        return (
-            self._native_line(
-                (
-                    a.x + (b.x - a.x) * t0,
-                    a.y + (b.y - a.y) * t0,
-                    a.x + (b.x - a.x) * t1,
-                    a.y + (b.y - a.y) * t1,
-                ),
-                bond,
-                a,
-                b,
-            ),
+        segment = self.renderer.line_geometry.label_trimmed_segment(
+            bond.a, bond.b, a.x, a.y, b.x, b.y
         )
+        return (self._native_line(segment, bond, a, b),)
 
     def _native_uncertain_primitives(
         self, bond, a, b, *, topology_count: int | None = None
