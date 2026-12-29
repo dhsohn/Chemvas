@@ -7,7 +7,7 @@ from typing import TYPE_CHECKING
 from .state_values import bond_pair_key
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Iterable
+    from collections.abc import Collection, Iterable, KeysView
 
     from .model import MoleculeModel
 
@@ -46,20 +46,31 @@ def reject_new_zero_length_bonds(
         )
 
 
-def _find_root(parents: dict[int, int], atom_id: int) -> int:
-    while parents[atom_id] != atom_id:
-        parents[atom_id] = parents[parents[atom_id]]
-        atom_id = parents[atom_id]
-    return atom_id
+class AtomComponents[AtomId: (int, str)]:
+    """Track connected atoms as bonds arrive, retaining exact document IDs."""
 
+    def __init__(self, atom_ids: Iterable[AtomId]) -> None:
+        self._parents: dict[AtomId, AtomId] = {atom_id: atom_id for atom_id in atom_ids}
 
-def _join_atoms(parents: dict[int, int], a: int, b: int) -> None:
-    first = _find_root(parents, a)
-    second = _find_root(parents, b)
-    if first < second:
-        parents[second] = first
-    elif first > second:
-        parents[first] = second
+    @property
+    def atom_ids(self) -> KeysView[AtomId]:
+        return self._parents.keys()
+
+    def root(self, atom_id: AtomId) -> AtomId:
+        """Return the smallest ID in the atom's current component."""
+        parents = self._parents
+        while parents[atom_id] != atom_id:
+            parents[atom_id] = parents[parents[atom_id]]
+            atom_id = parents[atom_id]
+        return atom_id
+
+    def join(self, a: AtomId, b: AtomId) -> None:
+        first = self.root(a)
+        second = self.root(b)
+        if first < second:
+            self._parents[second] = first
+        elif first > second:
+            self._parents[first] = second
 
 
 def connected_atom_components(
@@ -67,15 +78,16 @@ def connected_atom_components(
     bond_pairs: Iterable[tuple[int, int]],
 ) -> tuple[tuple[int, ...], ...]:
     """Return complete atom components in stable minimum-atom order."""
-    parents = {atom_id: atom_id for atom_id in atom_ids}
+    components = AtomComponents(atom_ids)
+    live = components.atom_ids
     for a, b in bond_pairs:
-        if a in parents and b in parents:
-            _join_atoms(parents, a, b)
+        if a in live and b in live:
+            components.join(a, b)
 
     # Inserting atoms in order also orders the groups by their smallest member.
     groups: dict[int, list[int]] = {}
-    for atom_id in sorted(parents):
-        root = _find_root(parents, atom_id)
+    for atom_id in sorted(live):
+        root = components.root(atom_id)
         groups.setdefault(root, []).append(atom_id)
     return tuple(tuple(group) for group in groups.values())
 
@@ -84,12 +96,12 @@ def _bond_components(
     pairs: Collection[tuple[int, int]],
 ) -> Iterable[list[tuple[int, int]]]:
     """Group edges by connectivity without sorting or including isolated atoms."""
-    parents = {atom_id: atom_id for pair in pairs for atom_id in pair}
+    components = AtomComponents(atom_id for pair in pairs for atom_id in pair)
     for a, b in pairs:
-        _join_atoms(parents, a, b)
+        components.join(a, b)
     groups: dict[int, list[tuple[int, int]]] = {}
     for pair in pairs:
-        root = _find_root(parents, pair[0])
+        root = components.root(pair[0])
         groups.setdefault(root, []).append(pair)
     return groups.values()
 
@@ -199,6 +211,7 @@ __all__ = [
     "UNEVEN_LONG_RATIO",
     "UNEVEN_MIN_BONDS",
     "UNEVEN_SHORT_RATIO",
+    "AtomComponents",
     "connected_atom_components",
     "reject_new_zero_length_bonds",
     "uneven_bond_lengths",

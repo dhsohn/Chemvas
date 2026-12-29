@@ -27,6 +27,7 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
     requires_annotation_handling,
     stereo_edit_seeds,
 )
+from chemvas.domain.document.graph import AtomComponents
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
@@ -589,32 +590,35 @@ class _NativeWriter:
         bridging two existing fragments is left to the bond check, which
         refuses that merge.
         """
-        new = [key for key in self.atoms if key not in self.atom_native]
-        roots = {key: key for key in new}
-
-        def root(key: str) -> str:
-            while roots[key] != key:
-                roots[key] = roots[roots[key]]
-                key = roots[key]
-            return key
+        components = AtomComponents(
+            key for key in self.atoms if key not in self.atom_native
+        )
+        new = components.atom_ids
+        if not new:
+            return {}
 
         anchors: dict[str, set[str]] = {}
         for bond in self.state["model"]["bonds"]:
             a, b = str(bond["a"]), str(bond["b"])
-            if a in roots and b in roots:
-                roots[root(a)] = root(b)
-            elif a in roots and b in self.atom_native:
+            if a in new and b in new:
+                components.join(a, b)
+            elif a in new and b in self.atom_native:
                 anchors.setdefault(a, set()).add(self.atom_native[b])
-            elif b in roots and a in self.atom_native:
+            elif b in new and a in self.atom_native:
                 anchors.setdefault(b, set()).add(self.atom_native[a])
+
         component_natives: dict[str, set[str]] = {}
         for key, natives in anchors.items():
-            component_natives.setdefault(root(key), set()).update(natives)
+            component_natives.setdefault(components.root(key), set()).update(natives)
         component_fragment = {
             component: self.parents[self.byid[min(natives, key=int)]]
             for component, natives in component_natives.items()
         }
-        return {key: (root(key), component_fragment.get(root(key))) for key in new}
+        planned = {}
+        for key in new:
+            component = components.root(key)
+            planned[key] = (component, component_fragment.get(component))
+        return planned
 
     def add_atoms(self, *, atomic_numbers: dict[str, int] | None = None) -> None:
         planned = self.new_atom_fragments()
