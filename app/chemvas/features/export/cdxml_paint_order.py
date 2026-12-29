@@ -75,16 +75,16 @@ def polygon_overlaps_box(
         bounds = point_bounds(polygon)
         assert bounds is not None
     x_min, y_min, x_max, y_max = bounds
-    if (
-        bottom - top > _MIN_EDGE_LENGTH
-        and min(right, x_max) - max(left, x_min) <= _OVERLAP_TOLERANCE
-    ):
-        return False
-    if (
-        right - left > _MIN_EDGE_LENGTH
-        and min(bottom, y_max) - max(top, y_min) <= _OVERLAP_TOLERANCE
-    ):
-        return False
+    if bottom - top > _MIN_EDGE_LENGTH:
+        if right <= x_min or x_max <= left:
+            return False
+        if min(right, x_max) - max(left, x_min) <= _OVERLAP_TOLERANCE:
+            return False
+    if right - left > _MIN_EDGE_LENGTH:
+        if bottom <= y_min or y_max <= top:
+            return False
+        if min(bottom, y_max) - max(top, y_min) <= _OVERLAP_TOLERANCE:
+            return False
     for index, q in enumerate(polygon):
         p = polygon[index - 1]
         ax, ay = -(q[1] - p[1]), q[0] - p[0]
