@@ -205,6 +205,8 @@ def parse_cdxml_text_layout_reference(
 
 
 def _union(rects: list[Rect]) -> Rect:
+    if len(rects) == 1:
+        return rects[0]
     return (
         min(r[0] for r in rects),
         min(r[1] for r in rects),
@@ -214,6 +216,8 @@ def _union(rects: list[Rect]) -> Rect:
 
 
 def _translated(rect: Rect, dx: float, dy: float) -> Rect:
+    if dx == 0 and dy == 0:
+        return rect
     return rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
 
 
