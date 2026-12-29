@@ -213,12 +213,16 @@ def depiction_candidates(
                     continue
                 if laid_out.GetNumBonds():
                     rdDepictor.StraightenDepiction(laid_out)
-                scale = bond_length / _reference_length(laid_out, backend)
+                positions = tuple(
+                    _xy(conformer, index) for index in range(laid_out.GetNumAtoms())
+                )
+                scale = bond_length / _reference_length(laid_out, positions, backend)
                 for suffix, sx, sy in (
                     _QUARTER_TURNS if quarter_turns else _ORIENTATIONS
                 ):
                     depiction = _depiction(
                         laid_out,
+                        positions,
                         name=f"{backend}-{suffix}" if suffix else backend,
                         sx=sx * scale,
                         sy=sy * scale,
@@ -435,12 +439,13 @@ def _canonical_smiles(molecule: Chem.Mol) -> str:
     return str(Chem.MolToSmiles(reparsed, isomericSmiles=True))
 
 
-def _reference_length(molecule: Chem.Mol, backend: str) -> float:
-    conformer = molecule.GetConformer()
+def _reference_length(
+    molecule: Chem.Mol, positions: Sequence[tuple[float, float]], backend: str
+) -> float:
     lengths = sorted(
         math.dist(
-            _xy(conformer, bond.GetBeginAtomIdx()),
-            _xy(conformer, bond.GetEndAtomIdx()),
+            positions[bond.GetBeginAtomIdx()],
+            positions[bond.GetEndAtomIdx()],
         )
         for bond in molecule.GetBonds()
     )
@@ -460,6 +465,7 @@ def _xy(conformer: Chem.Conformer, index: int) -> tuple[float, float]:
 
 def _depiction(
     laid_out: Chem.Mol,
+    positions: Sequence[tuple[float, float]],
     *,
     name: str,
     sx: float,
@@ -479,8 +485,7 @@ def _depiction(
 
     molecule = Chem.Mol(laid_out)
     conformer = molecule.GetConformer()
-    for index in range(molecule.GetNumAtoms()):
-        x, y = _xy(conformer, index)
+    for index, (x, y) in enumerate(positions):
         if quarter_turn:
             x, y = -y, x
         conformer.SetAtomPosition(index, Point3D(x * sx, y * sy, 0.0))
