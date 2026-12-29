@@ -19,6 +19,17 @@ class MoleculeModelTest(unittest.TestCase):
         self.assertEqual(list(model.add_bonds(batch)), [2, 3])
         self.assertEqual(model.bonds[2:], batch)
 
+    def test_single_and_batch_add_reject_reversed_bonds_after_empty_slots(self):
+        model = MoleculeModel(
+            atoms={2: Atom("C", 0, 0), 7: Atom("O", 1, 0)},
+            bonds=[None, Bond(7, 2, 2)],
+        )
+        with self.assertRaisesRegex(ValueError, "already bonded"):
+            model.add_bond(2, 7)
+        with self.assertRaisesRegex(ValueError, "already bonded"):
+            model.add_bonds([Bond(2, 7)])
+        self.assertEqual(model.bonds, [None, Bond(7, 2, 2)])
+
     def test_post_init_sets_next_atom_id_from_existing_atoms(self) -> None:
         model = MoleculeModel(atoms={2: Atom("C", 0.0, 0.0), 7: Atom("O", 1.0, 1.0)})
         self.assertEqual(model.next_atom_id, 8)

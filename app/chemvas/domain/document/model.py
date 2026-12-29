@@ -5,6 +5,8 @@ from dataclasses import dataclass, field
 
 from chemvas.domain.points import point_bounds
 
+from .state_values import bond_pair_key, model_bond_pairs
+
 ATOM_ANNOTATION_KEYS = frozenset({"formal_charge", "radical_electrons"})
 
 
@@ -46,7 +48,9 @@ class MoleculeModel:
     def add_bond(self, a: int, b: int, order: int = 1) -> int:
         self._validate_bond(a, b, order)
         for bond in self.bonds:
-            if bond is not None and {bond.a, bond.b} == {a, b}:
+            if bond is not None and (
+                (bond.a == a and bond.b == b) or (bond.a == b and bond.b == a)
+            ):
                 raise ValueError("Bond endpoints are already bonded.")
         bond_id = len(self.bonds)
         self.bonds.append(Bond(a=a, b=b, order=order))
@@ -54,11 +58,11 @@ class MoleculeModel:
 
     def add_bonds(self, bonds: list[Bond]) -> range:
         """Validate the entire batch before allocating any bond slots."""
-        pairs = {(min(b.a, b.b), max(b.a, b.b)) for b in self.bonds if b is not None}
+        pairs = model_bond_pairs(self)
         for bond in bonds:
             a, b = bond.a, bond.b
             self._validate_bond(a, b, bond.order)
-            key = (min(a, b), max(a, b))
+            key = bond_pair_key(a, b)
             if key in pairs:
                 raise ValueError("Bond endpoints are already bonded.")
             pairs.add(key)
