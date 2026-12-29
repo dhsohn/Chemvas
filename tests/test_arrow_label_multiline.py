@@ -553,3 +553,80 @@ def test_conditions_after_a_charge_survive_arrow_save_and_reopen(drawing, tmp_pa
     assert session.save_to_file(str(path)) == []
     session.apply_state(read_document(path).state)
     assert session.snapshot_state()["arrows"][0]["labels"]["above"] == "SO_{4}^{2-}, rt"
+
+
+@pytest.mark.parametrize(
+    "initial, paste, expected",
+    [
+        ("", "DMSO, rt\v68%", "DMSO, rt\n68%"),
+        ("H_{2}", "0\vheat", "H_{20}\nheat"),
+        ("K_{2}CO_{3}", "\v\vDMSO", "K_{2}CO_{3}\n\nDMSO"),
+    ],
+)
+def test_pasted_soft_breaks_survive_undo_and_cdxml_export(
+    drawing, tmp_path, initial, paste, expected
+):
+    import xml.etree.ElementTree as ET
+
+    from PyQt6.QtCore import QMimeData
+
+    _window, canvas = drawing
+    service = canvas.services.scene_decoration_service
+    arrow = service.add_arrow(QPointF(-60, 0), QPointF(60, 0), "arrow")
+    if initial:
+        assert service.set_arrow_labels(arrow, {"above": initial})
+
+    def drive(dialog):
+        field, _ = _fields(dialog)
+        field.moveCursor(QTextCursor.MoveOperation.End)
+        mime = QMimeData()
+        mime.setText(paste)
+        field.insertFromMimeData(mime)
+        assert mime.text() == paste
+        assert field.label_value() == expected
+        field.undo()
+        assert field.label_value() == initial
+        field.redo()
+        assert field.label_value() == expected
+        QTest.mouseClick(_buttons(dialog)["OK"], Qt.MouseButton.LeftButton)
+
+    assert _drive_modal(lambda: service.edit_arrow_labels(arrow), drive)
+    documents = canvas.services.canvas_document_session_service
+    assert documents.snapshot_state()["arrows"][0]["labels"]["above"] == expected
+    target = tmp_path / "soft-break.cdxml"
+    documents.export_figure(str(target), fmt="cdxml", sizing="col1")
+    texts = ET.fromstring(target.read_bytes()).findall("page/t")
+    assert "".join("".join(t.itertext()) for t in texts) == "".join(
+        run.text for run in parse_arrow_label(expected)
+    ).replace("\n", "")
+    assert len({t.get("p").split()[1] for t in texts}) >= 2
+
+
+def test_each_invalid_field_explains_its_own_recovery(drawing, monkeypatch):
+    _window, canvas = drawing
+
+    def drive(dialog):
+        above, below = _fields(dialog)
+        ok = _buttons(dialog)["OK"]
+        above.setPlainText("H_{2}O")
+        assert "x₂" in above.accessibleDescription()
+        assert not ok.isEnabled()
+        with monkeypatch.context() as patch:
+
+            def unexpected_parse():
+                pytest.fail("Over-limit paste reached the storage parser")
+
+            patch.setattr(below, "label_value", unexpected_parse)
+            below.setPlainText("_x" * 5000)
+        assert "10000/200" in below.accessibleDescription()
+        above.setPlainText("H2O")
+        assert not above.accessibleDescription()
+        assert not ok.isEnabled()
+        below.setPlainText("heat")
+        assert not below.accessibleDescription()
+        assert ok.isEnabled()
+        QTest.mouseClick(ok, Qt.MouseButton.LeftButton)
+
+    assert _drive_modal(
+        lambda: prompt_arrow_labels(canvas, above="", below=""), drive
+    ) == {"above": "H2O", "below": "heat"}

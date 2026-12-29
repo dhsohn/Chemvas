@@ -128,6 +128,24 @@ def _label_format_controls(
     layout.insertLayout(0, format_row)
 
 
+def _label_error(field: ArrowLabelEditor) -> str:
+    # Reject oversized pastes before parsing the storage syntax. Count Python
+    # characters, not Qt UTF-16 units, so emoji still count as one each.
+    limit = MAX_ARROW_LABEL_CHARS
+    visible = field.toPlainText()
+    if len(visible) > limit:
+        return f"Label is too long ({len(visible)}/{limit}). Shorten it or use a note."
+    try:
+        stored = field.label_value()
+    except ValueError:
+        if "_" in visible or "^" in visible:
+            return "Remove _ or ^ and apply x₂ or x² to the selected text."
+        return "Undo the last formatting change or move braces outside the script."
+    if len(stored) > limit:
+        return f"Label is too long ({len(stored)}/{limit} including formatting)."
+    return ""
+
+
 def _label_input(
     layout: QVBoxLayout, caption: str, name: str, text: str
 ) -> ArrowLabelEditor:
@@ -159,12 +177,9 @@ def _label_input(
     layout.addWidget(validation_message)
 
     def update_validation() -> None:
-        error = ""
-        try:
-            if len(field.label_value()) > MAX_ARROW_LABEL_CHARS:
-                error = "Label is too long."
-        except ValueError as exc:
-            error = str(exc)
+        error = _label_error(field)
+        field.validation_error = error
+        field.setAccessibleDescription(error)
         validation_message.setText(error)
         validation_message.setVisible(bool(error))
 
@@ -213,13 +228,9 @@ def prompt_arrow_labels(
         return {"above": above_input.label_value(), "below": below_input.label_value()}
 
     def update_acceptance() -> None:
-        try:
-            valid = all(
-                len(value) <= MAX_ARROW_LABEL_CHARS for value in label_values().values()
-            )
-        except ValueError:
-            valid = False
-        ok_btn.setEnabled(valid)
+        ok_btn.setEnabled(
+            not (above_input.validation_error or below_input.validation_error)
+        )
 
     above_input.textChanged.connect(update_acceptance)
     below_input.textChanged.connect(update_acceptance)
