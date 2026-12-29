@@ -43,25 +43,37 @@ _SUPERSCRIPT_ROOM = 0.2928
 _OPEN_ROOM = 0.4999
 
 
-def _points_into_ring(direction: Point2D, atom: Atom, rings: list[list[Atom]]) -> bool:
-    """Whether a short step in this direction enters one of the ring outlines."""
-    for ring in rings:
-        distances = [
-            math.hypot(corner.x - atom.x, corner.y - atom.y) for corner in ring
-        ]
+def _inside_ring(x: float, y: float, ring: list[Atom]) -> bool:
+    inside = False
+    one = ring[-1]
+    for two in ring:
+        if (one.y > y) != (two.y > y) and x < one.x + (y - one.y) * (two.x - one.x) / (
+            two.y - one.y
+        ):
+            inside = not inside
+        one = two
+    return inside
+
+
+def _directions_into_rings(
+    model: MoleculeModel, atom_id: int, candidates: list[Point2D]
+) -> set[Point2D]:
+    """Test a short step in each direction against the incident ring outlines."""
+    atom = model.atoms[atom_id]
+    inside = set()
+    for ids in find_rings(model.bonds):
+        if atom_id not in ids:
+            continue
+        ring = [model.atoms[corner] for corner in ids]
         # Another corner may lie on the atom itself.
+        distances = (math.hypot(c.x - atom.x, c.y - atom.y) for c in ring)
         near = min((d for d in distances if d > 1e-9), default=0.0)
-        x = atom.x + direction[0] * near * 0.01
-        y = atom.y + direction[1] * near * 0.01
-        inside = False
-        for one, two in zip(ring, ring[1:] + ring[:1], strict=True):
-            if (one.y > y) != (two.y > y) and x < one.x + (y - one.y) * (
-                two.x - one.x
-            ) / (two.y - one.y):
-                inside = not inside
-        if inside:
-            return True
-    return False
+        for dx, dy in candidates:
+            x = atom.x + dx * near * 0.01
+            y = atom.y + dy * near * 0.01
+            if _inside_ring(x, y, ring):
+                inside.add((dx, dy))
+    return inside
 
 
 def annotation_mark_direction(
@@ -102,20 +114,7 @@ def annotation_mark_direction(
         length = math.hypot(dx, dy)
         if length > 0.0:
             occupied.append((dx / length, dy / length))
-    rings = (
-        [
-            [model.atoms[corner] for corner in ring]
-            for ring in find_rings(model.bonds)
-            if atom_id in ring
-        ]
-        if occupied
-        else []
-    )
-    inside = {
-        direction
-        for direction in candidates
-        if _points_into_ring(direction, atom, rings)
-    }
+    inside = _directions_into_rings(model, atom_id, candidates) if occupied else set()
 
     def clearance(direction: Point2D) -> float:
         # Maximizing angular separation is equivalent to minimizing the
@@ -134,15 +133,16 @@ def annotation_mark_direction(
     selected = candidates[0]
     for _ in range(index % len(candidates) + 1):
         outside = [item for item in candidates if item not in inside]
-        selected = next(
-            (
-                direction
-                for direction in outside
-                if clearance(direction)
-                >= (_SUPERSCRIPT_ROOM if direction == (1.0, -1.0) else _OPEN_ROOM)
-            ),
-            max(outside or candidates, key=clearance),
-        )
+        best_room: float | None = None
+        for direction in outside or candidates:
+            room = clearance(direction)
+            threshold = _SUPERSCRIPT_ROOM if direction == (1.0, -1.0) else _OPEN_ROOM
+            if outside and room >= threshold:
+                selected = direction
+                break
+            if best_room is None or room > best_room:
+                selected = direction
+                best_room = room
         candidates.remove(selected)
         occupied.append((selected[0] / root_two, selected[1] / root_two))
     return selected
