@@ -374,6 +374,22 @@ def geometry_bond_sets_for_atom_ids(
     return internal, dependent
 
 
+def has_indexed_parallel_bond(
+    atom_bond_ids: Mapping[int, set[int]], bond: BondLike, bond_id: int
+) -> bool:
+    """A parallel bond keeps the endpoints connected when this bond is skipped."""
+    first = atom_bond_ids.get(bond.a)
+    second = atom_bond_ids.get(bond.b)
+    if not first or not second:
+        return False
+    if len(first) > len(second):
+        first, second = second, first
+    for other_id in first:
+        if other_id != bond_id and other_id in second:
+            return True
+    return False
+
+
 def cached_bond_in_cycle(
     graph: CanvasGraphState,
     bond_id: int,
@@ -393,12 +409,7 @@ def cached_bond_in_cycle(
     if bond is None:
         graph.bond_cycle_cache[bond_id] = (graph.graph_version, False)
         return False
-    shared = graph.atom_bond_ids.get(bond.a, set()) & graph.atom_bond_ids.get(
-        bond.b, set()
-    )
-    # A second bond between the same two atoms is itself the alternative path,
-    # so the direct edge only has to be blocked when this bond is the only one.
-    has_alt_between = any(other_id != bond_id for other_id in shared)
+    has_alt_between = has_indexed_parallel_bond(graph.atom_bond_ids, bond, bond_id)
     if not has_alt_between and (
         len(graph.atom_neighbors.get(bond.a, ())) < 2
         or len(graph.atom_neighbors.get(bond.b, ())) < 2
@@ -435,6 +446,7 @@ __all__ = [
     "find_rings",
     "first_matching_bond_id",
     "geometry_bond_sets_for_atom_ids",
+    "has_indexed_parallel_bond",
     "preferred_rotation_side_for_bond_policy",
     "reachable_component_without_edge",
     "reachable_from",

@@ -190,6 +190,10 @@ class CanvasGraphServiceTest(unittest.TestCase):
         alt_service = graph_service_for(alt_canvas)
         alt_service.rebuild_bond_adjacency()
 
+        self.assertTrue(alt_service.bond_in_cycle(0))
+        self.assertTrue(alt_service.bond_in_cycle(1))
+        self.assertFalse(alt_service.bond_in_cycle(2))
+        self.assertEqual(alt_service.component_without_bond(1, 2), {1, 2})
         self.assertEqual(alt_service.component_without_bond(1, 0), {1, 2, 3})
         self.assertEqual(alt_service.component_without_bond(1, 99), {1, 2, 3})
 

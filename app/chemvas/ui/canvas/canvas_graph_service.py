@@ -15,6 +15,7 @@ from chemvas.features.graph import (
     connected_components_for_nodes,
     ensure_bond_index_entry,
     ensure_neighbor_entry,
+    has_indexed_parallel_bond,
     preferred_rotation_side_for_bond_policy,
     reachable_component_without_edge,
     reachable_from,
@@ -165,13 +166,10 @@ class CanvasGraphService:
     def component_without_bond(self, start_atom_id: int, skip_bond_id: int) -> set[int]:
         skip_bond = self._model().bond_for_id(skip_bond_id)
         blocked_edge = None
-        if skip_bond is not None:
-            shared = self.graph.atom_bond_ids.get(
-                skip_bond.a, set()
-            ) & self.graph.atom_bond_ids.get(skip_bond.b, set())
-            has_alt_between = any(bond_id != skip_bond_id for bond_id in shared)
-            if not has_alt_between:
-                blocked_edge = (skip_bond.a, skip_bond.b)
+        if skip_bond is not None and not has_indexed_parallel_bond(
+            self.graph.atom_bond_ids, skip_bond, skip_bond_id
+        ):
+            blocked_edge = (skip_bond.a, skip_bond.b)
         return reachable_component_without_edge(
             start_atom_id,
             self.graph.atom_neighbors,
