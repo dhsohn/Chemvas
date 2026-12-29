@@ -131,6 +131,27 @@ def test_single_ring_keeps_its_orientation_when_bridge_edges_come_first():
     assert find_rings(_bond(a, b) for a, b in edges) == [[10, 2, 1, 0]]
 
 
+def test_disconnected_rings_are_sorted_by_size_then_path_across_components():
+    edges = [
+        (1, 2),
+        (7, 5),
+        (2, 3),
+        (5, 6),
+        (30, 31),
+        (3, 4),
+        (6, 7),
+        (4, 1),
+        (12, 11),
+        (11, 13),
+        (13, 12),
+    ]
+    assert find_rings(_bond(a, b) for a, b in edges) == [
+        [7, 6, 5],
+        [12, 13, 11],
+        [1, 4, 3, 2],
+    ]
+
+
 def test_find_rings_accepts_single_pass_bond_iterables() -> None:
     bonds = (_bond(a, b) for a, b in ((0, 1), (1, 2), (2, 0)))
 

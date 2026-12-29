@@ -273,27 +273,48 @@ def find_rings(bonds: Iterable[BondLike | None]) -> list[list[int]]:
     adjacency = adjacency_for_bonds(bond_list)
     if not adjacency:
         return []
-    edge_list: list[tuple[int, int]] = []
-    edge_index: dict[tuple[int, int], int] = {}
+    # Keep the first orientation for the shortest-path tie break.
+    edges: dict[tuple[int, int], tuple[int, int]] = {}
     for bond in bond_list:
-        if bond is None or bond.a == bond.b:
+        if bond is not None and bond.a != bond.b:
+            edges.setdefault(bond_pair_key(bond.a, bond.b), (bond.a, bond.b))
+
+    components = connected_atom_components(adjacency, edges)
+    if len(components) == 1:
+        return _component_rings(adjacency, list(edges.values()))
+
+    component_of = {
+        atom_id: index
+        for index, component in enumerate(components)
+        for atom_id in component
+    }
+    grouped: list[list[tuple[int, int]]] = [[] for _ in components]
+    for edge in edges.values():
+        grouped[component_of[edge[0]]].append(edge)
+
+    rings = []
+    for component, pairs in zip(components, grouped, strict=True):
+        if len(pairs) < len(component):
             continue
-        key = bond_pair_key(bond.a, bond.b)
-        if key in edge_index:
-            continue
-        # Keep the first orientation for the shortest-path tie break.
-        edge_index[key] = len(edge_list)
-        edge_list.append((bond.a, bond.b))
-    num_components = len(connected_atom_components(adjacency, edge_list))
-    cycle_rank = len(edge_list) - len(adjacency) + num_components
+        neighbors = {atom: adjacency[atom] for atom in component}
+        rings.extend(_component_rings(neighbors, pairs))
+    return sorted(rings, key=lambda ring: (len(ring), ring))
+
+
+def _component_rings(
+    adjacency: Mapping[int, set[int]], edge_list: Sequence[tuple[int, int]]
+) -> list[list[int]]:
+    """Independent components share no edges, so their cycle bases are disjoint."""
+    cycle_rank = len(edge_list) - len(adjacency) + 1
     if cycle_rank <= 0:
         return []
+    candidates = _cycle_candidates(adjacency, edge_list)
+    if cycle_rank == 1:
+        return [next(candidates)]
 
+    edge_index = {bond_pair_key(a, b): i for i, (a, b) in enumerate(edge_list)}
     unique: dict[frozenset[int], list[int]] = {}
-    for ring in _cycle_candidates(adjacency, edge_list):
-        # With one independent cycle every candidate traverses the same edges.
-        if cycle_rank == 1:
-            return [ring]
+    for ring in candidates:
         edge_ids = frozenset(
             edge_index[bond_pair_key(ring[i - 1], atom_id)]
             for i, atom_id in enumerate(ring)
