@@ -143,20 +143,24 @@ def validate_layout_request(
         rows.append(
             LayoutRow(tuple(blocks), tuple(connectors), references, column_group)
         )
+    # Block ownership is checked first, so part indices are local to a block.
     part_owners = {
-        atom: (row_index, block_index, part_index)
-        for row_index, row in enumerate(rows)
-        for block_index, block in enumerate(row.blocks)
-        for part_index, part in enumerate(block.parts or (block.atoms,))
+        atom: part_index
+        for row in rows
+        for block in row.blocks
+        if len(block.parts) > 1
+        for part_index, part in enumerate(block.parts)
         for atom in part
     }
     for bond in model.bonds:
-        if bond is not None and atom_owners.get(bond.a) != atom_owners.get(bond.b):
+        if bond is None:
+            continue
+        if atom_owners.get(bond.a) != atom_owners.get(bond.b):
             raise ValueError(
                 f"blocks must contain whole connected structures; bond {bond.a}–{bond.b} "
                 "would cross a block boundary"
             )
-        if bond is not None and part_owners.get(bond.a) != part_owners.get(bond.b):
+        if part_owners and part_owners.get(bond.a) != part_owners.get(bond.b):
             raise ValueError(
                 f"parts must not cut bonds; bond {bond.a}–{bond.b} crosses a part boundary"
             )
@@ -517,17 +521,19 @@ def _parts(
         return ()
     if mode != "align-y":
         raise ValueError("parts requires align-y mode")
+    block_atoms = set(atoms)
     parts: list[tuple[int, ...]] = []
     seen: set[int] = set()
     for part in _array(raw["parts"], f"{name} parts", len(atoms), nonempty=True):
         ids = _indices(part, f"{name} part atoms", nonempty=True)
-        if len(ids) != len(set(ids)) or seen.intersection(ids):
+        part_atoms = set(ids)
+        if len(ids) != len(part_atoms) or not seen.isdisjoint(part_atoms):
             raise ValueError(f"{name} parts contain duplicate atom references")
-        if not set(ids).issubset(atoms):
+        if not part_atoms <= block_atoms:
             raise ValueError(f"{name} part atoms must belong to that block")
         seen.update(ids)
         parts.append(ids)
-    if seen != set(atoms):
+    if seen != block_atoms:
         raise ValueError(f"{name} parts must include every block atom exactly once")
     return tuple(parts)
 
