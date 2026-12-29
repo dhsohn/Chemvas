@@ -1704,16 +1704,14 @@ def _check_fragment_pair_interleave(
 def _check_fragment_interleaving(
     context: SceneRenderContext,
     export_items: list[QGraphicsItem],
-    atom_ids_in_export: set[int],
-    *,
-    documentary_bond_ids: frozenset[int] = frozenset(),
-    documentary_caption_aryl_ids: frozenset[int] = frozenset(),
+    export_set: set[QGraphicsItem],
+    layout: _CdxmlCaptionExportLayout,
 ) -> None:
     from PyQt6.QtCore import Qt as QtCore_Qt
 
     model = context.model
-    bond_pairs = _bond_pairs_for_export(model, atom_ids_in_export, documentary_bond_ids)
-    components = connected_atom_components(atom_ids_in_export, bond_pairs)
+    documentary_bond_ids = layout.documentary_bond_ids
+    components = layout.components
     atom_to_comp: dict[int, int] = {}
     for comp_idx, comp in enumerate(components):
         for aid in comp:
@@ -1753,7 +1751,6 @@ def _check_fragment_interleaving(
 
     # Reuse painted bounds only within this read of the scene.
     painted_bounds = cache(_painted_bounds)
-    export_set = set(export_items)
     charge_ink: dict[QGraphicsItem, QPainterPath] = {}
     # A child objecttag paints with its node in the consumer. Its source rank
     # cannot be retained independently: refuse any overlapping fragment ink,
@@ -1805,7 +1802,7 @@ def _check_fragment_interleaving(
         charge_ink,
         painted_bounds,
         documentary_bond_ids=documentary_bond_ids,
-        documentary_caption_aryl_ids=documentary_caption_aryl_ids,
+        documentary_caption_aryl_ids=layout.caption_aryl_ids,
     )
     _check_fragment_pair_interleave(frag_ranges, frag_items, painted_bounds)
 
@@ -2247,8 +2244,6 @@ def preflight_cdxml(
     )
     documentary_bond_ids = export_layout.documentary_bond_ids
     _validated_attached_marks(context, export_items, export_layout.chemical_atom_ids)
-    chemical_atom_ids = export_layout.chemical_atom_ids
-    caption_aryl_ids = export_layout.caption_aryl_ids
 
     for bond_id, bond in enumerate(model.bonds):
         if bond is None:
@@ -2302,13 +2297,7 @@ def preflight_cdxml(
 
     _preflight_roles(export_items, arrow_labels)
 
-    _check_fragment_interleaving(
-        context,
-        export_items,
-        chemical_atom_ids,
-        documentary_bond_ids=documentary_bond_ids,
-        documentary_caption_aryl_ids=caption_aryl_ids,
-    )
+    _check_fragment_interleaving(context, export_items, export_set, export_layout)
 
     if groups:
         for group_id, group in groups.items():
@@ -2662,13 +2651,7 @@ def serialize_cdxml(
         context, export_items, export_layout.chemical_atom_ids
     )
     components = export_layout.components
-    _check_fragment_interleaving(
-        context,
-        export_items,
-        export_layout.chemical_atom_ids,
-        documentary_bond_ids=documentary_bond_ids,
-        documentary_caption_aryl_ids=export_layout.caption_aryl_ids,
-    )
+    _check_fragment_interleaving(context, export_items, export_set, export_layout)
     contact_by_bond = {
         contact.bond_id: contact for contact in export_layout.authorized_contacts
     }
