@@ -132,22 +132,48 @@ def write_molfile(
     When there are no measurable bonds, pass the canvas bond length to
     invert the scaling in ``fit_molfile_model``. The default keeps MDL units.
     """
+    bonds = _export_bonds(model)
     atom_ids = sorted(model.atoms)
     index_by_id = {
         atom_id: position for position, atom_id in enumerate(atom_ids, start=1)
     }
+    _reject_non_element_labels(model, atom_ids)
+    scale = _coordinate_scale(model, bonds, fallback_bond_length)
+    center_x, center_y = _coordinate_center(model, atom_ids)
+    annotations = atom_annotations or {}
+
+    lines: list[str] = [title, "  Chemvas", ""]
+    lines.append(f"{len(atom_ids):>3}{len(bonds):>3}  0  0  0  0  0  0  0  0999 V2000")
+    for atom_id in atom_ids:
+        atom = model.atoms[atom_id]
+        # Canvas y grows downward; MDL y grows upward, so negate it.
+        lines.append(
+            _atom_line(
+                (atom.x - center_x) * scale, -(atom.y - center_y) * scale, atom.element
+            )
+        )
+    for bond in bonds:
+        lines.append(_bond_line(index_by_id[bond.a], index_by_id[bond.b], bond))
+    lines.extend(_property_lines("CHG", _charges(annotations, index_by_id)))
+    lines.extend(_property_lines("RAD", _radicals(annotations, index_by_id)))
+    lines.append("M  END")
+    return "\n".join(lines) + "\n"
+
+
+def _export_bonds(model: MoleculeModel) -> list[Bond]:
+    """Check V2000 capacity and bond styles before allocating atom indexes."""
     bonds = [
         bond
         for bond in model.bonds
-        if bond is not None and bond.a in index_by_id and bond.b in index_by_id
+        if bond is not None and bond.a in model.atoms and bond.b in model.atoms
     ]
     # Capacity limits come before alias rejection: a too-large drawing reports
     # MolfileLimitError even when it also contains abbreviation labels.
-    if len(atom_ids) > _V2000_MAX_ATOMS or len(bonds) > _V2000_MAX_BONDS:
+    if len(model.atoms) > _V2000_MAX_ATOMS or len(bonds) > _V2000_MAX_BONDS:
         raise MolfileLimitError(
             "Cannot export to MOL: V2000 molfiles support at most "
             f"{_V2000_MAX_ATOMS} atoms and {_V2000_MAX_BONDS} bonds "
-            f"(this drawing has {len(atom_ids)} atoms and {len(bonds)} bonds). "
+            f"(this drawing has {len(model.atoms)} atoms and {len(bonds)} bonds). "
             "Export a smaller selection instead."
         )
     for bond in bonds:
@@ -171,27 +197,7 @@ def write_molfile(
                 "ordinary covalent bonds. Export a drawing of the covalent "
                 "structure without contacts instead."
             )
-    _reject_non_element_labels(model, atom_ids)
-    scale = _coordinate_scale(model, bonds, fallback_bond_length)
-    center_x, center_y = _coordinate_center(model, atom_ids)
-    annotations = atom_annotations or {}
-
-    lines: list[str] = [title, "  Chemvas", ""]
-    lines.append(f"{len(atom_ids):>3}{len(bonds):>3}  0  0  0  0  0  0  0  0999 V2000")
-    for atom_id in atom_ids:
-        atom = model.atoms[atom_id]
-        # Canvas y grows downward; MDL y grows upward, so negate it.
-        lines.append(
-            _atom_line(
-                (atom.x - center_x) * scale, -(atom.y - center_y) * scale, atom.element
-            )
-        )
-    for bond in bonds:
-        lines.append(_bond_line(index_by_id[bond.a], index_by_id[bond.b], bond))
-    lines.extend(_property_lines("CHG", _charges(annotations, index_by_id)))
-    lines.extend(_property_lines("RAD", _radicals(annotations, index_by_id)))
-    lines.append("M  END")
-    return "\n".join(lines) + "\n"
+    return bonds
 
 
 def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) -> None:
