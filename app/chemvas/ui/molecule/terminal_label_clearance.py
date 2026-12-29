@@ -100,7 +100,7 @@ class _Terminal:
     bond_id: int
     pivot: QPointF
     canonical: QPointF
-    sibling_lines: tuple[QLineF, ...]
+    sibling_limits: tuple[tuple[QLineF, float], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -329,10 +329,11 @@ class _TerminalLabelCollisionSolver:
             self._terminals[atom_id] = self._compute_terminal_info(atom_id)
         return self._terminals[atom_id]
 
-    def _sibling_lines(
-        self, pivot_id: int, pivot_pt: QPointF, skip_bond_id: int
-    ) -> tuple[QLineF, ...]:
-        lines: list[QLineF] = []
+    def _sibling_limits(
+        self, pivot_id: int, canonical: QLineF, skip_bond_id: int
+    ) -> tuple[tuple[QLineF, float], ...]:
+        """Minimum angles relative to the original stem, fixed across trials."""
+        limits: list[tuple[QLineF, float]] = []
         for sib_id in self.graph.atom_bond_ids.get(pivot_id, ()):
             if sib_id == skip_bond_id:
                 continue
@@ -343,10 +344,14 @@ class _TerminalLabelCollisionSolver:
                 else self.model.atoms.get(bond.b if bond.a == pivot_id else bond.a)
             )
             if other is not None:
-                line = QLineF(pivot_pt, QPointF(other.x, other.y))
+                line = QLineF(canonical.p1(), QPointF(other.x, other.y))
                 if line.length() > 1e-6:
-                    lines.append(line)
-        return tuple(lines)
+                    angle = _angle_between_deg(canonical, line)
+                    minimum = min(
+                        _MIN_SIBLING_ANGLE_DEG, angle * _SIBLING_ANGLE_PRESERVE_RATIO
+                    )
+                    limits.append((line, minimum))
+        return tuple(limits)
 
     def _compute_terminal_info(self, atom_id: int) -> _Terminal | None:
         # Ring placement already checked this whole rigid component.
@@ -375,7 +380,8 @@ class _TerminalLabelCollisionSolver:
         if pivot is None:
             return None
         pivot_pt, canon_pt = QPointF(pivot.x, pivot.y), QPointF(atom.x, atom.y)
-        if QLineF(pivot_pt, canon_pt).length() <= 1e-6:
+        canonical = QLineF(pivot_pt, canon_pt)
+        if canonical.length() <= 1e-6:
             return None
         return _Terminal(
             atom_id,
@@ -383,7 +389,7 @@ class _TerminalLabelCollisionSolver:
             bond_id,
             pivot_pt,
             canon_pt,
-            self._sibling_lines(pivot_id, pivot_pt, bond_id),
+            self._sibling_limits(pivot_id, canonical, bond_id),
         )
 
     def _atom_point(self, atom_id: int, positions: _Positions) -> QPointF:
@@ -436,17 +442,11 @@ class _TerminalLabelCollisionSolver:
 
     @staticmethod
     def _preserves_sibling_angles(term: _Terminal, moved_pt: QPointF) -> bool:
-        canon_line, moved_line = (
-            QLineF(term.pivot, term.canonical),
-            QLineF(term.pivot, moved_pt),
-        )
-        for sibling in term.sibling_lines:
-            orig_ang = _angle_between_deg(canon_line, sibling)
-            new_ang = _angle_between_deg(moved_line, sibling)
-            min_allowed = min(
-                _MIN_SIBLING_ANGLE_DEG, orig_ang * _SIBLING_ANGLE_PRESERVE_RATIO
-            )
-            if new_ang < orig_ang and new_ang < min_allowed:
+        if not term.sibling_limits:
+            return True
+        moved_line = QLineF(term.pivot, moved_pt)
+        for sibling, minimum in term.sibling_limits:
+            if _angle_between_deg(moved_line, sibling) < minimum:
                 return False
         return True
 
