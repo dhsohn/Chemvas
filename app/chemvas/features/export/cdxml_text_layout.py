@@ -105,7 +105,7 @@ def _frame(value: Any) -> Rect:
 
 
 def _same_options(actual: Any, expected: dict[str, Any]) -> bool:
-    if not isinstance(actual, dict) or set(actual) != set(expected):
+    if not isinstance(actual, dict) or actual.keys() != expected.keys():
         return False
     for key, want in expected.items():
         got = actual[key]
@@ -117,16 +117,8 @@ def _same_options(actual: Any, expected: dict[str, Any]) -> bool:
     return True
 
 
-def parse_cdxml_text_layout_reference(
-    payload: Any,
-    *,
-    consumer_xml: bytes,
-    source_sha256: str,
-    reference_sha256: str,
-    export_options: dict[str, Any],
-    label_bindings_sha256: str | None,
-) -> CdxmlTextLayoutReference:
-    keys = {
+_REFERENCE_FIELDS = frozenset(
+    {
         "version",
         "source_sha256",
         "consumer_sha256",
@@ -140,7 +132,36 @@ def parse_cdxml_text_layout_reference(
         "font_mapping",
         "consumer_environment",
     }
-    if not isinstance(payload, dict) or set(payload) - {"unrotated_text_sizes"} != keys:
+)
+_REFERENCE_FIELDS_WITH_SIZES = _REFERENCE_FIELDS | {"unrotated_text_sizes"}
+
+
+def _note_indices(notes: Any) -> tuple[int, ...]:
+    if not isinstance(notes, list) or not notes:
+        raise ValueError("CDXML layout reference notes must be distinct note indices")
+    seen: set[int] = set()
+    for index in notes:
+        if type(index) is not int or index < 0 or index in seen:
+            raise ValueError(
+                "CDXML layout reference notes must be distinct note indices"
+            )
+        seen.add(index)
+    return tuple(notes)
+
+
+def parse_cdxml_text_layout_reference(
+    payload: Any,
+    *,
+    consumer_xml: bytes,
+    source_sha256: str,
+    reference_sha256: str,
+    export_options: dict[str, Any],
+    label_bindings_sha256: str | None,
+) -> CdxmlTextLayoutReference:
+    if not isinstance(payload, dict) or payload.keys() not in (
+        _REFERENCE_FIELDS,
+        _REFERENCE_FIELDS_WITH_SIZES,
+    ):
         raise ValueError(
             "CDXML layout reference has invalid fields; version 2 is required"
         )
@@ -157,14 +178,7 @@ def parse_cdxml_text_layout_reference(
         raise ValueError("CDXML layout reference does not match export options")
     if payload["label_bindings_sha256"] != label_bindings_sha256:
         raise ValueError("CDXML layout reference does not match label bindings")
-    notes = payload["notes"]
-    if (
-        not isinstance(notes, list)
-        or not notes
-        or any(type(n) is not int or n < 0 for n in notes)
-        or len(set(notes)) != len(notes)
-    ):
-        raise ValueError("CDXML layout reference notes must be distinct note indices")
+    notes = _note_indices(payload["notes"])
     if len(consumer_xml) > MAX_CDXML_CONSUMER_BYTES:
         raise ValueError("CDXML consumer reference exceeds the byte limit")
     if hashlib.sha256(consumer_xml).hexdigest() != payload["consumer_sha256"]:
@@ -182,14 +196,14 @@ def parse_cdxml_text_layout_reference(
     environment = payload["consumer_environment"]
     if (
         not isinstance(environment, dict)
-        or set(environment) != {"creation_program", "platform", "executable_sha256"}
+        or environment.keys() != {"creation_program", "platform", "executable_sha256"}
         or any(not isinstance(v, str) or not v for v in environment.values())
         or not _digest(environment["executable_sha256"])
     ):
         raise ValueError("CDXML layout reference consumer environment is invalid")
     return CdxmlTextLayoutReference(
         consumer_xml,
-        tuple(notes),
+        notes,
         source_sha256,
         payload["consumer_sha256"],
         reference_sha256,
