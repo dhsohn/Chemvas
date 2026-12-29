@@ -2409,6 +2409,16 @@ class _FragmentExport:
     ox: float
     oy: float
 
+    @cached_property
+    def label_font(self) -> tuple[str, float, int]:
+        """Register the atom font at its first use to preserve font table order."""
+        from PyQt6.QtGui import QFontInfo
+
+        font = self.context.renderer.atom_font()
+        pixel_size = _font_pixel_size(font)
+        font_id = self.fonts.id_for(QFontInfo(font).family())
+        return str(font_id), pixel_size, _FACE_BOLD if font.bold() else 0
+
     def point(self, x: float, y: float) -> tuple[float, float]:
         return _scale_coord(x, self.ox, self.scale), _scale_coord(
             y, self.oy, self.scale
@@ -3001,10 +3011,7 @@ def _build_atom_label_element(
     node_label: bool = False,
     isotope_label: bool = False,
 ) -> ET.Element:
-    from PyQt6.QtGui import QFontInfo
-
     context = export.context
-    atom_font = context.renderer.atom_font()
     item = context.state.atom_graphics_state.atom_items.get(atom_id)
     alignment = "Left"
     if node_label:
@@ -3019,11 +3026,8 @@ def _build_atom_label_element(
         trailing=alignment == "Right",
         isotope_label=isotope_label,
     )
-    pixel_size = _font_pixel_size(atom_font)
+    font_id, pixel_size, face = export.label_font
     label_size = pixel_size * item_scale * export.scale
-
-    family = QFontInfo(atom_font).family()
-    font_id = export.fonts.id_for(family)
 
     color_ref = "3"
     atom_obj = context.model.atoms.get(atom_id)
@@ -3033,8 +3037,6 @@ def _build_atom_label_element(
         )
     if atom_obj.color != "#000000":
         color_ref = str(export.colors.reference(atom_obj.color))
-
-    face = _FACE_BOLD if atom_font.bold() else 0
 
     if scene_label_x is None or scene_baseline_y is None:
         raise CdxmlUnsupportedObjectError(
@@ -3056,7 +3058,7 @@ def _build_atom_label_element(
     t.set("CaptionLineHeight", "1")
 
     s_el = ET.SubElement(t, "s")
-    s_el.set("font", str(font_id))
+    s_el.set("font", font_id)
     s_el.set("size", _font_size_attr(label_size))
     s_el.set("color", color_ref)
     if face:

@@ -4335,3 +4335,26 @@ def test_fragment_bounds_preserve_overlap_with_reversed_or_widely_spaced_edges(e
         _check_fragment_pair_interleave(
             [(0, 2, 0), (1, 3, 1)], {0: first, 1: second}, lambda rect: rect
         )
+
+
+def test_atom_font_measurement_is_shared_only_within_one_export(monkeypatch):
+    from chemvas.ui.export import export_cdxml
+
+    state = _simple_state(
+        atoms={i: Atom("O", i * 60.0, 0.0) for i in range(3)},
+        bonds=[Bond(0, 1), Bond(1, 2)],
+    )
+    measured = []
+    original = export_cdxml._font_pixel_size
+
+    def measure(font):
+        measured.append(font)
+        return original(font)
+
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        items, plan = _resolved_export(context)
+        monkeypatch.setattr(export_cdxml, "_font_pixel_size", measure)
+        for attempt in (1, 2):
+            root = ET.fromstring(serialize_cdxml(context, items, plan))
+            assert len(root.findall(".//n/t")) == 3
+            assert len(measured) == attempt
