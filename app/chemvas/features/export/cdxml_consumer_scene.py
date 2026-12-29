@@ -158,7 +158,7 @@ class _Scene:
         if tag in self._artwork:
             return self._artwork[tag]
         result: dict[tuple[str, ...], ET.Element] = {}
-        identities: set[str] = set()
+        # Scene construction already checked IDs across all object types.
         for item in self.root.iter(tag):
             identity = item.get("id", "")
             # Chemvas working documents embed PNG previews without an ID.
@@ -166,11 +166,10 @@ class _Scene:
             if tag == "embeddedobject" and "id" not in item.attrib:
                 result[self.path(item)] = item
                 continue
-            if not identity or identity in identities:
+            if not identity:
                 raise ValueError(
                     "CDXML consumer reference has duplicate or missing IDs"
                 )
-            identities.add(identity)
             result[self.path(item)] = item
         # Alias, inventory and paint-order checks reuse the same artwork.
         # Keep single-use molecular inventories local to their comparison.

@@ -34,6 +34,28 @@ def _validate(a, b):
     validate_consumer_objects(a, b, fonts)
 
 
+@pytest.mark.parametrize("other_id", ["20", "100", "500"])
+def test_duplicate_atom_id_conflicts_with_any_object_type(other_id):
+    source, _ = _scene()
+    native = deepcopy(source)
+    native.find(".//n").set("id", other_id)
+    with pytest.raises(ValueError, match="duplicate object IDs"):
+        _validate(source, native)
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_atom_still_requires_a_nonempty_id(missing):
+    source, _ = _scene()
+    native = deepcopy(source)
+    atom = native.find(".//n")
+    if missing is None:
+        del atom.attrib["id"]
+    else:
+        atom.set("id", missing)
+    with pytest.raises(ValueError, match="duplicate or missing IDs"):
+        _validate(source, native)
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize(
     "element,charge,degree,label,count",
