@@ -5,8 +5,6 @@ from typing import TYPE_CHECKING
 
 from chemvas.features.rendering import (
     BOLD_BOND_STYLES,
-    bold_double_strip_geometry,
-    double_position_for_style,
     is_bold_double_bond_style,
     line_intersection,
     strip_corners,
@@ -100,35 +98,8 @@ class BondGraphicsDrawService:
 
     def _bold_strip_normal(self, bond, a, b) -> tuple[float, float]:
         if is_bold_double_bond_style(bond.style, bond.order):
-            variant = double_position_for_style(bond.style, bond.order)
-            ring_center = self.renderer.ring_center_for_bond(bond)
-            if ring_center is not None:
-                segments = self.renderer.ring_double_segments(
-                    a,
-                    b,
-                    ring_center,
-                    bond.a,
-                    bond.b,
-                    center_3d=self.renderer.ring_center_3d_for_bond(bond),
-                    style=variant,
-                )
-            else:
-                segments = self.renderer.plain_double_segments(
-                    a.x,
-                    a.y,
-                    b.x,
-                    b.y,
-                    style=variant,
-                    a_id=bond.a,
-                    b_id=bond.b,
-                )
-            outer_seg, inner_seg, normal = segments
-            _, _, _, bold_normal = bold_double_strip_geometry(
-                outer_seg,
-                inner_seg,
-                normal,
-                is_ring=ring_center is not None,
-                position_style=variant,
+            _, _, bold_normal, _ = self.renderer.geometry_planner.bold_double_layout(
+                bond, a, b
             )
             return bold_normal
         ring_center = self.renderer.ring_center_for_bond(bond)

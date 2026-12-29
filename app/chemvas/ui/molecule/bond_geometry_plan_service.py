@@ -186,7 +186,8 @@ class BondGeometryPlanService:
             ),
         )
 
-    def _bold_double_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
+    def bold_double_layout(self, bond, a, b):
+        """Resolve both strokes and the bold boundary used by adjacent miters."""
         variant = double_position_for_style(bond.style, bond.order)
         ring_center, (outer_segment, inner_segment, normal) = self._double_segments(
             bond, a, b, style=variant
@@ -202,6 +203,12 @@ class BondGeometryPlanService:
         )
         endpoint_ids = (
             (bond.a, bond.b) if ring_center is not None and bold_index == 0 else None
+        )
+        return bold_segment, other_segment, bold_normal, endpoint_ids
+
+    def _bold_double_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
+        bold_segment, other_segment, bold_normal, endpoint_ids = (
+            self.bold_double_layout(bond, a, b)
         )
         return (
             self._bold_strip(
