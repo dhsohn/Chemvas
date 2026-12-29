@@ -300,12 +300,16 @@ def _obscured_bond_warnings(
     remaining ink along the axis shows what each label hides, whatever text
     it contains. Bonds without ink are left to ``invisible-bond``.
     """
+    if not paths:
+        return []
     model = context.model
     labelled = {
         atom_id
         for atom_id, item in context.state.atom_graphics_state.atom_items.items()
         if item.isVisible() and item.effectiveOpacity() > 0.0
     }
+    if not labelled:
+        return []
     shown = context.state.display_atom_positions
     dotted = {
         bond_pair_key(bond.a, bond.b)
@@ -329,13 +333,14 @@ def _obscured_bond_warnings(
         first = min(max(extent.left(), 0.0), length)
         last = max(min(extent.right(), length), first)
         visible = (last - first) / length
-        hidden = {a: first / length, b: (length - last) / length}
+        if visible >= _OBSCURED_VISIBLE_FRACTION:
+            continue
         culprits = [
             atom_id
-            for atom_id in (a, b)
-            if atom_id in labelled and hidden[atom_id] >= _OBSCURED_LABEL_SHARE
+            for atom_id, hidden in ((a, first), (b, length - last))
+            if atom_id in labelled and hidden / length >= _OBSCURED_LABEL_SHARE
         ]
-        if visible >= _OBSCURED_VISIBLE_FRACTION or not culprits:
+        if not culprits:
             continue
         warnings.append(
             _warning(
