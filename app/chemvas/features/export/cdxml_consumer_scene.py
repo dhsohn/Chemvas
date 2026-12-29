@@ -291,8 +291,9 @@ def object_pairs(
     new_aliases: dict[str, ET.Element],
 ) -> Iterator[tuple[ET.Element, ET.Element]]:
     before, after = source.objects(tag), measured.objects(tag)
-    if tag == "graphic":
+    if tag == "graphic" and old_aliases:
         before = {k: v for k, v in before.items() if v.get("id") not in old_aliases}
+    if tag == "graphic" and new_aliases:
         after = {k: v for k, v in after.items() if v.get("id") not in new_aliases}
     if before.keys() != after.keys():
         raise ValueError(f"CDXML consumer reference changed object inventory ({tag})")

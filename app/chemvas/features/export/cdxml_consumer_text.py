@@ -61,7 +61,7 @@ def _validate_all_text(
     sizes: Sizes | None = None,
 ) -> None:
     a, b = source.texts(), measured.texts()
-    if set(a) != set(b):
+    if a.keys() != b.keys():
         raise ValueError("CDXML consumer reference changed text object inventory")
     remaining = dict(sizes or {})
     used_fonts: set[str] = set()
@@ -114,7 +114,7 @@ def _validate_all_text(
                 raise ValueError("CDXML consumer reference changed text color")
     if remaining:
         raise ValueError("Unknown text ID in unrotated_text_sizes")
-    if used_fonts != set(font_map):
+    if used_fonts != font_map.keys():
         raise ValueError("CDXML expected font mapping does not match source fonts")
 
 
