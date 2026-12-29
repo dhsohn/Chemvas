@@ -13,10 +13,11 @@ from .cdxml_consumer_scene import (
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Sequence
 
 
 def _witnessed_exceptional_hydrogen_context(
-    scene: _Scene, node: ET.Element, bonds: list[ET.Element]
+    scene: _Scene, node: ET.Element, bonds: Sequence[ET.Element]
 ) -> bool:
     """Limit the seven TS exceptions to the witnessed topology and display."""
     fragment = scene.parents[node]
@@ -124,12 +125,7 @@ def _native_hydrogen_default(scene: _Scene, node: ET.Element) -> str | None:
         )
     if kind != "Element" or scene.parents[node].tag != "fragment":
         return None
-    identity = node.get("id")
-    bonds = [
-        b
-        for b in scene.parents[node].findall("b")
-        if identity in (b.get("B"), b.get("E"))
-    ]
+    bonds = scene.incident_bonds(node)
     if not bonds or any(b.get("Order", "1") not in {"1", "2"} for b in bonds):
         return None
     total = sum(int(b.get("Order", "1")) for b in bonds)

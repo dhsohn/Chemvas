@@ -13,7 +13,7 @@ from chemvas.domain.document.cdxml_source import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping
+    from collections.abc import Iterator, Mapping, Sequence
 
 RunStyle = tuple[str, float, int, tuple[float, ...]]
 
@@ -87,6 +87,7 @@ class _Scene:
         }
         self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
+        self._incident: dict[ET.Element, dict[str | None, list[ET.Element]]] = {}
         _validate_object_ids(self.root)
         self.fonts: dict[str, str] = {}
         for font in self.root.findall("./fonttable/font"):
@@ -153,6 +154,19 @@ class _Scene:
         if preferred:
             return preferred
         return self.inherited(text, "Justification", "Auto" if atom_label else "Left")
+
+    def incident_bonds(self, node: ET.Element) -> Sequence[ET.Element]:
+        """Index direct bonds only when a hydrogen comparison needs this fragment."""
+        parent = self.parents[node]
+        if parent not in self._incident:
+            by_id: dict[str | None, list[ET.Element]] = {}
+            for bond in parent.iterfind("b"):
+                begin, end = bond.get("B"), bond.get("E")
+                by_id.setdefault(begin, []).append(bond)
+                if end != begin:
+                    by_id.setdefault(end, []).append(bond)
+            self._incident[parent] = by_id
+        return self._incident[parent].get(node.get("id"), ())
 
     def objects(self, tag: str) -> Mapping[tuple[str, ...], ET.Element]:
         if tag in self._artwork:
