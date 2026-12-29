@@ -16,6 +16,16 @@ type Rect = tuple[float, float, float, float]
 type Sizes = dict[str, tuple[float, float]]
 
 
+def _dimension(value: Any) -> float:
+    """Check the input bound before conversion and reject float underflow."""
+    if type(value) not in (float, int, Decimal) or not 0 < value < 1e12:
+        raise ValueError("Invalid unrotated_text_sizes entry")
+    dimension = float(value)
+    if dimension == 0:
+        raise ValueError("Invalid unrotated_text_sizes entry")
+    return dimension
+
+
 def unrotated_sizes(raw: Any) -> Sizes:
     """Optional independent measurements indexed by consumer text ID."""
     if not isinstance(raw, dict):
@@ -27,15 +37,9 @@ def unrotated_sizes(raw: Any) -> Sizes:
             or not key
             or not isinstance(pair, list)
             or len(pair) != 2
-            or any(
-                type(x) not in (float, int, Decimal)
-                or not 0 < x < 1e12
-                or float(x) == 0
-                for x in pair
-            )
         ):
             raise ValueError("Invalid unrotated_text_sizes entry")
-        result[key] = (float(pair[0]), float(pair[1]))
+        result[key] = (_dimension(pair[0]), _dimension(pair[1]))
     return result
 
 
