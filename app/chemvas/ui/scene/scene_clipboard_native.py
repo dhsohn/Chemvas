@@ -186,10 +186,9 @@ def _remap_charge_items(
 
 def _rewrite_groups(groups, drop_to_mark, kept) -> list[dict]:
     rewritten = []
-    seen: set[tuple[str, int]] = set()
-    for group in groups:
+    owners: dict[tuple[str, int], int] = {}
+    for group_index, group in enumerate(groups):
         items = []
-        local: set[tuple[str, int]] = set()
         for ref in group.get("items") or []:
             section, index = ref[0], ref[1]
             if section == "scene_items" and index in drop_to_mark:
@@ -202,12 +201,13 @@ def _rewrite_groups(groups, drop_to_mark, kept) -> list[dict]:
                 mapped = ("scene_items", kept[index])
             else:
                 mapped = (section, index)
-            if mapped in local:
+            # Multiple references may converge on one mark within a group.
+            owner = owners.get(mapped)
+            if owner == group_index:
                 continue
-            if mapped in seen:
+            if owner is not None:
                 _refuse_selection("a native charge glyph is grouped more than once.")
-            local.add(mapped)
-            seen.add(mapped)
+            owners[mapped] = group_index
             items.append(mapped)
         atoms = list(group.get("atoms") or [])
         if atoms or items:
