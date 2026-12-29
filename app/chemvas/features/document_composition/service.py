@@ -42,6 +42,7 @@ from chemvas.domain.document.schema import (
 )
 from chemvas.domain.document.state_validation import validate_settings_state
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
+from chemvas.domain.points import point_bounds
 from chemvas.features.annotations import sanitize_note_html
 from chemvas.features.insertion import AnnotationMarkPlacement
 from chemvas.features.rendering import incompatible_bond_style_reason
@@ -430,15 +431,16 @@ def _append_molecules(
                 scorer=scorer,
                 show_isolated_carbons=show_isolated_carbons,
             )
-    depictions = [chosen[item.smiles] for item in parsed]
-    offsets = _molecule_offsets(depictions, positions, bond_length=bond_length)
+    bounds = {key: _depiction_bounds(drawing) for key, drawing in chosen.items()}
+    offsets = _molecule_offsets(
+        parsed, chosen, bounds, positions, bond_length=bond_length
+    )
 
     atoms = list(raw_atoms)
     bonds = list(raw_bonds)
     molecules: list[ComposedMolecule] = []
-    for index, (item, depiction, (dx, dy)) in enumerate(
-        zip(parsed, depictions, offsets, strict=True)
-    ):
+    for index, (item, (dx, dy)) in enumerate(zip(parsed, offsets, strict=True)):
+        depiction = chosen[item.smiles]
         first_atom = len(atoms)
         first_bond = len(bonds)
         atoms.extend(
@@ -446,7 +448,7 @@ def _append_molecules(
             for offset, atom in enumerate(depiction.atoms)
         )
         bonds.extend(_drawn_bond_record(bond, first_atom) for bond in depiction.bonds)
-        left, top, right, bottom = _depiction_bounds(depiction)
+        left, top, right, bottom = bounds[item.smiles]
         molecules.append(
             ComposedMolecule(
                 index=index,
@@ -529,13 +531,15 @@ def _chosen_depiction(
 def _depiction_bounds(
     depiction: MoleculeDepiction,
 ) -> tuple[float, float, float, float]:
-    xs = [atom.x for atom in depiction.atoms]
-    ys = [atom.y for atom in depiction.atoms]
-    return min(xs), min(ys), max(xs), max(ys)
+    bounds = point_bounds((atom.x, atom.y) for atom in depiction.atoms)
+    assert bounds is not None
+    return bounds
 
 
 def _molecule_offsets(
-    depictions: list[MoleculeDepiction],
+    parsed: list[ParsedSmiles],
+    chosen: Mapping[str, MoleculeDepiction],
+    bounds_by_smiles: Mapping[str, tuple[float, float, float, float]],
     positions: list[tuple[float, float] | None],
     *,
     bond_length: float,
@@ -546,7 +550,7 @@ def _molecule_offsets(
     on x = 0, with a clear gap of two bond lengths between the molecules'
     estimated edges, labels included.
     """
-    bounds = [_depiction_bounds(depiction) for depiction in depictions]
+    bounds = [bounds_by_smiles[item.smiles] for item in parsed]
     centres = [
         ((left + right) / 2.0, (top + bottom) / 2.0)
         for left, top, right, bottom in bounds
@@ -559,8 +563,12 @@ def _molecule_offsets(
     gap = MOLECULE_ROW_GAP_BOND_LENGTHS * bond_length
     offsets: list[tuple[float, float]] = []
     cursor = 0.0
-    for depiction, (_, cy) in zip(depictions, centres, strict=True):
-        left, right = drawn_span(depiction, bond_length=bond_length)
+    spans = {
+        key: drawn_span(drawing, bond_length=bond_length)
+        for key, drawing in chosen.items()
+    }
+    for item, (_, cy) in zip(parsed, centres, strict=True):
+        left, right = spans[item.smiles]
         offsets.append((cursor - left, -cy))
         cursor += right - left + gap
     # Centre the row by atom coordinates, as for a given position.
