@@ -16,6 +16,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.domain.document import CANVAS_FILE_VERSION
+from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.features.cdxml_document import (
     embed_document,
@@ -332,6 +333,19 @@ def test_unchanged_native_charge_document_preserves_source_xml():
     written = update_native_document(state, note_writer=write_native_caption).decode()
     assert state == before
     assert ET.canonicalize(written) == ET.canonicalize(state["cdxml_source"]["xml"])
+
+
+def test_annotation_inspection_reuses_source_without_retaining_previous_edits():
+    state = imported(charge_document())
+    root = parse_native_xml(state["cdxml_source"]["xml"])
+    before = ET.tostring(root)
+    assert document_annotations(state, document_model(state), native_root=root) == {
+        0: {"formal_charge": 1}
+    }
+    remove_native_charge_graphic(state, "36")
+    clear_model_charge(state, 0)
+    assert document_annotations(state, document_model(state), native_root=root) == {}
+    assert ET.tostring(root) == before
 
 
 def test_delete_only_neutral_reflected_in_document_annotations_before_save():

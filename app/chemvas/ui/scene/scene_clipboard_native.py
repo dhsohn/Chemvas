@@ -61,7 +61,7 @@ def preserve_native_clipboard_selection(
     try:
         root = parse_native_xml(source["xml"])
         model = document_model(state)
-        annotations = document_annotations(state, model)
+        annotations = document_annotations(state, model, native_root=root)
     except ValueError as exc:
         _refuse_selection(str(exc))
     by_id = {

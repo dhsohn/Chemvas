@@ -78,7 +78,9 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
                 continue
         inspection_marks.append(mark)
 
-    annotations = document_annotations({**state, "marks": inspection_marks}, model)
+    annotations = document_annotations(
+        {**state, "marks": inspection_marks}, model, native_root=root
+    )
     placement = AnnotationMarkPlacement(model)
     extra = []
     labels = {}

@@ -26,6 +26,8 @@ from .marks import CHARGE_MARK_POLARITY, annotation_totals
 from .state import deserialize_model_state
 
 if TYPE_CHECKING:
+    import xml.etree.ElementTree as ET
+
     from .model import Bond, MoleculeModel
 
 
@@ -91,8 +93,12 @@ def document_model(state: Mapping[str, object]) -> MoleculeModel:
 
 
 def document_annotations(
-    state: Mapping[str, object], model: MoleculeModel
+    state: Mapping[str, object],
+    model: MoleculeModel,
+    *,
+    native_root: ET.Element | None = None,
 ) -> dict[int, dict[str, int]]:
+    """Inspect marks, optionally reusing this state's unmodified native tree."""
     marks = state.get("marks", ())
     if not isinstance(marks, Sequence) or isinstance(marks, (str, bytes)):
         raise ValueError("Invalid Chemvas document state: marks are invalid.")
@@ -100,7 +106,9 @@ def document_annotations(
     native_radicals: dict[int, int] = {}
     source = state.get("cdxml_source")
     if isinstance(source, Mapping):
-        root = parse_native_xml(cast("str", source["xml"]))
+        root = native_root
+        if root is None:
+            root = parse_native_xml(cast("str", source["xml"]))
         plan = charge_edit_plan(state, root, for_write=False)
         for key, charge in plan.charges.items():
             if int(key) in model.atoms:

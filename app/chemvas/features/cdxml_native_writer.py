@@ -324,7 +324,9 @@ class _NativeWriter:
         self.charge_plan = charge_edit_plan(self.state, self.root, for_write=True)
         # Model-only charge/radical edits have no native form; the shared
         # resolver rejects any that marks and native Charge do not match.
-        document_annotations(self.state, document_model(self.state))
+        document_annotations(
+            self.state, document_model(self.state), native_root=self.root
+        )
         page = self.root.find("page")
         assert page is not None
         self.page = page
