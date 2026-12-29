@@ -191,6 +191,19 @@ class AtomGeometrySyncTest(unittest.TestCase):
         self.assertEqual(absolute_marks, [(13.0, -4.5), (11.0, -3.0)])
         self.assertEqual(absolute_marks, projected_marks)
 
+    def test_relative_and_absolute_moves_resolve_each_atom_once(self):
+        view, controller = self._make_view(atoms={1: Atom("C", 1, 2)})
+        with mock.patch.object(
+            view.model, "atom_for_id", wraps=view.model.atom_for_id
+        ) as lookup:
+            controller.move_atom(1, 3, 4)
+            self.assertEqual((view.model.atoms[1].x, view.model.atoms[1].y), (4, 6))
+            controller.apply_atom_geometry({1: (7, 8), 9: (0, 0)})
+            self.assertEqual(
+                lookup.call_args_list, [mock.call(1), mock.call(1), mock.call(9)]
+            )
+        self.assertEqual((view.model.atoms[1].x, view.model.atoms[1].y), (7, 8))
+
     def test_apply_atom_geometry_cache_cases_and_missing_atoms(self) -> None:
         view, controller = self._make_view(
             atoms={1: Atom("C", 1.0, 1.0), 2: Atom("O", 5.0, 5.0)},
