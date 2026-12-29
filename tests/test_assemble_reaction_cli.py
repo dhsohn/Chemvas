@@ -367,3 +367,20 @@ def test_plus_condition_stays_below_arrow_and_out_of_product_separators():
     cx, cy = map(float, condition.attrib["p"].split())
     assert cx < x
     assert cy > y
+
+
+def test_partial_packing_moves_conditions_and_counterion_with_their_anchors():
+    from chemvas.features.reaction_assembly.layout import compute_placements
+    from chemvas.features.reaction_assembly.packing import pack_placements
+    from chemvas.features.reaction_assembly.validate import validate_normalized_reaction
+
+    reaction = validate_normalized_reaction(ET.fromstring(_normalized_input()))
+    original = compute_placements(reaction)
+    packed, _ = pack_placements(reaction, original, max_width_pt=160)
+    assert [p.element for p in packed] == [p.element for p in original]
+    shifts = {
+        p.element.attrib["id"]: q.x - p.x for p, q in zip(original, packed, strict=True)
+    }
+    assert shifts["62"] < 0
+    assert shifts["51"] == pytest.approx(shifts["62"])
+    assert shifts["20"] == shifts["10"] == 0
