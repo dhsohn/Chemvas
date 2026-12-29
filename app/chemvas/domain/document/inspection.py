@@ -20,7 +20,7 @@ from chemvas.domain.atom_aliases import (
 )
 
 from .cdxml_charge_edits import ChargeEditPlan, charge_edit_plan
-from .cdxml_source import parse_native_xml
+from .cdxml_source import ValidatedNativeTree, parse_native_xml
 from .graph import connected_atom_components
 from .marks import CHARGE_MARK_POLARITY
 from .state import deserialize_model_state
@@ -111,15 +111,23 @@ def document_annotations(
 
 
 def validated_native_charge_plan(
-    state: Mapping[str, object], root: ET.Element
+    state: Mapping[str, object], root: ET.Element | ValidatedNativeTree
 ) -> ChargeEditPlan:
     """Check native write constraints and model consistency before editing XML."""
-    plan = charge_edit_plan(state, root, for_write=True)
+    objects = None
+    if isinstance(root, ValidatedNativeTree):
+        root, objects = root
+    plan = charge_edit_plan(state, root, for_write=True, by_id=objects)
     # A successful write plan already has the effective charges. Inspection
     # alone also permits edits that cannot be represented on a native node.
     source = cast("CdxmlSource", state["cdxml_source"])
     _native_annotations(
-        document_model(state), _document_marks(state), source["atoms"], root, plan
+        document_model(state),
+        _document_marks(state),
+        source["atoms"],
+        root,
+        plan,
+        validated_objects=objects,
     )
     return plan
 
@@ -137,6 +145,8 @@ def _native_annotations(
     native_atoms: Mapping[str, str],
     root: ET.Element,
     plan: ChargeEditPlan,
+    *,
+    validated_objects: Mapping[str, ET.Element] | None = None,
 ) -> dict[int, dict[str, int]]:
     native_charges: dict[int, int] = {}
     native_radicals: dict[int, int] = {}
@@ -145,7 +155,13 @@ def _native_annotations(
             native_charges[int(key)] = charge
     # Native symbols and atom captions are display projections. Read the
     # multiplicity from the owning node, including when no symbol was drawn.
-    nodes = {node.get("id"): node for node in root.iter("n")}
+    # Validation guarantees every atom binding points to a unique node.
+    # Raw inspection still resolves IDs among nodes only.
+    nodes = validated_objects
+    if nodes is None:
+        nodes = {
+            node.attrib["id"]: node for node in root.iter("n") if "id" in node.attrib
+        }
     for key, native in native_atoms.items():
         atom_id = int(key)
         if atom_id not in model.atoms:

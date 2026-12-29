@@ -328,9 +328,10 @@ class _NativeWriter:
 
             self.note_writer = write_note
         self.source = self.state["cdxml_source"]
-        self.root, self.byid = validated_native_tree(self.source, self.state)
+        tree = validated_native_tree(self.source, self.state)
+        self.root, self.byid = tree
         self.palette = NativeColorPalette(self.root)
-        self.charge_plan = validated_native_charge_plan(self.state, self.root)
+        self.charge_plan = validated_native_charge_plan(self.state, tree)
         page = self.root.find("page")
         assert page is not None
         self.page = page

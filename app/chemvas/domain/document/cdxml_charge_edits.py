@@ -65,17 +65,22 @@ class _ChargeSource:
 
 
 def charge_edit_plan(
-    state: Mapping[str, Any], root: ET.Element, *, for_write: bool = True
+    state: Mapping[str, Any],
+    root: ET.Element,
+    *,
+    for_write: bool = True,
+    by_id: Mapping[str, ET.Element] | None = None,
 ) -> ChargeEditPlan:
     """Resolve charge edits against the unmodified source XML in ``root``."""
     source = state["cdxml_source"]
-    byid = dict(native_objects_with_ids(root))
+    if by_id is None:
+        by_id = dict(native_objects_with_ids(root))
     native_atoms: Mapping[str, str] = source["atoms"]
-    xml = _ChargeSource(root, byid)
+    xml = _ChargeSource(root, by_id)
     charges = {
-        str(key): int(byid[native].attrib["Charge"])
+        str(key): int(by_id[native].attrib["Charge"])
         for key, native in native_atoms.items()
-        if "Charge" in byid[native].attrib
+        if "Charge" in by_id[native].attrib
     }
 
     deleted = _deleted_charge_graphics(state, xml)
@@ -120,7 +125,7 @@ def charge_edit_plan(
             continue  # The native atom was deleted together with its glyph.
         charge = marked.get(key, 0)
         native = native_atoms.get(key)
-        node = byid[native] if native is not None else None
+        node = by_id[native] if native is not None else None
         before = int(node.get("Charge", "0")) if node is not None else 0
         retained = node is not None and key not in cleared
         if not for_write:
