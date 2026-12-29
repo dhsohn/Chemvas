@@ -1879,19 +1879,6 @@ def _aryl_label_atom_ids(label_bindings: LabelBindings | None) -> set[int]:
     }
 
 
-def _documentary_caption_atom_ids(
-    label_bindings: LabelBindings | None,
-    atom_ids_in_export: set[int],
-) -> frozenset[int]:
-    if not label_bindings:
-        return frozenset()
-    return frozenset(
-        atom_id
-        for atom_id in _aryl_label_atom_ids(label_bindings)
-        if atom_id in atom_ids_in_export
-    )
-
-
 @dataclass(frozen=True)
 class _CdxmlCaptionExportLayout:
     caption_aryl_ids: frozenset[int]
@@ -1907,15 +1894,16 @@ def _cdxml_caption_export_layout(
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
 ) -> _CdxmlCaptionExportLayout:
+    aryl_ids = _aryl_label_atom_ids(label_bindings)
     contact_by_bond = _validated_documentary_plan(
+        aryl_ids,
         graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
     )
-    caption_aryl_ids = _documentary_caption_atom_ids(
-        label_bindings,
-        atom_ids_in_export,
+    caption_aryl_ids = frozenset(
+        atom_id for atom_id in aryl_ids if atom_id in atom_ids_in_export
     )
     chemical_atom_ids = atom_ids_in_export - caption_aryl_ids
     bond_pairs = _bond_pairs_for_export(
@@ -2004,6 +1992,7 @@ def _documentary_aryl_caption_metadata(atom_id: int) -> str:
 
 
 def _validated_documentary_plan(
+    aryl_ids: set[int],
     graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
@@ -2017,7 +2006,6 @@ def _validated_documentary_plan(
             "sidecar",
             "documentary_contacts must be a sequence of contact records",
         )
-    aryl_ids = _aryl_label_atom_ids(label_bindings)
     if not aryl_ids:
         raise CdxmlUnsupportedObjectError(
             "documentary_contacts",
@@ -2075,22 +2063,14 @@ def _validated_documentary_plan(
                 "export scope",
             )
         _bond_axis(model, bond, contact.bond_id)
-        if contact.a in aryl_ids and contact.b in aryl_ids:
+        a_is_aryl = contact.a in aryl_ids
+        if a_is_aryl == (contact.b in aryl_ids):
             raise CdxmlUnsupportedObjectError(
                 "documentary_contacts",
                 str(contact.bond_id),
                 "documentary contact must name exactly one aryl_label Ar endpoint",
             )
-        if contact.a in aryl_ids:
-            partner_id = contact.b
-        elif contact.b in aryl_ids:
-            partner_id = contact.a
-        else:
-            raise CdxmlUnsupportedObjectError(
-                "documentary_contacts",
-                str(contact.bond_id),
-                "documentary contact must name exactly one aryl_label Ar endpoint",
-            )
+        partner_id = contact.b if a_is_aryl else contact.a
         partner_plan = _resolve_label_plan(graph, partner_id, label_bindings)
         if partner_plan.atomic_number is None:
             raise CdxmlUnsupportedObjectError(
