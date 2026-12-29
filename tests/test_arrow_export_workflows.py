@@ -153,7 +153,9 @@ def test_arrow_cdxml_exports_visible_conditions_once(canvas, app, tmp_path, scop
     assert snapshot_canvas_document_state(canvas) == before
     working = tmp_path / "editable.cdxml"
     documents.save_to_file(str(working))
-    assert len(ET.fromstring(working.read_bytes()).findall("page/t")) == len(captions)
+    page = ET.fromstring(working.read_bytes()).find("page")
+    assert len(page.findall("embeddedobject")) == 1
+    assert not page.findall("t")
     documents.apply_state(read_document(working).state)
     assert snapshot_canvas_document_state(canvas) == before
 

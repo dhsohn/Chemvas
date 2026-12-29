@@ -54,6 +54,10 @@ _SQUARE_BRACKET_KINDS = frozenset({"square_pair", "square_left"})
 def _check_arrow(record: Arrow, index: int) -> None:
     kind = record.kind
     if kind in _SUPPORTED_LINE_KINDS:
+        if record.labels:
+            raise CdxmlUnsupportedObjectError(
+                "line", str(index), "line labels are unsupported"
+            )
         if record.mirrored:
             raise CdxmlUnsupportedObjectError(
                 "arrow",
