@@ -204,6 +204,14 @@ def _valid_dependent_z(
     for leaf in leaves:
         parent = parents.get(leaf)
         if leaf.tag == "t" and "Z" not in leaf.attrib:
+            # ChemDraw also nests enhanced stereo text inside an atom's
+            # objecttag. It shares the node's rank just like its direct label.
+            if (
+                parent is not None
+                and parent.tag == "objecttag"
+                and parent.get("Name") == "enhancedstereo"
+            ):
+                parent = parents.get(parent)
             if parent is not None and parent.tag == "n":
                 dependent[leaf] = parent
         if leaf.tag == "graphic" and leaf.get("SupersededBy"):
