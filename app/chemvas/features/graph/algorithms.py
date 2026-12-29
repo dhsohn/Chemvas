@@ -16,7 +16,7 @@ from chemvas.domain.document import bond_pair_key, connected_atom_components
 from chemvas.domain.points import PointLike
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
 
 class BondLike(Protocol):
@@ -170,8 +170,8 @@ def _shortest_cycle_through_edge(
 def _fundamental_cycle_candidates(
     adjacency: Mapping[int, Iterable[int]],
     edge_list: Sequence[tuple[int, int]],
-) -> list[list[int]]:
-    """Return a guaranteed cycle-basis candidate for every non-tree edge.
+) -> Iterator[list[int]]:
+    """Yield a guaranteed cycle-basis candidate for every non-tree edge.
 
     The shortest-cycle pass below deliberately chooses only one shortest path
     per edge.  Ties can therefore leave those candidates linearly dependent.
@@ -196,7 +196,6 @@ def _fundamental_cycle_candidates(
                 depth[neighbor] = depth[current] + 1
                 stack.append(neighbor)
 
-    cycles: list[list[int]] = []
     for u, v in edge_list:
         if parent[u] == v or parent[v] == u:
             continue
@@ -226,8 +225,19 @@ def _fundamental_cycle_candidates(
             path_u.append(left)
             path_v.append(right)
         if left == right:
-            cycles.append(path_u + list(reversed(path_v[:-1])))
-    return cycles
+            yield path_u + list(reversed(path_v[:-1]))
+
+
+def _cycle_candidates(
+    adjacency: Mapping[int, Iterable[int]],
+    edge_list: Sequence[tuple[int, int]],
+) -> Iterator[list[int]]:
+    # Let the caller discard duplicate paths before constructing the next one.
+    for u, v in edge_list:
+        ring = _shortest_cycle_through_edge(adjacency, u, v)
+        if ring is not None:
+            yield ring
+    yield from _fundamental_cycle_candidates(adjacency, edge_list)
 
 
 def selected_ring_cycles(
@@ -279,15 +289,11 @@ def find_rings(bonds: Iterable[BondLike | None]) -> list[list[int]]:
     if cycle_rank <= 0:
         return []
 
-    candidates: list[list[int]] = []
-    for u, v in edge_list:
-        ring = _shortest_cycle_through_edge(adjacency, u, v)
-        if ring is not None:
-            candidates.append(ring)
-    candidates.extend(_fundamental_cycle_candidates(adjacency, edge_list))
-
     unique: dict[frozenset[int], list[int]] = {}
-    for ring in candidates:
+    for ring in _cycle_candidates(adjacency, edge_list):
+        # With one independent cycle every candidate traverses the same edges.
+        if cycle_rank == 1:
+            return [ring]
         edge_ids = frozenset(
             edge_index[bond_pair_key(ring[i - 1], atom_id)]
             for i, atom_id in enumerate(ring)

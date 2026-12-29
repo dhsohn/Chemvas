@@ -125,6 +125,12 @@ def test_find_rings_keeps_first_edge_orientation_across_duplicate_and_empty_slot
     assert find_rings(iter(bonds)) == [[8, 2, 3], [8, 3, 4]]
 
 
+def test_single_ring_keeps_its_orientation_when_bridge_edges_come_first():
+    edges = [(9, 11), (1, 9), (10, 0), (0, 1), (1, 2), (2, 10), (90, 91)]
+
+    assert find_rings(_bond(a, b) for a, b in edges) == [[10, 2, 1, 0]]
+
+
 def test_find_rings_accepts_single_pass_bond_iterables() -> None:
     bonds = (_bond(a, b) for a, b in ((0, 1), (1, 2), (2, 0)))
 
