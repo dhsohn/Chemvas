@@ -356,9 +356,17 @@ class _NativeWriter:
 
     def delete(self, e: ET.Element) -> None:
         parent = self.parents.get(e)
-        if parent is not None and e in list(parent):
-            self.removed_ids.update(n.attrib["id"] for n in e.iter() if n.get("id"))
+        if parent is None:
+            return
+        try:
             parent.remove(e)
+        except ValueError:
+            # A prior edit may already have detached this child.
+            return
+        self._record_removed_ids(e)
+
+    def _record_removed_ids(self, subtree: ET.Element) -> None:
+        self.removed_ids.update(n.attrib["id"] for n in subtree.iter() if n.get("id"))
 
     def invalidate_stereo(self, e: ET.Element) -> None:
         """Drop CIP descriptors across the outermost fragment holding ``e``."""
@@ -379,7 +387,6 @@ class _NativeWriter:
             after = self.atoms.get(key)
             if after is None:
                 self.invalidate_stereo(e)
-                self.removed_ids.update(n.attrib["id"] for n in e.iter() if n.get("id"))
                 self.delete(e)
                 continue
             if after == before:
@@ -404,9 +411,7 @@ class _NativeWriter:
                 )
                 for child in list(e):
                     if child.tag in {"fragment", "t"}:
-                        self.removed_ids.update(
-                            n.attrib["id"] for n in child.iter() if n.get("id")
-                        )
+                        self._record_removed_ids(child)
                         e.remove(child)
                 for prop in (
                     "Element",
@@ -568,7 +573,7 @@ class _NativeWriter:
                         run.set("color", e.attrib["color"])
             return
         for label in labels:
-            self.removed_ids.update(n.attrib["id"] for n in label.iter() if n.get("id"))
+            self._record_removed_ids(label)
             e.remove(label)
 
     def new_atom_fragments(self) -> dict[str, tuple[str, ET.Element | None]]:
