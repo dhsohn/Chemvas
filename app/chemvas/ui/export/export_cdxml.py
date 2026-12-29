@@ -15,10 +15,12 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache, cached_property
 from itertools import combinations
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import (
@@ -1625,7 +1627,7 @@ def _check_item_fragment_interleave(
     painted_bounds: Callable[[QGraphicsItem], QRectF],
     *,
     documentary_caption_aryl_ids: frozenset[int] = frozenset(),
-    documentary_bond_ids: frozenset[int] = frozenset(),
+    documentary_bond_ids: AbstractSet[int] = frozenset(),
 ) -> None:
     non_frag_roles = frozenset(
         {
@@ -1733,7 +1735,7 @@ def _check_fragment_interleaving(
     from PyQt6.QtCore import Qt as QtCore_Qt
 
     model = context.model
-    documentary_bond_ids = layout.documentary_bond_ids
+    documentary_bond_ids = layout.contact_by_bond.keys()
     atom_to_comp = layout.atom_to_comp
 
     scene_order = context.scene.items(QtCore_Qt.SortOrder.AscendingOrder)
@@ -1894,8 +1896,7 @@ def _documentary_caption_atom_ids(
 class _CdxmlCaptionExportLayout:
     caption_aryl_ids: frozenset[int]
     chemical_atom_ids: set[int]
-    documentary_bond_ids: frozenset[int]
-    authorized_contacts: tuple[CdxmlDocumentaryContact, ...]
+    contact_by_bond: Mapping[int, CdxmlDocumentaryContact]
     components: tuple[tuple[int, ...], ...]
     atom_to_comp: Mapping[int, int]
 
@@ -1906,7 +1907,7 @@ def _cdxml_caption_export_layout(
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
 ) -> _CdxmlCaptionExportLayout:
-    documentary_bond_ids, authorized_contacts = _validated_documentary_plan(
+    contact_by_bond = _validated_documentary_plan(
         graph,
         atom_ids_in_export,
         label_bindings,
@@ -1920,15 +1921,14 @@ def _cdxml_caption_export_layout(
     bond_pairs = _bond_pairs_for_export(
         graph.model,
         chemical_atom_ids,
-        documentary_bond_ids,
+        contact_by_bond.keys(),
         caption_aryl_ids,
     )
     components = connected_atom_components(chemical_atom_ids, bond_pairs)
     return _CdxmlCaptionExportLayout(
         caption_aryl_ids=caption_aryl_ids,
         chemical_atom_ids=chemical_atom_ids,
-        documentary_bond_ids=documentary_bond_ids,
-        authorized_contacts=authorized_contacts,
+        contact_by_bond=contact_by_bond,
         components=components,
         atom_to_comp={
             aid: index
@@ -1959,7 +1959,6 @@ def _collect_aryl_label_caption_z_elements(
 def _collect_documentary_contact_z_elements(
     context: SceneRenderContext,
     model: MoleculeModel,
-    documentary_bond_ids: frozenset[int],
     contact_by_bond: Mapping[int, CdxmlDocumentaryContact],
     scene_rank: dict[int, int],
     ids: _IdAllocator,
@@ -1971,7 +1970,7 @@ def _collect_documentary_contact_z_elements(
     bond_color_hex: str,
 ) -> list[tuple[int, ET.Element]]:
     z_elements: list[tuple[int, ET.Element]] = []
-    for bond_id in sorted(documentary_bond_ids):
+    for bond_id in sorted(contact_by_bond):
         bond = model.bonds[bond_id]
         assert bond is not None
         contact = contact_by_bond[bond_id]
@@ -2009,9 +2008,9 @@ def _validated_documentary_plan(
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
-) -> tuple[frozenset[int], tuple[CdxmlDocumentaryContact, ...]]:
+) -> Mapping[int, CdxmlDocumentaryContact]:
     if not documentary_contacts:
-        return frozenset(), ()
+        return MappingProxyType({})
     if type(documentary_contacts) not in (tuple, list):
         raise CdxmlUnsupportedObjectError(
             "documentary_contacts",
@@ -2025,8 +2024,7 @@ def _validated_documentary_plan(
             "sidecar",
             "documentary_contacts require at least one aryl_label binding on Ar",
         )
-    permitted: set[int] = set()
-    authorized: list[CdxmlDocumentaryContact] = []
+    authorized: dict[int, CdxmlDocumentaryContact] = {}
     model = graph.model
     for index, contact in enumerate(documentary_contacts):
         where = f"documentary_contacts[{index}]"
@@ -2101,23 +2099,22 @@ def _validated_documentary_plan(
                 "the non-aryl documentary contact endpoint must export as a "
                 "supported elemental identity",
             )
-        permitted.add(contact.bond_id)
-        authorized.append(contact)
+        authorized[contact.bond_id] = contact
 
-    if len({contact.bond_id for contact in authorized}) != len(authorized):
+    if len(authorized) != len(documentary_contacts):
         raise CdxmlUnsupportedObjectError(
             "documentary_contacts",
             "sidecar",
             "documentary_contacts repeats a bond_id",
         )
 
-    return frozenset(permitted), tuple(authorized)
+    return MappingProxyType(authorized)
 
 
 def _bond_pairs_for_export(
     model: MoleculeModel,
     atom_ids_in_export: set[int],
-    documentary_bond_ids: frozenset[int],
+    documentary_bond_ids: AbstractSet[int],
     caption_aryl_ids: frozenset[int],
 ) -> Iterator[tuple[int, int]]:
     bonded_captions: set[int] = set()
@@ -2249,7 +2246,7 @@ def preflight_cdxml(
         label_bindings,
         documentary_contacts,
     )
-    documentary_bond_ids = export_layout.documentary_bond_ids
+    documentary_bond_ids = export_layout.contact_by_bond.keys()
     _validated_attached_marks(context, export_items, export_layout.chemical_atom_ids)
 
     for bond_id, bond in enumerate(model.bonds):
@@ -2447,7 +2444,7 @@ def _serialize_fragments(
     # Preserve model order within each fragment, including parallel bonds.
     component_bonds: dict[int, list[tuple[int, Bond]]] = {}
     for bond_id, bond in enumerate(model.bonds):
-        if bond is None or bond_id in layout.documentary_bond_ids:
+        if bond is None or bond_id in layout.contact_by_bond:
             continue
         index = layout.atom_to_comp.get(bond.a)
         if index is not None and layout.atom_to_comp.get(bond.b) == index:
@@ -2644,7 +2641,6 @@ def serialize_cdxml(
         label_bindings,
         documentary_contacts,
     )
-    documentary_bond_ids = export_layout.documentary_bond_ids
     attached_marks = _validated_attached_marks(
         context, export_items, export_layout.chemical_atom_ids
     )
@@ -2652,9 +2648,6 @@ def serialize_cdxml(
         context, export_items, export_set, export_layout
     )
     scene_rank = order.scene_rank
-    contact_by_bond = {
-        contact.bond_id: contact for contact in export_layout.authorized_contacts
-    }
 
     renderer = context.renderer
     style = renderer.style
@@ -2721,8 +2714,7 @@ def serialize_cdxml(
         _collect_documentary_contact_z_elements(
             context,
             model,
-            documentary_bond_ids,
-            contact_by_bond,
+            export_layout.contact_by_bond,
             scene_rank,
             ids,
             colors,
