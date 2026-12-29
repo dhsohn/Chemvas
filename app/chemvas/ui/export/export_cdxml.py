@@ -1712,10 +1712,7 @@ def _check_fragment_interleaving(
     model = context.model
     documentary_bond_ids = layout.documentary_bond_ids
     components = layout.components
-    atom_to_comp: dict[int, int] = {}
-    for comp_idx, comp in enumerate(components):
-        for aid in comp:
-            atom_to_comp[aid] = comp_idx
+    atom_to_comp = layout.atom_to_comp
 
     frag_items: dict[int, list[QGraphicsItem]] = {}
     for item in context.scene.items():
@@ -1893,6 +1890,7 @@ class _CdxmlCaptionExportLayout:
     documentary_bond_ids: frozenset[int]
     authorized_contacts: tuple[CdxmlDocumentaryContact, ...]
     components: tuple[tuple[int, ...], ...]
+    atom_to_comp: Mapping[int, int]
 
 
 def _cdxml_caption_export_layout(
@@ -1929,6 +1927,11 @@ def _cdxml_caption_export_layout(
         documentary_bond_ids=documentary_bond_ids,
         authorized_contacts=authorized_contacts,
         components=components,
+        atom_to_comp={
+            aid: index
+            for index, component in enumerate(components)
+            for aid in component
+        },
     )
 
 
@@ -2405,7 +2408,7 @@ def _assign_z(
 
 
 def _serialize_fragments(
-    components: Sequence[Sequence[int]],
+    layout: _CdxmlCaptionExportLayout,
     model: MoleculeModel,
     ids: _IdAllocator,
     colors: _ColorTable,
@@ -2417,8 +2420,6 @@ def _serialize_fragments(
     scene_rank: dict[int, int],
     label_plans: Mapping[int, _LabelPlan],
     paint_ranges: dict[int, tuple[int, int]] | None = None,
-    documentary_bond_ids: frozenset[int] = frozenset(),
-    documentary_caption_aryl_ids: frozenset[int] = frozenset(),
     attached_marks: Mapping[int, list[QGraphicsTextItem]] | None = None,
 ) -> list[tuple[int, ET.Element]]:
     atom_cdxml_ids: dict[int, int] = {}
@@ -2430,16 +2431,23 @@ def _serialize_fragments(
 
     result: list[tuple[int, ET.Element]] = []
 
-    for component in components:
+    # Preserve model order within each fragment, including parallel bonds.
+    component_bonds: dict[int, list[tuple[int, Bond]]] = {}
+    for bond_id, bond in enumerate(model.bonds):
+        if bond is None or bond_id in layout.documentary_bond_ids:
+            continue
+        index = layout.atom_to_comp.get(bond.a)
+        if index is not None and layout.atom_to_comp.get(bond.b) == index:
+            component_bonds.setdefault(index, []).append((bond_id, bond))
+
+    for index, component in enumerate(layout.components):
         frag_cdxml_id = ids.next()
         frag = ET.Element("fragment")
         frag.set("id", str(frag_cdxml_id))
 
         frag_rank = max(atom_rank_map.get(aid, 0) for aid in component)
 
-        for atom_id in sorted(component):
-            if atom_id in documentary_caption_aryl_ids:
-                continue
+        for atom_id in component:
             atom = model.atoms[atom_id]
             node_id = ids.next()
             atom_cdxml_ids[atom_id] = node_id
@@ -2539,14 +2547,7 @@ def _serialize_fragments(
                     )
                     tag.append(text)
 
-        component_ids = set(component)
-        for bond_id, bond in enumerate(model.bonds):
-            if bond is None:
-                continue
-            if bond_id in documentary_bond_ids:
-                continue
-            if bond.a not in component_ids or bond.b not in component_ids:
-                continue
+        for bond_id, bond in component_bonds.get(index, []):
             display, position = _resolved_bond_encoding(context, bond, bond_id)
             b_el = ET.SubElement(frag, "b")
             b_el.set("id", str(ids.next()))
@@ -2650,7 +2651,6 @@ def serialize_cdxml(
     attached_marks = _validated_attached_marks(
         context, export_items, export_layout.chemical_atom_ids
     )
-    components = export_layout.components
     _check_fragment_interleaving(context, export_items, export_set, export_layout)
     contact_by_bond = {
         contact.bond_id: contact for contact in export_layout.authorized_contacts
@@ -2696,7 +2696,7 @@ def serialize_cdxml(
     paint_ranges: dict[int, tuple[int, int]] = {}
 
     for frag_rank, frag_el in _serialize_fragments(
-        components,
+        export_layout,
         model,
         ids,
         colors,
@@ -2708,8 +2708,6 @@ def serialize_cdxml(
         scene_rank,
         label_plans,
         paint_ranges,
-        documentary_bond_ids,
-        documentary_caption_aryl_ids=export_layout.caption_aryl_ids,
         attached_marks=attached_marks,
     ):
         z_elements.append((frag_rank, frag_el))
