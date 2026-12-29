@@ -474,3 +474,4 @@ Qt scene contract rather than alternate test-only scene representations.
 - [ADR 0095: Check obscured bonds, valence and bond lengths](adr/0095-obscured-bond-valence-and-length-checks.md)
 - [ADR 0096: Centered double bonds and wedges meet the bonds beside them](adr/0096-centered-double-and-wedge-junctions.md)
 - [ADR 0097: Preserve external CDXML structures during drawing edits](adr/0097-external-cdxml-structures.md)
+- [ADR 0098: Keep hydroxyl groups on stereo bonds editable in CDXML](adr/0098-hydroxyl-stereo-attachments.md)

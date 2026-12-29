@@ -56,9 +56,10 @@ see ADR 0048. Native baseline and font-face differences remain possible.
   (`NumHydrogens` on every atom, `Element` for non-carbon atoms, `Charge` on the
   inner atom that carries it, Kekulé rings) and one `ExternalConnectionPoint`
   placed on the outside neighbour. The outside bond keeps its native `B`/`E` order and ends on the
-  nickname node. The group needs exactly one ordinary single attachment; zero
-  or several attachments, a double/triple/wedge/hash attachment, and a charge
-  or radical annotation on the group are refused. `Ac` and `Ts` are also
+  nickname node. Each group needs exactly one plain single bond. Literal
+  `Ph` and `OH` also accept an order-1 wedge or hash with the group at the
+  wide end and an unbound element at the narrow end. Charges and radicals
+  on the group are refused. `Ac` and `Ts` are also
   element symbols and `Ns` does not say where its nitro group sits, so these
   three aliases stay refused. Only `Me` and `tBu` label text may be re-read
   chemically; every other group is defined by its inner graph alone.

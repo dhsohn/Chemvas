@@ -1157,7 +1157,7 @@ def _group_label_attachment(
     point, so it needs exactly one attachment bond and no charge or radical
     annotation. The connection point is never guessed.
 
-    Unbound ``Ph`` and bound ``Ar`` with ``aryl_fragment('4-F-Ph')`` may attach
+    Unbound ``Ph``, ``OH`` and bound ``Ar`` with ``aryl_fragment('4-F-Ph')`` may attach
     through one order-1 wedge or hash bond only at the wide end (``bond.b``);
     the narrow stereocentre at ``bond.a`` must be an unbound supported pure
     element (no typed label binding on ``bond.a``). Other fixed ``Ar`` fragments
@@ -1192,7 +1192,7 @@ def _group_label_attachment(
         bond.style in _STEREO_DISPLAY
         and bond.order == 1
         and (
-            label == "Ph"
+            label in {"Ph", "OH"}
             or _is_bound_para_fluorophenyl_aryl(atom_id, label, label_bindings)
         )
     )
