@@ -272,6 +272,7 @@ class BondRenderer:
     def update_bond_geometry(
         self, bond_id: int, *, allow_topology_rebuild: bool = False
     ) -> None:
+        self._relayout_bond_atom_labels(bond_id)
         with native_bond_style(self.context, bond_id):
             self._update_bond_geometry(
                 bond_id, allow_topology_rebuild=allow_topology_rebuild
@@ -280,7 +281,6 @@ class BondRenderer:
     def _update_bond_geometry(
         self, bond_id: int, *, allow_topology_rebuild: bool
     ) -> None:
-        self._relayout_bond_atom_labels(bond_id)
         if allow_topology_rebuild and self.geometry_updater.topology_is_stale(bond_id):
             # A gesture or history step just finished: keeping the mid-gesture
             # item identity would freeze a hash-mark count that reopening the
@@ -326,12 +326,14 @@ class BondRenderer:
         )
 
     def add_bond_graphics(self, bond_id: int) -> None:
+        self._relayout_bond_atom_labels(bond_id)
         with native_bond_style(self.context, bond_id):
-            self._relayout_bond_atom_labels(bond_id)
             self.graphics_builder.add_bond_graphics(bond_id)
             self._fit_hash_strokes(bond_id)
 
     def _relayout_bond_atom_labels(self, bond_id: int) -> None:
+        # Collision resolution spans the document. Run it before applying
+        # a single bond's temporary line width, including during undo.
         bonds = self.context.model.bonds
         if not 0 <= bond_id < len(bonds):
             return

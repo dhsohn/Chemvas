@@ -68,7 +68,7 @@ class StructureGrowthBuildService:
         cyclic: bool = False,
     ) -> tuple[int, int] | None:
         start = self.actions.atom_point(atom_id)
-        end = self.actions.sprout_bond_endpoint(atom_id, cyclic=cyclic)
+        end = self.actions.sprout_bond_endpoint(atom_id, cyclic=cyclic, order=order)
         if end is None:
             return None
         return self.actions.add_bond_between_points(start, end, style, order)

@@ -160,9 +160,12 @@ def populate_document_scene(
 
     context.state.atom_graphics_state.native_labels = native_atom_labels(state)
     graphics = context.state.bond_graphics_state
-    graphics.native_metrics, graphics.native_defaults, graphics.automatic_sides = (
-        native_bond_metrics(state)
-    )
+    (
+        graphics.native_metrics,
+        graphics.native_defaults,
+        graphics.automatic_sides,
+        graphics.native_orders,
+    ) = native_bond_metrics(state)
     prepare_molecule_for_scene(context.model)
     render_molecule(context)
 

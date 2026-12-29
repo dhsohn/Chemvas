@@ -410,3 +410,40 @@ def test_refuse_wide_end_ph_when_drawn_narrow_end_disagrees():
         )
         with pytest.raises(CdxmlUnsupportedObjectError, match="narrow"):
             preflight_cdxml(context, items, plan)
+
+
+@pytest.mark.parametrize(
+    ("style", "display"), [("wedge", "WedgeBegin"), ("hash", "WedgedHashBegin")]
+)
+def test_hydroxyl_stereo_keeps_explicit_oxygen_and_outer_bond(style, display):
+    from chemvas.features.cdxml_document import parse_cdxml_document
+
+    state = _simple_state(
+        atoms={0: Atom("C", 0, 0), 1: Atom("OH", 25, 0, explicit_label=True)},
+        bonds=[Bond(0, 1, style=style)],
+    )
+    raw, _ = _export_cdxml(state)
+    root = ET.fromstring(raw)
+    carbon, group = _top_nodes(root)
+    (bond,) = _top_bonds(root)
+    assert (bond.get("B"), bond.get("E"), bond.get("Display")) == (
+        carbon.get("id"),
+        group.get("id"),
+        display,
+    )
+    oxygen = group.find("fragment/n[@Element='8']")
+    assert oxygen.get("NumHydrogens") == "1"
+    assert group.find("fragment/n[@NodeType='ExternalConnectionPoint']") is not None
+    model = parse_cdxml_document(raw).state["model"]
+    assert model["atoms"][1]["element"] == "OH"
+    assert model["bonds"][0]["style"] == style
+
+
+@pytest.mark.parametrize("style", ["wedge", "hash"])
+def test_narrow_hydroxyl_stereo_stays_refused(style):
+    state = _simple_state(
+        atoms={0: Atom("C", 0, 0), 1: Atom("OH", 25, 0, explicit_label=True)},
+        bonds=[Bond(1, 0, style=style)],
+    )
+    with pytest.raises(CdxmlUnsupportedObjectError, match="wide end"):
+        _export_cdxml(state)

@@ -163,7 +163,9 @@ def _validate_graph_only_inputs(
             matched = min(_QUERY_BOND_ATTRS.intersection(bond.attrib))
             raise ValueError(f"unsupported query bond attribute {matched}")
         display = bond.get("Display", "Solid")
-        if display != "Solid":
+        if display != "Solid" and not (
+            display == "Dash" and bond.get("Order") == "1.5"
+        ):
             raise ValueError(f"unsupported ambiguous bond display {display!r}")
 
 
@@ -221,6 +223,7 @@ def _depict_coordinates(
             "2": Chem.BondType.DOUBLE,
             "3": Chem.BondType.TRIPLE,
             "1.5": Chem.BondType.AROMATIC,
+            "dative": Chem.BondType.DATIVE,
         }.get(order)
         if bond_type is None:
             raise ValueError(f"unsupported bond order {order!r}")

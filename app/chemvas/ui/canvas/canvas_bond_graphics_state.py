@@ -9,6 +9,7 @@ from chemvas.features.cdxml_bond_metrics import native_anchor
 @dataclass(slots=True)
 class CanvasBondGraphicsState:
     bond_items: dict[int, list[Any]] = field(default_factory=dict)
+    native_orders: dict[tuple[int, int], str] = field(default_factory=dict)
     automatic_sides: dict[tuple[int, int], str] = field(default_factory=dict)
     native_defaults: dict[int | None, dict[str, float]] = field(default_factory=dict)
     native_metrics: dict[tuple[int, int], dict[str, float]] = field(
@@ -49,6 +50,7 @@ def clear_bond_graphics_for(canvas: Any) -> None:
     set_bond_items_for(canvas, {})
     canvas.runtime_state.bond_graphics_state.native_metrics.clear()
     canvas.runtime_state.bond_graphics_state.native_defaults.clear()
+    canvas.runtime_state.bond_graphics_state.native_orders.clear()
     canvas.runtime_state.bond_graphics_state.automatic_sides.clear()
 
 

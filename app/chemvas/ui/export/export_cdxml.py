@@ -40,6 +40,7 @@ from chemvas.features.export import (
     authorize_documentary_contact_for_export,
     reflow_cdxml_captions,
 )
+from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.annotations.shape_geometry import shape_stroke_width
 from chemvas.ui.export.cdxml_graphics import (
     _SUPPORTED_ARROW_KINDS,
@@ -90,7 +91,7 @@ if TYPE_CHECKING:
     from collections.abc import Iterator, Sequence
 
     from PyQt6.QtCore import QRectF
-    from PyQt6.QtGui import QTransform
+    from PyQt6.QtGui import QPainterPath, QTransform
     from PyQt6.QtWidgets import QGraphicsItem, QGraphicsLineItem, QGraphicsTextItem
 
     from chemvas.domain.atom_aliases import AtomAliasDefinition
@@ -1157,7 +1158,7 @@ def _group_label_attachment(
     point, so it needs exactly one attachment bond and no charge or radical
     annotation. The connection point is never guessed.
 
-    Unbound ``Ph`` and bound ``Ar`` with ``aryl_fragment('4-F-Ph')`` may attach
+    Unbound ``Ph``, ``OH`` and bound ``Ar`` with ``aryl_fragment('4-F-Ph')`` may attach
     through one order-1 wedge or hash bond only at the wide end (``bond.b``);
     the narrow stereocentre at ``bond.a`` must be an unbound supported pure
     element (no typed label binding on ``bond.a``). Other fixed ``Ar`` fragments
@@ -1192,7 +1193,7 @@ def _group_label_attachment(
         bond.style in _STEREO_DISPLAY
         and bond.order == 1
         and (
-            label == "Ph"
+            label in {"Ph", "OH"}
             or _is_bound_para_fluorophenyl_aryl(atom_id, label, label_bindings)
         )
     )
@@ -1406,6 +1407,17 @@ def _ring_fill_paints(item: QGraphicsItem) -> bool:
     return has_stroke or has_fill
 
 
+def _mark_ink(item: QGraphicsItem) -> QPainterPath:
+    """The empty corners of a plus can straddle its atom's label box."""
+    from PyQt6.QtWidgets import QGraphicsTextItem
+
+    from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+
+    # Mark type and glyph were checked by _validated_attached_marks.
+    assert isinstance(item, QGraphicsTextItem)
+    return note_paint_scene_path(item)
+
+
 def _painted_bounds(item: QGraphicsItem) -> QRectF:
     from PyQt6.QtGui import QPainterPath, QPainterPathStroker
     from PyQt6.QtWidgets import QGraphicsLineItem, QGraphicsTextItem
@@ -1479,8 +1491,41 @@ def _validated_attached_marks(
     return by_atom
 
 
+def _check_export_arrows(
+    context: SceneRenderContext, export_set: set[QGraphicsItem]
+) -> set[QGraphicsItem]:
+    checked: set[QGraphicsItem] = set()
+    for idx, arrow_item in enumerate(context.state.arrow_items()):
+        if (
+            arrow_item is None
+            or arrow_item not in export_set
+            or not arrow_item.isVisible()
+        ):
+            continue
+        record = context.arrows.record(arrow_item)
+        _check_arrow(record, idx)
+        pending = {side for side, text in record.labels if text}
+        for child in arrow_item.childItems():
+            if child.data(0) != ARROW_LABEL_ROLE or not child.isVisible():
+                continue
+            side = child.data(1)
+            if side not in pending:
+                raise CdxmlUnsupportedObjectError(
+                    "arrow", str(idx), "unexpected arrow label"
+                )
+            pending.remove(side)
+            _check_note_formatting(context, child, idx)
+            checked.add(child)
+        if pending:
+            raise CdxmlUnsupportedObjectError(
+                "arrow", str(idx), "missing visible arrow label"
+            )
+    return checked
+
+
 def _preflight_roles(
     export_items: list[QGraphicsItem],
+    arrow_labels: set[QGraphicsItem],
 ) -> None:
     for item in export_items:
         if not item.isVisible():
@@ -1488,11 +1533,13 @@ def _preflight_roles(
         role = item.data(0)
         if role is None or role in EXPORT_EXCLUDED_KINDS:
             continue
-        if role == "arrow_label":
+        if role == ARROW_LABEL_ROLE:
+            if item in arrow_labels:
+                continue
             raise CdxmlUnsupportedObjectError(
                 "arrow_label",
                 str(item.data(3) or "?"),
-                "arrow labels are not yet emitted in CDXML export",
+                "label requires its exported arrow",
             )
         if role == "mark":
             continue  # Validated against its exported owner before role checks.
@@ -1551,12 +1598,22 @@ def _check_item_fragment_interleave(
     export_set: set[QGraphicsItem],
     bracket_reach: Mapping[int, list[_Rect]],
     frag_anchor_ranks: Mapping[int, int],
+    charge_ink: Mapping[QGraphicsItem, QPainterPath],
     *,
     documentary_caption_aryl_ids: frozenset[int] = frozenset(),
     documentary_bond_ids: frozenset[int] = frozenset(),
 ) -> None:
     non_frag_roles = frozenset(
-        {"note", "arrow", "line", "line_dashed", "shape", "ts_bracket", "mark"}
+        {
+            "note",
+            "arrow",
+            ARROW_LABEL_ROLE,
+            "line",
+            "line_dashed",
+            "shape",
+            "ts_bracket",
+            "mark",
+        }
     )
     for item in export_items:
         role = item.data(0)
@@ -1574,18 +1631,20 @@ def _check_item_fragment_interleave(
         else:
             role_key = str(role)
         item_rank = scene_pos.get(id(item), -1)
-        item_bounds = (
-            _text_ink_bounds(item)
-            if role in {"mark", "note"}
-            else item.sceneBoundingRect()
-        )
+        mark_ink = charge_ink.get(item)
+        if mark_ink is not None:
+            item_bounds = mark_ink.boundingRect()
+        elif role in {"mark", "note", ARROW_LABEL_ROLE}:
+            item_bounds = _text_ink_bounds(item)
+        else:
+            item_bounds = item.sceneBoundingRect()
         reach = bracket_reach.get(id(item))
         for frag_min, frag_max, comp_idx in frag_ranges:
             if frag_min < item_rank < frag_max:
                 for frag_item in frag_items.get(comp_idx, []):
                     frag_bounds = (
                         _painted_bounds(frag_item)
-                        if role in {"mark", "note"}
+                        if role in {"mark", "note", ARROW_LABEL_ROLE}
                         or frag_item.data(0) == "mark"
                         or reach is not None
                         else frag_item.sceneBoundingRect()
@@ -1594,6 +1653,7 @@ def _check_item_fragment_interleave(
                         frag_item is not item
                         and frag_item in export_set
                         and _item_touches(item_bounds, reach, frag_bounds)
+                        and (mark_ink is None or mark_ink.intersects(frag_bounds))
                     ):
                         if reach is not None and (
                             scene_pos.get(id(frag_item), -1) < item_rank
@@ -1679,6 +1739,7 @@ def _check_fragment_interleaving(
             if owner in atom_to_comp:
                 frag_items.setdefault(atom_to_comp[owner], []).append(item)
 
+    charge_ink: dict[QGraphicsItem, QPainterPath] = {}
     # A child objecttag paints with its node in the consumer. Its source rank
     # cannot be retained independently: refuse any overlapping fragment ink,
     # including when the source mark lies outside the fragment's rank range.
@@ -1689,7 +1750,16 @@ def _check_fragment_interleaving(
         mark_comp_idx = atom_to_comp.get(owner)
         if mark_comp_idx is None:
             continue
-        ink = _text_ink_bounds(item)
+        # Only a matching formal charge has a defined charged atom wrapper.
+        # Keep the conservative box guard for independent drawing marks.
+        annotation = model.atom_annotation_for(owner)
+        sign = 1 if item.data(1)["kind"] == "plus" else -1
+        ink: QRectF | QPainterPath
+        if annotation and annotation.get("formal_charge") == sign:
+            charge_ink[item] = _mark_ink(item)
+            ink = charge_ink[item]
+        else:
+            ink = _text_ink_bounds(item)
         for fragment_item in frag_items.get(mark_comp_idx, []):
             if (
                 fragment_item is not item
@@ -1728,6 +1798,7 @@ def _check_fragment_interleaving(
         export_set,
         _ts_bracket_reach(context, export_items),
         frag_anchor_ranks,
+        charge_ink,
         documentary_bond_ids=documentary_bond_ids,
         documentary_caption_aryl_ids=documentary_caption_aryl_ids,
     )
@@ -2209,10 +2280,7 @@ def preflight_cdxml(
                             "include both endpoint atoms or remove the bond",
                         )
 
-    for idx, arrow_item in enumerate(context.state.arrow_items()):
-        if arrow_item is not None and arrow_item in export_set:
-            record = context.arrows.record(arrow_item)
-            _check_arrow(record, idx)
+    arrow_labels = _check_export_arrows(context, export_set)
 
     for idx, rec_id in enumerate(context.state.shape_state.order):
         rec = context.state.shape_state.records.get(rec_id)
@@ -2227,7 +2295,7 @@ def preflight_cdxml(
 
     _check_ts_brackets(context, export_items, export_set)
 
-    _preflight_roles(export_items)
+    _preflight_roles(export_items, arrow_labels)
 
     _check_fragment_interleaving(
         context,
@@ -2709,7 +2777,14 @@ def serialize_cdxml(
             context,
             bond_color_hex=bond_color_hex,
         )
-        z_elements.append((scene_rank.get(id(arrow_item), 0), el))
+        rank = scene_rank.get(id(arrow_item), 0)
+        z_elements.append((rank, el))
+        for child in arrow_item.childItems():
+            if child.data(0) == ARROW_LABEL_ROLE and child.isVisible():
+                for caption in _emit_note(
+                    child, context, ids, fonts, colors, s, ox, oy
+                ):
+                    z_elements.append((scene_rank.get(id(child), rank), caption))
 
     for rec_id in context.state.shape_state.order:
         rec = context.state.shape_state.records.get(rec_id)

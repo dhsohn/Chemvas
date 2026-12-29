@@ -4253,3 +4253,70 @@ def test_generic_aryl_refuses_unverified_three_connections():
     )
     with pytest.raises(CdxmlUnsupportedObjectError, match="at most two"):
         _export_bound(state, {0: CdxmlLabelBinding.generic_aryl()})
+
+
+@pytest.mark.parametrize("kind, glyph", [("plus", "+"), ("minus", "−")])
+def test_attached_charge_visible_at_original_baseline_on_reimport(kind, glyph):
+    from PyQt6.QtCore import QPointF
+
+    from chemvas.features.cdxml_document import parse_cdxml_document
+    from chemvas.features.cdxml_native_writer import update_native_document
+    from chemvas.ui.export.export_scope import collect_export_items
+
+    source = _attached_mark_state(kind)
+    source["marks"][0]["color"] = "#123456"
+    raw, _ = _export_cdxml(source)
+    state = parse_cdxml_document(raw).state
+    tag = ET.fromstring(raw).find(".//objecttag[@Name='chemvasMark']")
+    dx, dy = map(float, tag.get("PositioningOffset").split())
+    state["model"]["atoms"][0]["x"] += 8.0
+    state = parse_cdxml_document(update_native_document(state)).state
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        (sign,) = [
+            item
+            for item in collect_export_items(context.scene)
+            if item.data(0) == "native_charge_mark"
+        ]
+        atom = context.model.atoms[0]
+        assert sign.toPlainText() == glyph
+        block = sign.document().begin()
+        assert (
+            block.begin().fragment().charFormat().foreground().color().name()
+            == "#123456"
+        )
+        layout = block.layout()
+        baseline = sign.mapToScene(
+            layout.position() + QPointF(0, layout.lineAt(0).ascent())
+        )
+        assert baseline.x() == pytest.approx(atom.x + dx, abs=0.01)
+        assert baseline.y() == pytest.approx(atom.y + dy, abs=0.01)
+        before = sign.scenePos()
+        sign.parentItem().moveBy(10, 15)
+        assert sign.scenePos() - before == QPointF(10, 15)
+
+
+def test_charge_plus_empty_corner_may_overlap_but_stroke_must_clear_atom():
+    from chemvas.ui.canvas.graphics_items import note_paint_scene_path
+
+    with offscreen_document_scene(
+        _attached_mark_state(), command="test-cdxml"
+    ) as context:
+        mark = next(i for i in context.scene.items() if i.data(0) == "mark")
+        atom = context.state.atom_graphics_state.atom_items[0]
+        box = atom.export_scene_bounding_rect()
+        ink = note_paint_scene_path(mark).boundingRect()
+        mark.moveBy(
+            box.right() - ink.left() - ink.width() * 0.1,
+            box.top() - ink.bottom() + ink.height() * 0.1,
+        )
+        assert note_paint_scene_path(mark).boundingRect().intersects(box)
+        assert not note_paint_scene_path(mark).intersects(box)
+        items, plan = FigureExportService(context)._resolve_figure_export(
+            scope="sheet", selection=None, sizing="col1", target_width_mm=None
+        )
+        preflight_cdxml(context, items, plan)
+        serialize_cdxml(context, items, plan)
+        mark.moveBy(-ink.width() * 0.5, 0)
+        assert note_paint_scene_path(mark).intersects(box)
+        with pytest.raises(CdxmlUnsupportedObjectError, match="interleaves"):
+            preflight_cdxml(context, items, plan)

@@ -36,6 +36,7 @@ from chemvas.features.cdxml_pages import (
     PAGE_SOURCE_ATTRIBUTE,
     apply_extracted_page_size,
 )
+from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES
 from chemvas.features.cdxml_reference_policy import (
     PRUNABLE_STEP_KEYS,
     REFERENCE_KEYS,
@@ -243,9 +244,17 @@ def _label_shown(atom: dict[str, Any]) -> bool:
 
 
 def transform_native(
-    e: ET.Element, *, sx: float = 1, sy: float = 1, tx: float = 0, ty: float = 0
+    e: ET.Element,
+    *,
+    sx: float = 1,
+    sy: float = 1,
+    tx: float = 0,
+    ty: float = 0,
+    independent_captions: frozenset[ET.Element] = frozenset(),
 ) -> None:
     for node in e.iter():
+        if node in independent_captions:
+            continue
         for key in (
             "p",
             "BoundingBox",
@@ -411,6 +420,10 @@ class _NativeWriter:
                     "Element",
                     "NodeType",
                     "GenericNickname",
+                    "ElementList",
+                    "Attachments",
+                    "LinkCountLow",
+                    "LinkCountHigh",
                     "NumHydrogens",
                     "Charge",
                     "Radical",
@@ -516,11 +529,19 @@ class _NativeWriter:
         # After edits and clipboard restoration, XML holds the chemical order.
         # A fractional wedge or hash projects to a single bond in the model.
         bound_bonds = set(self.bond_native.values())
-        incompatible = incompatible_hydrogen_sites(
-            (bond.attrib["B"], bond.attrib["E"], float(bond.get("Order", "1")))
-            for bond in self.root.iter("b")
-            if bond.get("id") in bound_bonds
-        )
+        # Special orders have no supported valence for inferring OH or NH2.
+        ambiguous: set[str] = set()
+        ordinary = []
+        for bond in self.root.iter("b"):
+            if bond.get("id") not in bound_bonds:
+                continue
+            a, b = bond.attrib["B"], bond.attrib["E"]
+            order = bond.get("Order", "1")
+            if order in SPECIAL_BOND_STYLES:
+                ambiguous.update((a, b))
+            else:
+                ordinary.append((a, b, float(order)))
+        incompatible = ambiguous | incompatible_hydrogen_sites(ordinary)
         for node, identity in self.label_hydrogens.items():
             native = node.attrib["id"]
             validate_native_label(
@@ -646,6 +667,19 @@ class _NativeWriter:
             else:
                 self.byid[native].attrib.pop("Charge", None)
 
+    def check_query_caption(self, bond: ET.Element) -> None:
+        # ChemDraw stores the query caption as editable text. Keeping
+        # "Any" on a newly explicit double bond would contradict its order.
+        if bond.get("Order") not in SPECIAL_BOND_STYLES:
+            return
+        for caption in bond.findall("objecttag[@Name='query']/t"):
+            if caption.get("id") in self.source["items"].get("notes", ()):
+                text = "".join(caption.itertext()).strip()
+                raise ValueError(
+                    f"Remove the query label {text!r} on bond #{bond.get('id')} "
+                    "or undo the bond change before saving. The file was not replaced."
+                )
+
     def update_bonds(self) -> None:
         old_bonds = {self.pair(b): b for b in self.original["model"]["bonds"]}
         bonds = {self.pair(b): b for b in self.state["model"]["bonds"]}
@@ -725,6 +759,7 @@ class _NativeWriter:
                 if native
                 else ET.SubElement(self.parents[self.byid[begin]], "b", id=self.fresh())
             )
+            self.check_query_caption(e)
             if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
                 for identity in (begin, end):
                     self.invalidate_hydrogens(identity)
@@ -766,6 +801,13 @@ class _NativeWriter:
                     self.changed_nodes.add(identity)
 
     def update_items(self) -> None:
+        # A bracket's repeat count can be nested in the graphic XML and
+        # independently editable as a note. Only the note owns its position.
+        captions = frozenset(
+            self.byid[identity]
+            for identity in self.source["baseline_items"].get("notes", [])
+            if identity is not None
+        )
         for collection, original_bindings in self.source["baseline_items"].items():
             active_bindings = self.source["items"].get(
                 collection, [None] * len(self.state.get(collection, []))
@@ -818,10 +860,19 @@ class _NativeWriter:
                         + self.offset[1]
                         - sy * (before["y"] + self.offset[1])
                     )
-                    transform_native(e, sx=sx, sy=sy, tx=tx, ty=ty)
+                    transform_native(
+                        e, sx=sx, sy=sy, tx=tx, ty=ty, independent_captions=captions
+                    )
                     fallbacks = _graphics_by_superseding_id(self.root)
                     for _, graphic in fallbacks.get(identity, []):
-                        transform_native(graphic, sx=sx, sy=sy, tx=tx, ty=ty)
+                        transform_native(
+                            graphic,
+                            sx=sx,
+                            sy=sy,
+                            tx=tx,
+                            ty=ty,
+                            independent_captions=captions,
+                        )
                 elif collection == "shapes":
                     from chemvas.features.cdxml_editable_shapes import (
                         update_outlined_rectangle,

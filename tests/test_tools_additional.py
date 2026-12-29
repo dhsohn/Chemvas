@@ -330,6 +330,7 @@ class _DeleteCanvas:
                 remove_scene_item=self.remove_scene_item
             ),
             hit_testing_service=SimpleNamespace(
+                item_at_scene_pos=lambda pos, *, direct_only: None,
                 item_at_event=self.item_at_event,
                 scene_pos_from_event=lambda event: event.position(),
             ),
@@ -1230,7 +1231,7 @@ class ToolsAdditionalTest(unittest.TestCase):
         self.assertEqual(delete_canvas.pushed_commands, [])
 
         delete_canvas.item = _DataItem("note", 1, scene_obj=object())
-        delete_tool._erase_at_event(_Event(QPointF()))
+        delete_tool._erase_item(delete_canvas.item)
         self.assertEqual(delete_canvas.removed_items, [])
 
         class _RuntimeSceneItem:
@@ -1239,7 +1240,7 @@ class ToolsAdditionalTest(unittest.TestCase):
 
         delete_canvas.item = _RuntimeSceneItem()
         with self.assertRaisesRegex(RuntimeError, "disposed"):
-            delete_tool._erase_at_event(_Event(QPointF()))
+            delete_tool._erase_item(delete_canvas.item)
 
         delete_canvas.item = _DataItem("atom", 2, scene_obj=delete_canvas.scene())
         # An in-scene item is erased through the drag's open delete session.
@@ -1247,13 +1248,13 @@ class ToolsAdditionalTest(unittest.TestCase):
         with mock.patch.object(
             edit_tools_module, "erase_delete_tool_item", return_value=(False, None)
         ):
-            delete_tool._erase_at_event(_Event(QPointF()))
+            delete_tool._erase_item(delete_canvas.item)
         self.assertFalse(delete_tool._changed)
 
         with mock.patch.object(
             edit_tools_module, "erase_delete_tool_item", return_value=(True, None)
         ):
-            delete_tool._erase_at_event(_Event(QPointF()))
+            delete_tool._erase_item(delete_canvas.item)
         self.assertTrue(delete_tool._changed)
         self.assertEqual(delete_tool._commands, [])
 

@@ -990,7 +990,7 @@ def test_refuse_translucent_bracket(tmp_path):
 # ── Still fail closed: atom-bound marks and untyped Ar/H labels ──────
 
 
-def test_atom_bound_mark_still_refused(tmp_path):
+def test_overlapping_atom_bound_mark_still_refused(tmp_path):
     state = _state(
         atoms={0: Atom("N", 300.0, 200.0), 1: Atom("O", 320.0, 200.0)},
         ts_brackets=[_bracket("square_pair", _SQUARE)],
@@ -1005,7 +1005,8 @@ def test_atom_bound_mark_still_refused(tmp_path):
             "y": 198.0,
             "dx": 2.0,
             "dy": -2.0,
-            "_auto_position": True,
+            # Pin the stroke across N. Auto placement clears the glyph and
+            # only the empty corner of its bounding box touches the label.
         }
     ]
     _assert_refused_and_kept(tmp_path, state, "mark")

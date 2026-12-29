@@ -76,8 +76,12 @@ class StructureBuildService:
     def atom_point(self, atom_id: int):
         return atom_point_for(self.canvas, atom_id)
 
-    def sprout_bond_endpoint(self, atom_id: int, *, cyclic: bool = False):
-        return sprout_bond_endpoint_for(self.canvas, atom_id, cyclic=cyclic)
+    def sprout_bond_endpoint(
+        self, atom_id: int, *, cyclic: bool = False, order: int = 1
+    ):
+        return sprout_bond_endpoint_for(
+            self.canvas, atom_id, cyclic=cyclic, order=order
+        )
 
     def default_bond_endpoint(self, start, start_atom_id: int | None):
         return default_bond_endpoint_for(self.canvas, start, start_atom_id)

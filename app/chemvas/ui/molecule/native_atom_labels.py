@@ -5,7 +5,7 @@ from __future__ import annotations
 import math
 from typing import cast, override
 
-from PyQt6.QtCore import QPointF
+from PyQt6.QtCore import QPointF, Qt
 from PyQt6.QtGui import (
     QColor,
     QFont,
@@ -44,6 +44,7 @@ class NativeAtomLabelItem(AtomLabelItem):
             hit_radius=None if hit_radius is None else hit_radius * 100,
         )
         self.setScale(0.01)
+        self._marks: list[NativeAtomLabelItem] = []
 
     @override
     def set_hit_padding(self, hit_padding: float) -> None:
@@ -81,9 +82,15 @@ class NativeAtomLabelItem(AtomLabelItem):
         # Drop any fixed stack pitch left by a previously applied native label.
         cursor.setBlockFormat(QTextBlockFormat())
         runs = label.runs
-        if label.automatic_display and len(runs) == 1 and runs[0][3] & 0x60 == 0x60:
+        if (
+            label.automatic_display
+            and len(runs) == 1
+            and (label.chemvas_formula or runs[0][3] & 0x60 == 0x60)
+        ):
             text, family, size, face = runs[0]
-            if label.alignment == "Right":
+            if label.alignment == "Right" or (
+                label.chemvas_formula and label.justification == "Right"
+            ):
                 # A label already typed towards its bond ("TBSO") stays.
                 text = (
                     facing_display_text(text, at_end=True)
@@ -114,7 +121,7 @@ class NativeAtomLabelItem(AtomLabelItem):
             font.setUnderline(bool(face & 4))
             if cursor.position() == 0:
                 self.setFont(font)
-            if face & 0x60 == 0x60:
+            if label.chemvas_formula or face & 0x60 == 0x60:
                 pieces = [(r.text, r.role) for r in parse_atom_label(text)]
             else:
                 role = {0x20: "sub", 0x40: "super"}.get(face & 0x60, "normal")
@@ -145,9 +152,31 @@ class NativeAtomLabelItem(AtomLabelItem):
                 cast("int", QTextBlockFormat.LineHeightTypes.FixedHeight.value),
             )
             cursor.mergeBlockFormat(block)
+        while len(self._marks) > len(label.marks):
+            old = self._marks.pop()
+            old.setParentItem(None)
+            if (scene := old.scene()) is not None:
+                scene.removeItem(old)
+        for index, (mark, mark_color) in enumerate(label.marks):
+            if index == len(self._marks):
+                child = NativeAtomLabelItem()
+                child.setData(0, "native_charge_mark")
+                child.setParentItem(self)
+                child.setScale(1.0)
+                child.setAcceptedMouseButtons(Qt.MouseButton.NoButton)
+                self._marks.append(child)
+            self._marks[index].apply_native(mark, mark_color)
         self.update()
 
     def position_native(self, label: NativeAtomLabel, x: float, y: float) -> None:
+        self._position_baseline(
+            label, QPointF(x + label.offset[0], y + label.offset[1])
+        )
+        for child, (mark, _) in zip(self._marks, label.marks, strict=True):
+            anchor = self.mapFromScene(QPointF(x + mark.offset[0], y + mark.offset[1]))
+            child._position_baseline(mark, anchor)
+
+    def _position_baseline(self, label: NativeAtomLabel, anchor: QPointF) -> None:
         self.boundingRect()
         document = self.document()
         assert document is not None
@@ -163,10 +192,5 @@ class NativeAtomLabelItem(AtomLabelItem):
         radians = math.radians(label.rotation)
         anchor_x = horizontal * math.cos(radians) - baseline * math.sin(radians)
         anchor_y = horizontal * math.sin(radians) + baseline * math.cos(radians)
-        self.setPos(
-            QPointF(
-                x + label.offset[0] - anchor_x * self.scale(),
-                y + label.offset[1] - anchor_y * self.scale(),
-            )
-        )
+        self.setPos(anchor - QPointF(anchor_x, anchor_y) * self.scale())
         self.setRotation(label.rotation)

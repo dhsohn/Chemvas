@@ -469,3 +469,28 @@ def test_shared_interior_ring_edge_refuses_fusion_on_two_occupied_sides(canvas):
     assert regular_ring_points_for_bond_for(canvas, 4, 1, QPointF()) is None
     canvas.services.structure_build_service.fuse_regular_ring_to_bond(1, 4)
     assert canvas.services.canvas_document_session_service.snapshot_state() == before
+
+
+@pytest.mark.parametrize(
+    ("first", "second", "style"), [(1, 3, "triple"), (3, 1, "single"), (2, 2, "double")]
+)
+def test_sprouting_at_linear_carbon_continues_existing_axis(
+    canvas, first, second, style
+):
+    add = canvas.services.canvas_atom_mutation_service.add_atom
+    a = add("C", -9, -12)
+    b = add("C", 0, 0)
+    add_bond_for(canvas, a, b, order=first)
+    build = canvas.services.structure_build_service
+    build.render_model()
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    before = snapshot()
+    build.sprout_bond_from_atom(b, style=style, order=second)
+    atom = canvas.model.atoms[max(canvas.model.atoms)]
+    length = canvas.renderer.style.bond_length_px
+    assert (atom.x, atom.y) == pytest.approx((0.6 * length, 0.8 * length))
+    after = snapshot()
+    canvas.services.history_service.undo()
+    assert snapshot() == before
+    canvas.services.history_service.redo()
+    assert snapshot() == after

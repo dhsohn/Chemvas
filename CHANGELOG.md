@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Export straight reaction arrows with editable condition captions in CDXML
+  figures. Keep conditions attached in Chemvas working documents.
+- Preserve pasted soft line breaks in reaction conditions and explain how
+  to correct unsupported formatting or overlong labels.
+- Restore attached charge signs, formula subscripts and label placement when
+  reopening CDXML. Keep explicit hydroxyl groups editable on stereo bonds.
+- Open more external CDXML structures and preserve their native references.
+- Erase items crossed during fast drags, restore fused-ring double bonds on
+  undo and extend terminal alkynes and cumulenes along the bond axis.
 - Keep long Open Recent entries on screen and show the full path on hover.
   Matching filenames retain the end of their folder path.
 

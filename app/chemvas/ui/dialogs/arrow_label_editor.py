@@ -43,6 +43,7 @@ class ArrowLabelEditor(QTextEdit):
     def __init__(self, source: str) -> None:
         super().__init__()
         self._text_input = TextInputMethod()
+        self.validation_error = ""
         self.setAcceptRichText(False)
         self.setTabChangesFocus(True)
         cursor = self.textCursor()
@@ -118,6 +119,12 @@ class ArrowLabelEditor(QTextEdit):
                 cursor.insertFragment(fragment)
                 self.setTextCursor(cursor)
                 return
+            # Office soft line breaks can arrive as vertical tabs. Qt displays
+            # them as missing glyphs and XML 1.0 cannot encode them. Normalize
+            # a private copy before both the formula and normal paste paths.
+            if source.hasText() and "\v" in (text := source.text()):
+                source = QMimeData()
+                source.setText(text.replace("\v", "\n"))
             if insert_formula_text(cursor, source):
                 self.setTextCursor(cursor)
                 return

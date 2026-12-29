@@ -17,8 +17,21 @@ from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
 from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
+from chemvas.features.cdxml_reference_policy import REFERENCE_KEYS
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import style_for_recorded_double_position
+
+# Connectivity is projected to ordinary editable strokes. The original
+# order string remains authoritative for native display and serialization.
+SPECIAL_BOND_STYLES = {
+    "dative": "single",
+    "hydrogen": "dotted",
+    "any": "dotted",
+    "1 2": "dotted",
+    "1 1.5": "dotted",
+    "2 1.5": "dotted",
+    "5": "dotted",
+}
 
 _SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
@@ -34,6 +47,60 @@ def _css_string_literal(value: str) -> str:
     ``style`` attribute once the declaration is HTML-escaped.
     """
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _separate_graph_ids(page: ET.Element, next_id: int) -> None:
+    """Handle graph writers numbering nodes and bonds in separate namespaces.
+
+    Only a single flat fragment with typed references is unambiguous. Keep
+    bond IDs (including BondOrdering) and change just node IDs and B/E.
+    """
+    if len(page) != 1 or page[0].tag != "fragment":
+        return
+    fragment = page[0]
+    if any(key in e.attrib for e in (page, fragment) for key in REFERENCE_KEYS):
+        return
+    allowed = {
+        "n": {
+            "id",
+            "p",
+            "Element",
+            "NumHydrogens",
+            "Geometry",
+            "AS",
+            "BondOrdering",
+            "Z",
+        },
+        "b": {"id", "B", "E", "Order", "Display", "Z"},
+    }
+    if any(
+        len(e) or e.tag not in allowed or e.attrib.keys() - allowed[e.tag]
+        for e in fragment
+    ):
+        return
+    nodes = fragment.findall("n")
+    bonds = fragment.findall("b")
+    node_ids = {e.get("id") for e in nodes}
+    bond_ids = {e.get("id") for e in bonds}
+    if (
+        len(node_ids) != len(nodes)
+        or len(bond_ids) != len(bonds)
+        or None in node_ids
+        or None in bond_ids
+        or any(b.get(k) not in node_ids for b in bonds for k in ("B", "E"))
+    ):
+        return
+    replacements = {}
+    for node in nodes:
+        identity = node.attrib["id"]
+        if identity in bond_ids:
+            replacements[identity] = str(next_id)
+            node.set("id", str(next_id))
+            next_id += 1
+    for bond in bonds:
+        for key in ("B", "E"):
+            if bond.attrib[key] in replacements:
+                bond.set(key, replacements[bond.attrib[key]])
 
 
 class PreservingImporter:
@@ -82,9 +149,17 @@ class PreservingImporter:
             for e in root.iter()
             if e.get("id") and e.tag not in {"font", "objecttag"}
         ]
-        if len(set(ids)) != len(ids):
-            raise ValueError("Duplicate native CDXML object IDs.")
         next_id = max((int(v) for v in ids if v.isdigit()), default=0) + 1
+        if len(set(ids)) != len(ids):
+            _separate_graph_ids(self.page, next_id)
+            ids = [
+                e.attrib["id"]
+                for e in root.iter()
+                if e.get("id") and e.tag not in {"font", "objecttag"}
+            ]
+            if len(set(ids)) != len(ids):
+                raise ValueError("Duplicate native CDXML object IDs.")
+            next_id = max((int(v) for v in ids if v.isdigit()), default=0) + 1
         # Text inside an object tag can be visible without a native ID. Give
         # such objects a stable ID in the owned XML, never in the input file.
         for e in root.iter():
@@ -135,6 +210,23 @@ class PreservingImporter:
         self.native_bonds = [
             e for e in self.page.iter("b") if not self.has_ancestor(e, "n")
         ]
+        # Endpoints identify the atoms, but the editor also needs a stable
+        # native ID for each editable bond. Leave nested definitions alone.
+        unbound = [bond for bond in self.native_bonds if not bond.get("id")]
+        if unbound:
+            # Never make a dangling reference point at an unrelated bond.
+            referenced = {
+                value
+                for element in root.iter()
+                for key, text in element.items()
+                if key in REFERENCE_KEYS
+                for value in text.split()
+            }
+            for bond in unbound:
+                while str(next_id) in referenced:
+                    next_id += 1
+                bond.set("id", str(next_id))
+                next_id += 1
 
     @staticmethod
     def unsupported(e: ET.Element, reason: str) -> NoReturn:
@@ -201,8 +293,18 @@ class PreservingImporter:
             "Nickname",
             "GenericNickname",
             "Unspecified",
+            "ElementList",
+            "LinkNode",
+            "AnonymousAlternativeGroup",
+            "VariableAttachment",
+            "MultiAttachment",
         }:
             self.unsupported(e, "unsupported visible node type")
+        if kind in {"MultiAttachment", "VariableAttachment"}:
+            attachments = e.get("Attachments", "").split()
+            if not attachments or any(ref not in self.node_ids for ref in attachments):
+                self.unsupported(e, "attachment references missing atom")
+            label = label or ("•" if kind == "MultiAttachment" else "◇")
         symbol = label or element
         # An omitted Element defaults to carbon. Preserve explicit fallback
         # labels on such nodes and leave the original XML runs untouched.
@@ -237,6 +339,10 @@ class PreservingImporter:
             raise ValueError("Native bond references missing visible atom.")
         native_order = e.get("Order", "1")
         orders = {"1": 1, "2": 2, "3": 3, "1.5": 2, "2.5": 3}
+        # Keep the full chemical order in the retained source. The editor
+        # uses a supported stroke and integer connectivity for its projection.
+        if native_order in SPECIAL_BOND_STYLES:
+            orders[native_order] = 1
         if native_order not in orders:
             self.unsupported(e, "bond order")
         order = orders[native_order]
@@ -268,6 +374,7 @@ class PreservingImporter:
             style = "dotted_double"
         if native_order == "2.5" and display == "Solid":
             style = "triple"
+        style = SPECIAL_BOND_STYLES.get(native_order, style)
         a, b = self.node_ids[e.get("B")], self.node_ids[e.get("E")]
         if display.endswith("End"):
             a, b = b, a

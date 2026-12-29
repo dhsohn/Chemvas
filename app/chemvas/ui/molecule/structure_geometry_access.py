@@ -128,7 +128,7 @@ def default_bond_endpoint_for(
 
 
 def sprout_bond_endpoint_for(
-    canvas, atom_id: int, *, cyclic: bool = False, point_factory=None
+    canvas, atom_id: int, *, cyclic: bool = False, order: int = 1, point_factory=None
 ) -> QPointF | None:
     if point_factory is None:
         from PyQt6.QtCore import QPointF
@@ -150,6 +150,7 @@ def sprout_bond_endpoint_for(
         bond_length=canvas.renderer.style.bond_length_px,
         cyclic=cyclic,
         default_endpoint=default_endpoint,
+        order=order,
     )
     if point is None:
         return None

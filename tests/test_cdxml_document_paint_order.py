@@ -646,3 +646,33 @@ def test_ambiguous_or_unrepresentable_order_refuses_without_overwrite(
         with pytest.raises(ValueError, match=message):
             service.save_to_file(str(path))
         assert path.read_bytes() == b"keep existing file"
+
+
+def test_enhanced_stereo_text_inherits_its_atom_rank(tmp_path):
+    root = ET.fromstring(SOURCE)
+    for z, element in enumerate((e for e in root.iter() if e.tag in Z_TAGS), 1):
+        element.set("Z", str(z))
+    node = root.find('.//n[@id="5"]')
+    node.set("EnhancedStereoType", "And")
+    node.set("EnhancedStereoGroupNum", "1")
+    node.append(
+        ET.fromstring(
+            '<objecttag TagType="Unknown" Name="enhancedstereo">'
+            '<t id="10" p="60 50"><s font="3" size="8">&amp;1</s></t></objecttag>'
+        )
+    )
+    state = parse_cdxml_document(ET.tostring(root)).state
+    path = tmp_path / "enhanced-stereo.cdxml"
+    with offscreen_canvas(state, command="stereo-paint-order") as (canvas, service):
+        before = _render(canvas)
+        service.save_to_file(str(path))
+        native = _native(path.read_bytes())
+        saved = ET.fromstring(native)
+        assert saved.find(".//n/objecttag/t").get("Z") is None
+        assert {e.get("id"): e.get("Z") for e in saved.iter() if e.tag in Z_TAGS} == {
+            e.get("id"): e.get("Z") for e in root.iter() if e.tag in Z_TAGS
+        }
+        assert _without_z(native) == _without_z(ET.tostring(root))
+        for reopened in (read_document(path).state, parse_cdxml_document(native).state):
+            service.apply_state(reopened)
+            assert _render(canvas) == before

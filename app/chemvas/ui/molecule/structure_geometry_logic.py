@@ -49,12 +49,34 @@ def compute_sprout_bond_endpoint(
     bond_length: float,
     cyclic: bool,
     default_endpoint: Point | None = None,
+    order: int = 1,
 ) -> Point | None:
     atom_data = _atom_neighbor_points(atom_id, atoms=atoms, bonds=bonds)
     if atom_data is None:
         return None
     origin, neighbor_points = atom_data
     if not cyclic:
+        # A terminal carbon with a triple and single bond (or two
+        # consecutive doubles) needs a straight continuation in either
+        # drawing direction. Keep the usual crossing check below.
+        if len(neighbor_points) == 1 and atoms[atom_id].element == "C":
+            incoming = next(
+                b
+                for b in bonds
+                if b is not None
+                and atom_id in (b.a, b.b)
+                and b.a in atoms
+                and b.b in atoms
+            )
+            if incoming.order + order == 4:
+                dx = origin[0] - neighbor_points[0][0]
+                dy = origin[1] - neighbor_points[0][1]
+                length = math.hypot(dx, dy)
+                if length > 1e-6:
+                    default_endpoint = (
+                        origin[0] + bond_length * dx / length,
+                        origin[1] + bond_length * dy / length,
+                    )
         return _uncrossed_sprout_endpoint(
             atom_id, origin, default_endpoint, atoms=atoms, bonds=bonds
         )

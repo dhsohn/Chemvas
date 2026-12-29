@@ -449,8 +449,21 @@ class _GraphicProjection:
                 "sFilled",
                 "sShaded",
                 "oval",
+                "ovalFilled",
+                "lobeShaded",
             }:
                 self.reader.unsupported(self.e, "orbital shape")
+            if self.kind == "Orbital" and self.e.get("OrbitalType") == "lobeShaded":
+                # BoundingBox gives the rounded end and the pointed origin.
+                dx, dy = a[0] - b[0], a[1] - b[1]
+                points = []
+                for i in range(65):
+                    angle = i * math.pi / 32
+                    u = (1 - math.cos(angle)) / 2
+                    v = 0.3 * math.sin(angle) * u
+                    points.append((b[0] + dx * u - dy * v, b[1] + dy * u + dx * v))
+                self.paths.append((points, True, "#aaaaaa"))
+                return
             self.ellipse(
                 center,
                 major,
@@ -523,10 +536,17 @@ class _GraphicProjection:
         # an exact pixel count near eight per point; a fixed 4 px/pt rounded a
         # 0.6 pt stroke down to 0.5 pt. Large graphics keep the 4 px/pt budget.
         scale = max(1, round(self.stroke * 8)) / self.stroke if self.stroke else 8.0
+
+        # Subtracting fractional page coordinates can put the same local
+        # edge just below or above an integer pixel after translation. Pillow
+        # truncates path coordinates while the raster dimensions round up.
+        def pixels_at(value: float, factor: float) -> float:
+            return round(value * factor, 8)
+
         for candidate in (scale, 4.0):
             pixels = (
-                max(1, math.ceil(w * candidate)),
-                max(1, math.ceil(h * candidate)),
+                max(1, math.ceil(pixels_at(w, candidate))),
+                max(1, math.ceil(pixels_at(h, candidate))),
             )
             if pixels[0] * pixels[1] <= 8000000:
                 scale = candidate
@@ -538,7 +558,9 @@ class _GraphicProjection:
         for ps, closed, fill in self.paths:
             # Filled heads keep their LineWidth outline; Bold widens strokes only.
             stroke = self.width if fill else self.stroke
-            coords = [((x - left) * scale, (y - top) * scale) for x, y in ps]
+            coords = [
+                (pixels_at(x - left, scale), pixels_at(y - top, scale)) for x, y in ps
+            ]
             if fill:
                 draw.polygon(coords, fill=fill)
             if closed:

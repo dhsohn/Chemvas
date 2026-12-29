@@ -4,6 +4,7 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES
 from chemvas.features.rendering import (
     BOLD_BOND_STYLES,
     DOUBLE_STYLE_OUTER,
@@ -359,6 +360,55 @@ class BondGeometryPlanService:
             ),
         )
 
+    def _native_order_path(self, bond, a, b, order: str) -> BondPathPrimitive:
+        """Draw a retained order along the trimmed bond, including on drag."""
+        from PyQt6.QtCore import Qt
+        from PyQt6.QtGui import QPainterPath, QTransform
+
+        start, end = self.renderer.trim_line_for_labels(
+            bond.a, bond.b, a.x, a.y, b.x, b.y
+        )
+        dx, dy = b.x - a.x, b.y - a.y
+        length = math.hypot(dx, dy) * (end - start)
+        path = QPainterPath()
+        if length <= 0:
+            return BondPathPrimitive(path)
+        path.setFillRule(Qt.FillRule.WindingFill)
+        width = self.context.renderer.bond_line_width()
+        gap = 1.6 * width
+
+        def stroke(x: float, y: float, span: float) -> None:
+            path.addRect(x, y - width / 2, span, width)
+
+        if order == "dative":
+            head = min(5 * width, length * 0.45)
+            stroke(0, 0, length - head)
+            path.moveTo(length - head, -head * 0.42)
+            path.lineTo(length, 0)
+            path.lineTo(length - head, head * 0.42)
+            path.closeSubpath()
+        elif order == "5":
+            for index in range(-2, 3):
+                stroke(0, index * gap, length)
+        else:
+            # A query shows its two allowed orders on successive half-bonds.
+            half = length / 2
+            for i, value in enumerate(order.split()):
+                x = i * half
+                if value == "1":
+                    stroke(x, 0, half)
+                else:
+                    stroke(x, -gap / 2, half)
+                    if value == "2":
+                        stroke(x, gap / 2, half)
+                    else:
+                        for j in range(3):
+                            stroke(x + j * half / 3, gap / 2, half / 6)
+        matrix = QTransform()
+        matrix.translate(a.x + dx * start, a.y + dy * start)
+        matrix.rotateRadians(math.atan2(dy, dx))
+        return BondPathPrimitive(matrix.map(path))
+
     def _display_endpoints(self, bond, a, b):
         positions = getattr(self.context.state, "display_atom_positions", None)
         if not positions:
@@ -380,6 +430,15 @@ class BondGeometryPlanService:
         topology_count: int | None = None,
     ) -> tuple[BondPrimitive, ...]:
         a, b = self._display_endpoints(bond, a, b)
+        graphics = getattr(self.context.state, "bond_graphics_state", None)
+        native = getattr(graphics, "native_orders", {}).get((bond.a, bond.b))
+        if (
+            native
+            and native not in {"any", "hydrogen"}
+            and bond.order == 1
+            and bond.style == SPECIAL_BOND_STYLES.get(native)
+        ):
+            return (self._native_order_path(bond, a, b, native),)
         if bond.style in {"wavy", "hash_plain"}:
             return self._native_uncertain_primitives(
                 bond, a, b, topology_count=topology_count

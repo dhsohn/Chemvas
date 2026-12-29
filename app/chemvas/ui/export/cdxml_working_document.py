@@ -16,6 +16,7 @@ from PyQt6.QtGui import QImage, QPainter
 
 from chemvas.domain.document import connected_atom_components
 from chemvas.features.export import ExportPlan
+from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
 from chemvas.ui.export.export_cdxml import (
     CdxmlUnsupportedObjectError,
     preflight_cdxml,
@@ -31,6 +32,19 @@ if TYPE_CHECKING:
     from PyQt6.QtWidgets import QGraphicsItem
 
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
+
+
+def _native_part(
+    context: SceneRenderContext, items: list[QGraphicsItem], plan: ExportPlan
+) -> bytes:
+    # Layout retains each labelled arrow as one image by its embedded ID.
+    # Splitting it into independent captions is only safe for figure export.
+    if any(item.data(0) == ARROW_LABEL_ROLE for item in items):
+        raise CdxmlUnsupportedObjectError(
+            "arrow", "working document", "keep conditions with their arrow"
+        )
+    preflight_cdxml(context, items, plan)
+    return serialize_cdxml(context, items, plan)
 
 
 def serialize_working_document(
@@ -68,8 +82,7 @@ def serialize_working_document(
         return ET.tostring(root, encoding="utf-8", xml_declaration=True)
     if clipboard is None:
         try:
-            preflight_cdxml(context, items, plan)
-            return serialize_cdxml(context, items, plan)
+            return _native_part(context, items, plan)
         except CdxmlUnsupportedObjectError:
             pass
 
@@ -97,8 +110,7 @@ def serialize_working_document(
                 ET.SubElement(table, "font", id="3", charset="iso-8859-1", name="Arial")
         else:
             try:
-                preflight_cdxml(context, part, plan)
-                fragment = ET.fromstring(serialize_cdxml(context, part, plan))
+                fragment = ET.fromstring(_native_part(context, part, plan))
             except CdxmlUnsupportedObjectError:
                 image = _projection(context, part, rect)
                 if image is None:

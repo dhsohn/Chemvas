@@ -492,3 +492,63 @@ def test_missing_molecular_area_color_is_refused(index):
     </page></CDXML>'''.encode()
     with pytest.raises(ValueError, match="missing color"):
         parse_cdxml_document(raw)
+
+
+def test_anonymous_bonds_keep_distinct_bindings_through_edits_and_reopen():
+    raw = (
+        b'<CDXML><page><fragment><n id="1" p="0 0"/><n id="2" p="20 0"/>'
+        b'<n id="3" p="40 0"/><n id="4" p="60 0"/>'
+        b'<b B="1" E="2"/><b id="5" B="2" E="3" Order="2"/>'
+        b'<b B="3" E="4" Display="WedgeBegin"/></fragment></page></CDXML>'
+    )
+    state = parse_cdxml_document(raw).state
+    bindings = state["cdxml_source"]["bonds"]
+    assert len(set(bindings.values())) == 3
+    assert bindings["1:2"] == "5"
+    state["model"]["bonds"][0].update(order=2, style="double")
+    saved = update_native_document(state)
+    reopened = parse_cdxml_document(saved).state
+    assert reopened["cdxml_source"]["bonds"] == bindings
+    assert [bond["order"] for bond in reopened["model"]["bonds"]] == [2, 2, 1]
+    assert reopened["model"]["bonds"][2]["style"] == "wedge"
+
+    referenced = raw.replace(b'id="1"', b'id="1" BondOrdering="6"')
+    source = parse_cdxml_document(referenced).state["cdxml_source"]
+    assert "6" not in source["bonds"].values()
+
+
+@pytest.mark.parametrize("caption_dx", [0, 10, -5])
+def test_bracket_caption_uses_only_its_own_displacement(caption_dx):
+    raw = (
+        b'<CDXML><page><graphic id="1" GraphicType="Bracket" BracketType="Square" '
+        b'BoundingBox="100 50 100 120" LipSize="60">'
+        b'<objecttag Name="bracketusage" Value="2" TagType="String">'
+        b'<t p="106 121" BoundingBox="106 113 111 121"><s size="8">2</s></t>'
+        b"</objecttag></graphic></page></CDXML>"
+    )
+    state = parse_cdxml_document(raw).state
+    state["images"][0]["x"] += 10
+    state["notes"][0]["x"] += caption_dx
+    saved = native(state)
+    assert saved.find(".//graphic").get("BoundingBox") == "110 50 110 120"
+    caption = saved.find(".//objecttag/t")
+    assert caption.get("p") == f"{106 + caption_dx} 121"
+    assert (
+        caption.get("BoundingBox") == f"{106 + caption_dx} 113 {111 + caption_dx} 121"
+    )
+    reopened = parse_cdxml_document(ET.tostring(saved)).state
+    assert reopened["notes"][0]["x"] == pytest.approx(state["notes"][0]["x"])
+
+
+def test_bracket_raster_is_stable_across_a_fractional_coordinate_boundary():
+    def bracket(x):
+        raw = (
+            f'<CDXML LineWidth="1"><page><graphic id="1" GraphicType="Bracket" '
+            f'BracketType="Square" BoundingBox="{x} 120 {x} 50"/></page></CDXML>'
+        )
+        return parse_cdxml_document(raw.encode()).state["images"][0]
+
+    before = bracket("252.78")
+    after = bracket("262.78")
+    assert after["x"] == pytest.approx(before["x"] + 10)
+    assert after["data_base64"] == before["data_base64"]
