@@ -562,6 +562,21 @@ def test_model_only_electronic_annotation_is_rejected_on_save(source, annotation
     assert_update_native_rejects_unchanged(state)
 
 
+def test_radical_mark_preserves_native_charge_without_a_canvas_charge_mark():
+    state = imported(charge_document())
+    atom = state["model"]["atoms"][0]
+    append_mark(
+        state,
+        kind="radical",
+        atom_id=0,
+        x=atom["x"] - 4,
+        y=atom["y"] - 8,
+        dx=-4,
+        dy=-8,
+    )
+    assert annotations_for(state) == {0: {"formal_charge": 1, "radical_electrons": 1}}
+
+
 def test_neutral_native_plus_and_radical_marks_match_model_for_inspection():
     state = imported(neutral_n_document())
     atom = state["model"]["atoms"][0]

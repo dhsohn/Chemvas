@@ -125,15 +125,10 @@ def document_annotations(
     )
 
 
-def _resolve_annotations(
-    model: MoleculeModel,
-    marks: Sequence[object],
-    native_charges: Mapping[int, int],
-    native_radicals: Mapping[int, int],
+def _electronic_mark_totals(
+    model: MoleculeModel, marks: Sequence[object]
 ) -> dict[int, dict[str, int]]:
     kinds_by_atom: dict[int, list[str]] = {}
-    electronic_marked_atom_ids: set[int] = set()
-    charge_marked_atom_ids: set[int] = set()
     for raw_mark in marks:
         if not isinstance(raw_mark, Mapping):
             raise ValueError("Invalid Chemvas document state: mark entry is invalid.")
@@ -147,29 +142,37 @@ def _resolve_annotations(
             raise ValueError("Invalid Chemvas document state: mark kind is invalid.")
         if kind not in CHARGE_MARK_POLARITY and kind != "radical":
             continue
-        electronic_marked_atom_ids.add(atom_id)
         kinds_by_atom.setdefault(atom_id, []).append(kind)
-        if kind in CHARGE_MARK_POLARITY:
-            charge_marked_atom_ids.add(atom_id)
 
     mark_totals: dict[int, dict[str, int]] = {}
     for atom_id, kinds in kinds_by_atom.items():
         formal_charge, radical_electrons = annotation_totals(kinds)
-        mark_totals[atom_id] = {
-            "formal_charge": formal_charge,
-            "radical_electrons": radical_electrons,
-        }
+        values = {}
+        # A cancelled pair of charge marks is explicit, unlike a radical alone.
+        if any(kind in CHARGE_MARK_POLARITY for kind in kinds):
+            values["formal_charge"] = formal_charge
+        if radical_electrons:
+            values["radical_electrons"] = radical_electrons
+        mark_totals[atom_id] = values
+    return mark_totals
 
+
+def _resolve_annotations(
+    model: MoleculeModel,
+    marks: Sequence[object],
+    native_charges: Mapping[int, int],
+    native_radicals: Mapping[int, int],
+) -> dict[int, dict[str, int]]:
+    mark_totals = _electronic_mark_totals(model, marks)
     # Native charge attributes own the electronic value. Their visible graphics
     # are projections, not additional charges; do not manufacture canvas marks.
     for atom_id, charge in native_charges.items():
         values = mark_totals.setdefault(atom_id, {})
-        if atom_id in charge_marked_atom_ids and values["formal_charge"] != charge:
+        if "formal_charge" in values and values["formal_charge"] != charge:
             raise ValueError(
                 f"Conflicting native charge and marks for Chemvas atom {atom_id}."
             )
         values["formal_charge"] = charge
-        electronic_marked_atom_ids.add(atom_id)
     for atom_id, count in native_radicals.items():
         values = mark_totals.setdefault(atom_id, {})
         if values.get("radical_electrons", 0) not in (0, count):
@@ -177,12 +180,9 @@ def _resolve_annotations(
                 f"Conflicting native radical and marks for Chemvas atom {atom_id}."
             )
         values["radical_electrons"] = count
-        electronic_marked_atom_ids.add(atom_id)
 
-    normalized_marks = {
-        atom_id: _normalize_annotation(values)
-        for atom_id, values in mark_totals.items()
-    }
+    for atom_id, values in mark_totals.items():
+        mark_totals[atom_id] = _normalize_annotation(values)
     normalized_model = {
         int(atom_id): _normalize_annotation(values)
         for atom_id, values in model.atom_annotations.items()
@@ -193,19 +193,17 @@ def _resolve_annotations(
         if any(key in values for key in ("formal_charge", "radical_electrons"))
     }
     for atom_id in model_electronic_atom_ids:
-        if atom_id not in electronic_marked_atom_ids or normalized_marks.get(
-            atom_id, {}
-        ) != normalized_model.get(atom_id, {}):
+        if mark_totals.get(atom_id) != normalized_model[atom_id]:
             raise ValueError(
                 "Conflicting charge/radical annotations for Chemvas atom "
                 f"{atom_id}; repair the document's charge and radical marks."
             )
 
-    resolved: dict[int, dict[str, int]] = {}
-    for atom_id in electronic_marked_atom_ids:
-        annotation = normalized_marks.get(atom_id, {})
-        resolved[atom_id] = annotation or {"formal_charge": 0}
-    return resolved
+    # Preserve the previous set iteration order and explicit zero annotations.
+    return {
+        atom_id: mark_totals[atom_id] or {"formal_charge": 0}
+        for atom_id in set(mark_totals.keys())
+    }
 
 
 def _normalize_annotation(values: Mapping[str, int]) -> dict[str, int]:
