@@ -25,6 +25,7 @@ from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.graph import build_ring_edge_index, ring_atom_ids_for_bond
 from chemvas.features.rendering import line_normal
 from chemvas.ui.canvas.canvas_geometry_logic import (
+    Rect,
     farthest_corner_distance,
     glyph_clearance_radius,
     glyph_contour_clip_t,
@@ -128,6 +129,8 @@ class _MarkSearch:
 
     local_ink: QPainterPath
     label_path: QPainterPath
+    layout_bounds: Rect | None
+    clearance: float
 
 
 class SceneGeometry:
@@ -386,14 +389,21 @@ class SceneGeometry:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return QPointF(0.0, 0.0)
+        origin = (atom.x, atom.y)
+
+        def target_distance(dx: float, dy: float) -> float:
+            if search is None:
+                return self.mark_target_distance_for_atom(atom_id, dx, dy, kind)
+            return mark_target_distance(
+                origin, search.layout_bounds, search.clearance, dx, dy
+            )
+
         offset = QPointF(
             *mark_click_offset(
-                (atom.x, atom.y),
+                origin,
                 click,
                 bond_length=self.context.renderer.style.bond_length_px,
-                target_distance=lambda dx, dy: self.mark_target_distance_for_atom(
-                    atom_id, dx, dy, kind
-                ),
+                target_distance=target_distance,
             )
         )
         label_path = search.label_path if search else self._mark_label_path(atom_id)
@@ -424,9 +434,9 @@ class SceneGeometry:
         # The usual fractional clearance can put the circle through the label.
         # Using the offset as the ray vector gives the scale needed to clear it.
         scale = mark_target_distance(
-            (atom.x, atom.y),
+            origin,
             _bounds(ink),
-            self.mark_clearance_for_kind(kind),
+            search.clearance if search else self.mark_clearance_for_kind(kind),
             offset.x(),
             offset.y(),
         )
@@ -473,7 +483,13 @@ class SceneGeometry:
         def tuple_offset(x: float, y: float) -> tuple[float, float]:
             nonlocal search
             if search is None:
-                search = _MarkSearch(local_ink, self._mark_label_path(atom_id))
+                layout = self.visible_label_rect_for_atom(atom_id)
+                search = _MarkSearch(
+                    local_ink,
+                    self._mark_label_path(atom_id),
+                    _bounds(layout) if layout is not None else None,
+                    self.mark_clearance_for_kind(kind) if layout is not None else 0.0,
+                )
             return _xy(self._mark_offset(atom_id, (x, y), kind, search))
 
         return QPointF(
