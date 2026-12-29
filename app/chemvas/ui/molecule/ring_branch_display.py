@@ -852,6 +852,7 @@ class _RingBranchDisplaySolver:
         self, candidate: _CandidatePivot, resolved: _Positions
     ) -> _Positions | None:
         px, py = self._atom_xy(candidate.pivot_id, resolved)
+        constraints = self._double_bond_constraints(candidate.pivot_id)
         for assignments in self._candidate_assignments(candidate):
             cand_positions: _Positions = {}
             for branch, target_angle in assignments:
@@ -874,22 +875,24 @@ class _RingBranchDisplaySolver:
                         px + dx * cos_d - dy * sin_d,
                         py + dx * sin_d + dy * cos_d,
                     )
-            if self._keeps_double_bond_geometry(
-                candidate.pivot_id, cand_positions, resolved
-            ) and self._placement_is_safe(candidate, cand_positions, resolved):
+            trial = ChainMap(cand_positions, resolved)
+            if any(
+                self._double_bond_side(candidate.pivot_id, other_id, trial) != stored
+                for other_id, stored in constraints
+            ):
+                continue
+            if self._placement_is_safe(candidate, cand_positions, trial):
                 return cand_positions
         return None
 
-    def _keeps_double_bond_geometry(
-        self, pivot_id: int, cand_positions: _Positions, resolved: _Positions
-    ) -> bool:
-        """Whether E/Z at the pivot's double bonds reads as in the stored drawing.
+    def _double_bond_constraints(self, pivot_id: int) -> list[tuple[int, int]]:
+        """Collect the stored E/Z constraints shared by all placements at this pivot.
 
         A branch turned about its pivot can cross the axis of a ring double
         bond, or carry an exocyclic double bond to the other side of the ring.
         Geometry that the stored drawing leaves open may change.
         """
-        shown = ChainMap(cand_positions, resolved)
+        constraints = []
         for other_id, bond_id in self._full_adj[pivot_id]:
             bond = self.model.bonds[bond_id]
             if (
@@ -900,9 +903,9 @@ class _RingBranchDisplaySolver:
             ):
                 continue
             stored = self._double_bond_side(pivot_id, other_id, {})
-            if stored and stored != self._double_bond_side(pivot_id, other_id, shown):
-                return False
-        return True
+            if stored:
+                constraints.append((other_id, stored))
+        return constraints
 
     def _has_equal_leaves(self, end_id: int, far_id: int) -> bool:
         """Whether a double-bond end holds two equal terminal atoms, as in C(CH3)2."""
@@ -1033,9 +1036,8 @@ class _RingBranchDisplaySolver:
         self,
         candidate: _CandidatePivot,
         cand_positions: _Positions,
-        resolved: _Positions,
+        trial: Mapping[int, _Point],
     ) -> bool:
-        trial = ChainMap(cand_positions, resolved)
         bonds = {bid for branch in candidate.inward_branches for bid in branch.bonds}
         moved = self._obstacles([*cand_positions, candidate.pivot_id], bonds, trial)
         local = _ObstacleGrid(self.grid.size, self.bond_line_width)
