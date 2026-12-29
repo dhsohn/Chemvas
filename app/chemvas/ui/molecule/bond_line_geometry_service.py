@@ -615,9 +615,11 @@ class BondLineGeometryService:
         labels. Keep the established minimum of three items, including a fully
         clipped stem; in-place gesture updates deliberately retain their count.
         """
-        (start_x, start_y, end_x, end_y), _ = self._stereo_stem(
-            a_id, b_id, x1, y1, x2, y2
-        )
+        stem, _ = self._stereo_stem(a_id, b_id, x1, y1, x2, y2)
+        return self._hash_count_for_stem(stem)
+
+    def _hash_count_for_stem(self, stem: tuple[float, float, float, float]) -> int:
+        start_x, start_y, end_x, end_y = stem
         length = math.hypot(end_x - start_x, end_y - start_y)
         return max(3, int(length / max(self.context.renderer.hash_spacing(), 1e-6)))
 
@@ -627,11 +629,13 @@ class BondLineGeometryService:
         y1: float,
         x2: float,
         y2: float,
-        count: int,
+        count: int | None,
         a_id: int | None = None,
         b_id: int | None = None,
     ) -> list[tuple[float, float, float, float]]:
         stem, width = self._stereo_stem(a_id, b_id, x1, y1, x2, y2)
+        if count is None:
+            count = self._hash_count_for_stem(stem)
         return hash_segments_from_segment(
             stem,
             count=count,

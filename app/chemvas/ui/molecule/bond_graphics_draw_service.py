@@ -264,8 +264,7 @@ class BondGraphicsDrawService:
         a_id: int | None = None,
         b_id: int | None = None,
     ):
-        count = self.renderer.hash_topology_count(x1, y1, x2, y2, a_id, b_id)
-        segments = self.renderer.hash_segments(x1, y1, x2, y2, count, a_id, b_id)
+        segments = self.renderer.hash_segments(x1, y1, x2, y2, None, a_id, b_id)
         return [self._line_item(*segment) for segment in segments]
 
 

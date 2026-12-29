@@ -525,9 +525,12 @@ class BondRendererUnitTest(unittest.TestCase):
             self.canvas.render_context.geometry,
             "trim_line_for_labels",
             side_effect=trim,
-        ):
+        ) as clip:
             self.renderer.add_bond_graphics(0)
+            clip.assert_called_once()
+            clip.reset_mock()
             drawn = self.renderer.draw_hash_bond(0.0, 0.0, 40.0, 0.0, 0, 1)
+            clip.assert_called_once()
 
         # The actual 18-unit stem calls for four strokes at spacing 4,
         # not eight strokes selected from the 32-unit centerline-only span.

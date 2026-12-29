@@ -151,11 +151,7 @@ class BondGeometryPlanService:
         *,
         topology_count: int | None,
     ) -> tuple[BondPrimitive, ...]:
-        if topology_count is None:
-            topology_count = self.renderer.hash_topology_count(
-                a.x, a.y, b.x, b.y, bond.a, bond.b
-            )
-        elif topology_count < 3:
+        if topology_count is not None and topology_count < 3:
             raise ValueError("hash bond graphics topology requires at least 3 items")
         segments = self.renderer.hash_segments(
             a.x,

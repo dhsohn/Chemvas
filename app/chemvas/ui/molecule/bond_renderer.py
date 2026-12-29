@@ -161,7 +161,7 @@ class BondRenderer:
         y1: float,
         x2: float,
         y2: float,
-        count: int,
+        count: int | None,
         a_id: int | None = None,
         b_id: int | None = None,
     ) -> list[tuple[float, float, float, float]]:
