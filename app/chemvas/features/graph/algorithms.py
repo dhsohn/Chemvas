@@ -365,14 +365,15 @@ def preferred_rotation_side_for_bond_policy(
     bond_length_px: float | None = None,
     allow_fallback: bool,
 ) -> set[int] | None:
-    component = comp_a | comp_b
-    selected_in_component = set(selected_atom_ids) & component
-    is_partial_selection = 0 < len(selected_in_component) < len(component)
-    effective_selected = selected_in_component - {bond.a, bond.b}
-    selected_in_a = effective_selected & comp_a
-    selected_in_b = effective_selected & comp_b
-    overlap_a = selected_in_component & comp_a
-    overlap_b = selected_in_component & comp_b
+    overlap_a = selected_atom_ids & comp_a
+    overlap_b = selected_atom_ids & comp_b
+    # The union is fully selected exactly when both sides are fully selected.
+    is_partial_selection = bool(overlap_a or overlap_b) and (
+        len(overlap_a) < len(comp_a) or len(overlap_b) < len(comp_b)
+    )
+    endpoints = {bond.a, bond.b}
+    selected_in_a = len(overlap_a) - len(overlap_a & endpoints)
+    selected_in_b = len(overlap_b) - len(overlap_b & endpoints)
     dist_a = None
     dist_b = None
     if is_partial_selection:
@@ -388,8 +389,8 @@ def preferred_rotation_side_for_bond_policy(
         coverage_b = len(overlap_b) / max(1, len(comp_b))
         if abs(coverage_a - coverage_b) > 1e-9:
             return comp_a if coverage_a > coverage_b else comp_b
-        if len(selected_in_a) != len(selected_in_b):
-            return comp_a if len(selected_in_a) > len(selected_in_b) else comp_b
+        if selected_in_a != selected_in_b:
+            return comp_a if selected_in_a > selected_in_b else comp_b
         if len(overlap_a) != len(overlap_b):
             return comp_a if len(overlap_a) > len(overlap_b) else comp_b
     elif not selected_in_a and not selected_in_b:

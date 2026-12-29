@@ -100,3 +100,19 @@ def test_axis_from_rotation_hint_policy_validates_rotatable_component_and_side()
         bond_component_atoms=lambda bond_id: {1, 2, 3},
         preferred_rotation_side_for_bond=lambda *args, **kwargs: {2, 3},
     ) == (4, {2, 3})
+
+
+def test_rotation_prioritizes_non_axis_atoms_and_ignores_remote_selection():
+    bond = SimpleNamespace(a=1, b=2)
+    left = {1, 3}
+    right = {2, 4, 5, 6}
+
+    def choose(selected):
+        return preferred_rotation_side_for_bond_policy(
+            bond, left, right, selected, atom_a=None, atom_b=None, allow_fallback=False
+        )
+
+    assert choose({1, 4, 99}) is right
+    assert choose({1, 2, 99}) is left
+    assert choose(left | right | {99}) is None
+    assert choose({99}) is None
