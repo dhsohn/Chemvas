@@ -6,13 +6,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import AMBIGUOUS_ELEMENT_LABELS, ATOM_ALIAS_DEFINITIONS
-from chemvas.domain.document import Bond, MoleculeModel, bond_pair_key
+from chemvas.domain.document import Atom, Bond, MoleculeModel, bond_pair_key
 from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ELEMENT_SYMBOLS
 from chemvas.domain.points import point_bounds
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 _ELEMENTS = frozenset(ELEMENT_SYMBOLS)
 
@@ -133,19 +133,19 @@ def write_molfile(
     invert the scaling in ``fit_molfile_model``. The default keeps MDL units.
     """
     bonds = _export_bonds(model)
-    atom_ids = sorted(model.atoms)
     index_by_id = {
-        atom_id: position for position, atom_id in enumerate(atom_ids, start=1)
+        atom_id: position
+        for position, atom_id in enumerate(sorted(model.atoms), start=1)
     }
-    _reject_non_element_labels(model, atom_ids)
+    atoms = [model.atoms[atom_id] for atom_id in index_by_id]
+    _reject_non_element_labels(atoms)
     scale = _coordinate_scale(model, bonds, fallback_bond_length)
-    center_x, center_y = _coordinate_center(model, atom_ids)
+    center_x, center_y = _coordinate_center(atoms)
     annotations = atom_annotations or {}
 
     lines: list[str] = [title, "  Chemvas", ""]
-    lines.append(f"{len(atom_ids):>3}{len(bonds):>3}  0  0  0  0  0  0  0  0999 V2000")
-    for atom_id in atom_ids:
-        atom = model.atoms[atom_id]
+    lines.append(f"{len(atoms):>3}{len(bonds):>3}  0  0  0  0  0  0  0  0999 V2000")
+    for atom in atoms:
         # Canvas y grows downward; MDL y grows upward, so negate it.
         lines.append(
             _atom_line(
@@ -200,8 +200,8 @@ def _export_bonds(model: MoleculeModel) -> list[Bond]:
     return bonds
 
 
-def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) -> None:
-    labels = {model.atoms[atom_id].element for atom_id in atom_ids}
+def _reject_non_element_labels(atoms: Iterable[Atom]) -> None:
+    labels = {atom.element for atom in atoms}
     # The canvas has no element binding to distinguish a generic aryl label
     # from argon. A V2000 atom block would always assign atomic number 18.
     if ambiguous := labels & AMBIGUOUS_ELEMENT_LABELS:
@@ -262,10 +262,7 @@ def _coordinate_scale(
     return scale
 
 
-def _coordinate_center(
-    model: MoleculeModel, atom_ids: Sequence[int]
-) -> tuple[float, float]:
-    atoms = (model.atoms[atom_id] for atom_id in atom_ids)
+def _coordinate_center(atoms: Iterable[Atom]) -> tuple[float, float]:
     bounds = point_bounds((atom.x, atom.y) for atom in atoms)
     if bounds is None:
         return (0.0, 0.0)
@@ -470,7 +467,9 @@ def fit_molfile_model(
         model, model.bonds, fallback=_TARGET_BOND_LENGTH, require_finite=False
     )
     scale = bond_length / average
-    center_x, center_y = _coordinate_center(model, atom_ids)
+    center_x, center_y = _coordinate_center(
+        model.atoms[atom_id] for atom_id in atom_ids
+    )
     for atom in model.atoms.values():
         atom.x = (atom.x - center_x) * scale + center[0]
         atom.y = (atom.y - center_y) * scale + center[1]
