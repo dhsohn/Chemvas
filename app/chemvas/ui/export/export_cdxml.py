@@ -19,7 +19,7 @@ from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from dataclasses import dataclass
 from functools import cache, cached_property
-from itertools import combinations
+from itertools import combinations, pairwise
 from types import MappingProxyType
 from typing import TYPE_CHECKING
 
@@ -1700,6 +1700,11 @@ def _check_fragment_pair_interleave(
     frag_items: dict[int, list[QGraphicsItem]],
     painted_bounds: Callable[[QGraphicsItem], QRectF],
 ) -> None:
+    # Disjoint rank intervals need no pair checks. Keep the original order
+    # below so overlapping fragments still report the same first error.
+    if all(a[1] <= b[0] for a, b in pairwise(sorted(frag_ranges))):
+        return
+
     @cache
     def bounds(component: int) -> tuple[list[QRectF], _Rect]:
         rects = [painted_bounds(item) for item in frag_items[component]]
