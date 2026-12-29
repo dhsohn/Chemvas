@@ -5,6 +5,7 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from dataclasses import dataclass
+from itertools import groupby
 from typing import Any
 
 from chemvas.domain.document.cdxml_source import parse_native_xml
@@ -77,12 +78,12 @@ def _coalesced_runs(
     runs: list[tuple[str, str, float, int]],
 ) -> tuple[tuple[str, str, float, int], ...]:
     """Join same-style neighbours so formula rules see what one run would hold."""
-    merged: list[tuple[str, str, float, int]] = []
-    for text, family, size, face in runs:
-        if merged and merged[-1][1:] == (family, size, face):
-            text = merged.pop()[0] + text
-        merged.append((text, family, size, face))
-    return tuple(merged)
+    if len(runs) < 2:
+        return tuple(runs)
+    return tuple(
+        ("".join(run[0] for run in group), family, size, face)
+        for (family, size, face), group in groupby(runs, key=lambda run: run[1:])
+    )
 
 
 @dataclass(frozen=True)
