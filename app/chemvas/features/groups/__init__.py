@@ -13,7 +13,6 @@ from chemvas.domain.document.groups import SceneGroup
 from chemvas.domain.document.schema import VALID_ARROW_KINDS
 from chemvas.features.graph import (
     adjacency_for_bonds,
-    connected_components_for_nodes,
     reachable_from,
 )
 
@@ -170,31 +169,40 @@ def grouping_plan(
     """
     if not atom_ids and not item_ids:
         return None
-    # A persistent group owns whole molecules; a group of partial molecules
-    # would stretch bonds to ungrouped atoms when dragged.
-    adjacency = adjacency_for_bonds(bonds)
-    atom_ids = reachable_from(atom_ids, adjacency)
-    overlapping = group_ids_for_members(groups, atom_ids, item_ids)
-    if (
-        not overlapping
-        and len(connected_components_for_nodes(atom_ids, adjacency)) + len(item_ids) < 2
-    ):
-        raise ValueError(GROUP_SIZE_MESSAGE)
-    merged_atom_ids = set(atom_ids)
+    # Annotation selections only need the graph if an absorbed group
+    # introduces atoms. The bond iterable may be single-use.
+    adjacency = adjacency_for_bonds(bonds) if atom_ids else None
+    merged_atom_ids = (
+        reachable_from(atom_ids, adjacency) if adjacency is not None else set()
+    )
+    overlapping = group_ids_for_members(groups, merged_atom_ids, item_ids)
+    if not overlapping:
+        if adjacency is None and len(item_ids) < 2:
+            raise ValueError(GROUP_SIZE_MESSAGE)
+        if adjacency is not None and not item_ids:
+            # A single connected molecule counts as just one object.
+            first = next(iter(atom_ids))
+            if atom_ids <= reachable_from({first}, adjacency):
+                raise ValueError(GROUP_SIZE_MESSAGE)
     merged_items = list(item_ids)
     seen_items = set(merged_items)
     absorbed_ids: set[int] = set()
     # Older documents may hold partial-molecule groups; absorbing one also
     # absorbs groups its remaining molecule atoms reach.
     while remaining := overlapping - absorbed_ids:
+        added_atoms: set[int] = set()
         for group_id in sorted(remaining):
             for member in groups[group_id].item_ids:
                 if member not in seen_items:
                     seen_items.add(member)
                     merged_items.append(member)
-            merged_atom_ids |= groups[group_id].atom_ids
+            added_atoms.update(groups[group_id].atom_ids)
         absorbed_ids |= remaining
-        merged_atom_ids = reachable_from(merged_atom_ids, adjacency)
+        added_atoms.difference_update(merged_atom_ids)
+        if added_atoms:
+            if adjacency is None:
+                adjacency = adjacency_for_bonds(bonds)
+            merged_atom_ids.update(reachable_from(added_atoms, adjacency))
         overlapping = group_ids_for_members(groups, merged_atom_ids, merged_items)
     if len(overlapping) == 1:
         existing = groups[next(iter(overlapping))]
