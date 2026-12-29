@@ -14,7 +14,7 @@ from chemvas.features.cdxml_standard_depiction import (
     hydroxyl_label,
 )
 from chemvas.features.document_composition import MAX_ELECTRONIC_MARKS_PER_ATOM
-from chemvas.features.insertion import annotation_mark_direction, annotation_mark_kinds
+from chemvas.features.insertion import AnnotationMarkPlacement
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -79,6 +79,7 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
         inspection_marks.append(mark)
 
     annotations = document_annotations({**state, "marks": inspection_marks}, model)
+    placement = AnnotationMarkPlacement(model)
     extra = []
     labels = {}
     stored = state["model"]["atoms"]
@@ -136,8 +137,7 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
             )
         if sum(map(abs, missing.values())) > MAX_ELECTRONIC_MARKS_PER_ATOM:
             raise ValueError(f"Too many native electronic marks on atom {native}.")
-        for index, kind in enumerate(annotation_mark_kinds(missing)):
-            dx, dy = annotation_mark_direction(index, model=model, atom_id=atom_id)
+        for kind, (dx, dy) in placement.marks_for_atom(atom_id, missing):
             extra.append(
                 {
                     "atom_id": atom_id,

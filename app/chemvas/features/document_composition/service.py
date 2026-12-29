@@ -43,10 +43,7 @@ from chemvas.domain.document.schema import (
 from chemvas.domain.document.state_validation import validate_settings_state
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.annotations import sanitize_note_html
-from chemvas.features.insertion import (
-    annotation_mark_direction,
-    annotation_mark_kinds,
-)
+from chemvas.features.insertion import AnnotationMarkPlacement
 from chemvas.features.rendering import incompatible_bond_style_reason
 from chemvas.features.smiles_depiction import (
     DrawnAtom,
@@ -1054,12 +1051,12 @@ def _annotation_marks(
     mark_distance: float,
 ) -> list[dict[str, object]]:
     marks: list[dict[str, object]] = []
+    placement = AnnotationMarkPlacement(model)
     for atom_id, annotation in sorted(annotations.items()):
         atom = model.atoms[atom_id]
-        for mark_index, kind in enumerate(annotation_mark_kinds(annotation)):
-            direction_x, direction_y = annotation_mark_direction(
-                mark_index, model=model, atom_id=atom_id
-            )
+        for kind, (direction_x, direction_y) in placement.marks_for_atom(
+            atom_id, annotation
+        ):
             dx = direction_x * mark_distance
             dy = direction_y * mark_distance
             marks.append(

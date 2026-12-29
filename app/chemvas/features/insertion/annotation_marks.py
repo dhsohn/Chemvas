@@ -1,13 +1,15 @@
 from __future__ import annotations
 
 import math
+from functools import cached_property
+from itertools import cycle, islice
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document.marks import normalized_atom_annotation
 from chemvas.features.graph import find_rings
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Iterator, Mapping
 
     from chemvas.domain.document import Atom, MoleculeModel
 
@@ -46,24 +48,111 @@ def _inside_ring(x: float, y: float, ring: list[Atom]) -> bool:
 
 
 def _directions_into_rings(
-    model: MoleculeModel, atom_id: int, candidates: list[Point2D]
+    model: MoleculeModel, atom_id: int, rings: list[list[int]]
 ) -> set[Point2D]:
     """Test a short step in each direction against the incident ring outlines."""
     atom = model.atoms[atom_id]
     inside = set()
-    for ids in find_rings(model.bonds):
-        if atom_id not in ids:
-            continue
+    for ids in rings:
         ring = [model.atoms[corner] for corner in ids]
         # Another corner may lie on the atom itself.
         distances = (math.hypot(c.x - atom.x, c.y - atom.y) for c in ring)
         near = min((d for d in distances if d > 1e-9), default=0.0)
-        for dx, dy in candidates:
+        for dx, dy in _DIRECTIONS:
             x = atom.x + dx * near * 0.01
             y = atom.y + dy * near * 0.01
             if _inside_ring(x, y, ring):
                 inside.add((dx, dy))
     return inside
+
+
+_ROOT_TWO = math.sqrt(2.0)
+_DIRECTIONS = (
+    (1.0, -1.0),
+    (-1.0, -1.0),
+    (1.0, 1.0),
+    (-1.0, 1.0),
+    (0.0, -_ROOT_TWO),
+    (0.0, _ROOT_TWO),
+    (_ROOT_TWO, 0.0),
+    (-_ROOT_TWO, 0.0),
+)
+
+
+class AnnotationMarkPlacement:
+    """Share ring discovery within one placement pass over an unchanged model."""
+
+    def __init__(self, model: MoleculeModel) -> None:
+        self._model = model
+
+    @cached_property
+    def _rings_by_atom(self) -> dict[int, list[list[int]]]:
+        rings: dict[int, list[list[int]]] = {}
+        for ring in find_rings(self._model.bonds):
+            for corner in ring:
+                rings.setdefault(corner, []).append(ring)
+        return rings
+
+    def marks_for_atom(
+        self, atom_id: int, annotation: Mapping[str, int]
+    ) -> Iterator[tuple[str, Point2D]]:
+        directions = cycle(self._directions(atom_id))
+        for kind in annotation_mark_kinds(annotation):
+            yield kind, next(directions)
+
+    def _directions(self, atom_id: int) -> Iterator[Point2D]:
+        model = self._model
+        candidates = list(_DIRECTIONS)
+        atom = model.atoms[atom_id]
+        occupied = []
+        for bond in model.bonds:
+            if bond is None or atom_id not in (bond.a, bond.b):
+                continue
+            neighbor = model.atoms.get(bond.b if bond.a == atom_id else bond.a)
+            if neighbor is None:
+                continue
+            dx, dy = neighbor.x - atom.x, neighbor.y - atom.y
+            length = math.hypot(dx, dy)
+            if length > 0.0:
+                occupied.append((dx / length, dy / length))
+        inside = (
+            _directions_into_rings(model, atom_id, self._rings_by_atom.get(atom_id, []))
+            if occupied
+            else set()
+        )
+
+        def clearance(direction: Point2D) -> float:
+            # Maximizing angular separation is equivalent to minimizing the
+            # largest dot product. Round only the comparison for stable ties.
+            return round(
+                min(
+                    (
+                        1.0 - (direction[0] * x + direction[1] * y) / _ROOT_TWO
+                        for x, y in occupied
+                    ),
+                    default=2.0,
+                ),
+                12,
+            )
+
+        selected = candidates[0]
+        while candidates:
+            outside = [item for item in candidates if item not in inside]
+            best_room: float | None = None
+            for direction in outside or candidates:
+                room = clearance(direction)
+                threshold = (
+                    _SUPERSCRIPT_ROOM if direction == (1.0, -1.0) else _OPEN_ROOM
+                )
+                if outside and room >= threshold:
+                    selected = direction
+                    break
+                if best_room is None or room > best_room:
+                    selected = direction
+                    best_room = room
+            candidates.remove(selected)
+            occupied.append((selected[0] / _ROOT_TWO, selected[1] / _ROOT_TWO))
+            yield selected
 
 
 def annotation_mark_direction(
@@ -81,64 +170,12 @@ def annotation_mark_direction(
     All directions retain the old diagonal's length so headless composition
     and label-aware desktop placement use the same angular choice.
     """
-    root_two = math.sqrt(2.0)
-    candidates = [
-        (1.0, -1.0),
-        (-1.0, -1.0),
-        (1.0, 1.0),
-        (-1.0, 1.0),
-        (0.0, -root_two),
-        (0.0, root_two),
-        (root_two, 0.0),
-        (-root_two, 0.0),
-    ]
-    atom = model.atoms[atom_id]
-    occupied = []
-    for bond in model.bonds:
-        if bond is None or atom_id not in (bond.a, bond.b):
-            continue
-        neighbor = model.atoms.get(bond.b if bond.a == atom_id else bond.a)
-        if neighbor is None:
-            continue
-        dx, dy = neighbor.x - atom.x, neighbor.y - atom.y
-        length = math.hypot(dx, dy)
-        if length > 0.0:
-            occupied.append((dx / length, dy / length))
-    inside = _directions_into_rings(model, atom_id, candidates) if occupied else set()
-
-    def clearance(direction: Point2D) -> float:
-        # Maximizing angular separation is equivalent to minimizing the
-        # largest dot product. Round only the comparison for stable ties.
-        return round(
-            min(
-                (
-                    1.0 - (direction[0] * x + direction[1] * y) / root_two
-                    for x, y in occupied
-                ),
-                default=2.0,
-            ),
-            12,
-        )
-
-    selected = candidates[0]
-    for _ in range(index % len(candidates) + 1):
-        outside = [item for item in candidates if item not in inside]
-        best_room: float | None = None
-        for direction in outside or candidates:
-            room = clearance(direction)
-            threshold = _SUPERSCRIPT_ROOM if direction == (1.0, -1.0) else _OPEN_ROOM
-            if outside and room >= threshold:
-                selected = direction
-                break
-            if best_room is None or room > best_room:
-                selected = direction
-                best_room = room
-        candidates.remove(selected)
-        occupied.append((selected[0] / root_two, selected[1] / root_two))
-    return selected
+    directions = AnnotationMarkPlacement(model)._directions(atom_id)
+    return next(islice(directions, index % len(_DIRECTIONS), None))
 
 
 __all__ = [
+    "AnnotationMarkPlacement",
     "annotation_mark_direction",
     "annotation_mark_kinds",
     "normalized_atom_annotation",

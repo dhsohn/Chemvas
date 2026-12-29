@@ -40,8 +40,7 @@ from chemvas.features.export import (
     suffix_for_format,
 )
 from chemvas.features.insertion import (
-    annotation_mark_direction,
-    annotation_mark_kinds,
+    AnnotationMarkPlacement,
     normalized_atom_annotation,
 )
 from chemvas.features.session import request_snapshot
@@ -171,15 +170,15 @@ def _annotation_mark_states(model: MoleculeModel) -> list[dict[str, object]]:
     data on the next export.
     """
     marks: list[dict[str, object]] = []
+    placement = AnnotationMarkPlacement(model)
     for atom_id in sorted(model.atom_annotations):
         atom = model.atoms.get(atom_id)
         if atom is None:
             continue
         annotation = normalized_atom_annotation(model.atom_annotations[atom_id])
-        for index, kind in enumerate(annotation_mark_kinds(annotation)):
-            direction_x, direction_y = annotation_mark_direction(
-                index, model=model, atom_id=atom_id
-            )
+        for kind, (direction_x, direction_y) in placement.marks_for_atom(
+            atom_id, annotation
+        ):
             marks.append(
                 {
                     "kind": kind,

@@ -1,6 +1,7 @@
 """Structure and template insertion planning."""
 
 from .annotation_marks import (
+    AnnotationMarkPlacement,
     annotation_mark_direction,
     annotation_mark_kinds,
     normalized_atom_annotation,
@@ -35,6 +36,7 @@ from .template_request import MAX_TEMPLATE_POSITION, parse_template_request
 
 __all__ = [
     "MAX_TEMPLATE_POSITION",
+    "AnnotationMarkPlacement",
     "Point2D",
     "TemplateInsertPlan",
     "TemplateInsertRequest",
