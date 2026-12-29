@@ -2,6 +2,10 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from collections.abc import Iterator
 
 Point2D = tuple[float, float]
 
@@ -16,6 +20,10 @@ class DotRow:
         return self.origin[0] + self.step[0] * (index + 0.5), self.origin[
             1
         ] + self.step[1] * (index + 0.5)
+
+    def centers(self) -> Iterator[Point2D]:
+        for index in range(self.count):
+            yield self.center(index)
 
     def touches(self, box: tuple[float, float, float, float], radius: float) -> bool:
         # Distance to a rectangle is convex along the row. Search the discrete
@@ -67,7 +75,7 @@ def dotted_bond_dot_centers(
         end_trim=end_trim,
         target_spacing=target_spacing,
     )
-    return [row.center(i) for i in range(row.count)]
+    return list(row.centers())
 
 
 def dotted_row(

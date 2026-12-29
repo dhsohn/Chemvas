@@ -1062,7 +1062,7 @@ class BondRendererUnitTest(unittest.TestCase):
         self.assertFalse(geometry._has_dotted_junction(0, 1))
         self.assertTrue(geometry._has_dotted_junction(0, None))
         full, _ = geometry.dotted_bond_dots(0, 0, 20, 0, 0, 1)
-        self.assertGreater(trimmed[0][0], full[0][0])
+        self.assertGreater(next(trimmed)[0], next(full)[0])
 
         zero_length_path = self.renderer.dotted_bond_path(1.0, 2.0, 1.0, 2.0)
         self.assertFalse(zero_length_path.isEmpty())

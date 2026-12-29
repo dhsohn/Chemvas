@@ -14,8 +14,8 @@ from chemvas.features.rendering import (
     DOUBLE_STYLE_DEFAULT,
     LineSegment,
     base_plain_double_style_for_dotted_variant,
-    dotted_bond_dot_centers,
     dotted_radius,
+    dotted_row,
     dotted_spacing,
     dotted_trim,
     double_position_for_style,
@@ -32,6 +32,8 @@ from chemvas.features.rendering import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from PyQt6.QtCore import QPointF
 
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
@@ -64,16 +66,16 @@ class BondLineGeometryService:
         y2: float,
         a_id: int | None = None,
         b_id: int | None = None,
-    ) -> tuple[list[tuple[float, float]], float]:
+    ) -> tuple[Iterator[tuple[float, float]], float]:
         """Dot centres plus the radius to draw each of them at."""
         radius = dotted_radius(self.context.renderer.bond_line_width())
         # Label trimming can consume the entire visible segment. Keep the
         # path primitive, but do not turn its collapsed span into a painted dot.
         if x1 == x2 and y1 == y2 and (a_id is not None or b_id is not None):
-            return [], radius
+            return iter(()), radius
         interval = self.context.renderer.hash_spacing()
         trim = dotted_trim(interval, radius)
-        centers = dotted_bond_dot_centers(
+        row = dotted_row(
             x1,
             y1,
             x2,
@@ -82,7 +84,7 @@ class BondLineGeometryService:
             end_trim=trim if self._has_dotted_junction(b_id, a_id) else 0.0,
             target_spacing=dotted_spacing(interval, radius),
         )
-        return centers, radius
+        return row.centers(), radius
 
     def parallel_bond_segments(
         self,
