@@ -158,3 +158,18 @@ def test_plan_checks_role_coverage_and_reactivity(fault, message):
             role["role"] = "spectator"
     with pytest.raises(ValueError, match=message):
         validate_calculation_plan(_document_state(), plan)
+
+
+@pytest.mark.parametrize("atom_id", [0, 2, 5, 99, True])
+def test_plan_rejects_duplicate_or_unavailable_reactant_atom(atom_id):
+    plan = _plan()
+    plan["steps"][0]["atom_correspondence"][1]["reactant_atom_id"] = atom_id  # type: ignore[index]
+    with pytest.raises(ValueError, match="invalid atom correspondence"):
+        validate_calculation_plan(_document_state(), plan)
+
+
+def test_plan_permits_an_empty_atom_mapping():
+    plan = _plan()
+    plan["steps"][0]["atom_correspondence"] = []  # type: ignore[index]
+    parsed = validate_calculation_plan(_document_state(), plan)
+    assert parsed.steps[0].atom_correspondence == ()

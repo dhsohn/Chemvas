@@ -119,7 +119,7 @@ def calculation_plan_from_state(
     # Both graph components and validated member IDs are sorted unique tuples.
     components = set(connected_atom_components(atom_ids, bond_pairs))
     states = _parse_states(value.get("states"), components)
-    steps = _parse_steps(value.get("steps"), states, atom_ids)
+    steps = _parse_steps(value.get("steps"), states)
     referenced_state_ids = {
         endpoint.state_id
         for step in steps
@@ -206,7 +206,6 @@ def _parse_members(
 def _parse_steps(
     value: object,
     states: Mapping[str, CalculationState],
-    atom_ids: Collection[int],
 ) -> list[CalculationStep]:
     if not isinstance(value, list) or not value:
         raise ValueError("A calculation plan must contain at least one step.")
@@ -242,7 +241,6 @@ def _parse_steps(
             raw_step.get("atom_correspondence"),
             reactant_state=states[reactant.state_id],
             product_state=states[product.state_id],
-            atom_ids=atom_ids,
             step_id=step_id,
         )
         steps.append(
@@ -329,15 +327,16 @@ def _parse_correspondence(
     *,
     reactant_state: CalculationState,
     product_state: CalculationState,
-    atom_ids: Collection[int],
     step_id: str,
 ) -> list[CalculationAtomCorrespondence]:
     if not isinstance(value, list):
         raise ValueError(f"Step {step_id} atom correspondence must be a list.")
-    reactant_included = _included_atom_ids(reactant_state)
-    product_included = _included_atom_ids(product_state)
-    seen_reactant: set[int] = set()
-    seen_product: set[int] = set()
+    if not value:
+        return []
+    # Members already reference complete components of the document. Each
+    # included atom can participate at most once on its side of this step.
+    remaining_reactants = _included_atom_ids(reactant_state)
+    remaining_products = _included_atom_ids(product_state)
     entries: list[CalculationAtomCorrespondence] = []
     for raw_entry in value:
         if not isinstance(raw_entry, Mapping) or set(raw_entry) != {
@@ -350,16 +349,12 @@ def _parse_correspondence(
         if (
             type(reactant_atom_id) is not int
             or type(product_atom_id) is not int
-            or reactant_atom_id not in atom_ids
-            or product_atom_id not in atom_ids
-            or reactant_atom_id not in reactant_included
-            or product_atom_id not in product_included
-            or reactant_atom_id in seen_reactant
-            or product_atom_id in seen_product
+            or reactant_atom_id not in remaining_reactants
+            or product_atom_id not in remaining_products
         ):
             raise ValueError(f"Step {step_id} has an invalid atom correspondence.")
-        seen_reactant.add(reactant_atom_id)
-        seen_product.add(product_atom_id)
+        remaining_reactants.remove(reactant_atom_id)
+        remaining_products.remove(product_atom_id)
         entries.append(
             CalculationAtomCorrespondence(
                 reactant_atom_id=reactant_atom_id,
