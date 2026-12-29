@@ -121,16 +121,12 @@ def serialize_model_state_with_warnings(
         "bonds": bonds,
         "next_atom_id": max(int(model.next_atom_id), max(atoms, default=-1) + 1),
     }
-    atom_annotations = _serialized_atom_annotations(
+    atom_annotations, stale_count = _serialized_atom_annotations(
         model.atom_annotations, atoms.keys()
     )
     if atom_annotations:
         state["atom_annotations"] = atom_annotations
-    _record_atom_annotation_serialization_repairs(
-        warning_counts,
-        model.atom_annotations,
-        atoms.keys(),
-    )
+    warning_counts["atom_annotations"] = stale_count
     return state, _model_serialization_warnings(warning_counts)
 
 
@@ -164,17 +160,36 @@ def _record_bond_serialization_repairs(
         warning_counts["bond_colors"] = warning_counts.get("bond_colors", 0) + 1
 
 
-def _record_atom_annotation_serialization_repairs(
-    warning_counts: dict[str, int],
-    raw_annotations: Mapping[int, Mapping[str, int]],
+def _serialized_atom_annotations(
+    atom_annotations: Mapping[int, Mapping[str, int]],
     live_atom_ids: Collection[int],
-) -> None:
-    live_atom_id_set = set(live_atom_ids)
-    for atom_id, annotation in raw_annotations.items():
-        if atom_id not in live_atom_id_set and _normalized_atom_annotation(annotation):
-            warning_counts["atom_annotations"] = (
-                warning_counts.get("atom_annotations", 0) + 1
-            )
+) -> tuple[dict[int, dict[str, int]], int]:
+    serialized: dict[int, dict[str, int]] = {}
+    stale_count = 0
+    for atom_id, annotation in atom_annotations.items():
+        normalized = _normalized_atom_annotation(annotation)
+        if not normalized:
+            continue
+        if atom_id in live_atom_ids:
+            serialized[atom_id] = normalized
+        else:
+            stale_count += 1
+    return serialized, stale_count
+
+
+def _normalized_atom_annotation(
+    annotation: Mapping[str, object] | None,
+) -> dict[str, int]:
+    if not isinstance(annotation, Mapping):
+        return {}
+    normalized: dict[str, int] = {}
+    formal_charge = annotation.get("formal_charge")
+    if type(formal_charge) is int and formal_charge:
+        normalized["formal_charge"] = formal_charge
+    radical_electrons = annotation.get("radical_electrons")
+    if type(radical_electrons) is int and radical_electrons > 0:
+        normalized["radical_electrons"] = radical_electrons
+    return normalized
 
 
 def _model_serialization_warnings(warning_counts: Mapping[str, int]) -> list[str]:
@@ -682,43 +697,3 @@ def _extract_wrapped_document_state(payload: Mapping[str, object]) -> StateDict:
             )
     _validate_document_state(state, version)
     return state
-
-
-# --- Shared field validators -------------------------------------------------
-# The document snapshot loader and the clipboard-paste loader enforce the same
-# structural rules. Each rule lives exactly once below, parameterized by the
-# per-boundary error message (and id validator, where the encodings differ),
-# so the two trust boundaries cannot silently drift apart.
-
-
-# --- document snapshot validation -------------------------------------------------
-
-
-def _serialized_atom_annotations(
-    atom_annotations: Mapping[int, Mapping[str, int]],
-    atom_ids: Collection[int],
-) -> dict[int, dict[str, int]]:
-    serialized: dict[int, dict[str, int]] = {}
-    atom_id_set = set(atom_ids)
-    for atom_id, annotation in atom_annotations.items():
-        if atom_id not in atom_id_set:
-            continue
-        normalized = _normalized_atom_annotation(annotation)
-        if normalized:
-            serialized[atom_id] = normalized
-    return serialized
-
-
-def _normalized_atom_annotation(
-    annotation: Mapping[str, object] | None,
-) -> dict[str, int]:
-    if not isinstance(annotation, Mapping):
-        return {}
-    normalized: dict[str, int] = {}
-    formal_charge = annotation.get("formal_charge")
-    if type(formal_charge) is int and formal_charge:
-        normalized["formal_charge"] = formal_charge
-    radical_electrons = annotation.get("radical_electrons")
-    if type(radical_electrons) is int and radical_electrons > 0:
-        normalized["radical_electrons"] = radical_electrons
-    return normalized

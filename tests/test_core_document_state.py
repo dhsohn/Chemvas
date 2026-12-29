@@ -207,6 +207,23 @@ class DocumentStateTest(unittest.TestCase):
         self.assertIn("1 stale atom annotation was omitted.", warnings)
         self.assertEqual(warnings.count("1 stale atom annotation was omitted."), 1)
 
+    def test_serialization_counts_only_stale_annotations_with_effective_values(self):
+        model = MoleculeModel(
+            atoms={1: Atom("O", 0.0, 0.0)},
+            atom_annotations={
+                1: {"formal_charge": -1},
+                2: {"formal_charge": 0},
+                3: {"radical_electrons": -1},
+                4: {"formal_charge": 1, "radical_electrons": 1},
+                5: {"radical_electrons": 2},
+            },
+        )
+
+        state, warnings = serialize_model_state_with_warnings(model)
+
+        self.assertEqual(state["atom_annotations"], {1: {"formal_charge": -1}})
+        self.assertEqual(warnings, ["2 stale atom annotations were omitted."])
+
     def test_deserialize_model_state_rebuilds_model(self) -> None:
         model = deserialize_model_state(
             {
