@@ -13,7 +13,7 @@ from chemvas.ui.scene.mark_item_access import mark_selection_radius_for
 from chemvas.ui.scene.mark_ownership import (
     DISTANT_MARK_COLOR,
     MARK_OWNER_GUIDANCE,
-    mark_is_distant_for,
+    mark_is_distant_at,
 )
 from chemvas.ui.scene.scene_group_operations import selected_group_rects_for
 from chemvas.ui.scene.scene_item_access import (
@@ -195,7 +195,8 @@ class SelectionOutlineService:
                 outline.moveBy(dx, dy)
 
     def _update_mark_owner_overlay(self, outline, mark) -> None:
-        atom_id = (mark.data(1) or {}).get("atom_id")
+        data = mark.data(1) or {}
+        atom_id = data.get("atom_id")
         if not isinstance(atom_id, int):
             return
         atom = self.canvas.model.atom_for_id(atom_id)
@@ -204,14 +205,13 @@ class SelectionOutlineService:
         path = QPainterPath()
         path.addEllipse(selection_indicator_rect_for_atom_for(self.canvas, atom_id))
         path.moveTo(atom.x, atom.y)
-        path.lineTo(
-            self.canvas.services.scene_decoration_build_service.mark_center(mark)
-        )
+        center = self.canvas.services.scene_decoration_build_service.mark_center(mark)
+        path.lineTo(center)
         outline.setPath(path)
         outline.setPos(0, 0)
         color = (
             QColor(DISTANT_MARK_COLOR)
-            if mark_is_distant_for(self.canvas, mark)
+            if mark_is_distant_at(self.canvas, data, center)
             else self.canvas.runtime_state.selection_state.color
         )
         pen = selection_outline_pen(color)
