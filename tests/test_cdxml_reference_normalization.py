@@ -315,3 +315,19 @@ def test_artwork_inventory_requires_matching_geometry_and_payload(tag, field, va
     b.find(".//" + tag).set(field, value[:-1] + "9")
     with pytest.raises(ValueError, match=tag):
         _validate(a, b)
+
+
+@pytest.mark.parametrize(
+    "points, error",
+    [
+        ("", "invalid curve points"),
+        ("bad 0 1", "invalid curve points"),
+        ("bad 1", "numeric"),
+        ("nan 0", "finite"),
+    ],
+)
+def test_matching_curve_coordinates_still_require_valid_pairs(points, error):
+    source, _ = _scene()
+    ET.SubElement(source.find("page"), "curve", id="600", CurvePoints=points)
+    with pytest.raises(ValueError, match=error):
+        _validate(source, deepcopy(source))

@@ -24,11 +24,20 @@ COORDINATE_TOLERANCE_PT = 0.02
 
 
 def numbers(value: str, count: int, *, context: str = "consumer") -> tuple[float, ...]:
+    return number_fields(value.split(), count, context=context)
+
+
+def number_fields(
+    fields: list[str], count: int | None = None, *, context: str = "consumer"
+) -> tuple[float, ...]:
+    """Parse finite coordinates, optionally enforcing a fixed field count."""
     try:
-        result = tuple(map(float, value.split()))
+        result = tuple(map(float, fields))
     except ValueError as exc:
         raise ValueError(f"CDXML {context} geometry must be numeric") from exc
-    if len(result) != count or not all(math.isfinite(n) for n in result):
+    if (count is not None and len(result) != count) or not all(
+        map(math.isfinite, result)
+    ):
         raise ValueError(f"CDXML {context} geometry must be finite")
     return result
 

@@ -18,6 +18,7 @@ from .cdxml_consumer_scene import (
     _compare_points,
     _same_color,
     _Scene,
+    number_fields,
     numbers,
 )
 
@@ -179,6 +180,13 @@ def validate_order(
             validate_relative_order(old_line, old_fill, new_line, new_fill)
 
 
+def _curve_coordinates(raw: str) -> tuple[float, ...]:
+    fields = raw.split()
+    if not fields or len(fields) % 2:
+        raise ValueError("CDXML consumer reference has invalid curve points")
+    return number_fields(fields)
+
+
 def validate_artwork(
     source: _Scene, x: ET.Element, measured: _Scene, y: ET.Element
 ) -> None:
@@ -212,12 +220,13 @@ def validate_artwork(
     separate = {"id", "color", "bgcolor"}
     if x.tag == "curve":
         separate.update({"CurvePoints", "LineWidth"})
-        count = len(x.get("CurvePoints", "").split())
-        if not count or count % 2:
-            raise ValueError("CDXML consumer reference has invalid curve points")
-        _compare_points(
-            x.attrib["CurvePoints"], y.get("CurvePoints", ""), count, "curve geometry"
-        )
+        raw = x.get("CurvePoints", "")
+        original = _curve_coordinates(raw)
+        measured_points = y.get("CurvePoints", "")
+        if raw != measured_points:
+            _compare_coordinates(
+                original, numbers(measured_points, len(original)), "curve geometry"
+            )
         if "LineWidth" in x.attrib or "LineWidth" in y.attrib:
             _compare_points(
                 source.inherited(x, "LineWidth", ""),

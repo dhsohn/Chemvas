@@ -28,7 +28,7 @@ from .cdxml_bond_geometry import (
     bold_joins,
     iter_painted_bond,
 )
-from .cdxml_consumer_scene import _Scene, numbers
+from .cdxml_consumer_scene import _Scene, number_fields, numbers
 from .cdxml_paint_order import polygon_overlaps_box, stroke_overlaps_box
 from .cdxml_text_geometry import TextGeometry
 
@@ -211,8 +211,7 @@ def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
         if obj.tag == "arrow":
             yield from _artwork(scene, obj)
         elif obj.tag == "curve" and obj.get("CurvePoints"):
-            raw = obj.attrib["CurvePoints"]
-            points = numbers(raw, len(raw.split()))
+            points = number_fields(obj.attrib["CurvePoints"].split())
             xs, ys = points[::2], points[1::2]
             pad = _stroke_width(scene, obj) / 2
             yield Obstacle(
