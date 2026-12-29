@@ -64,19 +64,6 @@ def _has_ancestor(
     return False
 
 
-def _is_under(
-    element: ET.Element,
-    ancestor: ET.Element,
-    parents: Mapping[ET.Element, ET.Element],
-) -> bool:
-    current = parents.get(element)
-    while current is not None:
-        if current is ancestor:
-            return True
-        current = parents.get(current)
-    return False
-
-
 def _inherited(
     element: ET.Element,
     key: str,
@@ -107,51 +94,37 @@ def _mapped_members(
     group: ET.Element,
     *,
     parents: Mapping[ET.Element, ET.Element],
-    node_ids: Mapping[str, int],
-    bindings: Mapping[str, list[str | None]],
-    by_id: Mapping[str | None, ET.Element],
+    atom_refs: Mapping[ET.Element, list[int]],
+    item_refs: Mapping[ET.Element, list[tuple[int, int]]],
 ) -> dict[str, Any] | None:
     """Editor group record for ``group``, or None when it must stay XML-only."""
-    if any(child is not group for child in group.iter("group")):
-        return None
-
     atoms: list[int] = []
-    claimed: set[ET.Element] = set()
-    for atom_native_id, atom_index in node_ids.items():
-        element = by_id.get(atom_native_id)
-        if element is None or not _is_under(element, group, parents):
-            continue
-        atoms.append(atom_index)
-        claimed.add(element)
-    atoms.sort()
-
-    items: list[list[str | int]] = []
-    for collection in _ITEM_COLLECTIONS:
-        for index, item_native_id in enumerate(bindings.get(collection, [])):
-            if item_native_id is None:
-                continue
-            element = by_id.get(item_native_id)
-            if element is None or not _is_under(element, group, parents):
-                continue
-            items.append([collection, index])
-            claimed.add(element)
-
+    items: list[tuple[int, int]] = []
     for element in group.iter():
-        if element is group or element.tag in _STRUCTURAL_TAGS:
+        if element is group:
             continue
+        atoms.extend(atom_refs.get(element, ()))
+        items.extend(item_refs.get(element, ()))
+        if element.tag in _STRUCTURAL_TAGS:
+            continue
+        claimed = element in atom_refs or element in item_refs
         if element.tag == "n":
-            if not _has_ancestor(element, "n", parents) and element not in claimed:
+            if not _has_ancestor(element, "n", parents) and not claimed:
                 return None
             continue
         if element.tag in _PROJECTED_ITEM_TAGS:
-            if _visible_item_element(element, parents) and element not in claimed:
+            if _visible_item_element(element, parents) and not claimed:
                 return None
             continue
         return None
 
     if len(atoms) + len(items) < 2:
         return None
-    return {"atoms": atoms, "items": items}
+    # Editor order follows the binding collections, independent of XML order.
+    return {
+        "atoms": sorted(atoms),
+        "items": [[_ITEM_COLLECTIONS[kind], index] for kind, index in sorted(items)],
+    }
 
 
 def native_group_records(
@@ -163,6 +136,21 @@ def native_group_records(
     by_id: Mapping[str | None, ET.Element],
 ) -> list[tuple[str, dict[str, Any]]]:
     """Native ID and disjoint editor group of each qualifying page-level group."""
+    if not any(group.get("id") for group in page.findall("group")):
+        return []
+
+    # Resolve each binding once, including aliases for the same XML element.
+    atom_refs: dict[ET.Element, list[int]] = {}
+    for native, atom_index in node_ids.items():
+        element = by_id.get(native)
+        if element is not None:
+            atom_refs.setdefault(element, []).append(atom_index)
+    item_refs: dict[ET.Element, list[tuple[int, int]]] = {}
+    for kind, collection in enumerate(_ITEM_COLLECTIONS):
+        for index, binding in enumerate(bindings.get(collection, [])):
+            if binding is not None and (element := by_id.get(binding)) is not None:
+                item_refs.setdefault(element, []).append((kind, index))
+
     records: list[tuple[str, dict[str, Any]]] = []
     seen_atoms: set[int] = set()
     seen_items: set[tuple[str, int]] = set()
@@ -173,17 +161,16 @@ def native_group_records(
         mapped = _mapped_members(
             child,
             parents=parents,
-            node_ids=node_ids,
-            bindings=bindings,
-            by_id=by_id,
+            atom_refs=atom_refs,
+            item_refs=item_refs,
         )
         if mapped is None:
             continue
-        item_refs = {(str(kind), int(index)) for kind, index in mapped["items"]}
-        if seen_atoms.intersection(mapped["atoms"]) or seen_items & item_refs:
+        mapped_items = {(str(kind), int(index)) for kind, index in mapped["items"]}
+        if seen_atoms.intersection(mapped["atoms"]) or seen_items & mapped_items:
             continue
         seen_atoms.update(mapped["atoms"])
-        seen_items.update(item_refs)
+        seen_items.update(mapped_items)
         records.append((native_id, mapped))
     return records
 
