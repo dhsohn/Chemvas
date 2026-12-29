@@ -419,6 +419,7 @@ def test_crash_restore_round_trips_unsaved_work(tmp_path, monkeypatch):
     # Deferred release: the source dir is only scheduled, not yet gone (the
     # caller releases it after re-snapshotting the recovered work).
     assert list(result.release) == ["prev"]
+    assert restored.recovery_key == f"prev/{result.release['prev'][0]}"
     assert (root / "prev").exists()
 
 
@@ -459,6 +460,7 @@ def test_legacy_v1_dirty_snapshot_is_recovered_without_an_owner_sidecar(
     assert result.recovered_unsaved == 1
     assert result.release == {"legacy": ("doc-legacy.json",)}
     assert len(result.docs) == 1
+    assert result.docs[0].recovery_key == "legacy/doc-legacy.json"
     assert result.docs[0].display_name == "Legacy Canvas"
     assert result.docs[0].state is not None
     assert result.docs[0].state["notes"][0]["text"] == "legacy-dirty"

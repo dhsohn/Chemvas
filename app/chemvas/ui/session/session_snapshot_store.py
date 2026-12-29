@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -737,20 +737,19 @@ class SessionSnapshotStore:
 
         for session_id in recoverable:
             manifest, _ = sessions[session_id]
+            session_dir = self._root / session_id
             recovered: list[str] = []
             failed = False
             for entry in entries_to_restore(manifest):
-                restored = self._restore_entry(self._root / session_id, entry)
+                restored = self._restore_entry(session_dir, entry)
                 if restored is None or entry.snapshot is None:
                     failed = True
                     result.warnings.append(
                         f"Could not recover unsaved edits for {entry.display_name}. "
-                        f"Recovery files have been kept in {self._root / session_id}."
+                        f"Recovery files have been kept in {session_dir}."
                     )
                     continue
-                result.docs.append(
-                    replace(restored, recovery_key=f"{session_id}/{entry.snapshot}")
-                )
+                result.docs.append(restored)
                 result.recovered_unsaved += 1
                 recovered.append(entry.snapshot)
             # Defer deletion: the caller releases these only after the documents
@@ -881,24 +880,26 @@ class SessionSnapshotStore:
             if entry.file_path and is_saved_document_path(entry.file_path)
             else None
         )
-        if entry.snapshot:
-            snapshot = session_dir / entry.snapshot
-            if (
-                Path(entry.snapshot).name != entry.snapshot
-                or "\\" in entry.snapshot
-                or snapshot.is_symlink()
-            ):
-                return None
-            state = self._read_state(snapshot)
-            if state is not None:
-                return RestoredDoc(
-                    state=state,
-                    file_path=file_path,
-                    display_name=entry.display_name,
-                    dirty=entry.dirty,
-                    protected_import_source_path=entry.protected_import_source_path,
-                )
-        return None
+        if not entry.snapshot:
+            return None
+        snapshot = session_dir / entry.snapshot
+        if (
+            Path(entry.snapshot).name != entry.snapshot
+            or "\\" in entry.snapshot
+            or snapshot.is_symlink()
+        ):
+            return None
+        state = self._read_state(snapshot)
+        if state is None:
+            return None
+        return RestoredDoc(
+            state=state,
+            file_path=file_path,
+            display_name=entry.display_name,
+            dirty=entry.dirty,
+            protected_import_source_path=entry.protected_import_source_path,
+            recovery_key=f"{session_dir.name}/{entry.snapshot}",
+        )
 
     def _read_state(self, path: Path) -> dict | None:
         # Same narrowing as _read_manifest: a missing or unreadable file raises
