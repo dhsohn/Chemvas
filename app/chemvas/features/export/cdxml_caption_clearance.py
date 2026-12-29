@@ -122,10 +122,14 @@ def _bond_obstacles(pieces: Iterator[BondStroke | BondFill]) -> Iterator[Obstacl
             )
 
 
-def _stroke_width(scene: _Scene, item: ET.Element) -> float:
+def _stroke_width(
+    scene: _Scene, item: ET.Element, line_width: float | None = None
+) -> float:
     flags = int(item.get("CurveType", "0")) if item.tag == "curve" else 0
     if bold_graphic(item, curve_flags=flags):
         return numbers(scene.inherited(item, "BoldWidth", "2"), 1)[0]
+    if line_width is not None:
+        return line_width
     return numbers(scene.inherited(item, "LineWidth", "0.6"), 1)[0]
 
 
@@ -138,7 +142,7 @@ def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
         return x, y
 
     width = numbers(scene.inherited(obj, "LineWidth", "0.6"), 1)[0]
-    stroke = _stroke_width(scene, obj)
+    stroke = _stroke_width(scene, obj, width)
     if obj.tag == "arrow":
         paths = arrow_paths(obj, width, metric, point3)
     else:
