@@ -244,6 +244,22 @@ def test_requested_width_preserves_a_fitting_layout_and_refuses_impossible_outpu
     assert not tiny.exists()
 
 
+def test_partial_packing_uses_the_available_ink_width():
+    from chemvas.features.reaction_assembly.layout import compute_placements
+    from chemvas.features.reaction_assembly.packing import packed_body_origins
+    from chemvas.features.reaction_assembly.validate import validate_normalized_reaction
+
+    reaction = validate_normalized_reaction(ET.fromstring(_normalized_input()))
+    placements = compute_placements(reaction)
+    default, full_width = packed_body_origins(reaction, placements, max_width_pt=200)
+    packed, width = packed_body_origins(reaction, placements, max_width_pt=160)
+
+    assert width == pytest.approx(154, abs=2e-6)
+    assert width < full_width
+    assert packed[0] == default[0]
+    assert packed[-1] < default[-1]
+
+
 def test_packing_reserves_diagonal_clearance() -> None:
     from chemvas.features.reaction_assembly.contours import ContourBand
     from chemvas.features.reaction_assembly.packing import _minimum_origin

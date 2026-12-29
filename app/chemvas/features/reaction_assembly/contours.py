@@ -16,6 +16,7 @@ from chemvas.features.reaction_assembly.geometry import (
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Sequence
 
 Rect = tuple[float, float, float, float]
 READABLE_CLEARANCE_PT = 4.0
@@ -156,7 +157,7 @@ def arrow_contour_bands_in_placement_coords(*, width: float) -> list[ContourBand
     return [ContourBand(-2.0, 2.0, 0.0, width)]
 
 
-def painted_horizontal_extent(bands: list[ContourBand]) -> tuple[float, float]:
+def painted_horizontal_extent(bands: Sequence[ContourBand]) -> tuple[float, float]:
     if not bands:
         return 0.0, 0.0
     return min(band.left for band in bands), max(band.right for band in bands)

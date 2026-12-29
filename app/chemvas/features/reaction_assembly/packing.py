@@ -112,20 +112,6 @@ def _minimum_origin(
     return required
 
 
-def _world_bands_for_origins(
-    groups: list[_BodyGroup], origins: list[float]
-) -> list[ContourBand]:
-    world: list[ContourBand] = []
-    for group, origin in zip(groups, origins, strict=True):
-        world.extend(band.shifted(dx=origin) for band in group.local_bands)
-    return world
-
-
-def _painted_width_for_origins(groups: list[_BodyGroup], origins: list[float]) -> float:
-    left, right = painted_horizontal_extent(_world_bands_for_origins(groups, origins))
-    return right - left
-
-
 def _minimum_origins(
     groups: list[_BodyGroup], default_origins: list[float]
 ) -> list[float]:
@@ -157,11 +143,27 @@ def packed_body_origins(
     groups = _body_groups(reaction, placements)
     by_element = _placement_index(placements)
     default_origins = [by_element[group.anchor].x for group in groups]
-    default_width = _painted_width_for_origins(groups, default_origins)
+
+    # Horizontal translation preserves each group's local extremes. Empty
+    # groups have no ink and must not extend the row to their anchor.
+    extents = [
+        (index, *painted_horizontal_extent(group.local_bands))
+        for index, group in enumerate(groups)
+        if group.local_bands
+    ]
+
+    def painted_width_at(origins: list[float]) -> float:
+        if not extents:
+            return 0.0
+        left = min(x + origins[i] for i, x, _ in extents)
+        right = max(x + origins[i] for i, _, x in extents)
+        return right - left
+
+    default_width = painted_width_at(default_origins)
     if default_width <= ink_budget + 1e-6:
         return default_origins, default_width
     minimum_origins = _minimum_origins(groups, default_origins)
-    minimum_width = _painted_width_for_origins(groups, minimum_origins)
+    minimum_width = painted_width_at(minimum_origins)
     if minimum_width > ink_budget + 1e-6:
         raise ValueError(
             f"reaction row needs an estimated {minimum_width + 6:.3f} pt with export margins, exceeding "
@@ -175,7 +177,7 @@ def packed_body_origins(
             default + mid * (minimum - default)
             for default, minimum in zip(default_origins, minimum_origins, strict=True)
         ]
-        if _painted_width_for_origins(groups, trial) <= ink_budget + 1e-6:
+        if painted_width_at(trial) <= ink_budget + 1e-6:
             high = mid
         else:
             low = mid
@@ -183,7 +185,7 @@ def packed_body_origins(
         default + high * (minimum - default)
         for default, minimum in zip(default_origins, minimum_origins, strict=True)
     ]
-    painted_width = _painted_width_for_origins(groups, origins)
+    painted_width = painted_width_at(origins)
     return origins, painted_width
 
 
