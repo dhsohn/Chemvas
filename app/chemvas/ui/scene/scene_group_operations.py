@@ -288,7 +288,7 @@ def group_selection_targets_for(canvas, targets: list) -> list:
 
 
 def _group_has_scene_members(canvas, group) -> bool:
-    if group.atom_ids & set(canvas.model.atoms):
+    if any(atom_id in canvas.model.atoms for atom_id in group.atom_ids):
         return True
     return any(
         member.data(0) != "note" for member in group_projections(canvas, group.item_ids)
@@ -348,13 +348,12 @@ def selected_group_rects_for(canvas) -> list:
                 group_ids.add(group_id)
     if not group_ids:
         return []
-    live_atom_ids = set(canvas.model.atoms)
     pad = canvas.renderer.style.bond_length_px * GROUP_BOX_PADDING_RATIO
     rects = []
     for group_id in sorted(group_ids):
         group = state.groups[group_id]
         rect = None
-        for atom_id in group.atom_ids & live_atom_ids:
+        for atom_id in group.atom_ids:
             atom_rect = selection_indicator_rect_for_atom_for(canvas, atom_id)
             if atom_rect is None:
                 continue

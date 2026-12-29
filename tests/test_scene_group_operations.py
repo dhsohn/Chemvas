@@ -470,6 +470,21 @@ class SceneGroupOperationsTest(unittest.TestCase):
             canvas.selection_controller.update_selection_outline.call_count, 2
         )
 
+    def test_group_bounds_only_read_member_atoms(self) -> None:
+        class IndexedAtoms(dict):
+            def __iter__(self):
+                raise AssertionError("group bounds scanned the entire document")
+
+        canvas = _Canvas()
+        atom_id, _ = _add_atom(canvas, selected=True)
+        _add_atom(canvas, 1000.0, 0.0)
+        register_group_for(canvas, {atom_id, 999}, [])
+        canvas.model.atoms = IndexedAtoms(canvas.model.atoms)
+
+        (rect,) = selected_group_rects_for(canvas)
+        self.assertTrue(rect.contains(0.0, 0.0))
+        self.assertFalse(rect.contains(1000.0, 0.0))
+
     def test_selected_group_rects_cover_all_group_members(self) -> None:
         canvas = _Canvas()
         atom_a, item_a = _add_atom(canvas, 0.0, 0.0, selected=True)
