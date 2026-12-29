@@ -61,8 +61,7 @@ def overlapping_bounds(paths: Sequence[QPainterPath]) -> Iterator[tuple[int, int
     Bounding boxes only cull impossible intersections; glyph holes and dashed
     gaps still go through the caller's exact painted-path intersection.
     """
-    if len(paths) > MAX_COLLISION_PATHS:
-        raise layout_limit(f"layout path-count limit of {MAX_COLLISION_PATHS}")
+    _check_path_count(len(paths))
     total = 0
     bounds = []
     for path in paths:
@@ -74,6 +73,22 @@ def overlapping_bounds(paths: Sequence[QPainterPath]) -> Iterator[tuple[int, int
             )
         bounds.append(rect)
 
+    indices = [i for i, path in enumerate(paths) if not path.isEmpty()]
+    yield from _search(bounds, indices)
+
+
+def _check_path_count(count: int) -> None:
+    if count > MAX_COLLISION_PATHS:
+        raise layout_limit(f"layout path-count limit of {MAX_COLLISION_PATHS}")
+
+
+def overlapping_validated_bounds(bounds: Sequence[QRectF]) -> Iterator[tuple[int, int]]:
+    """Search prevalidated nonempty paths after enforcing the total element budget."""
+    _check_path_count(len(bounds))
+    yield from _search(bounds, list(range(len(bounds))))
+
+
+def _search(bounds: Sequence[QRectF], indices: list[int]) -> Iterator[tuple[int, int]]:
     def build(indices: list[int]) -> _Node:
         box = QRectF(bounds[indices[0]])
         for index in indices[1:]:
@@ -90,7 +105,6 @@ def overlapping_bounds(paths: Sequence[QPainterPath]) -> Iterator[tuple[int, int
         middle = len(indices) // 2
         return _Node(box, left=build(indices[:middle]), right=build(indices[middle:]))
 
-    indices = [i for i, path in enumerate(paths) if not path.isEmpty()]
     if not indices:
         return
     root = build(indices)

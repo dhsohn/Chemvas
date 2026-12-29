@@ -1557,3 +1557,16 @@ def test_perspective_projection_is_exempt_from_bond_lengths():
         coords = canvas.render_context.state.atom_coords_3d_state.atom_coords_3d
         coords[3] = (0.0, 0.0, 10.0)
         assert check_canvas_layout(canvas)["counts"]["uneven-bond-length"] == 0
+
+
+def test_prevalidated_collision_entries_still_enforce_path_count(monkeypatch):
+    from chemvas.ui.export import layout_spatial
+
+    scene = QGraphicsScene()
+    notes = [QGraphicsTextItem("A"), QGraphicsTextItem("B")]
+    for note in notes:
+        scene.addItem(note)
+    canvas = _canvas(notes=notes, shapes=[], sheet=QRectF(-100, -100, 500, 500))
+    monkeypatch.setattr(layout_spatial, "MAX_COLLISION_PATHS", 1)
+    with pytest.raises(ValueError, match="layout path-count limit of 1"):
+        check_canvas_layout(canvas)

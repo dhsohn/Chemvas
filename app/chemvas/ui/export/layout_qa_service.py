@@ -40,7 +40,7 @@ from chemvas.ui.export.layout_spatial import (
     MAX_LAYOUT_WORK_UNITS,
     MAX_TOTAL_PATH_ELEMENTS,
     layout_limit,
-    overlapping_bounds,
+    overlapping_validated_bounds,
     validate_path,
 )
 from chemvas.ui.scene.scene_item_access import item_is_unavailable_for_scene_operation
@@ -96,7 +96,9 @@ def check_scene_layout(
     candidates = []
     elements = 0
     complexity = 0
-    for left, right in overlapping_bounds([entry.path for entry in entries]):
+    for left, right in overlapping_validated_bounds(
+        [entry.bounds for entry in entries]
+    ):
         rule = _collision_rule(entries[left], entries[right], model)
         if rule is None:
             continue
@@ -128,6 +130,7 @@ class _CollisionEntry:
     ref: dict[str, object]
     path: QPainterPath
     element_count: int
+    bounds: QRectF
 
 
 def _collision_entries(
@@ -138,14 +141,14 @@ def _collision_entries(
 
     def add(ref: dict[str, object], path: QPainterPath) -> None:
         nonlocal total_elements
-        count, _ = validate_path(path)
+        count, bounds = validate_path(path)
         total_elements += count
         if total_elements > MAX_TOTAL_PATH_ELEMENTS:
             raise layout_limit(
                 f"layout total-path limit of {MAX_TOTAL_PATH_ELEMENTS} elements"
             )
         if not path.isEmpty():
-            entries.append(_CollisionEntry(ref, path, count))
+            entries.append(_CollisionEntry(ref, path, count, bounds))
 
     for atom_id, item in sorted(context.state.atom_graphics_state.atom_items.items()):
         if item.isVisible() and item.effectiveOpacity() > 0.0:
