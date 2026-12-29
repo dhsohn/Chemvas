@@ -116,10 +116,14 @@ _Pair = tuple[int, int, _Terminal | None, _Terminal | None]
 
 
 def _within_gap(
-    path_a: QPainterPath, rect_a: QRectF, glyph_b: _Glyph, delta_b: QPointF
+    path_a: QPainterPath,
+    rect_a: QRectF,
+    glyph_b: _Glyph,
+    delta_b: QPointF,
+    rect_b: QRectF,
 ) -> bool:
     gap = glyph_b.gap
-    padded = glyph_b.rect_shifted(delta_b).adjusted(-gap, -gap, gap, gap)
+    padded = rect_b.adjusted(-gap, -gap, gap, gap)
     if not rect_a.intersects(padded):
         return False
     if path_a.intersects(glyph_b.path_shifted(delta_b)):
@@ -465,9 +469,11 @@ class _TerminalLabelCollisionSolver:
             og = self._glyph(other_id)
             od = self._delta(other_id, positions)
             other_rect = og.rect_shifted(od)
-            if other_rect.isEmpty() or not _within_gap(cand_path, cand_rect, og, od):
+            if other_rect.isEmpty() or not _within_gap(
+                cand_path, cand_rect, og, od, other_rect
+            ):
                 continue
-            if not _within_gap(gu.path, gu.rect, og, _ZERO_POINT):
+            if not _within_gap(gu.path, gu.rect, og, _ZERO_POINT, og.rect):
                 return True
             if QLineF(cand_rect.center(), other_rect.center()).length() < (
                 QLineF(gu.rect.center(), og.rect.center()).length() - 1e-6
@@ -581,7 +587,9 @@ class _TerminalLabelCollisionSolver:
         moved_v = self._apply_rotation(term_v, angles[1], trial)
         gu, gv = self._glyph(u), self._glyph(v)
         du, dv = self._delta(u, trial), self._delta(v, trial)
-        cleared = not _within_gap(gu.path_shifted(du), gu.rect_shifted(du), gv, dv)
+        cleared = not _within_gap(
+            gu.path_shifted(du), gu.rect_shifted(du), gv, dv, gv.rect_shifted(dv)
+        )
         for term, moved_pt, delta, other_id in (
             (term_u, moved_u, du, v),
             (term_v, moved_v, dv, u),
