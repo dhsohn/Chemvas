@@ -247,10 +247,37 @@ def _plan_align_y(
     )
 
 
+@dataclass(frozen=True)
+class _Connector:
+    bounds: QRectF
+    axis: float
+
+
+def _measure_connector(
+    reference: tuple[str, int], items: dict[str, list[Any]], source: dict[str, Any]
+) -> _Connector:
+    kind, index = reference
+    item = items[kind][index]
+    bounds = (
+        note_paint_scene_path(item).boundingRect()
+        if kind == "notes"
+        else content_bounds(export_item_closure([item]))
+    )
+    if bounds is None or bounds.isEmpty():
+        raise ValueError(f"row connector {kind} {index} has no visible geometry")
+    # A plus sign is centered on its ink. Arrow labels may extend off the shaft.
+    axis = (
+        bounds.center().y()
+        if kind == "notes"
+        else float(source["arrows"][index]["start"][1])
+    )
+    return _Connector(bounds, axis)
+
+
 def _line_geometry(
     request: LayoutRequest,
     rows: list[tuple[_Block, ...]],
-    connector_bounds: dict[tuple[str, int], QRectF],
+    connectors: dict[tuple[str, int], _Connector],
 ) -> tuple[
     list[_Line],
     dict[int | str, list[float]],
@@ -271,7 +298,7 @@ def _line_geometry(
                 slices = wrap_layout_row(
                     [block.width for block in blocks],
                     [
-                        connector_bounds[index].width()
+                        connectors[index].bounds.width()
                         for index in row_request.connectors
                     ],
                     gap=request.gap,
@@ -313,7 +340,7 @@ def _line_geometry(
             widths[index] = max(widths[index], block.width)
         for index, arrow_index in enumerate(line.connectors):
             gaps[index] = max(
-                gaps[index], connector_bounds[arrow_index].width() + 2 * request.gap
+                gaps[index], connectors[arrow_index].bounds.width() + 2 * request.gap
             )
     row_widths = {
         count: sum(widths) + sum(slots[count]) for count, widths in columns.items()
@@ -322,7 +349,7 @@ def _line_geometry(
         for line_index, line in enumerate(lines):
             if line.leading_connector is not None:
                 row_widths[line_index] += (
-                    connector_bounds[line.leading_connector].width() + request.gap
+                    connectors[line.leading_connector].bounds.width() + request.gap
                 )
             assert request.max_row_width is not None
             if row_widths[line_index] > request.max_row_width + 1e-6:
@@ -417,30 +444,14 @@ def plan_canvas_layout(
         tuple(_block(geometry, block, items) for block in row.blocks)
         for row in request.rows
     ]
-    connector_bounds: dict[tuple[str, int], QRectF] = {}
-    connector_axes: dict[tuple[str, int], float] = {}
-    for row in request.rows:
-        for reference in row.connectors:
-            kind, index = reference
-            item = items[kind][index]
-            bounds = (
-                note_paint_scene_path(item).boundingRect()
-                if kind == "notes"
-                else content_bounds(export_item_closure([item]))
-            )
-            if bounds is None or bounds.isEmpty():
-                raise ValueError(
-                    f"row connector {kind} {index} has no visible geometry"
-                )
-            connector_bounds[reference] = bounds
-            connector_axes[reference] = (
-                bounds.center().y()
-                if kind == "notes"
-                else float(source["arrows"][index]["start"][1])
-            )
+    connectors = {
+        reference: _measure_connector(reference, items, source)
+        for row in request.rows
+        for reference in row.connectors
+    }
 
     wrapped = request.max_row_width is not None
-    lines, columns, slots, row_widths = _line_geometry(request, rows, connector_bounds)
+    lines, columns, slots, row_widths = _line_geometry(request, rows, connectors)
     total_width = max(row_widths.values())
     # Keep the requested content in its source region, not at the sheet centre.
     # Unassigned annotations do not participate in this anchor and stay put.
@@ -450,8 +461,8 @@ def plan_canvas_layout(
             source_bounds = source_bounds.united(block.bounds)
             for caption in block.captions:
                 source_bounds = source_bounds.united(caption.bounds)
-    for bounds in connector_bounds.values():
-        source_bounds = source_bounds.united(bounds)
+    for connector in connectors.values():
+        source_bounds = source_bounds.united(connector.bounds)
     origin_x, origin_y = source_bounds.left(), source_bounds.top()
     top = origin_y
     atom_moves: list[tuple[LayoutBlock, float, float]] = []
@@ -469,25 +480,18 @@ def plan_canvas_layout(
         line_arrows = line.connectors + (
             (line.leading_connector,) if line.leading_connector is not None else ()
         )
-        for connector_reference in line_arrows:
-            above = max(
-                above,
-                connector_axes[connector_reference]
-                - connector_bounds[connector_reference].top(),
-            )
-            below = max(
-                below,
-                connector_bounds[connector_reference].bottom()
-                - connector_axes[connector_reference],
-            )
+        for reference in line_arrows:
+            connector = connectors[reference]
+            above = max(above, connector.axis - connector.bounds.top())
+            below = max(below, connector.bounds.bottom() - connector.axis)
         axis = top + above
         cursor = origin_x + (0.0 if wrapped else (total_width - row_widths[key]) / 2)
         if line.leading_connector is not None:
             connector_reference = line.leading_connector
-            bounds = connector_bounds[connector_reference]
+            bounds = connectors[connector_reference].bounds
             item_moves[connector_reference] = (
                 origin_x - bounds.left(),
-                axis - connector_axes[connector_reference],
+                axis - connectors[connector_reference].axis,
             )
             cursor = origin_x + bounds.width() + request.gap
         if wrapped:
@@ -538,10 +542,10 @@ def plan_canvas_layout(
             if column < count - 1:
                 if line.connectors:
                     connector_reference = line.connectors[column]
-                    bounds = connector_bounds[connector_reference]
+                    bounds = connectors[connector_reference].bounds
                     item_moves[connector_reference] = (
                         cursor + slots[key][column] / 2 - bounds.center().x(),
-                        axis - connector_axes[connector_reference],
+                        axis - connectors[connector_reference].axis,
                     )
                 cursor += slots[key][column]
 
