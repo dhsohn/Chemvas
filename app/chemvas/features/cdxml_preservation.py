@@ -19,6 +19,7 @@ from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
 from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
+from chemvas.features.cdxml_graphics import ChemistryGeometry
 from chemvas.features.cdxml_reference_policy import REFERENCE_KEYS
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import style_for_recorded_double_position
@@ -230,6 +231,10 @@ class PreservingImporter:
                     next_id += 1
                 bond.set("id", str(next_id))
                 next_id += 1
+
+    @cached_property
+    def chemistry_geometry(self) -> ChemistryGeometry:
+        return ChemistryGeometry(self)
 
     @cached_property
     def minimum_chemistry_z(self) -> float:

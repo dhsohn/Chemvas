@@ -101,7 +101,7 @@ def native_image_z(
             if reader.number(e.get("Z", "0"), e) < reader.minimum_chemistry_z
             else 1.0
         )
-    chemical = _overlapping_chemistry(reader, bounds)
+    chemical = reader.chemistry_geometry.overlapping(bounds)
     if chemical and reader.number(e.get("Z", "0"), e) < min(
         reader.number(node.get("Z", "0"), node) for node in chemical
     ):
@@ -130,71 +130,86 @@ def _segment_in_box(
     return True
 
 
-def _overlapping_chemistry(
-    reader: PreservingImporter, bounds: tuple[float, float, float, float]
-) -> list[ET.Element]:
-    """Conservative native geometry, excluding invisible carbon hit targets.
+_Point = tuple[float, float]
+_Box = tuple[float, float, float, float]
 
-    Bond endpoints outside the graphic can still cross it; conversely a diagonal
-    bond's enclosing rectangle alone does not establish overlap. Text boxes are
-    a conservative guard, not a second font-layout engine. Cached node/bond boxes
-    never replace their authoritative positions/endpoints.
-    """
-    result = []
-    positions = {}
-    for node in reader.nodes:
-        x, y = (reader.number(v, node) for v in node.get("p", "").split())
-        positions[node.get("id")] = (x, y)
-        text = node.find("t")
-        if text is None and node.get("Element", "6") == "6":
-            continue
-        relevant = _segment_in_box((x, y), (x, y), bounds)
-        if text is not None:
-            box = text.get("BoundingBox", "").split()
-            if len(box) == 4:
-                x1, y1, x2, y2 = (reader.number(v, text) for v in box)
-                relevant |= (
-                    max(x1, x2) >= bounds[0]
-                    and min(x1, x2) <= bounds[2]
-                    and max(y1, y2) >= bounds[1]
-                    and min(y1, y2) <= bounds[3]
-                )
-        if relevant:
-            result.append(node)
-    for bond in reader.native_bonds:
 
-        def number(name: str, default: str, element: ET.Element = bond) -> float:
-            return reader.number(reader.inherited(element, name, default), element)
+class ChemistryGeometry:
+    """Native coordinates and stroke widths shared by artwork on one page."""
 
-        try:
-            padding = number("LineWidth", "0.6") / 2
-            display = bond.get("Display", "Solid")
-            if display == "Bold":
-                padding = max(padding, number("BoldWidth", "2") / 2)
-            elif display in {"Wavy", "Hash"}:
-                # The native uncertain-bond painter caps its transverse
-                # displacement at 1.4 scene units, in addition to the stroke.
-                padding += 1.4
-            elif display not in {"Solid", "Dash"}:
-                # Wedges and wedged hashes include the transverse width AND
-                # the outline/hash pen, not just the larger of the two.
-                padding += number("BoldWidth", "2") / 2
-            if bond.get("Order", "1") != "1":
-                padding += bond_line_separation(
-                    bond,
-                    reader.parents,
-                    math.dist(positions[bond.attrib["B"]], positions[bond.attrib["E"]]),
-                )
-        except ValueError:
-            # Invalid stroke metrics are rejected by the native presentation
-            # owner on scene creation. Unknown bounds cannot prove separation.
-            result.append(bond)
-            continue
-        if _segment_in_box(
-            positions[bond.get("B")], positions[bond.get("E")], bounds, padding
-        ):
-            result.append(bond)
-    return result
+    def __init__(self, reader: PreservingImporter) -> None:
+        self.nodes: list[tuple[ET.Element, float, float, _Box | None]] = []
+        self.bonds: list[tuple[ET.Element, _Point, _Point, float | None]] = []
+        positions = {}
+        for node in reader.nodes:
+            x, y = (reader.number(v, node) for v in node.get("p", "").split())
+            positions[node.get("id")] = (x, y)
+            text = node.find("t")
+            if text is None and node.get("Element", "6") == "6":
+                continue
+            label = None
+            if text is not None:
+                box = text.get("BoundingBox", "").split()
+                if len(box) == 4:
+                    x1, y1, x2, y2 = (reader.number(v, text) for v in box)
+                    label = (min(x1, x2), min(y1, y2), max(x1, x2), max(y1, y2))
+            self.nodes.append((node, x, y, label))
+        for bond in reader.native_bonds:
+            a, b = positions[bond.get("B")], positions[bond.get("E")]
+            try:
+                padding = _bond_padding(reader, bond, a, b)
+            except ValueError:
+                # Invalid stroke metrics are rejected on scene creation.
+                # Unknown bounds cannot prove separation.
+                padding = None
+            self.bonds.append((bond, a, b, padding))
+
+    def overlapping(self, bounds: _Box) -> list[ET.Element]:
+        """Keep boundary contact and label boxes, excluding invisible carbon targets."""
+        left, top, right, bottom = bounds
+        result = []
+        for node, x, y, label in self.nodes:
+            if left <= x <= right and top <= y <= bottom:
+                result.append(node)
+            elif label is not None and (
+                label[2] >= left
+                and label[0] <= right
+                and label[3] >= top
+                and label[1] <= bottom
+            ):
+                result.append(node)
+        # A diagonal's bounding box alone does not establish overlap.
+        for bond, a, b, padding in self.bonds:
+            if padding is None or _segment_in_box(a, b, bounds, padding):
+                result.append(bond)
+        return result
+
+
+def _bond_padding(
+    reader: PreservingImporter, bond: ET.Element, a: _Point, b: _Point
+) -> float:
+    def number(name: str, default: str) -> float:
+        return reader.number(reader.inherited(bond, name, default), bond)
+
+    padding = number("LineWidth", "0.6") / 2
+    display = bond.get("Display", "Solid")
+    if display == "Bold":
+        padding = max(padding, number("BoldWidth", "2") / 2)
+    elif display in {"Wavy", "Hash"}:
+        # The native uncertain-bond painter caps its transverse
+        # displacement at 1.4 scene units, in addition to the stroke.
+        padding += 1.4
+    elif display not in {"Solid", "Dash"}:
+        # Wedges and wedged hashes include the transverse width AND
+        # the outline/hash pen, not just the larger of the two.
+        padding += number("BoldWidth", "2") / 2
+    if bond.get("Order", "1") != "1":
+        padding += bond_line_separation(
+            bond,
+            reader.parents,
+            math.dist(a, b),
+        )
+    return padding
 
 
 def embedded_image(reader: Any, e: ET.Element) -> dict[str, object]:

@@ -465,6 +465,18 @@ def test_native_negative_quarter_arc_does_not_draw_three_quarters():
     assert native(state).find(".//arrow").get("AngularSize") == "-90"
 
 
+def test_native_fills_use_their_own_contact_with_a_diagonal_bond():
+    raw = (
+        b'<CDXML><page><fragment><n id="1" p="0 0"/><n id="2" p="80 80"/>'
+        b'<b id="3" B="1" E="2" Z="10"/></fragment>'
+        b'<graphic id="4" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="10 40 20 50"/>'
+        b'<graphic id="5" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="10 10 20 20"/>'
+        b"</page></CDXML>"
+    )
+    state = parse_cdxml_document(raw).state
+    assert [shape["z"] for shape in state["shapes"]] == [1.0, -3.0]
+
+
 def test_native_background_fill_stays_below_bonds():
     raw = (
         NATIVE.replace(b'<n id="4"', b'<n Z="100" id="4"')
