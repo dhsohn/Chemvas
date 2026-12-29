@@ -6,6 +6,7 @@ from typing import Any
 
 from chemvas.domain.document import Bond, MoleculeModel
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY, annotation_totals
+from chemvas.features.selection import selected_atom_ids_with_bond_endpoints
 
 Bounds = tuple[float, float, float, float]
 AtomAnnotations = dict[int, dict[str, int]]
@@ -18,16 +19,7 @@ def expand_atom_ids_for_structure(
     atom_ids: Collection[int],
     bond_ids: Collection[int],
 ) -> set[int]:
-    selected_atoms = set(atom_ids)
-    for bond_id in bond_ids:
-        if not (0 <= bond_id < len(model.bonds)):
-            continue
-        bond = model.bonds[bond_id]
-        if bond is None:
-            continue
-        selected_atoms.add(bond.a)
-        selected_atoms.add(bond.b)
-    return selected_atoms
+    return selected_atom_ids_with_bond_endpoints(atom_ids, bond_ids, bonds=model.bonds)
 
 
 def build_submodel(
