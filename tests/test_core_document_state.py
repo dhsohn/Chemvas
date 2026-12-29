@@ -196,16 +196,20 @@ class DocumentStateTest(unittest.TestCase):
             [{"a": 0, "b": 1, "order": 1, "style": "single", "color": "#000000"}],
         )
         self.assertNotIn("atom_annotations", state)
-        self.assertIn("1 atom label was replaced with carbon.", warnings)
-        self.assertIn("1 atom position was reset to a finite coordinate.", warnings)
-        self.assertIn("1 atom color was reset to black.", warnings)
-        self.assertIn("2 invalid bonds were omitted.", warnings)
-        self.assertIn("1 duplicate bond was omitted.", warnings)
-        self.assertIn("1 bond order was reset.", warnings)
-        self.assertIn("1 bond style was reset.", warnings)
-        self.assertIn("1 bond color was reset to black.", warnings)
-        self.assertIn("1 stale atom annotation was omitted.", warnings)
-        self.assertEqual(warnings.count("1 stale atom annotation was omitted."), 1)
+        self.assertEqual(
+            warnings,
+            [
+                "1 atom label was replaced with carbon.",
+                "1 atom position was reset to a finite coordinate.",
+                "1 atom color was reset to black.",
+                "2 invalid bonds were omitted.",
+                "1 duplicate bond was omitted.",
+                "1 bond order was reset.",
+                "1 bond style was reset.",
+                "1 bond color was reset to black.",
+                "1 stale atom annotation was omitted.",
+            ],
+        )
 
     def test_repairs_are_counted_once_per_position_and_final_bond_order(self):
         model = MoleculeModel(

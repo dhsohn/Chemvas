@@ -156,72 +156,53 @@ def _normalized_atom_annotation(
     return normalized
 
 
-def _model_serialization_warnings(warning_counts: Mapping[str, int]) -> list[str]:
-    warnings: list[str] = []
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_labels", 0),
+# Keep repair messages in display order, regardless of the order of the edits.
+_SERIALIZATION_WARNINGS = (
+    (
+        "atom_labels",
         "1 atom label was replaced with carbon.",
         "{} atom labels were replaced with carbon.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_coordinates", 0),
+    ),
+    (
+        "atom_coordinates",
         "1 atom position was reset to a finite coordinate.",
         "{} atom positions were reset to finite coordinates.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_colors", 0),
+    ),
+    (
+        "atom_colors",
         "1 atom color was reset to black.",
         "{} atom colors were reset to black.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("dropped_bonds", 0),
-        "1 invalid bond was omitted.",
-        "{} invalid bonds were omitted.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("duplicate_bonds", 0),
+    ),
+    ("dropped_bonds", "1 invalid bond was omitted.", "{} invalid bonds were omitted."),
+    (
+        "duplicate_bonds",
         "1 duplicate bond was omitted.",
         "{} duplicate bonds were omitted.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("bond_orders", 0),
-        "1 bond order was reset.",
-        "{} bond orders were reset.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("bond_styles", 0),
-        "1 bond style was reset.",
-        "{} bond styles were reset.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("bond_colors", 0),
+    ),
+    ("bond_orders", "1 bond order was reset.", "{} bond orders were reset."),
+    ("bond_styles", "1 bond style was reset.", "{} bond styles were reset."),
+    (
+        "bond_colors",
         "1 bond color was reset to black.",
         "{} bond colors were reset to black.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_annotations", 0),
+    ),
+    (
+        "atom_annotations",
         "1 stale atom annotation was omitted.",
         "{} stale atom annotations were omitted.",
-    )
+    ),
+)
+
+
+def _model_serialization_warnings(warning_counts: Mapping[str, int]) -> list[str]:
+    warnings: list[str] = []
+    for key, singular, plural in _SERIALIZATION_WARNINGS:
+        count = warning_counts.get(key, 0)
+        if count == 1:
+            warnings.append(singular)
+        elif count > 1:
+            warnings.append(plural.format(count))
     return warnings
-
-
-def _append_count_warning(
-    warnings: list[str], count: int, singular: str, plural: str
-) -> None:
-    if count == 1:
-        warnings.append(singular)
-    elif count > 1:
-        warnings.append(plural.format(count))
 
 
 def _normalize_atom_state(atom_state: StateDict, warning_counts: Counter[str]) -> None:
