@@ -8,7 +8,6 @@ from .cdxml_consumer_scene import (
     COORDINATE_TOLERANCE_PT,
     _compare_points,
     _Scene,
-    numbers,
 )
 
 if TYPE_CHECKING:
@@ -197,8 +196,8 @@ def _validate_bond_spacing(
         if not old and not new:
             continue
         try:
-            a = numbers(old, 1)[0]
-            b = a if old == new else numbers(new, 1)[0]
+            a = source.scalar(old)
+            b = a if old == new else measured.scalar(new)
         except ValueError as exc:
             raise ValueError(
                 "CDXML consumer reference has invalid bond spacing"

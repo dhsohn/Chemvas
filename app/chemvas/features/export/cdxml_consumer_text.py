@@ -10,7 +10,6 @@ from .cdxml_consumer_scene import (
     _same_color,
     _Scene,
     compare_layout_properties,
-    numbers,
 )
 from .cdxml_text_geometry import Sizes, TextGeometry
 
@@ -124,7 +123,7 @@ def _effective_wrap(scene: _Scene, text: ET.Element) -> float | None:
     if not raw:
         return None
     try:
-        value = numbers(raw, 1)[0]
+        value = scene.scalar(raw)
     except ValueError as exc:
         raise ValueError(
             "CDXML consumer reference has an incompatible WordWrapWidth"
