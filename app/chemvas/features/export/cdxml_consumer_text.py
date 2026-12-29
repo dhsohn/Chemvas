@@ -32,7 +32,13 @@ def paired_styles(
     source: _Scene, x: ET.Element, measured: _Scene, y: ET.Element
 ) -> Iterator[tuple[int, RunStyle, RunStyle]]:
     """Split equal text at either document's style boundaries."""
-    left, right = source.style_spans(x), measured.style_spans(y)
+    yield from paired_spans(source.style_spans(x), measured.style_spans(y))
+
+
+def paired_spans[T](
+    left: list[tuple[int, T]], right: list[tuple[int, T]]
+) -> Iterator[tuple[int, T, T]]:
+    """Pair styles by cumulative end offset, yielding each shared interval's length."""
     i = j = start = 0
     while i < len(left) and j < len(right):
         x_end, before = left[i]
