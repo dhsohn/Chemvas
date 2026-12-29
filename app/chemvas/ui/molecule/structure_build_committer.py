@@ -343,6 +343,7 @@ class StructureBuildCommitter:
     ) -> list[int]:
         if merge is None:
             merge = []
+        first_new_id = self.ports.model().next_atom_id
         atom_ids = []
         for idx, point in enumerate(points):
             element = elements[idx] if elements else "C"
@@ -351,6 +352,7 @@ class StructureBuildCommitter:
         bonds_start = self.add_missing_ring_bonds(
             atom_ids,
             resolved_bond_orders,
+            first_new_id=first_new_id,
             bond_exists=lambda a, b: self.bond_id_between(a, b) is not None,
         )
         self.add_ring_fill(points, atom_ids)
@@ -363,15 +365,23 @@ class StructureBuildCommitter:
         atom_ids: list[int],
         orders: list[int],
         *,
+        first_new_id: int,
         bond_exists: Callable[[int, int], bool],
     ) -> int:
         """Append missing edges in ring order and return the graphics range start."""
         start = len(self.ports.model().bonds)
+        seen: set[tuple[int, int]] = set()
         for index, order in enumerate(orders):
             a = atom_ids[index]
             b = atom_ids[(index + 1) % len(atom_ids)]
-            if not bond_exists(a, b):
-                self.add_bond(a, b, order)
+            # Merged vertices can make the same edge occur twice in one ring.
+            pair = bond_pair_key(a, b)
+            if pair in seen:
+                continue
+            seen.add(pair)
+            if a < first_new_id and b < first_new_id and bond_exists(a, b):
+                continue
+            self.add_bond(a, b, order)
         return start
 
     def add_ring_fill(self, points, atom_ids: list[int]):

@@ -89,3 +89,22 @@ def test_ring_preview_preserves_the_order_of_an_existing_closing_edge():
         1,
         2,
     ]
+
+
+def test_ring_build_checks_only_existing_endpoints_and_skips_repeated_edges():
+    committer, model, _calls = _committer()
+    for i in range(3):
+        model.add_atom("C", i, 0)
+    model.add_bond(1, 0, 2)
+    checked = []
+
+    def exists(a, b):
+        checked.append((a, b))
+        return committer.bond_id_between(a, b) is not None
+
+    start = committer.add_missing_ring_bonds(
+        [0, 1, 2, 1], [1, 2, 1, 1], first_new_id=2, bond_exists=exists
+    )
+    assert start == 1
+    assert checked == [(0, 1)]
+    assert [(b.a, b.b, b.order) for b in model.bonds] == [(1, 0, 2), (1, 2, 2)]

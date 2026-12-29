@@ -214,12 +214,16 @@ class StructureBenzeneBuildService:
             return None
         points, merge = placement.points, placement.merge
 
+        first_new_id = self.canvas.model.next_atom_id
         atom_ids: list[int] = []
         for point in points:
             atom_ids.append(add_atom_with_merge(point, "C", merge))
 
         bonds_start = self.committer.add_missing_ring_bonds(
-            atom_ids, placement.bond_orders, bond_exists=bond_exists
+            atom_ids,
+            placement.bond_orders,
+            first_new_id=first_new_id,
+            bond_exists=bond_exists,
         )
 
         factory = (
