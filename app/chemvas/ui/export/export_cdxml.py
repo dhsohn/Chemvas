@@ -1733,27 +1733,31 @@ def _check_fragment_interleaving(
                 if bond is not None and bond.a in atom_to_comp:
                     frag_items.setdefault(atom_to_comp[bond.a], []).append(item)
 
+    # Attach every mark before checking any of them against its siblings.
+    attached_marks: list[tuple[QGraphicsItem, int, int, int]] = []
     for item in export_items:
-        if item.data(0) == "mark" and item.isVisible():
-            owner = item.data(1).get("atom_id")
-            if owner in atom_to_comp:
-                frag_items.setdefault(atom_to_comp[owner], []).append(item)
+        if item.data(0) != "mark" or not item.isVisible():
+            continue
+        metadata = item.data(1)
+        owner = metadata.get("atom_id")
+        mark_comp_idx = atom_to_comp.get(owner)
+        if mark_comp_idx is not None:
+            frag_items.setdefault(mark_comp_idx, []).append(item)
+            sign = 1 if metadata["kind"] == "plus" else -1
+            attached_marks.append((item, owner, mark_comp_idx, sign))
 
+    if not frag_items:
+        return
+
+    export_set = set(export_items)
     charge_ink: dict[QGraphicsItem, QPainterPath] = {}
     # A child objecttag paints with its node in the consumer. Its source rank
     # cannot be retained independently: refuse any overlapping fragment ink,
     # including when the source mark lies outside the fragment's rank range.
-    for item in export_items:
-        if item.data(0) != "mark" or not item.isVisible():
-            continue
-        owner = item.data(1).get("atom_id")
-        mark_comp_idx = atom_to_comp.get(owner)
-        if mark_comp_idx is None:
-            continue
+    for item, owner, mark_comp_idx, sign in attached_marks:
         # Only a matching formal charge has a defined charged atom wrapper.
         # Keep the conservative box guard for independent drawing marks.
         annotation = model.atom_annotation_for(owner)
-        sign = 1 if item.data(1)["kind"] == "plus" else -1
         ink: QRectF | QPainterPath
         if annotation and annotation.get("formal_charge") == sign:
             charge_ink[item] = _mark_ink(item)
@@ -1763,7 +1767,7 @@ def _check_fragment_interleaving(
         for fragment_item in frag_items.get(mark_comp_idx, []):
             if (
                 fragment_item is not item
-                and fragment_item in export_items
+                and fragment_item in export_set
                 and ink.intersects(_painted_bounds(fragment_item))
             ):
                 raise CdxmlUnsupportedObjectError(
@@ -1771,9 +1775,6 @@ def _check_fragment_interleaving(
                     str(item.data(3) or "?"),
                     "mark ink interleaves with fragment paint; child objecttag has no independently proved paint order",
                 )
-
-    if not frag_items:
-        return
 
     scene_order = list(context.scene.items(QtCore_Qt.SortOrder.AscendingOrder))
     scene_pos = {id(it): i for i, it in enumerate(scene_order)}
@@ -1789,7 +1790,6 @@ def _check_fragment_interleaving(
         index: max(atom_ranks.get(aid, 0) for aid in component)
         for index, component in enumerate(components)
     }
-    export_set = set(export_items)
     _check_item_fragment_interleave(
         export_items,
         frag_ranges,
