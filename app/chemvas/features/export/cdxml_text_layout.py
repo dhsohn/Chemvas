@@ -11,6 +11,7 @@ from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Iterator
 
 from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
@@ -315,6 +316,29 @@ def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
     )
 
 
+def _new_caption_collisions(
+    ordered: list[CaptionGeometry], selected: set[int], bounds: dict[int, Rect]
+) -> Iterator[tuple[CaptionGeometry, CaptionGeometry]]:
+    """Read live bounds in source order so each move affects subsequent pairs."""
+    selected_positions = [
+        i for i, item in enumerate(ordered) if item.note_index in selected
+    ]
+    for i, left in enumerate(ordered):
+        candidates = (
+            range(i + 1, len(ordered))
+            if left.note_index in selected
+            else selected_positions
+        )
+        for j in candidates:
+            if j <= i:
+                continue
+            right = ordered[j]
+            if _overlap(
+                bounds[left.note_index], bounds[right.note_index]
+            ) and not _overlap(left.source_bounds, right.source_bounds):
+                yield left, right
+
+
 def reflow_cdxml_captions(
     captions: list[CaptionGeometry],
     reference: CdxmlTextLayoutReference,
@@ -403,29 +427,16 @@ def reflow_cdxml_captions(
         offsets[index] = [dx, dy]
         bounds[index] = _translated(box, dx, dy)
     ordered = sorted(captions, key=lambda c: (c.source_bounds[0], c.note_index))
-    for i, left in enumerate(ordered):
-        for right in ordered[i + 1 :]:
-            a, b = left.note_index, right.note_index
-            if not ({a, b} & selected) or not _overlap(bounds[a], bounds[b]):
-                continue
-            if _overlap(left.source_bounds, right.source_bounds):
-                continue  # An existing source overlap is not a substitution defect.
-            gap = right.source_bounds[0] - left.source_bounds[2]
-            if gap < 0 or b not in selected:
-                raise ValueError(
-                    "CDXML caption collision needs a different note selection"
-                )
-            dx = bounds[a][2] + max(gap, _ROUNDING) - bounds[b][0]
-            offsets[b][0] += dx
-            bounds[b] = _translated(bounds[b], dx, 0)
-    for i, left in enumerate(ordered):
-        for right in ordered[i + 1 :]:
-            if (
-                {left.note_index, right.note_index} & selected
-                and not _overlap(left.source_bounds, right.source_bounds)
-                and _overlap(bounds[left.note_index], bounds[right.note_index])
-            ):
-                raise ValueError("CDXML caption reflow leaves a new collision")
+    for left, right in _new_caption_collisions(ordered, selected, bounds):
+        a, b = left.note_index, right.note_index
+        gap = right.source_bounds[0] - left.source_bounds[2]
+        if gap < 0 or b not in selected:
+            raise ValueError("CDXML caption collision needs a different note selection")
+        dx = bounds[a][2] + max(gap, _ROUNDING) - bounds[b][0]
+        offsets[b][0] += dx
+        bounds[b] = _translated(bounds[b], dx, 0)
+    if next(_new_caption_collisions(ordered, selected, bounds), None) is not None:
+        raise ValueError("CDXML caption reflow leaves a new collision")
     for index in selected:
         box = bounds[index]
         if (
