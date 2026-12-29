@@ -4,6 +4,7 @@ import math
 from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, cast
 
 from chemvas.domain.document import (
@@ -193,9 +194,10 @@ def apply_document_patch(
         if any(op["op"] == "update_atom" for op in operations)
         else {}
     )
+    context = _PatchContext(candidate, model, conflicts)
     for index, operation in enumerate(operations):
         try:
-            item = _apply_operation(candidate, model, operation, conflicts)
+            item = _apply_operation(context, operation)
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"operation {index} failed: {exc}") from exc
         evidence.append({"index": index, **item})
@@ -255,28 +257,43 @@ def _validated_patch_operations(
     return operations
 
 
+@dataclass
+class _PatchContext:
+    state: dict[str, Any]
+    model: MoleculeModel
+    conflicts: Mapping[int, str]
+
+    @cached_property
+    def marks_by_atom(self) -> dict[int, list[dict[str, Any]]]:
+        # Patch operations move marks but never change their attachment IDs.
+        attached: dict[int, list[dict[str, Any]]] = {}
+        for mark in self.state.get("marks", []):
+            atom_id = _state_atom_id(mark.get("atom_id"))
+            if atom_id is not None:
+                attached.setdefault(atom_id, []).append(mark)
+        return attached
+
+
 def _apply_operation(
-    state: dict[str, Any],
-    model: MoleculeModel,
-    operation: Mapping[str, object],
-    conflicts: Mapping[int, str],
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    model = context.model
     op = cast("str", operation["op"])
     if op in {"add_note", "move_note", "update_note"}:
-        return _apply_note_operation(state, operation)
+        return _apply_note_operation(context.state, operation)
     if op == "add_atom":
         return _add_atom(model, operation)
     if op == "update_atom":
-        return _update_atom(model, operation, conflicts)
+        return _update_atom(model, operation, context.conflicts)
     if op == "move_atom":
-        return _move_atom(state, model, operation)
+        return _move_atom(context, operation)
     if op == "set_terminal_angle":
-        return _set_terminal_angle(state, model, operation)
+        return _set_terminal_angle(context, operation)
     if op == "add_bond":
         return _add_bond(model, operation)
     if op == "update_bond":
         return _update_bond(model, operation)
-    return _remove_bond(state, model, operation)
+    return _remove_bond(context, operation)
 
 
 def _apply_note_operation(
@@ -414,8 +431,9 @@ def _update_atom(
 
 
 def _move_atom(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    state, model = context.state, context.model
     _require_exact_keys(operation, {"op", "atom_id", "x", "y"}, "move_atom")
     atom_id = _atom_id(operation.get("atom_id"), "atom_id")
     atom = _existing_atom(model, atom_id)
@@ -426,14 +444,17 @@ def _move_atom(
         raise ValueError("move_atom must change the atom position")
     atom.x, atom.y = x, y
     _move_ring_points(state, atom_id, x, y)
-    _move_attached_marks(state, atom_id, dx, dy)
+    for mark in context.marks_by_atom.get(atom_id, ()):
+        mark["x"] = float(mark["x"]) + dx
+        mark["y"] = float(mark["y"]) + dy
     _move_perspective_coordinate(state, atom_id, dx, dy)
     return {"op": "move_atom", "atom_id": atom_id, "x": x, "y": y}
 
 
 def _set_terminal_angle(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    state, model = context.state, context.model
     _require_exact_keys(
         operation,
         {"op", "pivot_id", "reference_id", "terminal_id", "angle_degrees"},
@@ -510,9 +531,7 @@ def _set_terminal_angle(
         )
     if math.hypot(x - terminal.x, y - terminal.y) <= length * 1e-12:
         raise ValueError("set_terminal_angle must change the terminal position")
-    _move_atom(
-        state, model, {"op": "move_atom", "atom_id": terminal_id, "x": x, "y": y}
-    )
+    _move_atom(context, {"op": "move_atom", "atom_id": terminal_id, "x": x, "y": y})
     return {
         "op": "set_terminal_angle",
         "pivot_id": pivot_id,
@@ -580,8 +599,9 @@ def _update_bond(
 
 
 def _remove_bond(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    state, model = context.state, context.model
     _require_exact_keys(operation, {"op", "a", "b"}, "remove_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
@@ -590,8 +610,7 @@ def _remove_bond(
     # The same rules the desktop editor applies: an endpoint left with no
     # bond, no label and no mark is removed with the bond, and a ring fill
     # that no longer describes a bonded cycle goes with it.
-    marks = cast("list[dict[str, Any]]", state.get("marks", []))
-    marked_atom_ids = {_state_atom_id(mark.get("atom_id")) for mark in marks}
+    marked_atom_ids = context.marks_by_atom.keys()
     removed_atom_ids = orphaned_atom_ids(
         model.bonds,
         candidate_atom_ids=(bond.a, bond.b),
@@ -671,15 +690,6 @@ def _move_ring_points(state: dict[str, Any], atom_id: int, x: float, y: float) -
         for index, raw_atom_id in enumerate(atom_ids):
             if _state_atom_id(raw_atom_id) == atom_id:
                 points[index] = [x, y]
-
-
-def _move_attached_marks(
-    state: dict[str, Any], atom_id: int, dx: float, dy: float
-) -> None:
-    for mark in cast("list[dict[str, Any]]", state.get("marks", [])):
-        if _state_atom_id(mark.get("atom_id")) == atom_id:
-            mark["x"] = float(cast("Any", mark["x"])) + dx
-            mark["y"] = float(cast("Any", mark["y"])) + dy
 
 
 def _move_perspective_coordinate(

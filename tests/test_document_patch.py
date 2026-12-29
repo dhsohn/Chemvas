@@ -632,6 +632,21 @@ def test_remove_bond_keeps_a_marked_endpoint() -> None:
     assert sorted(result.payload["state"]["model"]["atoms"]) == [0, 1, 2]
     assert result.payload["state"]["marks"] == state["marks"]
 
+    moved = apply_document_patch(
+        state,
+        _patch(
+            {"op": "move_atom", "atom_id": 2, "x": 45, "y": 10},
+            {"op": "remove_bond", "a": 1, "b": 2},
+            {"op": "move_atom", "atom_id": 2, "x": 50, "y": 12},
+        ),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert moved.operations[1]["removed_atom_ids"] == []
+    mark = moved.payload["state"]["marks"][0]
+    assert (mark["x"], mark["y"]) == (50, 6)
+    assert state["marks"][0]["x"] == 40
+
 
 def test_remove_bond_rejects_a_plan_that_still_references_the_removed_atom() -> None:
     from chemvas.domain.document import validate_calculation_plan
