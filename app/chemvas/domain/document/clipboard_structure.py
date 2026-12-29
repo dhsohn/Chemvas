@@ -378,61 +378,68 @@ def validate_clipboard_structure(payload: Any) -> None:
         _bond_attributes(data["bond_attributes"], bonds, degree)
     for key, definition in definitions.items():
         _require(key in atoms and degree[atoms[key]["id"]] == 1)
-        _require(
-            isinstance(definition, dict)
-            and {"nodes", "edges", "kind"}
-            <= set(definition)
-            <= {"nodes", "edges", "kind", "node_attributes", "edge_attributes"}
-        )
-        _require(definition["kind"] in ("Fragment", "Nickname"))
-        nodes, edges = definition["nodes"], definition["edges"]
-        _require(
-            isinstance(nodes, list)
-            and 2 <= len(nodes) <= 512
-            and isinstance(edges, list)
-            and len(edges) <= 1024
-        )
-        ports = []
-        for i, node in enumerate(nodes):
-            _require(isinstance(node, list) and len(node) == 4)
-            x, y, number, hydrogens = node
-            _require(all(_is_number(v) and abs(v) <= 1_000_000 for v in (x, y)))
-            _require(type(number) is int and 0 <= number <= 118)
-            _require(
-                hydrogens is None or (type(hydrogens) is int and 0 <= hydrogens <= 255)
-            )
-            if not number:
-                _require(hydrogens is None)
-                ports.append(i)
-        neighbors: list[set[int]] = [set() for _ in nodes]
-        for edge in edges:
-            _require(isinstance(edge, list) and len(edge) == 3)
-            a, b, token = edge
-            _require(all(type(v) is int and 0 <= v < len(nodes) for v in (a, b)))
-            _require(
-                a != b
-                and b not in neighbors[a]
-                and token in ("1", "2", "3", "1.5", "2.5")
-            )
-            neighbors[a].add(b)
-            neighbors[b].add(a)
-        _require(len(ports) == 1 and len(neighbors[ports[0]]) == 1)
-        seen = set(ports)
-        while ports:
-            for n in neighbors[ports.pop()] - seen:
-                ports.append(n)
-                seen.add(n)
-        _require(len(seen) == len(nodes))
+        _validate_definition(definition)
 
-        if "node_attributes" in definition:
-            _definition_attributes(
-                definition["node_attributes"],
-                {str(i) for i, n in enumerate(nodes) if n[2]},
-                ATOM_STEREO_DESCRIPTORS,
-            )
-        if "edge_attributes" in definition:
-            _definition_attributes(
-                definition["edge_attributes"],
-                {str(i) for i in range(len(edges))},
-                BOND_STEREO_DESCRIPTORS,
-            )
+
+def _validate_definition(definition: Any) -> None:
+    """A contracted label must be one connected graph with a single terminal port."""
+    _require(
+        isinstance(definition, dict)
+        and {"nodes", "edges", "kind"}
+        <= set(definition)
+        <= {"nodes", "edges", "kind", "node_attributes", "edge_attributes"}
+    )
+    _require(definition["kind"] in ("Fragment", "Nickname"))
+    nodes, edges = definition["nodes"], definition["edges"]
+    _require(
+        isinstance(nodes, list)
+        and 2 <= len(nodes) <= 512
+        and isinstance(edges, list)
+        and len(edges) <= 1024
+    )
+    port = None
+    for i, node in enumerate(nodes):
+        _require(isinstance(node, list) and len(node) == 4)
+        x, y, number, hydrogens = node
+        _require(all(_is_number(v) and abs(v) <= 1_000_000 for v in (x, y)))
+        _require(type(number) is int and 0 <= number <= 118)
+        _require(
+            hydrogens is None or (type(hydrogens) is int and 0 <= hydrogens <= 255)
+        )
+        if not number:
+            _require(hydrogens is None and port is None)
+            port = i
+    if port is None:
+        raise ValueError("Invalid native clipboard structure.")
+    neighbors: list[set[int]] = [set() for _ in nodes]
+    for edge in edges:
+        _require(isinstance(edge, list) and len(edge) == 3)
+        a, b, token = edge
+        _require(all(type(v) is int and 0 <= v < len(nodes) for v in (a, b)))
+        _require(
+            a != b and b not in neighbors[a] and token in ("1", "2", "3", "1.5", "2.5")
+        )
+        neighbors[a].add(b)
+        neighbors[b].add(a)
+    _require(len(neighbors[port]) == 1)
+    seen = {port}
+    pending = [port]
+    while pending:
+        for neighbor in neighbors[pending.pop()]:
+            if neighbor not in seen:
+                pending.append(neighbor)
+                seen.add(neighbor)
+    _require(len(seen) == len(nodes))
+
+    if "node_attributes" in definition:
+        _definition_attributes(
+            definition["node_attributes"],
+            {str(i) for i, n in enumerate(nodes) if n[2]},
+            ATOM_STEREO_DESCRIPTORS,
+        )
+    if "edge_attributes" in definition:
+        _definition_attributes(
+            definition["edge_attributes"],
+            {str(i) for i in range(len(edges))},
+            BOND_STEREO_DESCRIPTORS,
+        )
