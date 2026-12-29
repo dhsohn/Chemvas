@@ -364,15 +364,16 @@ def reflow_cdxml_captions(
     scene = validated_consumer_scene(
         producer, native, reference.font_mapping, reference.unrotated_text_sizes
     )
-    # Scene validation already guarantees unique IDs. Only retain captions,
-    # since atom labels can outnumber them by orders of magnitude.
-    by_id: dict[str, ET.Element | None] = dict.fromkeys(
-        text.get("id", "") for caption in captions for text in caption.texts
-    )
-    for element in native.iter("t"):
-        identity = element.get("id")
-        if identity is not None and identity in by_id:
-            by_id[identity] = element
+    inventory = scene.texts()
+    caption_ids = (text.get("id", "") for caption in captions for text in caption.texts)
+    by_id = {key: inventory.get(("caption", key)) for key in caption_ids}
+    # Nested text is keyed by owner path. Fall back to matching IDs only
+    # when a requested caption was not indexed directly under the page.
+    if None in by_id.values():
+        for element in inventory.values():
+            identity = element.get("id")
+            if identity is not None and identity in by_id:
+                by_id[identity] = element
     selected = set(reference.note_indices)
     # Keep source order for clearance checks and final XML updates.
     moving = [c for c in captions if c.note_index in selected]
