@@ -382,3 +382,16 @@ def test_benzene_bond_anchor_preserves_existing_direction_style_color(
     assert candidate["model"]["bonds"][0] == bond
     assert len(candidate["model"]["bonds"]) == 6
     assert sum(b["order"] == 2 for b in candidate["model"]["bonds"]) == 3
+
+
+def test_reversed_anchor_finds_second_bond_without_changing_source():
+    state = _state()
+    model = state["model"]
+    model["atoms"][2] = {**model["atoms"][1], "x": 80.0}
+    model["next_atom_id"] = 3
+    model["bonds"].append({**model["bonds"][0], "a": 1, "b": 2})
+    before = deepcopy(state)
+    raw = _request(anchor={"kind": "bond", "a": 2, "b": 1})
+    request = validate_template_request(state, raw, source_sha256=SOURCE_HASH)
+    assert request.bond_id == 1
+    assert state == before

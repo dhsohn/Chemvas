@@ -11,8 +11,9 @@ from chemvas.domain.document import (
     is_document_number,
 )
 from chemvas.domain.document.graphics_records import graphics_record_count
-from chemvas.domain.document.inspection import inspect_components
+from chemvas.domain.document.inspection import component_inventory
 from chemvas.domain.document.source_digest import is_source_digest
+from chemvas.features.graph import first_matching_bond_id
 from chemvas.features.rendering import PLAIN_DOUBLE_STYLES
 
 from .template import TemplateInsertRequest
@@ -91,7 +92,7 @@ def parse_template_request(
         raise ValueError(
             "source geometry exceeds the supported template coordinate bounds"
         )
-    inspect_components(state)
+    component_inventory(state, model)
     atom_id, bond_id = _anchor(raw["anchor"], model)
     if atom_id is not None and style in {"chair", "chair_flip", "boat"}:
         raise ValueError(
@@ -104,15 +105,13 @@ def parse_template_request(
         anchor_ids = {bond.a, bond.b}
     # Report stereo on the anchor itself as well as on adjacent bonds before
     # the narrower CLI style allowlist can hide it behind a generic message.
-    for bond in model.bonds:
-        if (
-            bond is not None
-            and anchor_ids.intersection((bond.a, bond.b))
-            and bond.style in {"wedge", "hash"}
-        ):
-            raise ValueError(
-                "template anchors must not touch wedge/hash stereochemistry"
-            )
+    if anchor_ids and any(
+        bond is not None
+        and bond.style in {"wedge", "hash"}
+        and (bond.a in anchor_ids or bond.b in anchor_ids)
+        for bond in model.bonds
+    ):
+        raise ValueError("template anchors must not touch wedge/hash stereochemistry")
     if bond_id is not None:
         bond = model.bonds[bond_id]
         assert bond is not None
@@ -126,7 +125,7 @@ def parse_template_request(
                 "for regular rings and benzene"
             )
     for group in state.get("groups", []):
-        if anchor_ids.intersection(group.get("atoms", [])):
+        if not anchor_ids.isdisjoint(group.get("atoms", [])):
             raise ValueError("template anchors must not split an existing native group")
     return TemplateInsertRequest(
         ring_size=size,
@@ -152,8 +151,8 @@ def _anchor(raw: object, model: MoleculeModel) -> tuple[int | None, int | None]:
     if kind == "bond":
         if raw["a"] == raw["b"]:
             raise ValueError("anchor bond endpoints must be distinct")
-        for bond_id, bond in enumerate(model.bonds):
-            if bond is not None and {bond.a, bond.b} == {raw["a"], raw["b"]}:
-                return None, bond_id
-        raise ValueError("anchor bond does not exist")
+        bond_id = first_matching_bond_id(model.bonds, raw["a"], raw["b"])
+        if bond_id is None:
+            raise ValueError("anchor bond does not exist")
+        return None, bond_id
     return None, None
