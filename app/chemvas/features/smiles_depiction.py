@@ -15,6 +15,7 @@ from typing import TYPE_CHECKING, Any
 from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
+from chemvas.domain.points import point_bounds
 from chemvas.features.annotations import (
     hydride_display_text,
     hydride_hydrogen_text,
@@ -517,8 +518,9 @@ def _depiction(
         Chem.GetMolFrags(molecule),
         bond_length=bond_length,
     )
-    center_x = (min(atom.x for atom in atoms) + max(atom.x for atom in atoms)) / 2.0
-    center_y = (min(atom.y for atom in atoms) + max(atom.y for atom in atoms)) / 2.0
+    left, top, right, bottom = drawn_atom_bounds(atoms)
+    center_x = (left + right) / 2.0
+    center_y = (top + bottom) / 2.0
     return MoleculeDepiction(
         name=name,
         atoms=tuple(
@@ -555,6 +557,15 @@ def _fragments_in_row(
             placed[index] = replace(atom, x=atom.x - left + cursor, y=atom.y - middle)
         cursor += right - left + FRAGMENT_GAP_BOND_LENGTHS * bond_length
     return placed
+
+
+def drawn_atom_bounds(
+    atoms: Sequence[DrawnAtom],
+) -> tuple[float, float, float, float]:
+    """Return the coordinate bounds of a nonempty drawing, excluding labels."""
+    bounds = point_bounds((atom.x, atom.y) for atom in atoms)
+    assert bounds is not None
+    return bounds
 
 
 def drawn_span(
@@ -852,6 +863,7 @@ __all__ = [
     "MoleculeDepiction",
     "ParsedSmiles",
     "depiction_candidates",
+    "drawn_atom_bounds",
     "drawn_span",
     "parse_smiles",
     "verify_depiction",

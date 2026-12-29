@@ -44,7 +44,6 @@ from chemvas.domain.document.schema import (
 )
 from chemvas.domain.document.state_validation import validate_settings_state
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
-from chemvas.domain.points import point_bounds
 from chemvas.features.annotations import sanitize_note_html
 from chemvas.features.insertion import AnnotationMarkPlacement
 from chemvas.features.rendering import incompatible_bond_style_reason
@@ -54,6 +53,7 @@ from chemvas.features.smiles_depiction import (
     MoleculeDepiction,
     ParsedSmiles,
     depiction_candidates,
+    drawn_atom_bounds,
     drawn_span,
     parse_smiles,
     verify_depiction,
@@ -446,7 +446,7 @@ def _append_molecules(
                 scorer=scorer,
                 show_isolated_carbons=show_isolated_carbons,
             )
-    bounds = {key: _depiction_bounds(drawing) for key, drawing in chosen.items()}
+    bounds = {key: drawn_atom_bounds(drawing.atoms) for key, drawing in chosen.items()}
     offsets = _molecule_offsets(
         parsed, chosen, bounds, positions, bond_length=bond_length
     )
@@ -540,14 +540,6 @@ def _chosen_depiction(
         if turned_warnings < warnings:
             return turned_depiction
     return depiction
-
-
-def _depiction_bounds(
-    depiction: MoleculeDepiction,
-) -> tuple[float, float, float, float]:
-    bounds = point_bounds((atom.x, atom.y) for atom in depiction.atoms)
-    assert bounds is not None
-    return bounds
 
 
 def _molecule_offsets(
