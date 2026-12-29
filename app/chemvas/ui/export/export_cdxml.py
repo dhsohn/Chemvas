@@ -29,7 +29,7 @@ from chemvas.domain.atom_aliases import (
 )
 from chemvas.domain.document import Bond, MoleculeModel, connected_atom_components
 from chemvas.domain.document.cdxml_source import parse_native_xml
-from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.domain.elements import ATOMIC_NUMBERS, element_symbol
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.cdxml_native_transfer_policy import set_label_alignment
@@ -2842,7 +2842,6 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
         if not charge or label is None:
             continue
         atomic_number = node.get("Element", "6")
-        symbol = next(k for k, v in ATOMIC_NUMBERS.items() if str(v) == atomic_number)
         del node.attrib["Charge"]
         node.attrib.pop("Element", None)
         node.set("NodeType", "Fragment")
@@ -2866,13 +2865,14 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
             _, symbol_run = text.findall("s")
         else:
             (symbol_run,) = text.findall("s")
+            symbol = element_symbol(int(atomic_number))
+            assert symbol is not None  # Generated from the validated label plan.
             symbol_run.text = symbol
-        sign = deepcopy(symbol_run)
-        sign.set("face", str(int(sign.get("face", "0")) | _FACE_SUPERSCRIPT))
+        face = int(symbol_run.get("face", "0")) | _FACE_SUPERSCRIPT
+        sign = ET.SubElement(text, "s", symbol_run.attrib, face=str(face))
         sign.text = (str(abs(charge)) if abs(charge) != 1 else "") + (
             "+" if charge > 0 else "-"
         )
-        text.append(sign)
         atom.append(text)
         bonds, points = [], []
         for bond in fragment.findall("b"):
