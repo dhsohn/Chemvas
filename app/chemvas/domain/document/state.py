@@ -47,8 +47,10 @@ def atom_to_state(atom: Atom, explicit_label: bool) -> StateDict:
 
 
 def bond_to_state(bond: Bond | None) -> StateDict | None:
-    if bond is None:
-        return None
+    return None if bond is None else _live_bond_to_state(bond)
+
+
+def _live_bond_to_state(bond: Bond) -> StateDict:
     return {
         "a": bond.a,
         "b": bond.b,
@@ -96,11 +98,9 @@ def serialize_model_state_with_warnings(
     bonds: list[StateDict] = []
     seen_bond_pairs: set[tuple[int, int]] = set()
     for bond in model.bonds:
-        bond_state = bond_to_state(bond)
-        if bond_state is None:
+        if bond is None:
             continue
-        a = cast("int", bond_state["a"])
-        b = cast("int", bond_state["b"])
+        a, b = bond.a, bond.b
         if a == b or a not in atoms or b not in atoms:
             warning_counts["dropped_bonds"] += 1
             continue
@@ -109,6 +109,7 @@ def serialize_model_state_with_warnings(
             warning_counts["duplicate_bonds"] += 1
             continue
         seen_bond_pairs.add(pair)
+        bond_state = _live_bond_to_state(bond)
         _normalize_bond_state(bond_state, warning_counts)
         bonds.append(bond_state)
     state = {
