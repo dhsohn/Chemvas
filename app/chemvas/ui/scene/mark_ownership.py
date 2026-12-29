@@ -44,7 +44,8 @@ def mark_is_distant(
         return False
     dx, dy = center.x() - atom.x, center.y() - atom.y
     distance = math.hypot(dx, dy)
-    if distance == 0:
+    # A label can only increase the warning threshold beyond one bond.
+    if distance == 0 or distance <= bond_length:
         return False
     kind = data.get("kind", "plus")
     # A long alias has a legitimate label-aware offset. This is a visual

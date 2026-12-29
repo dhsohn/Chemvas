@@ -292,8 +292,13 @@ def test_ownership_feedback_reads_explicit_inputs_without_a_canvas():
         )
 
     assert not distant(15.0, 0.0)
+    assert not distant(20.0, 0.0)
+    assert offsets == []
     assert distant(30.0, 0.0)
-    assert offsets == [(atom_id, 1.0, 0.0, "plus")] * 2
+    assert offsets == [(atom_id, 1.0, 0.0, "plus")]
+    assert not mark_is_distant(
+        model, data, Point(30.0, 0.0), bond_length=20.0, label_distance=lambda *_: 20.0
+    )
     assert mark_owner_text(model, data, distant=True) == (
         f"Owner: N #{atom_id} — far from owner"
     )
