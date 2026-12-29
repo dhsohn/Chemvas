@@ -230,11 +230,19 @@ def compose_document(
     atoms, annotations, unspecified_labels = _atoms(raw_atoms)
     bonds, degrees = _bonds(raw_bonds, atoms)
     molecules: tuple[ComposedMolecule, ...] = ()
-    if "molecules" in root:
+    parsed, positions = _parse_molecules(
+        root.get("molecules", []), atom_count=len(atoms), bond_count=len(bonds)
+    )
+    settings = _settings(root.get("settings"))
+    bond_length = float(cast("Any", settings["bond_length_px"]))
+    if parsed:
         raw_atoms, raw_bonds, molecules = _append_molecules(
-            root,
+            parsed,
+            positions,
             raw_atoms,
             raw_bonds,
+            bond_length=bond_length,
+            settings_value=root.get("settings"),
             scorer=depiction_scorer,
             show_isolated_carbons=show_isolated_carbons,
         )
@@ -242,7 +250,6 @@ def compose_document(
         bonds, degrees = _bonds(raw_bonds, atoms)
     if show_isolated_carbons:
         _show_isolated_carbons(atoms, degrees, unspecified_labels)
-    settings = _settings(root.get("settings"))
     notes = _notes(root.get("notes", []))
     arrows = _arrows(root.get("arrows", []))
     shapes = _shapes(root.get("shapes", []))
@@ -255,10 +262,7 @@ def compose_document(
     marks = _annotation_marks(
         model,
         annotations,
-        mark_distance=(
-            float(cast("Any", settings["bond_length_px"]))
-            * ELECTRONIC_MARK_DISTANCE_BOND_FRACTION
-        ),
+        mark_distance=bond_length * ELECTRONIC_MARK_DISTANCE_BOND_FRACTION,
     )
     state: dict[str, Any] = {
         "model": serialize_model_state(model),
@@ -379,21 +383,12 @@ def _verify_model_molecules(
             ) from exc
 
 
-def _append_molecules(
-    root: Mapping[str, object],
-    raw_atoms: list[object],
-    raw_bonds: list[object],
-    *,
-    scorer: DepictionScorer | None,
-    show_isolated_carbons: bool,
-) -> tuple[list[object], list[object], tuple[ComposedMolecule, ...]]:
-    """Depict and place each SMILES, appending its atoms and bonds.
-
-    Molecule atoms follow the explicit atoms in input order with contiguous
-    ids; molecule bonds follow the explicit bonds.
-    """
-    entries = _list(root["molecules"], "molecules", maximum=MAX_MOLECULES)
-    positions: list[tuple[float, float] | None] = []
+def _parse_molecules(
+    value: object, *, atom_count: int, bond_count: int
+) -> tuple[list[ParsedSmiles], list[tuple[float, float]]]:
+    """Validate all entries before layout. Empty positions select row layout."""
+    entries = _list(value, "molecules", maximum=MAX_MOLECULES)
+    positions: list[tuple[float, float]] = []
     parsed: list[ParsedSmiles] = []
     by_smiles: dict[str, ParsedSmiles] = {}
     for index, raw in enumerate(entries):
@@ -402,11 +397,10 @@ def _append_molecules(
         _keys(entry, required=_MOLECULE_REQUIRED, allowed=_MOLECULE_ALLOWED, name=name)
         if ("x" in entry) != ("y" in entry):
             raise ValueError(f"{name} must give both x and y or neither")
-        positions.append(
-            (_number(entry["x"], f"{name} x"), _number(entry["y"], f"{name} y"))
-            if "x" in entry
-            else None
-        )
+        if "x" in entry:
+            positions.append(
+                (_number(entry["x"], f"{name} x"), _number(entry["y"], f"{name} y"))
+            )
         smiles = entry["smiles"]
         if isinstance(smiles, str) and smiles in by_smiles:
             # Each result exposes its own mutable RDKit molecule.
@@ -415,18 +409,33 @@ def _append_molecules(
             item = parse_smiles(smiles, name=name)
             by_smiles[item.smiles] = item
             parsed.append(item)
-    placed = [position is not None for position in positions]
-    if any(placed) and not all(placed):
+    if positions and len(positions) != len(parsed):
         raise ValueError(
             "molecules must either all give x and y or all omit them for a row layout"
         )
-    if len(raw_atoms) + sum(item.atom_count for item in parsed) > MAX_ATOMS:
+    if atom_count + sum(item.atom_count for item in parsed) > MAX_ATOMS:
         raise ValueError(f"atoms and molecules may contain at most {MAX_ATOMS} atoms")
-    if len(raw_bonds) + sum(item.molecule.GetNumBonds() for item in parsed) > MAX_BONDS:
+    if bond_count + sum(item.molecule.GetNumBonds() for item in parsed) > MAX_BONDS:
         raise ValueError(f"bonds and molecules may contain at most {MAX_BONDS} bonds")
+    return parsed, positions
 
-    settings_value = root.get("settings")
-    bond_length = float(cast("Any", _settings(settings_value)["bond_length_px"]))
+
+def _append_molecules(
+    parsed: list[ParsedSmiles],
+    positions: list[tuple[float, float]],
+    raw_atoms: list[object],
+    raw_bonds: list[object],
+    *,
+    bond_length: float,
+    settings_value: object,
+    scorer: DepictionScorer | None,
+    show_isolated_carbons: bool,
+) -> tuple[list[object], list[object], tuple[ComposedMolecule, ...]]:
+    """Depict and place each SMILES, appending its atoms and bonds.
+
+    Molecule atoms follow the explicit atoms in input order with contiguous
+    ids; molecule bonds follow the explicit bonds.
+    """
     chosen: dict[str, MoleculeDepiction] = {}
     for index, item in enumerate(parsed):
         if item.smiles not in chosen:
@@ -548,7 +557,7 @@ def _molecule_offsets(
     parsed: list[ParsedSmiles],
     chosen: Mapping[str, MoleculeDepiction],
     bounds_by_smiles: Mapping[str, tuple[float, float, float, float]],
-    positions: list[tuple[float, float] | None],
+    positions: list[tuple[float, float]],
     *,
     bond_length: float,
 ) -> list[tuple[float, float]]:
@@ -563,10 +572,10 @@ def _molecule_offsets(
         ((left + right) / 2.0, (top + bottom) / 2.0)
         for left, top, right, bottom in bounds
     ]
-    given = [position for position in positions if position is not None]
-    if len(given) == len(positions):
+    if positions:
         return [
-            (x - cx, y - cy) for (x, y), (cx, cy) in zip(given, centres, strict=True)
+            (x - cx, y - cy)
+            for (x, y), (cx, cy) in zip(positions, centres, strict=True)
         ]
     gap = MOLECULE_ROW_GAP_BOND_LENGTHS * bond_length
     offsets: list[tuple[float, float]] = []
