@@ -26,6 +26,19 @@ class DotRow:
             yield self.center(index)
 
     def touches(self, box: tuple[float, float, float, float], radius: float) -> bool:
+        # Centers are monotone on each axis, including reversed bond directions.
+        # Compare gaps to the radius directly to keep exact tangencies clear.
+        if self.count > 2:
+            x, y = self.center(0)
+            u, v = self.center(self.count - 1)
+            if (
+                box[0] - max(x, u) >= radius
+                or min(x, u) - box[2] >= radius
+                or box[1] - max(y, v) >= radius
+                or min(y, v) - box[3] >= radius
+            ):
+                return False
+
         # Distance to a rectangle is convex along the row. Search the discrete
         # minimum without allocating dots for an arbitrarily long XML bond.
         def distance(i: int) -> float:
