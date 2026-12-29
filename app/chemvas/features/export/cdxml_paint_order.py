@@ -21,17 +21,19 @@ def line_overlaps_filled_rectangle(
     arrow: ET.Element, rectangle: ET.Element, width: str
 ) -> bool:
     """Positive-area overlap of the flat-capped stroke and the rectangle fill."""
+    return polygon_overlaps_box(line_polygon(arrow, width), fill_bounds(rectangle))
+
+
+def fill_bounds(rectangle: ET.Element) -> tuple[float, ...]:
+    return numbers(rectangle.get("BoundingBox", ""), 4, context="paint")
+
+
+def line_polygon(arrow: ET.Element, width: str) -> list[tuple[float, float]]:
+    """Painted shaft, empty for a degenerate line."""
     tx, ty, _ = numbers(arrow.get("Tail3D", ""), 3, context="paint")
     hx, hy, _ = numbers(arrow.get("Head3D", ""), 3, context="paint")
     stroke = numbers(width, 1, context="paint")[0]
-    return stroke_overlaps_box(
-        tx,
-        ty,
-        hx,
-        hy,
-        stroke,
-        numbers(rectangle.get("BoundingBox", ""), 4, context="paint"),
-    )
+    return _stroke_polygon(tx, ty, hx, hy, stroke) or []
 
 
 def _stroke_polygon(

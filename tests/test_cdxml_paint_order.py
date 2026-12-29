@@ -6,6 +6,7 @@ from copy import deepcopy
 import pytest
 
 from chemvas.features.export.cdxml_consumer_validation import validate_consumer_objects
+from chemvas.features.export.cdxml_paint_order import line_overlaps_filled_rectangle
 
 
 def _scene(tail="0 5 0", head="20 5 0"):
@@ -95,3 +96,22 @@ def test_one_sided_overlap_after_allowed_geometry_rounding_preserves_order(
             validate_consumer_objects(a, b, {})
     else:
         validate_consumer_objects(a, b, {})
+
+
+def test_rechecking_edited_fills_uses_the_current_geometry_for_each_line():
+    source = _scene()
+    page = source.find("page")
+    second = deepcopy(page.find("arrow"))
+    second.attrib.update(id="4", Tail3D="0 25 0", Head3D="20 25 0")
+    page.append(second)
+    native = deepcopy(source)
+    native.find(".//arrow[@id='4']").set("Z", "0")
+    fill = page.find("graphic")
+    assert not line_overlaps_filled_rectangle(second, fill, "1")
+    validate_consumer_objects(source, native, {})
+
+    for root in (source, native):
+        root.find(".//graphic").set("BoundingBox", "15 30 5 0")
+    assert line_overlaps_filled_rectangle(second, fill, "1")
+    with pytest.raises(ValueError, match="paint order"):
+        validate_consumer_objects(source, native, {})

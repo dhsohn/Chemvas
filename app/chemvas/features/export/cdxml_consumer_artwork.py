@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
+from functools import cache
 from typing import TYPE_CHECKING
 
 from chemvas.features.export.cdxml_paint_order import (
-    line_overlaps_filled_rectangle,
+    fill_bounds,
+    line_polygon,
+    polygon_overlaps_box,
     validate_relative_order,
 )
 
@@ -147,16 +150,25 @@ def validate_order(
         if item.get("GraphicType") == "Rectangle"
         and item.get("RectangleType") == "Filled"
     }
+    if not fills or not matched_arrows:
+        return
     native_graphics = measured.objects("graphic")
+    # Cache only for this validation. A native shape is needed only if the
+    # original pair did not already overlap.
+    bounds = cache(fill_bounds)
     for old_line, new_line in matched_arrows.items():
+        original = line_polygon(old_line, source.inherited(old_line, "LineWidth", ""))
+        native = None
         for fill_identity, old_fill in fills.items():
             new_fill = native_graphics[fill_identity]
-            if line_overlaps_filled_rectangle(
-                old_line, old_fill, source.inherited(old_line, "LineWidth", "")
-            ) or line_overlaps_filled_rectangle(
-                new_line, new_fill, measured.inherited(new_line, "LineWidth", "")
-            ):
-                validate_relative_order(old_line, old_fill, new_line, new_fill)
+            if not polygon_overlaps_box(original, bounds(old_fill)):
+                if native is None:
+                    native = line_polygon(
+                        new_line, measured.inherited(new_line, "LineWidth", "")
+                    )
+                if not polygon_overlaps_box(native, bounds(new_fill)):
+                    continue
+            validate_relative_order(old_line, old_fill, new_line, new_fill)
 
 
 def validate_artwork(
