@@ -134,10 +134,13 @@ def _molecular_bounds(
     labels = canvas.runtime_state.atom_graphics_state.atom_items
     graphics: list[QGraphicsItem] = [labels[a] for a in atom_ids if a in labels]
     model = canvas.model
-    for bond_id, pieces in canvas.runtime_state.bond_graphics_state.bond_items.items():
+    bond_items = canvas.runtime_state.bond_graphics_state.bond_items
+    # The disposable layout canvas draws bonds in model order.
+    incident = canvas.services.move_controller.bond_ids_for_atom_ids(atom_ids)
+    for bond_id in sorted(incident):
         bond = model.bonds[bond_id]
         if bond is not None and bond.a in atom_ids:
-            graphics.extend(pieces)
+            graphics.extend(bond_items.get(bond_id, ()))
     registry = mark_registry_for(canvas)
     for atom_id in atom_ids:
         graphics.extend(registry.get_for_atom(atom_id) or [])

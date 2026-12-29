@@ -895,6 +895,21 @@ def test_align_y_deterministic_and_reference_rows_independent() -> None:
     assert results[0][1]["rows"][0]["target_y"] != results[0][1]["rows"][1]["target_y"]
 
 
+def test_layout_uses_indexed_bond_graphics(monkeypatch):
+    class IndexedBonds(dict):
+        def items(self):
+            raise AssertionError("layout scanned every bond for a block")
+
+    state = _state()
+    with offscreen_canvas(state, command="test-indexed-bonds") as (canvas, _):
+        graphics = canvas.runtime_state.bond_graphics_state
+        requests = [_request(state), _align_y_request(state)]
+        plan = scheme_layout_service.plan_canvas_layout
+        expected = [plan(canvas, state, request) for request in requests]
+        monkeypatch.setattr(graphics, "bond_items", IndexedBonds(graphics.bond_items))
+        assert [plan(canvas, state, request) for request in requests] == expected
+
+
 def test_align_y_measures_whole_blocks_once_and_split_parts_separately(monkeypatch):
     state = _state()
     request = _align_y_request(state)
