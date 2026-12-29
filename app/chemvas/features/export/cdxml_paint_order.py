@@ -5,6 +5,8 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from chemvas.domain.points import point_bounds
+
 from .cdxml_consumer_scene import numbers
 
 if TYPE_CHECKING:
@@ -57,20 +59,27 @@ def polygon_overlaps_box(
     top, bottom = sorted((y1, y2))
     if right <= left or bottom <= top:
         return False
+    # The box edge normals are the coordinate axes. Test each once before
+    # projecting onto polygon normals, preserving the short-edge cutoff.
+    bounds = point_bounds(polygon)
+    assert bounds is not None
+    x_min, y_min, x_max, y_max = bounds
+    if bottom - top > 1e-12 and min(right, x_max) - max(left, x_min) <= 1e-8:
+        return False
+    if right - left > 1e-12 and min(bottom, y_max) - max(top, y_min) <= 1e-8:
+        return False
     box = [(left, top), (right, top), (right, bottom), (left, bottom)]
-    # Separating-axis test avoids false overlap from a diagonal's bounding box.
-    for shape in (polygon, box):
-        for index, q in enumerate(shape):
-            p = shape[index - 1]
-            ax, ay = -(q[1] - p[1]), q[0] - p[0]
-            size = math.hypot(ax, ay)
-            if size <= 1e-12:
-                continue
-            ax, ay = ax / size, ay / size
-            a = [x * ax + y * ay for x, y in polygon]
-            b = [x * ax + y * ay for x, y in box]
-            if min(max(a), max(b)) - max(min(a), min(b)) <= 1e-8:
-                return False
+    for index, q in enumerate(polygon):
+        p = polygon[index - 1]
+        ax, ay = -(q[1] - p[1]), q[0] - p[0]
+        size = math.hypot(ax, ay)
+        if size <= 1e-12:
+            continue
+        ax, ay = ax / size, ay / size
+        a = [x * ax + y * ay for x, y in polygon]
+        b = [x * ax + y * ay for x, y in box]
+        if min(max(a), max(b)) - max(min(a), min(b)) <= 1e-8:
+            return False
     return True
 
 
