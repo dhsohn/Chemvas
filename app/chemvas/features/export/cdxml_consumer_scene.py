@@ -317,6 +317,10 @@ def compare_layout_properties(
 
 
 def _same_color(a: tuple[float, ...], b: tuple[float, ...]) -> bool:
+    # Palette components are already finite and bounded. Only distinct
+    # representations need comparison at the consumer's eight-bit precision.
+    if a == b:
+        return True
     return all(round(x * 255) == round(y * 255) for x, y in zip(a, b, strict=True))
 
 
