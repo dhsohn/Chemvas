@@ -14,7 +14,7 @@ from chemvas.features.selection import (
     BondHitCandidate,
     StructureHit,
     bond_pick_candidates,
-    build_bond_grid,
+    build_cached_bond_grid,
     distance_point_to_segment,
     grid_candidates,
     mark_precedes_atom,
@@ -364,18 +364,14 @@ class CanvasHitTestingService:
         self.rebuild_spatial_index(cell_size)
 
     def rebuild_spatial_index(self, cell_size: float) -> None:
+        atom_cells = {}
         atom_grid: dict[tuple[int, int], set[int]] = {}
         for atom_id, atom in self.canvas.model.atoms.items():
             key = self.cell_coords(atom.x, atom.y, cell_size)
+            atom_cells[atom_id] = key
             atom_grid.setdefault(key, set()).add(atom_id)
 
-        # A normal bond spans at most four cells. Bound the cache for long
-        # diagonals whose bounding boxes can cover millions of empty cells.
-        bond_grid = build_bond_grid(
-            self.canvas.model,
-            cell_size,
-            entry_limit=max(4096, 8 * len(self.canvas.model.bonds)),
-        )
+        bond_grid = build_cached_bond_grid(self.canvas.model.bonds, atom_cells)
 
         set_spatial_index_for(
             self.canvas,

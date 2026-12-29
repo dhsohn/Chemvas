@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from chemvas.domain.document import Atom, Bond
 
@@ -285,27 +285,51 @@ def build_bond_grid(
     cell_size: float,
     *,
     bounds: tuple[int, int, int, int] | None = None,
-    entry_limit: int | None = None,
-) -> dict[tuple[int, int], set[int]] | None:
-    """Build native bond cells, returning None if the optional cache budget runs out.
+) -> dict[tuple[int, int], set[int]]:
+    """Build bond cells for a single pick window or the whole model."""
 
-    One entry is a bond in one cell. A single pick only builds its query window.
-    """
+    def atom_cell(atom_id: int) -> tuple[int, int] | None:
+        atom = model.atom_for_id(atom_id)
+        if atom is None:
+            return None
+        return math.floor(atom.x / cell_size), math.floor(atom.y / cell_size)
+
     grid: dict[tuple[int, int], set[int]] = {}
-    for bond_id, bond in enumerate(model.bonds):
+    _fill_bond_grid(grid, model.bonds, atom_cell, bounds=bounds)
+    return grid
+
+
+def build_cached_bond_grid(
+    bonds: Sequence[Bond | None], atom_cells: Mapping[int, tuple[int, int]]
+) -> dict[tuple[int, int], set[int]] | None:
+    """Reuse indexed atom cells, falling back to local picks for long diagonals."""
+    # A standard bond spans at most four cells. Allow overhead for longer
+    # bonds while keeping storage linear in the number of bond slots.
+    grid: dict[tuple[int, int], set[int]] = {}
+    if _fill_bond_grid(
+        grid, bonds, atom_cells.get, entry_limit=max(4096, 8 * len(bonds))
+    ):
+        return grid
+    return None
+
+
+def _fill_bond_grid(
+    grid: dict[tuple[int, int], set[int]],
+    bonds: Sequence[Bond | None],
+    atom_cell: Callable[[int], tuple[int, int] | None],
+    *,
+    bounds: tuple[int, int, int, int] | None = None,
+    entry_limit: int | None = None,
+) -> bool:
+    """Return False before the next bond would exceed the cell entry budget."""
+    for bond_id, bond in enumerate(bonds):
         if bond is None:
             continue
-        a, b = model.atom_for_id(bond.a), model.atom_for_id(bond.b)
+        a, b = atom_cell(bond.a), atom_cell(bond.b)
         if a is None or b is None:
             continue
-        min_ix, min_iy = (
-            math.floor(min(a.x, b.x) / cell_size),
-            math.floor(min(a.y, b.y) / cell_size),
-        )
-        max_ix, max_iy = (
-            math.floor(max(a.x, b.x) / cell_size),
-            math.floor(max(a.y, b.y) / cell_size),
-        )
+        min_ix, max_ix = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+        min_iy, max_iy = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
         if bounds is not None:
             min_ix, min_iy = max(min_ix, bounds[0]), max(min_iy, bounds[1])
             max_ix, max_iy = min(max_ix, bounds[2]), min(max_iy, bounds[3])
@@ -314,11 +338,11 @@ def build_bond_grid(
         if entry_limit is not None:
             entry_limit -= (max_ix - min_ix + 1) * (max_iy - min_iy + 1)
             if entry_limit < 0:
-                return None
+                return False
         for ix in range(min_ix, max_ix + 1):
             for iy in range(min_iy, max_iy + 1):
                 grid.setdefault((ix, iy), set()).add(bond_id)
-    return grid
+    return True
 
 
 def grid_candidates(
@@ -425,6 +449,7 @@ __all__ = [
     "bond_grid_candidates",
     "bond_pick_candidates",
     "build_bond_grid",
+    "build_cached_bond_grid",
     "build_selection_snapshot",
     "choose_mark_atom",
     "choose_preferred_structure_hit",
