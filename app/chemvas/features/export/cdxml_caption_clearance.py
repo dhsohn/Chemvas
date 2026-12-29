@@ -20,6 +20,7 @@ from chemvas.features.cdxml_bond_metrics import resolve_bond_dimensions
 from chemvas.features.graph import build_ring_edge_index
 
 from .cdxml_bond_geometry import (
+    EMPTY_BOND_LAYOUT,
     BondFill,
     BondLayout,
     BondStroke,
@@ -271,7 +272,7 @@ def _molecular_bonds(
     def double_layout(item: ET.Element, a: str, b: str) -> BondLayout:
         display = item.get("Display")
         if display == "Wavy":
-            return BondLayout()
+            return EMPTY_BOND_LAYOUT
         # Bold doubles need ring membership for stroke selection, but their
         # centered or explicit position never uses a target to pick a side.
         automatic = display != "Bold" and item.get("DoublePosition") not in {
@@ -297,21 +298,19 @@ def _molecular_bonds(
     for obj in scene.root.iter("b"):
         if scene.inherited(obj, "Visible", "yes") == "no":
             continue
-        start = positions.get(obj.attrib["B"])
-        end = positions.get(obj.attrib["E"])
+        a, b = obj.attrib["B"], obj.attrib["E"]
+        start, end = positions.get(a), positions.get(b)
         if start and end:
-            a, b = obj.attrib["B"], obj.attrib["E"]
-            layout = (
-                double_layout(obj, a, b)
-                if obj.get("Order") in ("1.5", "2")
-                else BondLayout()
-            )
-            if obj.get("Display") == "Dash" and obj.get("Order", "1") == "1":
+            order, display = obj.get("Order", "1"), obj.get("Display")
+            if order in ("1.5", "2"):
+                layout = double_layout(obj, a, b)
+            elif display == "Dash" and order == "1":
                 layout = BondLayout((), vectors(a, b), vectors(b, a))
+            else:
+                layout = EMPTY_BOND_LAYOUT
             dims = None
-            if obj.get("Display") == "Bold" and (
-                obj.get("Order", "1") == "1"
-                or (layout.is_ring and obj.get("DoublePosition") == "Left")
+            if display == "Bold" and (
+                order == "1" or (layout.is_ring and obj.get("DoublePosition") == "Left")
             ):
                 dims = resolve_bond_dimensions(obj, scene.parents)
                 if dims.bold_width > dims.line_width:

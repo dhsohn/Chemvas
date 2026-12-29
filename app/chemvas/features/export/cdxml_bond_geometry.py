@@ -69,6 +69,9 @@ class BondLayout:
     is_ring: bool = False
 
 
+EMPTY_BOND_LAYOUT = BondLayout()
+
+
 def _line_count(bond: ET.Element) -> int:
     """Painted lines; fractional 1.5 and 2.5 draw as double and triple."""
     try:
@@ -117,7 +120,7 @@ def iter_painted_bond(
     crossed = count == 2 and display == "Wavy"
     if crossed or (display == "Bold" and position not in {"Left", "Right"}):
         position = "Center"
-    layout = layout or BondLayout()
+    layout = layout or EMPTY_BOND_LAYOUT
     neighbors = layout.targets
     target = None
     if count == 2 and neighbors and position not in {"Left", "Right", "Center"}:
