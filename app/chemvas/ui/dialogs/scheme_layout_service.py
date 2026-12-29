@@ -598,6 +598,30 @@ def plan_canvas_layout(
     return CanvasLayoutPlan(tuple(atom_moves), item_moves, report, arrow_colors)
 
 
+_ITEM_COORDINATES = {
+    "notes": ("x", "y"),
+    "ts_brackets": ("left", "top", "right", "bottom"),
+    "shapes": ("left", "top", "right", "bottom"),
+    "arrows": ("start", "end", "control"),
+}
+
+
+def _update_item_coordinates(
+    kind: str, saved: dict[str, Any], current: dict[str, Any], *, vertical_only: bool
+) -> None:
+    """Preserve source precision on untouched axes and arrow control points."""
+    for key in _ITEM_COORDINATES[kind]:
+        if key not in saved:
+            continue
+        if vertical_only:
+            if key in {"x", "left", "right", "control"}:
+                continue
+            if key in {"start", "end"}:
+                saved[key] = [saved[key][0], current[key][1]]
+                continue
+        saved[key] = current[key]
+
+
 def arrange_canvas(
     canvas: CanvasView, source: dict[str, Any], request: LayoutRequest
 ) -> tuple[dict[str, Any], dict[str, object]]:
@@ -654,31 +678,14 @@ def arrange_canvas(
                 mark["y"] = current["y"]
             else:
                 mark.update(x=current["x"], y=current["y"])
-    coordinate_keys = {
-        "notes": ("x", "y"),
-        "ts_brackets": ("left", "top", "right", "bottom"),
-        "shapes": ("left", "top", "right", "bottom"),
-        "arrows": ("start", "end", "control"),
-    }
     for kind, index in plan.item_moves:
         current = scene_item_state_for(canvas, items[kind][index])
-        for coordinate_key in coordinate_keys[kind]:
-            if coordinate_key in candidate[kind][index]:
-                if request.mode == "align-y" and coordinate_key in {
-                    "x",
-                    "left",
-                    "right",
-                    "control",
-                }:
-                    continue
-                if request.mode == "align-y" and coordinate_key in {"start", "end"}:
-                    old = candidate[kind][index][coordinate_key]
-                    candidate[kind][index][coordinate_key] = [
-                        old[0],
-                        current[coordinate_key][1],
-                    ]
-                else:
-                    candidate[kind][index][coordinate_key] = current[coordinate_key]
+        _update_item_coordinates(
+            kind,
+            candidate[kind][index],
+            current,
+            vertical_only=request.mode == "align-y",
+        )
     if request.mode != "align-y":
         candidate["groups"] = merged_layout_groups(source, request)
     return candidate, plan.report
