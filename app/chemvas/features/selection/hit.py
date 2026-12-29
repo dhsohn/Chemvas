@@ -312,8 +312,10 @@ def nearest_bond_id(
     pos: Any,
     max_dist: float,
     *,
-    point_factory: Any,
+    point_factory: Any = None,
 ) -> int | None:
+    """Pick against model coordinates unless a point conversion is requested."""
+    px, py = pos.x(), pos.y()
     nearest = None
     nearest_dist = max_dist
     seen: set[int] = set()
@@ -328,9 +330,13 @@ def nearest_bond_id(
         b = model.atom_for_id(bond.b)
         if a is None or b is None:
             continue
-        dist = distance_point_to_segment(
-            pos, point_factory(a.x, a.y), point_factory(b.x, b.y)
-        )
+        if point_factory is None:
+            dist = _segment_distance(
+                px, py, float(a.x), float(a.y), float(b.x), float(b.y)
+            )
+        else:
+            start, end = point_factory(a.x, a.y), point_factory(b.x, b.y)
+            dist = _segment_distance(px, py, start.x(), start.y(), end.x(), end.y())
         if dist <= nearest_dist:
             nearest = bond_id
             nearest_dist = dist

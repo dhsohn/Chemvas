@@ -417,9 +417,7 @@ class CanvasHitTestingService:
             max_dist,
             cell_size,
         )
-        return nearest_bond_id(
-            self.canvas.model, candidates, pos, max_dist, point_factory=QPointF
-        )
+        return nearest_bond_id(self.canvas.model, candidates, pos, max_dist)
 
     distance_point_to_segment = staticmethod(distance_point_to_segment)
 

@@ -11,6 +11,7 @@ from PyQt6.QtWidgets import QApplication
 
 from chemvas.domain.document import Atom, Bond, MoleculeModel
 from chemvas.features.hover import HoverState
+from chemvas.features.selection import nearest_bond_id
 from chemvas.ui.canvas.canvas_bond_graphics_state import (
     CanvasBondGraphicsState,
     set_bond_items_for,
@@ -281,6 +282,29 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
         )
         self.assertEqual(sparse_lookup_service.find_atom_near(0.0, 0.0, 5.0), 1)
         self.assertIsNone(sparse_lookup_service.find_bond_near(QPointF(0.0, 0.0), 5.0))
+
+    def test_bond_pick_ties_use_last_distinct_candidate_with_or_without_conversion(
+        self,
+    ):
+        model = MoleculeModel(
+            atoms={
+                i: Atom("C", x, y)
+                for i, (x, y) in enumerate(((0, 0), (4, 0), (0, 2), (4, 2)))
+            },
+            bonds=[Bond(0, 1), Bond(2, 3)],
+        )
+        for factory in (None, QPointF):
+            for first, last in ((0, 1), (1, 0)):
+                self.assertEqual(
+                    nearest_bond_id(
+                        model,
+                        [first, last, first],
+                        QPointF(2, 1),
+                        1.0,
+                        point_factory=factory,
+                    ),
+                    last,
+                )
 
     def test_nearest_hit_helpers_and_bond_id_from_event_use_service_methods(
         self,
