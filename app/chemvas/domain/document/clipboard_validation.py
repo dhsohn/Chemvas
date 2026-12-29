@@ -4,9 +4,6 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 
-from chemvas.domain.document.bond_compatibility import (
-    incompatible_bond_style_reason,
-)
 from chemvas.domain.document.schema import (
     CLIPBOARD_SELECTION_PAYLOAD_KEYS,
     CLIPBOARD_SELECTION_REQUIRED_KEYS,
@@ -17,12 +14,12 @@ from chemvas.domain.document.state_validation import (
     _perspective_coordinates,
     _validate_atom_annotation,
     _validate_atom_fields,
-    _validate_bond_fields,
     _validate_group_states,
     _validate_mark_fields,
     _validate_note_fields,
     _validate_orbital_fields,
     _validate_ring_fields,
+    _validated_bond_pairs,
     _validated_scene_state_list,
     validate_arrow_fields,
     validate_shape_fields,
@@ -49,7 +46,9 @@ def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
     try:
         version = _validate_clipboard_envelope(payload)
         atom_ids, atom_positions = _validate_clipboard_atoms(payload.get("atoms"))
-        bond_pairs = _validate_clipboard_bonds(payload.get("bonds"), atom_ids)
+        bond_pairs = _validated_bond_pairs(
+            payload.get("bonds"), atom_ids, clipboard=True
+        )
         for ring_state in _validated_scene_state_list(payload.get("rings")):
             _validate_clipboard_ring(ring_state, atom_ids, bond_pairs, atom_positions)
         for mark_state in _validated_scene_state_list(payload.get("marks")):
@@ -128,34 +127,6 @@ def _validate_clipboard_perspective(state: object, atom_ids: set[int]) -> None:
         ):
             raise ValueError("Invalid clipboard payload.")
         seen_atom_ids.add(atom_id)
-
-
-def _validate_clipboard_bonds(
-    bonds: object, atom_ids: set[int]
-) -> set[tuple[int, int]]:
-    if not isinstance(bonds, list):
-        raise ValueError("Invalid clipboard payload.")
-    bond_pairs: set[tuple[int, int]] = set()
-    for bond_state in bonds:
-        if not isinstance(bond_state, Mapping):
-            raise ValueError("Invalid clipboard payload.")
-        bond_pair = _validate_bond_fields(
-            bond_state,
-            atom_ids,
-            id_validator=_validated_clipboard_id,
-            error="Invalid clipboard payload.",
-        )
-        if (
-            incompatible_bond_style_reason(
-                bond_state.get("style"), bond_state.get("order")
-            )
-            is not None
-        ):
-            raise ValueError("Invalid clipboard payload.")
-        if bond_pair in bond_pairs:
-            raise ValueError("Invalid clipboard payload.")
-        bond_pairs.add(bond_pair)
-    return bond_pairs
 
 
 def _validate_clipboard_ring(

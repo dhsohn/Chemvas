@@ -42,10 +42,12 @@ from chemvas.domain.document.state_values import (
     _is_point,
     _is_point_3d,
     _ring_points_match_atom_positions,
+    _validated_clipboard_id,
     _validated_id,
     bond_pair_key,
 )
 
+from .bond_compatibility import incompatible_bond_style_reason
 from .calculation_plan import calculation_plan_from_state
 from .images import validate_image_states
 
@@ -182,16 +184,7 @@ def _validate_model_state(
     if not _is_int(next_atom_id) or next_atom_id < max(atom_ids, default=-1) + 1:
         raise ValueError("Invalid Chemvas file.")
 
-    bond_pairs: set[tuple[int, int]] = set()
-    for bond_state in bonds_state:
-        if bond_state is None:
-            raise ValueError("Invalid Chemvas file.")
-        if not isinstance(bond_state, Mapping):
-            raise ValueError("Invalid Chemvas file.")
-        bond_pair = _validate_bond_state(bond_state, atom_ids)
-        if bond_pair in bond_pairs:
-            raise ValueError("Invalid Chemvas file.")
-        bond_pairs.add(bond_pair)
+    bond_pairs = _validated_bond_pairs(bonds_state, atom_ids, clipboard=False)
     _validate_atom_annotations_state(model_state.get("atom_annotations", {}), atom_ids)
     return atom_ids, bond_pairs, atom_positions
 
@@ -214,6 +207,32 @@ def _validate_atom_fields(
     if type(atom_state.get("explicit_label")) is not bool:
         raise ValueError(error)
     return cast("AtomPosition", position)
+
+
+def _validated_bond_pairs(
+    bonds: object, atom_ids: set[int], *, clipboard: bool
+) -> set[tuple[int, int]]:
+    error = "Invalid clipboard payload." if clipboard else "Invalid Chemvas file."
+    id_validator = _validated_clipboard_id if clipboard else _validated_id
+    if not isinstance(bonds, list):
+        raise ValueError(error)
+    pairs: set[tuple[int, int]] = set()
+    for bond in bonds:
+        if not isinstance(bond, Mapping):
+            raise ValueError(error)
+        pair = _validate_bond_fields(
+            bond, atom_ids, id_validator=id_validator, error=error
+        )
+        if pair in pairs:
+            raise ValueError(error)
+        # Legacy files may contain combinations that new edits cannot preserve.
+        if (
+            clipboard
+            and incompatible_bond_style_reason(bond["style"], bond["order"]) is not None
+        ):
+            raise ValueError(error)
+        pairs.add(pair)
+    return pairs
 
 
 def _validate_bond_fields(
@@ -495,17 +514,6 @@ def _validate_atom_state(atom_state: Mapping[str, object]) -> AtomPosition:
     if set(atom_state) != {"element", "x", "y", "color", "explicit_label"}:
         raise ValueError("Invalid Chemvas file.")
     return _validate_atom_fields(atom_state, error="Invalid Chemvas file.")
-
-
-def _validate_bond_state(
-    bond_state: Mapping[str, object], atom_ids: set[int]
-) -> tuple[int, int]:
-    return _validate_bond_fields(
-        bond_state,
-        atom_ids,
-        id_validator=_validated_id,
-        error="Invalid Chemvas file.",
-    )
 
 
 def _is_valid_choice(value: object, choices: Collection[str]) -> bool:
