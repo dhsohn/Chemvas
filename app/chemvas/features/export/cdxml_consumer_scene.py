@@ -94,6 +94,7 @@ class _Scene:
         self.parents = {
             child: parent for parent in self.root.iter() for child in parent
         }
+        self._texts: dict[tuple[str, ...], ET.Element] | None = None
         self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
         self._incident: dict[ET.Element, dict[str | None, list[ET.Element]]] = {}
@@ -249,7 +250,10 @@ class _Scene:
     def owner(self, item: ET.Element) -> tuple[str, ...]:
         return self.path(self.parents[item])
 
-    def texts(self) -> dict[tuple[str, ...], ET.Element]:
+    def texts(self) -> Mapping[tuple[str, ...], ET.Element]:
+        """Share the validated text inventory across font and color checks."""
+        if self._texts is not None:
+            return self._texts
         result: dict[tuple[str, ...], ET.Element] = {}
         for item in self.root.iter("t"):
             parent = self.parents[item]
@@ -261,6 +265,7 @@ class _Scene:
             if key in result:
                 raise ValueError("CDXML consumer reference has duplicate text paths")
             result[key] = item
+        self._texts = result
         return result
 
     def style_spans(self, runs: list[ET.Element]) -> list[tuple[int, RunStyle]]:
