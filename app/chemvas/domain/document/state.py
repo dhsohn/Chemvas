@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import re
+from collections import Counter
 from collections.abc import Collection, Mapping
 from typing import Any, cast
 
@@ -81,19 +82,16 @@ def serialize_model_state_with_warnings(
     explicit_label_atom_ids: Collection[int] = (),
 ) -> tuple[StateDict, list[str]]:
     explicit_ids = set(explicit_label_atom_ids)
-    warning_counts: dict[str, int] = {}
+    warning_counts: Counter[str] = Counter()
     atoms: dict[int, StateDict] = {}
     for atom_id, atom in model.atoms.items():
         element = atom.element if isinstance(atom.element, str) else ""
-        raw_atom_state = atom_to_state(
+        atom_state = atom_to_state(
             atom,
             explicit_label=(element.upper() == "C" and atom_id in explicit_ids),
         )
-        normalized_atom_state = _normalized_atom_state(raw_atom_state.copy())
-        _record_atom_serialization_repairs(
-            warning_counts, raw_atom_state, normalized_atom_state
-        )
-        atoms[atom_id] = normalized_atom_state
+        _normalize_atom_state(atom_state, warning_counts)
+        atoms[atom_id] = atom_state
     bonds: list[StateDict] = []
     seen_bond_pairs: set[tuple[int, int]] = set()
     for bond in model.bonds:
@@ -103,19 +101,15 @@ def serialize_model_state_with_warnings(
         a = cast("int", bond_state["a"])
         b = cast("int", bond_state["b"])
         if a == b or a not in atoms or b not in atoms:
-            warning_counts["dropped_bonds"] = warning_counts.get("dropped_bonds", 0) + 1
+            warning_counts["dropped_bonds"] += 1
             continue
-        if bond_pair_key(a, b) in seen_bond_pairs:
-            warning_counts["duplicate_bonds"] = (
-                warning_counts.get("duplicate_bonds", 0) + 1
-            )
+        pair = bond_pair_key(a, b)
+        if pair in seen_bond_pairs:
+            warning_counts["duplicate_bonds"] += 1
             continue
-        seen_bond_pairs.add(bond_pair_key(a, b))
-        normalized_bond_state = _normalized_bond_state(bond_state.copy())
-        _record_bond_serialization_repairs(
-            warning_counts, bond_state, normalized_bond_state
-        )
-        bonds.append(normalized_bond_state)
+        seen_bond_pairs.add(pair)
+        _normalize_bond_state(bond_state, warning_counts)
+        bonds.append(bond_state)
     state = {
         "atoms": atoms,
         "bonds": bonds,
@@ -128,36 +122,6 @@ def serialize_model_state_with_warnings(
         state["atom_annotations"] = atom_annotations
     warning_counts["atom_annotations"] = stale_count
     return state, _model_serialization_warnings(warning_counts)
-
-
-def _record_atom_serialization_repairs(
-    warning_counts: dict[str, int],
-    raw_state: Mapping[str, object],
-    normalized_state: Mapping[str, object],
-) -> None:
-    if raw_state.get("element") != normalized_state.get("element"):
-        warning_counts["atom_labels"] = warning_counts.get("atom_labels", 0) + 1
-    if raw_state.get("x") != normalized_state.get("x") or raw_state.get(
-        "y"
-    ) != normalized_state.get("y"):
-        warning_counts["atom_coordinates"] = (
-            warning_counts.get("atom_coordinates", 0) + 1
-        )
-    if raw_state.get("color") != normalized_state.get("color"):
-        warning_counts["atom_colors"] = warning_counts.get("atom_colors", 0) + 1
-
-
-def _record_bond_serialization_repairs(
-    warning_counts: dict[str, int],
-    raw_state: Mapping[str, object],
-    normalized_state: Mapping[str, object],
-) -> None:
-    if raw_state.get("order") != normalized_state.get("order"):
-        warning_counts["bond_orders"] = warning_counts.get("bond_orders", 0) + 1
-    if raw_state.get("style") != normalized_state.get("style"):
-        warning_counts["bond_styles"] = warning_counts.get("bond_styles", 0) + 1
-    if raw_state.get("color") != normalized_state.get("color"):
-        warning_counts["bond_colors"] = warning_counts.get("bond_colors", 0) + 1
 
 
 def _serialized_atom_annotations(
@@ -260,32 +224,39 @@ def _append_count_warning(
         warnings.append(plural.format(count))
 
 
-def _normalized_atom_state(atom_state: StateDict) -> StateDict:
+def _normalize_atom_state(atom_state: StateDict, warning_counts: Counter[str]) -> None:
     element = atom_state.get("element")
     if not isinstance(element, str) or not element.strip():
         atom_state["element"] = "C"
+        warning_counts["atom_labels"] += 1
+    x, y = atom_state["x"], atom_state["y"]
     for key in ("x", "y"):
         value = atom_state.get(key)
         atom_state[key] = float(cast("Any", value)) if _is_number(value) else 0.0
+    if x != atom_state["x"] or y != atom_state["y"]:
+        warning_counts["atom_coordinates"] += 1
     if not _is_hex_color(atom_state.get("color")):
         atom_state["color"] = "#000000"
+        warning_counts["atom_colors"] += 1
     atom_state["explicit_label"] = bool(atom_state.get("explicit_label"))
-    return atom_state
 
 
-def _normalized_bond_state(bond_state: StateDict) -> StateDict:
+def _normalize_bond_state(bond_state: StateDict, warning_counts: Counter[str]) -> None:
     order = bond_state.get("order")
     if not _is_int(order) or order not in VALID_BOND_ORDERS:
         bond_state["order"] = 1
     if not _is_valid_choice(bond_state.get("style"), VALID_BOND_STYLES):
         bond_state["style"] = "single"
+        warning_counts["bond_styles"] += 1
     if bond_state["style"] in {"wedge", "hash"} and bond_state["order"] != 1:
         bond_state["order"] = 1
     if bond_state["style"] == "double_either" and bond_state["order"] != 2:
         bond_state["order"] = 2
+    if order != bond_state["order"]:
+        warning_counts["bond_orders"] += 1
     if not _is_hex_color(bond_state.get("color")):
         bond_state["color"] = "#000000"
-    return bond_state
+        warning_counts["bond_colors"] += 1
 
 
 def deserialize_model_state(model_state: Mapping[str, object]) -> MoleculeModel:

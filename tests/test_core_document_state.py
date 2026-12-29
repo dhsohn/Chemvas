@@ -207,6 +207,27 @@ class DocumentStateTest(unittest.TestCase):
         self.assertIn("1 stale atom annotation was omitted.", warnings)
         self.assertEqual(warnings.count("1 stale atom annotation was omitted."), 1)
 
+    def test_repairs_are_counted_once_per_position_and_final_bond_order(self):
+        model = MoleculeModel(
+            atoms={0: Atom("C", math.inf, -math.inf), 1: Atom("O", 1.0, 2.0)},
+            bonds=[Bond(0, 1, 4, "double_either")],
+        )
+
+        state, warnings = serialize_model_state_with_warnings(model)
+
+        self.assertEqual(state["atoms"][0]["x"], 0.0)
+        self.assertEqual(state["atoms"][0]["y"], 0.0)
+        self.assertEqual(state["bonds"][0]["order"], 2)
+        self.assertEqual(
+            warnings,
+            [
+                "1 atom position was reset to a finite coordinate.",
+                "1 bond order was reset.",
+            ],
+        )
+        self.assertEqual(model.atoms[0].x, math.inf)
+        self.assertEqual(model.bonds[0].order, 4)
+
     def test_serialization_counts_only_stale_annotations_with_effective_values(self):
         model = MoleculeModel(
             atoms={1: Atom("O", 0.0, 0.0)},
