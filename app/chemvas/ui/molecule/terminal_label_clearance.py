@@ -194,17 +194,13 @@ class _TerminalLabelCollisionSolver:
                 break
         return resolved
 
-    def _resolve_pass(
-        self, colliding_pairs: list[tuple[int, int]], resolved: _Positions
-    ) -> bool:
+    def _resolve_pass(self, colliding_pairs: list[_Pair], resolved: _Positions) -> bool:
         changed = False
-        for u, v in colliding_pairs:
-            term_u, term_v = self._terminal_info(u), self._terminal_info(v)
-            if (term_u is None and term_v is None) or not self._currently_colliding(
-                u, v, resolved
-            ):
+        for pair in colliding_pairs:
+            u, v, term_u, term_v = pair
+            if not self._currently_colliding(u, v, resolved):
                 continue
-            choice = self._solve_pair((u, v, term_u, term_v), resolved)
+            choice = self._solve_pair(pair, resolved)
             if choice is None:
                 continue
             changed |= self._apply_rotation(term_u, choice[0], resolved) is not None
@@ -288,13 +284,14 @@ class _TerminalLabelCollisionSolver:
         self._glyphs[atom_id] = data
         return data
 
-    def _find_canonical_collisions(self) -> list[tuple[int, int]]:
+    def _find_canonical_collisions(self) -> list[_Pair]:
+        """Only movable pairs require collecting and trimming the scene's bonds."""
         ordered = sorted(
             self.records.values(),
             key=lambda rec: (rec.base_rect.left(), rec.atom_id),
         )
         neighbors_map = self.graph.atom_neighbors
-        pairs: list[tuple[int, int]] = []
+        pairs: list[_Pair] = []
         for idx, rec_u in enumerate(ordered):
             right_u = rec_u.base_rect.right()
             neighbors_u = neighbors_map.get(rec_u.atom_id, ())
@@ -314,10 +311,12 @@ class _TerminalLabelCollisionSolver:
                     and gu.path.intersects(gv.path)
                 ):
                     u, v = sorted((rec_u.atom_id, rec_v.atom_id))
-                    pairs.append((u, v))
+                    term_u, term_v = self._terminal_info(u), self._terminal_info(v)
+                    if term_u is not None or term_v is not None:
+                        pairs.append((u, v, term_u, term_v))
         return pairs
 
-    def _pair_sort_key(self, pair: tuple[int, int]) -> tuple[float, ...]:
+    def _pair_sort_key(self, pair: _Pair) -> tuple[float, ...]:
         cu, cv = self._glyph(pair[0]).rect.center(), self._glyph(pair[1]).rect.center()
         return (
             round(min(cu.y(), cv.y()), 3),
