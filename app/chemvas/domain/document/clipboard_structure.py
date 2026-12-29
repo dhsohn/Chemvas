@@ -244,6 +244,29 @@ def _validate_stored_atom_attributes(attrs: dict[str, Any]) -> None:
             _validate_stereo_attribute(name, value, OUTER_ATOM_ATTRIBUTES)
 
 
+def _native_bond_index(
+    records: list[dict[str, Any]], atoms: dict[str, Any], data: dict[str, Any]
+) -> tuple[dict[str, Any], Counter[int]]:
+    """Always check the native boundary, indexing only what the records use."""
+    links = "coordination" in data or "bond_attributes" in data
+    need_degree = links or bool(data["definitions"])
+    need_pairs = links or bool(data["orders"])
+    degree: Counter[int] = Counter()
+    bonds = {}
+    for bond in records:
+        a, b = bond["a"], bond["b"]
+        native = str(a) in atoms
+        _require(native == (str(b) in atoms))
+        if not native:
+            continue
+        if need_degree:
+            degree[a] += 1
+            degree[b] += 1
+        if need_pairs:
+            bonds[native_bond_key(a, b)] = bond
+    return bonds, degree
+
+
 def validate_clipboard_structure(payload: Any) -> None:
     """Check the projected graph as well as local definition indices. No raw XML."""
     data = payload["native_structure"]
@@ -309,16 +332,7 @@ def validate_clipboard_structure(payload: Any) -> None:
             else:
                 _require(native_generic_nickname(symbol) is not None)
         _require(len(set(labels)) == len(labels))
-    degree: Counter[int] = Counter()
-    bonds = {}
-    for bond in payload["bonds"]:
-        a, b = bond["a"], bond["b"]
-        # A bond cannot cross between native and working serializers.
-        _require((str(a) in atoms) == (str(b) in atoms))
-        if str(a) not in atoms:
-            continue
-        degree.update((a, b))
-        bonds[native_bond_key(a, b)] = bond
+    bonds, degree = _native_bond_index(payload["bonds"], atoms, data)
     for key, record in orders.items():
         _require(
             isinstance(record, list) and len(record) == 2 and type(record[1]) is bool
