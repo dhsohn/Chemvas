@@ -888,14 +888,13 @@ def test_cli_gate_rejects_a_mirrored_drawing_and_writes_nothing(
     tmp_path, monkeypatch, capsys, qt_application
 ) -> None:
     original = service._drawn_atom_record
-    monkeypatch.setattr(
-        service,
-        "_drawn_atom_record",
-        lambda atom_id, atom, dx=0.0, dy=0.0: {
-            **original(atom_id, atom, dx=dx, dy=dy),
-            "y": -(atom.y + dy),
-        },
-    )
+
+    def mirrored_record(atom_id, atom, **kwargs):
+        record = original(atom_id, atom, **kwargs)
+        record["y"] = -record["y"]
+        return record
+
+    monkeypatch.setattr(service, "_drawn_atom_record", mirrored_record)
 
     with pytest.raises(SystemExit) as raised:
         _run_in_process(tmp_path, _composition({"smiles": SITAGLIPTIN}))

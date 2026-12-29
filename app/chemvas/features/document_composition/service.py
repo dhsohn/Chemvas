@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from html import escape
@@ -489,9 +489,7 @@ def _chosen_depiction(
             "format": COMPOSITION_FORMAT,
             "version": 2,
             "atoms": [
-                _drawn_atom_record(
-                    index, replace(atom, x=atom.x * scale, y=atom.y * scale)
-                )
+                _drawn_atom_record(index, atom, scale=scale)
                 for index, atom in enumerate(candidate.atoms)
             ],
             "bonds": [_drawn_bond_record(bond, 0) for bond in candidate.bonds],
@@ -579,13 +577,18 @@ def _molecule_offsets(
 
 
 def _drawn_atom_record(
-    atom_id: int, atom: DrawnAtom, *, dx: float = 0.0, dy: float = 0.0
+    atom_id: int,
+    atom: DrawnAtom,
+    *,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    scale: float = 1.0,
 ) -> dict[str, object]:
     record: dict[str, object] = {
         "id": atom_id,
         "element": atom.element,
-        "x": atom.x + dx,
-        "y": atom.y + dy,
+        "x": atom.x * scale + dx,
+        "y": atom.y * scale + dy,
     }
     if atom.isotope:
         record["isotope"] = atom.isotope
