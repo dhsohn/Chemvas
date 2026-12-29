@@ -14,7 +14,6 @@ from chemvas.domain.document import (
     MoleculeModel,
     atom_shows_itself,
     bond_pair_key,
-    broken_ring_fill_indices,
     build_normalized_document_payload,
     connected_atom_components,
     deserialize_model_state,
@@ -22,6 +21,7 @@ from chemvas.domain.document import (
     is_hex_color,
     model_bond_pairs,
     orphaned_atom_ids,
+    ring_fill_is_intact,
     serialize_model_state,
     validate_calculation_plan,
 )
@@ -617,18 +617,19 @@ def _remove_broken_ring_fills(state: dict[str, Any], model: MoleculeModel) -> in
     ring_fills = cast("list[dict[str, Any]]", state.setdefault("ring_fills", []))
     if not ring_fills:
         return 0
-    broken = set(
-        broken_ring_fill_indices(
-            [ring.get("atom_ids") for ring in ring_fills],
-            atom_ids=set(model.atoms),
-            bond_pairs=model_bond_pairs(model),
+    atom_ids = model.atoms.keys()
+    bond_pairs = model_bond_pairs(model)
+    intact = [
+        ring
+        for ring in ring_fills
+        if ring_fill_is_intact(
+            ring.get("atom_ids"), atom_ids=atom_ids, bond_pairs=bond_pairs
         )
-    )
-    if broken:
-        state["ring_fills"] = [
-            ring for index, ring in enumerate(ring_fills) if index not in broken
-        ]
-    return len(broken)
+    ]
+    removed = len(ring_fills) - len(intact)
+    if removed:
+        state["ring_fills"] = intact
+    return removed
 
 
 def _remove_atom_dependents(state: dict[str, Any], atom_ids: tuple[int, ...]) -> None:
