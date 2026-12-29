@@ -51,33 +51,14 @@ def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
     so the caller can reject the whole paste rather than build invalid scene state.
     """
     try:
-        if (
-            not isinstance(payload, Mapping)
-            or payload.get("format") != "chemvas-selection"
-            or type(payload.get("version")) is not int
-            or payload.get("version") not in SUPPORTED_CLIPBOARD_VERSIONS
-            or not CLIPBOARD_SELECTION_REQUIRED_KEYS <= set(payload)
-            or not set(payload) <= CLIPBOARD_SELECTION_PAYLOAD_KEYS
-        ):
-            raise ValueError("Invalid clipboard payload.")
+        version = _validate_clipboard_envelope(payload)
         atom_ids, atom_positions = _validate_clipboard_atoms(payload.get("atoms"))
         bond_pairs = _validate_clipboard_bonds(payload.get("bonds"), atom_ids)
         for ring_state in _validated_scene_state_list(payload.get("rings")):
             _validate_clipboard_ring(ring_state, atom_ids, bond_pairs, atom_positions)
         for mark_state in _validated_scene_state_list(payload.get("marks")):
             _validate_clipboard_mark(mark_state, atom_ids)
-        scene_items = _validated_scene_state_list(payload.get("scene_items"))
-        validate_image_states(
-            [item for item in scene_items if item.get("kind") == "image"]
-        )
-        for item_state in scene_items:
-            _validate_clipboard_scene_item(item_state)
-            if payload["version"] == 2:
-                kind = item_state.get("kind")
-                if (kind == "note" and "rotation" in item_state) or (
-                    kind in {"image", "shape"} and "z" in item_state
-                ):
-                    raise ValueError("Clipboard transforms require version 3.")
+        _validate_clipboard_scene_items(payload.get("scene_items"), version)
         if "native_structure" in payload:
             from .clipboard_structure import validate_clipboard_structure
 
@@ -89,6 +70,21 @@ def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
     except ValueError:
         return False
     return True
+
+
+def _validate_clipboard_envelope(payload: Mapping[str, object]) -> int:
+    if not isinstance(payload, Mapping) or payload.get("format") != "chemvas-selection":
+        raise ValueError("Invalid clipboard payload.")
+    version = payload.get("version")
+    if type(version) is not int or version not in SUPPORTED_CLIPBOARD_VERSIONS:
+        raise ValueError("Invalid clipboard payload.")
+    if (
+        not CLIPBOARD_SELECTION_REQUIRED_KEYS
+        <= set(payload)
+        <= CLIPBOARD_SELECTION_PAYLOAD_KEYS
+    ):
+        raise ValueError("Invalid clipboard payload.")
+    return version
 
 
 def _validate_clipboard_atoms(
@@ -212,6 +208,19 @@ def _validate_clipboard_mark(
         kind_key="mark_kind",
         error="Invalid clipboard payload.",
     )
+
+
+def _validate_clipboard_scene_items(states: object, version: int) -> None:
+    scene_items = _validated_scene_state_list(states)
+    validate_image_states([item for item in scene_items if item.get("kind") == "image"])
+    for item in scene_items:
+        _validate_clipboard_scene_item(item)
+        if version == 2:
+            kind = item.get("kind")
+            if (kind == "note" and "rotation" in item) or (
+                kind in {"image", "shape"} and "z" in item
+            ):
+                raise ValueError("Clipboard transforms require version 3.")
 
 
 def _validate_clipboard_scene_item(item_state: Mapping[str, object]) -> None:
