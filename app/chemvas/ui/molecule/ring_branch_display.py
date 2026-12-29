@@ -543,10 +543,13 @@ class _RingBranchDisplaySolver:
                 continue
             adj.setdefault(bond.a, []).append((bond.b, bond_id))
             adj.setdefault(bond.b, []).append((bond.a, bond_id))
-        if not adj:
+        # A movable pivot needs two ring edges and at least one bridge.
+        if not any(len(edges) >= 3 for edges in adj.values()):
             return
         self._full_adj = adj
         self._bridges = _find_bridge_bonds(adj)
+        if not self._bridges:
+            return
         ring_adj: dict[int, list[int]] = {}
         for u, edges in adj.items():
             r_nbs = [v for v, bid in edges if bid not in self._bridges]
