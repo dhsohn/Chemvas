@@ -40,7 +40,6 @@ def _witnessed_exceptional_hydrogen_context(
         or owner.findall("fragment") != [fragment]
         or len(bonds) != degree
         or len(fragment.findall("b")) != degree
-        or len(fragment.findall("n")) != degree + 1
         or any(
             b.get("B") != node.get("id")
             or b.get("Order", "1") != "1"
@@ -54,46 +53,48 @@ def _witnessed_exceptional_hydrogen_context(
     ordered = owner.get("BondOrdering", "").split(None, degree)
     if len(ports) != degree or len(ordered) != degree:
         return False
+    nodes = fragment.findall("n")
+    if len(nodes) != degree + 1:
+        return False
     port_ids = set(ports)
     external = {
-        n.get("id")
-        for n in fragment.findall("n")
-        if n.get("NodeType") == "ExternalConnectionPoint"
+        n.get("id") for n in nodes if n.get("NodeType") == "ExternalConnectionPoint"
     }
-    ordered_ids = set(ordered)
-    outer = scene.incident_bonds(owner)
     if (
         len(port_ids) != degree
         or port_ids != external
         or port_ids != {b.get("E") for b in bonds}
-        or len(ordered_ids) != degree
+    ):
+        return False
+    ordered_ids = set(ordered)
+    outer = scene.incident_bonds(owner)
+    if (
+        len(ordered_ids) != degree
         or len(outer) != degree
         or ordered_ids != {b.get("id") for b in outer}
     ):
         return False
-    signature = sorted(
-        (
-            b.get("Order", "1"),
-            b.get("Display", "Solid"),
-            b.get("Display2", "Solid"),
-            "B" if b.get("B") == owner.get("id") else "E",
-        )
-        for b in outer
-    )
-    expected = (
-        [
-            ("Dash", "B"),
-            ("Solid", "B"),
-            ("Solid", "B"),
-            ("WedgeBegin", "B"),
-            ("WedgedHashBegin", "B"),
-        ]
-        if degree == 5
-        else [("Dash", "E"), ("Solid", "B")]
-    )
-    return signature == sorted(
-        ("1", display, "Solid", end) for display, end in expected
-    )
+    owner_id = owner.get("id")
+    signature = []
+    for bond in outer:
+        if bond.get("Order", "1") != "1" or bond.get("Display2", "Solid") != "Solid":
+            return False
+        end = "B" if bond.get("B") == owner_id else "E"
+        signature.append((bond.get("Display", "Solid"), end))
+    return sorted(signature) == _OUTER_SIGNATURES[degree]
+
+
+# Sorted (display, owner endpoint) pairs. Multiplicity is significant.
+_OUTER_SIGNATURES = {
+    5: [
+        ("Dash", "B"),
+        ("Solid", "B"),
+        ("Solid", "B"),
+        ("WedgeBegin", "B"),
+        ("WedgedHashBegin", "B"),
+    ],
+    2: [("Dash", "E"), ("Solid", "B")],
+}
 
 
 _HYDROGEN_ATTRIBUTES = {
