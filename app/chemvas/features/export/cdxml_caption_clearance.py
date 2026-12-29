@@ -247,32 +247,41 @@ def _molecular_bonds(
             if k != other and k in positions
         )
 
-    def double_layout(item: ET.Element, a: str, b: str) -> BondLayout:
+    def ring_for(a: str, b: str) -> list[int] | None:
         nonlocal rings, ids, coordinates
-        targets: Points = ()
-        if item.get("Display") == "Wavy":
-            return BondLayout()
-        ring = None
-        if (
-            item.get("DoublePosition") not in {"Left", "Right", "Center"}
-            or item.get("Display") == "Bold"
-        ):
-            if rings is None:
-                ids = {key: i for i, key in enumerate(positions)}
-                coordinates = list(positions.values())
-                edges = (
-                    Bond(
-                        ids[e.attrib["B"]],
-                        ids[e.attrib["E"]],
-                        style="dotted"
-                        if e.get("Display") == "Dash" and e.get("Order", "1") == "1"
-                        else "single",
-                    )
-                    for e in scene.root.iter("b")
-                    if e.attrib["B"] in ids and e.attrib["E"] in ids
+        if len(adjacent[a]) < 2 or len(adjacent[b]) < 2:
+            return None
+        if rings is None:
+            ids = {key: i for i, key in enumerate(positions)}
+            coordinates = list(positions.values())
+            edges = (
+                Bond(
+                    ids[e.attrib["B"]],
+                    ids[e.attrib["E"]],
+                    style="dotted"
+                    if e.get("Display") == "Dash" and e.get("Order", "1") == "1"
+                    else "single",
                 )
-                rings = build_ring_edge_index(range(len(ids)), edges)
-            ring = rings.get((min(ids[a], ids[b]), max(ids[a], ids[b])))
+                for e in scene.root.iter("b")
+                if e.attrib["B"] in ids and e.attrib["E"] in ids
+            )
+            rings = build_ring_edge_index(range(len(ids)), edges)
+        return rings.get((min(ids[a], ids[b]), max(ids[a], ids[b])))
+
+    def double_layout(item: ET.Element, a: str, b: str) -> BondLayout:
+        display = item.get("Display")
+        if display == "Wavy":
+            return BondLayout()
+        # Bold doubles need ring membership for stroke selection, but their
+        # centered or explicit position never uses a target to pick a side.
+        automatic = display != "Bold" and item.get("DoublePosition") not in {
+            "Left",
+            "Right",
+            "Center",
+        }
+        ring = ring_for(a, b) if automatic or display == "Bold" else None
+        targets: Points = ()
+        if automatic:
             targets = (
                 tuple(coordinates[i] for i in ring)
                 if ring
