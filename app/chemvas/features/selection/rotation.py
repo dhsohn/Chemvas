@@ -23,11 +23,23 @@ Point2D = PointLike
 def selection_transform_center(
     points: Iterable[tuple[float, float]],
 ) -> tuple[float, float] | None:
-    points = list(points)
-    if not points:
+    """Return the bounding-box midpoint, consuming the selection once."""
+    iterator = iter(points)
+    try:
+        left, top = next(iterator)
+    except StopIteration:
         return None
-    xs, ys = zip(*points, strict=True)
-    return (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+    right, bottom = left, top
+    for x, y in iterator:
+        if x < left:
+            left = x
+        elif x > right:
+            right = x
+        if y < top:
+            top = y
+        elif y > bottom:
+            bottom = y
+    return (left + right) / 2.0, (top + bottom) / 2.0
 
 
 def reflected_point(

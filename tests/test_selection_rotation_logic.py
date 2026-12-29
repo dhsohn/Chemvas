@@ -7,10 +7,17 @@ from chemvas.domain.document import Atom, Bond
 from chemvas.features.selection import (
     rotated_atom_positions,
     selected_atom_ids_with_bond_endpoints,
+    selection_transform_center,
 )
 
 
 class SelectionRotationLogicTest(unittest.TestCase):
+    def test_transform_center_uses_extrema_from_a_single_pass(self) -> None:
+        self.assertIsNone(selection_transform_center(iter(())))
+        self.assertEqual(selection_transform_center(iter([(4, -2)])), (4, -2))
+        points = iter([(0, 0), (-10, 2), (3, -5), (2, 9)])
+        self.assertEqual(selection_transform_center(points), (-3.5, 2.0))
+
     def test_selected_atom_ids_with_bond_endpoints_expands_valid_bonds_only(
         self,
     ) -> None:

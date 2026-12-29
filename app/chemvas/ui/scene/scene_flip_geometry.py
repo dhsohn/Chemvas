@@ -8,7 +8,7 @@ from chemvas.features.selection import reflected_point, selection_transform_cent
 from chemvas.ui.annotations.state import ARROW_KINDS
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Mapping, Sequence
+    from collections.abc import Callable, Iterator, Mapping, Sequence
 
     from PyQt6.QtWidgets import QGraphicsItem
 
@@ -66,24 +66,20 @@ def flip_center_for_selection(
     atoms: Mapping[int, Atom],
     flip_bounds_getter: Callable[[QGraphicsItem], QRectF | None],
 ) -> QPointF | None:
-    xs: list[float] = []
-    ys: list[float] = []
-    for atom_id in atom_ids:
-        atom = atoms.get(atom_id)
-        if atom is None:
-            continue
-        xs.append(atom.x)
-        ys.append(atom.y)
-    for item in items:
-        kind = item.data(0)
-        if kind in {"atom", "bond"}:
-            continue
-        bounds = flip_bounds_getter(item)
-        if bounds is None:
-            continue
-        xs.extend([bounds.left(), bounds.right()])
-        ys.extend([bounds.top(), bounds.bottom()])
-    center = selection_transform_center(zip(xs, ys, strict=True))
+    def points() -> Iterator[tuple[float, float]]:
+        for atom_id in atom_ids:
+            atom = atoms.get(atom_id)
+            if atom is not None:
+                yield atom.x, atom.y
+        for item in items:
+            if item.data(0) in {"atom", "bond"}:
+                continue
+            bounds = flip_bounds_getter(item)
+            if bounds is not None:
+                yield bounds.left(), bounds.top()
+                yield bounds.right(), bounds.bottom()
+
+    center = selection_transform_center(points())
     return None if center is None else QPointF(*center)
 
 
