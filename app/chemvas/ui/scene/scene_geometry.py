@@ -415,24 +415,29 @@ class SceneGeometry:
         existing = context.state.mark_registry.get_for_atom(atom_id) or []
         local_ink = context.decorations.mark_footprint(kind)
 
+        label_paths: dict[AtomLabelItem, QPainterPath] = {}
+
         def blocked(dx: float, dy: float) -> bool:
             ink = local_ink.translated(atom.x + dx, atom.y + dy)
             for other in context.scene.items(ink):
-                if other.data(0) == "bond":
+                item_kind = other.data(0)
+                if item_kind == "bond":
                     return True
                 if (
-                    other.data(0) == "mark"
+                    item_kind == "mark"
                     and other.data(1).get("atom_id") not in (None, atom_id)
                     and ink.intersects(item_export_bounds(other))
                 ):
                     return True
                 if (
-                    other.data(0) == "atom"
+                    item_kind == "atom"
                     and other.data(1) != atom_id
                     and isinstance(other, AtomLabelItem)
-                    and ink.intersects(other.mapToScene(other.glyph_path()))
                 ):
-                    return True
+                    if other not in label_paths:
+                        label_paths[other] = other.mapToScene(other.glyph_path())
+                    if ink.intersects(label_paths[other]):
+                        return True
             return False
 
         def tuple_offset(x: float, y: float) -> tuple[float, float]:
