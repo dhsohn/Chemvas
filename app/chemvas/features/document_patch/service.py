@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Iterable, Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
 from typing import Any, cast
@@ -38,6 +38,7 @@ from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
 from chemvas.features.cdxml_native_writer import native_label_conflicts
 from chemvas.features.document_composition import compose_document_state
+from chemvas.features.graph import first_matching_bond_id
 from chemvas.features.rendering import incompatible_bond_style_reason
 
 DOCUMENT_PATCH_FORMAT = "chemvas-graph-patch"
@@ -469,7 +470,7 @@ def _set_terminal_angle(
             "set_terminal_angle requires pivot degree 2 and terminal degree 1"
         )
     for other_id in (reference_id, terminal_id):
-        bond = _existing_bond(incident, pivot_id, other_id)
+        _, bond = _existing_bond(incident, pivot_id, other_id)
         if bond.order != 1 or bond.style != "single":
             raise ValueError(
                 "set_terminal_angle requires two plain single bonds, without stereo or reaction styles"
@@ -550,7 +551,7 @@ def _update_bond(
     _require_exact_keys(operation, {"op", "a", "b", "changes"}, "update_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
-    bond = _existing_bond(model.bonds, a, b)
+    _, bond = _existing_bond(model.bonds, a, b)
     changes = _changes(operation.get("changes"), _BOND_UPDATE_FIELDS, "update_bond")
     order = changes.get("order", bond.order)
     style = changes.get("style", bond.style)
@@ -584,8 +585,8 @@ def _remove_bond(
     _require_exact_keys(operation, {"op", "a", "b"}, "remove_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
-    bond = _existing_bond(model.bonds, a, b)
-    model.bonds.remove(bond)
+    bond_id, bond = _existing_bond(model.bonds, a, b)
+    del model.bonds[bond_id]
     # The same rules the desktop editor applies: an endpoint left with no
     # bond, no label and no mark is removed with the bond, and a ring fill
     # that no longer describes a bonded cycle goes with it.
@@ -741,14 +742,17 @@ def _existing_atom(model: MoleculeModel, atom_id: int) -> Atom:
         raise ValueError(f"atom {atom_id} does not exist") from exc
 
 
-def _existing_bond(bonds: Iterable[Bond | None], a: int, b: int) -> Bond:
+def _existing_bond(bonds: Sequence[Bond | None], a: int, b: int) -> tuple[int, Bond]:
     if a == b:
         raise ValueError("bond endpoints must be distinct")
-    target = bond_pair_key(a, b)
-    for bond in bonds:
-        if bond is not None and bond_pair_key(bond.a, bond.b) == target:
-            return bond
-    raise ValueError(f"bond between atoms {min(a, b)} and {max(a, b)} does not exist")
+    bond_id = first_matching_bond_id(bonds, a, b)
+    if bond_id is None:
+        raise ValueError(
+            f"bond between atoms {min(a, b)} and {max(a, b)} does not exist"
+        )
+    bond = bonds[bond_id]
+    assert bond is not None
+    return bond_id, bond
 
 
 def _changes(
