@@ -272,7 +272,7 @@ class PreservingImporter:
             p = self.parents.get(p)
         return False
 
-    def atom(self, e: ET.Element, index: int) -> dict[str, Any]:
+    def _atom_state(self, e: ET.Element) -> dict[str, Any]:
         text = e.find("t")
         label = ""
         if text is not None:
@@ -322,18 +322,16 @@ class PreservingImporter:
         if kind != "Element" and not label:
             self.unsupported(e, "missing contracted node label")
         x, y = self.point(e.get("p", ""), e)
-        result = dict(
-            id=index,
+        # Native labels/charge marks already specify appearance. Preserve the
+        # underlying charge and radical in XML; separate represented graphics
+        # are imported below at their exact native location.
+        return dict(
             element=symbol,
             x=x,
             y=y,
             color=self.color(e),
             explicit_label=bool(label),
         )
-        # Native labels/charge marks already specify appearance. Preserve the
-        # underlying charge and radical in XML; separate represented graphics
-        # are imported below at their exact native location.
-        return result
 
     def bond(self, e: ET.Element) -> dict[str, Any]:
         if e.get("B") not in self.node_ids or e.get("E") not in self.node_ids:
@@ -452,7 +450,7 @@ class PreservingImporter:
         )
         from chemvas.features.cdxml_graphics import graphic_image
 
-        atoms = [self.atom(e, i) for i, e in enumerate(self.nodes)]
+        atoms = {i: self._atom_state(e) for i, e in enumerate(self.nodes)}
         bonds = [self.bond(e) for e in self.native_bonds]
         state = compose_document_state(
             dict(
@@ -472,9 +470,7 @@ class PreservingImporter:
             )
         )
         state["model"] = {
-            "atoms": {
-                a["id"]: {k: v for k, v in a.items() if k != "id"} for a in atoms
-            },
+            "atoms": atoms,
             "bonds": bonds,
             "next_atom_id": len(atoms),
         }
