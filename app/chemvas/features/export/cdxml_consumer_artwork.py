@@ -10,6 +10,7 @@ from chemvas.features.export.cdxml_paint_order import (
 )
 
 from .cdxml_consumer_scene import (
+    _compare_coordinates,
     _compare_points,
     _same_color,
     _Scene,
@@ -42,10 +43,9 @@ def _line_fallbacks(scene: _Scene) -> dict[str, ET.Element]:
             raise ValueError("CDXML consumer reference has invalid line alias")
         head = numbers(arrow.get("Head3D", ""), 3)
         tail = numbers(arrow.get("Tail3D", ""), 3)
-        _compare_points(
-            graphic.get("BoundingBox", ""),
-            " ".join(map(str, (*head[:2], *tail[:2]))),
-            4,
+        _compare_coordinates(
+            numbers(graphic.get("BoundingBox", ""), 4),
+            (*head[:2], *tail[:2]),
             "line alias geometry",
         )
         _compare_points(

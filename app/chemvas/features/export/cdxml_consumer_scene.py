@@ -51,10 +51,16 @@ def parse_consumer_xml(raw: bytes) -> ET.Element:
 
 
 def _compare_points(a: str, b: str, count: int, field: str) -> None:
-    if any(
-        abs(x - y) > COORDINATE_TOLERANCE_PT
-        for x, y in zip(numbers(a, count), numbers(b, count), strict=True)
-    ):
+    # Identical text still needs numeric, arity and finiteness checks.
+    original = numbers(a, count)
+    if a != b:
+        _compare_coordinates(original, numbers(b, count), field)
+
+
+def _compare_coordinates(
+    a: tuple[float, ...], b: tuple[float, ...], field: str
+) -> None:
+    if any(abs(x - y) > COORDINATE_TOLERANCE_PT for x, y in zip(a, b, strict=True)):
         raise ValueError(f"CDXML consumer reference changed {field}")
 
 
