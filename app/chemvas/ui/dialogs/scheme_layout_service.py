@@ -104,15 +104,42 @@ def _caption(index: int, item: QGraphicsTextItem) -> _Caption:
     return _Caption(index, item, bounds, baseline)
 
 
+class _LayoutGeometry:
+    """Index ring membership for one read-only measurement pass."""
+
+    def __init__(self, canvas: CanvasView) -> None:
+        self.canvas = canvas
+        self.rings = canvas.runtime_state.ring_items()
+        self.by_atom: dict[int, list[tuple[int, set[int]]]] = {}
+        self.empty: list[int] = []
+        for index, ring in enumerate(self.rings):
+            members = set(ring.data(2) or [])
+            if members:
+                # A complete match must contain any one representative atom.
+                self.by_atom.setdefault(min(members), []).append((index, members))
+            else:
+                self.empty.append(index)
+
+    def rings_for(self, atom_ids: set[int]) -> list[QGraphicsItem]:
+        if not self.rings:
+            return []
+        indices = self.empty.copy()
+        for atom in atom_ids:
+            for index, members in self.by_atom.get(atom, ()):
+                if members <= atom_ids:
+                    indices.append(index)
+        return [self.rings[i] for i in sorted(indices)]
+
+
 def _block(
-    canvas: CanvasView, request: LayoutBlock, items: dict[str, list[Any]]
+    geometry: _LayoutGeometry, request: LayoutBlock, items: dict[str, list[Any]]
 ) -> _Block:
     bounds = _molecular_bounds(
-        canvas,
+        geometry,
         set(request.atoms),
         [items[kind][index] for kind, index in request.items],
     )
-    model = canvas.model
+    model = geometry.canvas.model
     anchor_y = (
         model.atoms[request.anchor_atom].y
         if request.anchor_atom is not None
@@ -127,10 +154,11 @@ def _block(
 
 
 def _molecular_bounds(
-    canvas: CanvasView,
+    geometry: _LayoutGeometry,
     atom_ids: set[int],
     extra: list[QGraphicsItem] | None = None,
 ) -> QRectF:
+    canvas = geometry.canvas
     labels = canvas.runtime_state.atom_graphics_state.atom_items
     graphics: list[QGraphicsItem] = [labels[a] for a in atom_ids if a in labels]
     model = canvas.model
@@ -144,9 +172,7 @@ def _molecular_bounds(
     registry = mark_registry_for(canvas)
     for atom_id in atom_ids:
         graphics.extend(registry.get_for_atom(atom_id) or [])
-    for ring in canvas.runtime_state.ring_items():
-        if set(ring.data(2) or []).issubset(atom_ids):
-            graphics.append(ring)
+    graphics.extend(geometry.rings_for(atom_ids))
     graphics.extend(extra or [])
     bounds = content_bounds(export_item_closure(graphics))
     if bounds is None:
@@ -158,14 +184,16 @@ def _rect_values(bounds: QRectF) -> list[float]:
     return [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
 
 
-def _plan_align_y(canvas: CanvasView, request: LayoutRequest) -> CanvasLayoutPlan:
+def _plan_align_y(
+    geometry: _LayoutGeometry, request: LayoutRequest
+) -> CanvasLayoutPlan:
     atom_moves: list[tuple[LayoutBlock, float, float]] = []
     item_moves: dict[tuple[str, int], tuple[float, float]] = {}
     placements: list[dict[str, object]] = []
     rows: list[dict[str, object]] = []
     extent = QRectF()
     for row_index, row in enumerate(request.rows):
-        bounds = [_molecular_bounds(canvas, set(block.atoms)) for block in row.blocks]
+        bounds = [_molecular_bounds(geometry, set(block.atoms)) for block in row.blocks]
         references = row.reference_blocks or tuple(range(len(row.blocks)))
         target = (
             min(bounds[i].top() for i in references)
@@ -177,7 +205,7 @@ def _plan_align_y(canvas: CanvasView, request: LayoutRequest) -> CanvasLayoutPla
         for column, block in enumerate(row.blocks):
             for part_index, part in enumerate(block.parts or (block.atoms,)):
                 before = (
-                    _molecular_bounds(canvas, set(part))
+                    _molecular_bounds(geometry, set(part))
                     if block.parts
                     else bounds[column]
                 )
@@ -378,12 +406,13 @@ def plan_canvas_layout(
     items: dict[str, list[Any]] | None = None,
 ) -> CanvasLayoutPlan:
     """Measure native paint and validate all line budgets before any mutation."""
+    geometry = _LayoutGeometry(canvas)
     if request.mode == "align-y":
-        return _plan_align_y(canvas, request)
+        return _plan_align_y(geometry, request)
     if items is None:
         items = document_item_lists_for(canvas)
     rows = [
-        tuple(_block(canvas, block, items) for block in row.blocks)
+        tuple(_block(geometry, block, items) for block in row.blocks)
         for row in request.rows
     ]
     connector_bounds: dict[tuple[str, int], QRectF] = {}

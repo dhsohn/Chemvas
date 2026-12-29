@@ -297,7 +297,9 @@ def test_structure_captions_follow_their_own_block_bottom_and_multiline_ink() ->
     with offscreen_canvas(state, command="test-structure-captions") as (canvas, _):
         items = document_item_lists_for(canvas)
         before = [
-            scheme_layout_service._block(canvas, block, items)
+            scheme_layout_service._block(
+                scheme_layout_service._LayoutGeometry(canvas), block, items
+            )
             for row in request.rows
             for block in row.blocks
         ]
@@ -843,7 +845,7 @@ def test_align_y_keeps_notes_x_groups_and_geometry_but_centers_separate_products
         items = document_item_lists_for(canvas)
         for placement in placements:
             measured = scheme_layout_service._block(
-                canvas,
+                scheme_layout_service._LayoutGeometry(canvas),
                 scheme_layout_service.LayoutBlock(tuple(placement["atoms"])),
                 items,
             )
@@ -895,6 +897,18 @@ def test_align_y_deterministic_and_reference_rows_independent() -> None:
     assert results[0][1]["rows"][0]["target_y"] != results[0][1]["rows"][1]["target_y"]
 
 
+def test_layout_ring_index_keeps_document_order_and_requires_complete_membership():
+    state = _state()
+    with offscreen_canvas(state, command="test-ring-index") as (canvas, _):
+        geometry = scheme_layout_service._LayoutGeometry(canvas)
+        rings = canvas.runtime_state.ring_items()
+        assert rings
+        assert geometry.rings_for(set(canvas.model.atoms)) == rings
+        members = set(rings[0].data(2))
+        members.remove(max(members))
+        assert rings[0] not in geometry.rings_for(members)
+
+
 def test_layout_uses_indexed_bond_graphics(monkeypatch):
     class IndexedBonds(dict):
         def items(self):
@@ -916,9 +930,9 @@ def test_align_y_measures_whole_blocks_once_and_split_parts_separately(monkeypat
     original = scheme_layout_service._molecular_bounds
     measured = []
 
-    def measure(canvas, ids, extra=None):
+    def measure(geometry, ids, extra=None):
         measured.append(ids)
-        return original(canvas, ids, extra)
+        return original(geometry, ids, extra)
 
     monkeypatch.setattr(scheme_layout_service, "_molecular_bounds", measure)
     with offscreen_canvas(state, command="test-align-y-measure") as (canvas, _):
@@ -937,10 +951,10 @@ def test_align_y_measurement_failure_occurs_before_any_mutation(monkeypatch) -> 
     request = _align_y_request(state)
     original = scheme_layout_service._molecular_bounds
 
-    def fail_on_final_part(canvas, ids, extra=None):
+    def fail_on_final_part(geometry, ids, extra=None):
         if ids == {10, 11}:
             raise ValueError("injected unavailable part geometry")
-        return original(canvas, ids, extra)
+        return original(geometry, ids, extra)
 
     monkeypatch.setattr(scheme_layout_service, "_molecular_bounds", fail_on_final_part)
     with offscreen_canvas(state, command="test-align-y-measure-failure") as (
