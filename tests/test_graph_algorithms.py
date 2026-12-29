@@ -304,3 +304,17 @@ def test_uniform_length_range_skips_component_grouping(monkeypatch):
         bonds=[Bond(i, i + 1) for i in range(5)],
     )
     assert uneven_bond_lengths(model) == []
+
+
+def test_branched_tree_outlier_needs_no_bridge_search(monkeypatch):
+    from chemvas.domain.document import graph
+
+    def unexpected_search(*args):
+        raise AssertionError("No cycle in a connected tree")
+
+    monkeypatch.setattr(graph, "_bridge_indices", unexpected_search)
+    model = MoleculeModel(
+        atoms={i: Atom("C", x, 0) for i, x in enumerate((0, 1, 2, 3, 4, 7))},
+        bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 3), Bond(2, 4), Bond(4, 5)],
+    )
+    assert uneven_bond_lengths(model) == [(4, 5, 3.0, 1.0)]

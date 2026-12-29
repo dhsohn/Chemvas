@@ -210,9 +210,12 @@ def _bridge_indices(pairs: list[tuple[int, int]]) -> set[int]:
 def _acyclic_or_small_ring_bonds(
     pairs: list[tuple[int, int]],
 ) -> set[tuple[int, int]]:
-    bridges = _bridge_indices(pairs)
-    if len(bridges) == len(pairs):
+    """Classify one connected component of ordinary bonds."""
+    atom_count = len({atom_id for pair in pairs for atom_id in pair})
+    if len(pairs) == atom_count - 1:
+        # A connected tree has no rings to exclude.
         return set(pairs)
+    bridges = _bridge_indices(pairs)
 
     # Removing bridges leaves independent ring systems. Only a single cycle
     # has as many edges as atoms within one such system.
