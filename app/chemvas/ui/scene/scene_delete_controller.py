@@ -8,7 +8,6 @@ from chemvas.core.history import (
     HistoryCommand,
 )
 from chemvas.domain.document import (
-    broken_ring_fill_indices,
     model_bond_pairs,
     orphaned_atom_ids,
     ring_fill_is_intact,
@@ -62,6 +61,8 @@ from chemvas.ui.transactions.document import (
 )
 
 if TYPE_CHECKING:
+    from collections.abc import Collection
+
     from PyQt6.QtWidgets import QGraphicsPolygonItem
 
     from chemvas.domain.document.groups import SceneGroup
@@ -187,7 +188,7 @@ class SceneDeleteController:
         self,
         *,
         removed_groups: list[tuple[int, SceneGroup]] | None = None,
-        atom_ids: set[int] | None = None,
+        atom_ids: Collection[int] | None = None,
         bond_pairs: set[tuple[int, int]] | None = None,
         ring_items: list | None = None,
         remove_groups_for_items=None,
@@ -202,26 +203,22 @@ class SceneDeleteController:
             return None
         if atom_ids is None or bond_pairs is None:
             model = self.canvas.model
-            atom_ids = set(model.atoms)
+            atom_ids = model.atoms.keys()
             bond_pairs = model_bond_pairs(model)
-        live_items = [
-            item
-            for item in candidates
-            if _ring_atom_ids(item) is not _DELETED_RING_ITEM
-        ]
-        broken_items = [
-            live_items[index]
-            for index in broken_ring_fill_indices(
-                [_ring_atom_ids(item) for item in live_items],
-                atom_ids=atom_ids,
-                bond_pairs=bond_pairs,
-            )
-        ]
+        broken_items = []
+        for item in candidates:
+            raw_atom_ids = _ring_atom_ids(item)
+            if raw_atom_ids is _DELETED_RING_ITEM:
+                continue
+            if not ring_fill_is_intact(
+                raw_atom_ids, atom_ids=atom_ids, bond_pairs=bond_pairs
+            ):
+                broken_items.append(item)
+        if not broken_items:
+            return None
         broken_states = [
             ring_state_dict_for(self.canvas, item) for item in broken_items
         ]
-        if not broken_items:
-            return None
         if removed_groups is not None:
             if remove_groups_for_items is None:
                 removed_groups.extend(
