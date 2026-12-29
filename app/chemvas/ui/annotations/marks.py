@@ -47,43 +47,43 @@ class MarkItem:
     def mark_state(self) -> dict[str, object]:
         return mark_to_state(self.marks.records[self.record_id])
 
+    def bound_mark(self) -> Mark | None:
+        """Qt can query an item before binding or after its record is discarded."""
+        if not hasattr(self, "marks"):
+            return None
+        return self.marks.records.get(self.record_id)
+
     def data(self, key: int) -> Any:
-        if key == 1 and hasattr(self, "marks"):
-            mark = self.marks.records.get(self.record_id)
-            if mark is not None:
-                return {
-                    "kind": mark.kind,
-                    "atom_id": mark.atom_id,
-                    **({"dx": mark.dx} if mark.dx is not None else {}),
-                    **({"dy": mark.dy} if mark.dy is not None else {}),
-                    **({"text": mark.text} if mark.text is not None else {}),
-                    **({"color": mark.color} if mark.color is not None else {}),
-                }
+        if key == 1 and (mark := self.bound_mark()) is not None:
+            return {
+                "kind": mark.kind,
+                "atom_id": mark.atom_id,
+                **({"dx": mark.dx} if mark.dx is not None else {}),
+                **({"dy": mark.dy} if mark.dy is not None else {}),
+                **({"text": mark.text} if mark.text is not None else {}),
+                **({"color": mark.color} if mark.color is not None else {}),
+            }
         return QGraphicsItem.data(cast("QGraphicsItem", self), key)
 
     def setData(self, key: int, value: Any) -> None:  # noqa: N802 - Qt virtual
-        if key == 1 and hasattr(self, "marks"):
-            current = self.marks.records.get(self.record_id)
-            if current is not None:
-                data = value or {}
-                updated = replace(
-                    current,
-                    kind=data.get("kind", "plus"),
-                    atom_id=data.get("atom_id"),
-                    dx=data.get("dx"),
-                    dy=data.get("dy"),
-                    text=data.get("text"),
-                    color=data.get("color"),
-                )
-                if updated != current:
-                    self.marks.records[self.record_id] = updated
-                return
+        if key == 1 and (current := self.bound_mark()) is not None:
+            data = value or {}
+            updated = replace(
+                current,
+                kind=data.get("kind", "plus"),
+                atom_id=data.get("atom_id"),
+                dx=data.get("dx"),
+                dy=data.get("dy"),
+                text=data.get("text"),
+                color=data.get("color"),
+            )
+            if updated != current:
+                self.marks.records[self.record_id] = updated
+            return
         QGraphicsItem.setData(cast("QGraphicsItem", self), key, value)
 
     def publish_mark_center(self) -> None:
-        if not hasattr(self, "marks"):
-            return
-        current = self.marks.records.get(self.record_id)
+        current = self.bound_mark()
         if current is None:
             return
         center = mark_item_center(cast("QGraphicsItem", self))
