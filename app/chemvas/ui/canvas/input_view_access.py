@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from math import isfinite
 from typing import TYPE_CHECKING
 
-from PyQt6.QtCore import QRectF, Qt
+from PyQt6.QtCore import QPointF, QRectF, Qt
 from PyQt6.QtGui import QTransform
 from PyQt6.QtWidgets import QGraphicsView
 
@@ -321,13 +322,33 @@ def sync_scroll_bars_for(canvas) -> None:
         canvas.centerOn(sheet.center())
 
 
-def set_zoom_for(canvas, factor: float, *, under_mouse: bool = False) -> float:
+def set_zoom_for(
+    canvas, factor: float, *, under_mouse: bool = False, position: QPointF | None = None
+) -> float:
     state = canvas.runtime_state.input_view_state
-    factor = max(ZOOM_MIN, min(ZOOM_MAX, float(factor)))
+    # Clamping alone would turn NaN into the maximum zoom.
+    if not isfinite(factor):
+        return float(state.zoom)
+    bounded = max(ZOOM_MIN, min(ZOOM_MAX, float(factor)))
+    # A step past a limit must not cancel Fit when the scale cannot change.
+    if bounded == state.zoom and bounded != factor:
+        return bounded
+    factor = bounded
+    if position is not None:
+        # Qt's AnchorUnderMouse relies on the last mouse move, which may be
+        # stale or absent for a trackpad gesture. Capture the event point
+        # before changing either the transform or the scroll bar policies.
+        target = canvas.viewportTransform().inverted()[0].map(position)
     state.zoom = factor
     state.sheet_fit_limit = None
     sync_scroll_bars_for(canvas)
-    if under_mouse:
+    if position is not None:
+        update_view_transform_for(canvas)
+        viewport = canvas.viewport()
+        center = QPointF(viewport.width() / 2, viewport.height() / 2)
+        inverse = canvas.viewportTransform().inverted()[0]
+        canvas.centerOn(target + (inverse.map(center) - inverse.map(position)))
+    elif under_mouse:
         previous_anchor = canvas.transformationAnchor()
         canvas.setTransformationAnchor(QGraphicsView.ViewportAnchor.AnchorUnderMouse)
         update_view_transform_for(canvas)
@@ -338,6 +359,19 @@ def set_zoom_for(canvas, factor: float, *, under_mouse: bool = False) -> float:
         update_view_transform_for(canvas)
     _notify_zoom_changed_for(canvas)
     return factor
+
+
+def apply_pinch_for(canvas, event, *, on_viewport: bool) -> None:
+    reset_view_transform_for(canvas)
+    value = getattr(event, "value", None)
+    delta = value() if callable(value) else 0.0
+    if delta:
+        position = event.position()
+        if not on_viewport:
+            position = canvas.viewport().mapFrom(canvas, position)
+        zoom = canvas.runtime_state.input_view_state.zoom
+        set_zoom_for(canvas, zoom * (1.0 + delta), position=position)
+    event.accept()
 
 
 def zoom_in_for(canvas, *, step: float = ZOOM_STEP, under_mouse: bool = False) -> float:
@@ -426,6 +460,9 @@ def structure_edit_shortcut_matches(event, *, atom: bool, bond: bool) -> bool:
         Qt.KeyboardModifier.ShiftModifier,
     ):
         return False
+    # The shared mask leaves out Meta, the Mac's Control key.
+    if event.modifiers() & Qt.KeyboardModifier.MetaModifier:
+        return False
     text = chemdraw_shortcut_text_for(event)
     if atom:
         if event.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter):
@@ -511,6 +548,7 @@ def structure_edit_shortcut_matches(event, *, atom: bool, bond: bool) -> bool:
 
 __all__ = [
     "CanvasSceneRectStateSnapshot",
+    "apply_pinch_for",
     "chemdraw_shortcut_text_for",
     "fit_canvas_to_view_for",
     "focused_scene_item_for",

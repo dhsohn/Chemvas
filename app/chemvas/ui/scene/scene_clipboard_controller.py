@@ -166,7 +166,12 @@ class SceneClipboardController:
             return False
 
     def paste_selection_from_clipboard(
-        self, *, payload_provider=None, center: tuple[float, float] | None = None
+        self,
+        *,
+        payload_provider=None,
+        center: tuple[float, float] | None = None,
+        template: bool = False,
+        on_sheet: bool = False,
     ) -> bool:
         if payload_provider is None:
             mime = self._clipboard().mimeData()
@@ -192,7 +197,10 @@ class SceneClipboardController:
         )
         try:
             pasted = self._paste_payload(
-                provider, center=center, on_sheet=payload_provider is None
+                provider,
+                center=center,
+                on_sheet=payload_provider is None or on_sheet,
+                template=template,
             )
         except ValueError as error:
             if payload_provider is not None:
@@ -214,13 +222,15 @@ class SceneClipboardController:
         *,
         center: tuple[float, float] | None,
         on_sheet: bool,
+        template: bool,
     ) -> bool:
         canvas = self.canvas
         payload, payload_json = payload_provider()
+        state = canvas.runtime_state.scene_clipboard_state
         previous_source_json = (
-            canvas.runtime_state.scene_clipboard_state.paste_source_json
+            state.template_source_json if template else state.paste_source_json
         )
-        previous_paste_count = canvas.runtime_state.scene_clipboard_state.paste_count
+        previous_paste_count = state.template_count if template else state.paste_count
         plan = build_clipboard_paste_plan(
             payload=payload,
             payload_json=payload_json,
@@ -313,6 +323,7 @@ class SceneClipboardController:
                     result.new_atom_ids,
                     added_scene_items,
                     plan,
+                    template=template,
                 )
                 if center is not None or on_sheet
                 else None
@@ -335,9 +346,12 @@ class SceneClipboardController:
                 pasted_atom_ids=result.new_atom_ids,
             )
             if center is None:
-                canvas.runtime_state.scene_clipboard_state.record_paste_source(
-                    plan.paste_source_json, plan.paste_count
+                record_source = (
+                    state.record_template_source
+                    if template
+                    else state.record_paste_source
                 )
+                record_source(plan.paste_source_json, plan.paste_count)
         return edit is None or not edit.refused
 
     def _place_copy(
@@ -346,6 +360,8 @@ class SceneClipboardController:
         atom_ids: set[int],
         items: list[QGraphicsItem],
         plan: ClipboardPastePlan,
+        *,
+        template: bool,
     ) -> None:
         """Move the fully rendered copy before its single history snapshot."""
         selection = self.canvas.services.selection
@@ -354,6 +370,9 @@ class SceneClipboardController:
             return
         sheet = sheet_rect_for(self.canvas)
         if center is None:
+            # The first template already compensates for the paste offset.
+            if template and plan.paste_count == 1 and sheet.contains(frame):
+                return
             x, y = keyboard_paste_origin(
                 frame, sheet, dx=plan.dx, dy=plan.dy, count=plan.paste_count
             )

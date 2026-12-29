@@ -308,6 +308,48 @@ class ReplacePageTest(_PageActionTestCase):
         self.pick_save(self.result)
         return self.replace(self.choose(1))
 
+    def test_dirty_page_in_another_window_blocks_replacement_by_alias(self) -> None:
+        editor = build_main_window()
+        self.addCleanup(editor.close)
+        register_window(editor)
+        canvas = active_canvas_for_window(editor)
+        documents = editor.services.canvas_document_service
+        documents.set_file_path(canvas, str(self.edited))
+        documents.mark_dirty(canvas)
+        self.addCleanup(documents.mark_clean, canvas)
+        alias = self.directory / "alias.cdxml"
+        alias.hardlink_to(self.edited)
+        edited_bytes = self.edited.read_bytes()
+        self.pick_open(self.source, alias)
+        self.pick_save(self.result)
+
+        self.assertFalse(self.replace(self.choose(1)))
+
+        self.file_dialog.getSaveFileName.assert_not_called()
+        self.assertFalse(self.result.exists())
+        self.assertTrue(documents.is_dirty(canvas))
+        self.assertEqual(self.source.read_bytes(), MULTIPAGE)
+        self.assertEqual(self.edited.read_bytes(), edited_bytes)
+        self.assertIn(alias.name, self.warnings()[0])
+        self.assertIn("unsaved changes", self.warnings()[0])
+        self.assertIn("Save", self.warnings()[0])
+
+    def test_clean_open_page_can_replace_a_page(self) -> None:
+        register_window(self.window)
+        canvas = active_canvas_for_window(self.window)
+        documents = self.window.services.canvas_document_service
+        documents.set_file_path(canvas, str(self.edited))
+        documents.mark_clean(canvas)
+        edited_bytes = self.edited.read_bytes()
+
+        self.assertTrue(self.replace_successfully())
+
+        self.assertEqual(self.warnings(), [])
+        self.assertFalse(documents.is_dirty(canvas))
+        self.assertEqual(self.result.read_bytes().split(b"|")[1], edited_bytes)
+        self.assertEqual(self.source.read_bytes(), MULTIPAGE)
+        self.assertEqual(self.edited.read_bytes(), edited_bytes)
+
     def test_writes_a_new_multipage_file_and_preserves_both_inputs(self) -> None:
         edited_bytes = self.edited.read_bytes()
         self.pick_open(self.source, self.edited)

@@ -6,7 +6,7 @@ import pytest
 from PyQt6.QtCore import QEvent, QPointF, Qt
 from PyQt6.QtGui import QKeyEvent, QKeySequence, QMouseEvent
 from PyQt6.QtTest import QTest
-from PyQt6.QtWidgets import QMenu, QMessageBox
+from PyQt6.QtWidgets import QGraphicsView, QMenu, QMessageBox
 
 from chemvas.ui.transactions.document import DocumentSavepoint
 from chemvas.ui.window.main_window_path_logic import resolve_save_as_path
@@ -794,3 +794,95 @@ def test_eraser_release_consumes_final_point_once(drawing, qt_errors, start_x):
     assert snapshot() == before
     history.redo()
     assert snapshot() == after
+
+
+@pytest.mark.parametrize("kind", ["arrow", "delete", "perspective"])
+@pytest.mark.parametrize("hide", ["window", "tab"])
+def test_hiding_canvas_rolls_back_drag_before_late_release(
+    drawing, qt_errors, kind, hide
+):
+    window, canvas = drawing
+    point, item = populate(canvas, kind)
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    original = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    end = start_drag(canvas, kind, point, item)
+    tool = canvas.services.tool_controller.active
+    assert tool.has_active_gesture
+    if hide == "tab":
+        window.services.canvas_document_service.new_canvas(window)
+        window.tab_references.canvas_tabs.setCurrentWidget(canvas)
+    else:
+        window.hide()
+        window.show()
+    cancelled = not tool.has_active_gesture
+    release(canvas, end)
+    assert not qt_errors
+    assert cancelled and snapshot() == original
+    history.verify_stack_snapshot(stacks)
+    history.undo()
+    assert snapshot() != original
+    history.redo()
+    assert snapshot() == original
+
+
+def test_hide_reports_failed_rollback_and_still_forwards_event(drawing, qt_errors):
+    _, canvas = drawing
+    point, item = populate(canvas, "molecule")
+    snapshot = canvas.services.canvas_document_session_service.snapshot_state
+    original = snapshot()
+    history = canvas.services.history_service
+    stacks = history.capture_stack_snapshot()
+    end = start_drag(canvas, "molecule", point, item)
+    pending = snapshot()
+    assert pending != original
+    tool = canvas.services.tool_controller.active
+    event = QEvent(QEvent.Type.Hide)
+    with (
+        mock.patch.object(tool, "deactivate", side_effect=RuntimeError("rollback")),
+        mock.patch("chemvas.ui.canvas.canvas_view.notify_error_for") as notify,
+        mock.patch.object(canvas.services.hover, "clear_hover_highlight") as clear,
+        mock.patch.object(
+            QGraphicsView, "viewportEvent", new=mock.Mock(return_value=True)
+        ) as base,
+    ):
+        assert canvas.viewportEvent(event)
+    notify.assert_called_once()
+    clear.assert_called_once_with()
+    base.assert_called_once_with(event)
+    assert snapshot() == pending
+    history.verify_stack_snapshot(stacks)
+    canvas.services.tool_controller.prepare_for_document_edit()
+    release(canvas, end)
+    assert not qt_errors
+    assert snapshot() == original
+    history.verify_stack_snapshot(stacks)
+
+
+def test_window_close_checks_active_drag_before_hiding_tab(drawing, qt_errors):
+    window, canvas = drawing
+    tabs = window.tab_references.canvas_tabs
+    other = window.services.canvas_document_service.new_canvas(window)
+    tabs.tabBar().moveTab(tabs.indexOf(other), 0)
+    tabs.setCurrentWidget(canvas)
+    assert tabs.currentIndex() > 0
+    point, item = populate(canvas, "molecule")
+    end = start_drag(canvas, "molecule", point, item)
+    tool = canvas.services.tool_controller.active
+    with (
+        mock.patch.object(
+            tool, "deactivate", side_effect=RuntimeError("rollback")
+        ) as cancel,
+        mock.patch(
+            "chemvas.ui.window.main_window_document_action_service.QMessageBox"
+        ) as box,
+    ):
+        assert not window.services.document_action_service.confirm_close_window(window)
+    cancel.assert_called_once_with()
+    box.warning.assert_called_once()
+    assert box.warning.call_args.args[1] == "Close Error"
+    box.question.assert_not_called()
+    canvas.services.tool_controller.prepare_for_document_edit()
+    release(canvas, end)
+    assert not qt_errors

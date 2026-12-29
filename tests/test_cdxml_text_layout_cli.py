@@ -233,6 +233,10 @@ def _mutate_review_case(change, root, text, payload):
         payload["producer_sha256"] = "0" * 64
     elif change == "export_options":
         payload["export_options"]["width_mm"] = 160
+    elif change == "oversized_dpi":
+        payload["export_options"]["dpi"] = 10**400
+    elif change == "oversized_frame":
+        payload["producer_frame"][2] = 10**400
     elif change == "label_hash":
         payload["label_bindings_sha256"] = "0" * 64
     elif change == "producer_frame":
@@ -315,6 +319,8 @@ def _mutate_review_case(change, root, text, payload):
         ("unselected_collision", "different note selection"),
         ("producer_hash", "uncorrected producer"),
         ("export_options", "export options"),
+        ("oversized_dpi", "export options"),
+        ("oversized_frame", "four finite numbers"),
         ("label_hash", "label bindings"),
         ("producer_frame", "producer frame"),
         ("consumer_frame", "consumer frame"),
@@ -397,6 +403,28 @@ def test_invalid_measurement_refuses_without_writing(tmp_path, capsys, change, m
     assert match in capsys.readouterr().err
     assert not output.exists()
     assert source.read_bytes() == source_bytes
+
+
+@pytest.mark.parametrize(
+    "field,index,number,match",
+    [
+        ("export_options", "dpi", "300.00000000000000001", "export options"),
+        ("producer_frame", 0, "1e-400", "start at zero"),
+        ("consumer_frame", 1, "-1e-400", "start at zero"),
+    ],
+)
+def test_reference_rejects_mismatches_before_float_rounding(
+    tmp_path, capsys, field, index, number, match
+):
+    source, _, _, sidecar, payload = _fixture(tmp_path, capsys)
+    payload[field][index] = "RAW_NUMBER"
+    write_payload_text(sidecar, json.dumps(payload).replace('"RAW_NUMBER"', number))
+    output = tmp_path / "after.cdxml"
+    with pytest.raises(SystemExit) as error:
+        _render(source, output, sidecar)
+    assert error.value.code == 2
+    assert match in capsys.readouterr().err
+    assert not output.exists()
 
 
 def test_reference_rejects_other_formats_and_existing_destination(tmp_path, capsys):

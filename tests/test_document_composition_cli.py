@@ -198,6 +198,23 @@ def test_compose_document_builds_scene_objects_and_structured_note_style(
     assert state["settings"]["text_font_size"] == 15
 
 
+def test_compose_document_validates_settings_before_float_rounding(
+    tmp_path: Path,
+) -> None:
+    composition = _composition()
+    composition["settings"] = {"arrow_head_scale": 0.8}
+    request = tmp_path / "scheme.json"
+    raw = json.dumps(composition).replace("0.8", "0.80000000000000001")
+    write_payload_text(request, raw, encoding="utf-8")
+    output = tmp_path / "scheme.cdxml"
+
+    result = _run("compose-document", str(request), "--output", str(output))
+
+    assert result.returncode == 2
+    assert "settings.arrow_head_scale" in result.stderr
+    assert not output.exists()
+
+
 def test_compose_document_rejects_wrongly_typed_settings_value_cleanly(
     tmp_path: Path,
 ) -> None:

@@ -18,6 +18,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Fixed
 
+- Keep repeated structure templates on the sheet and bring them into view at
+  high zoom. Undo an insertion before undoing the note edited just before it.
+- Restore ring fills when undoing a cut of atoms or bonds. Speed up Select All
+  in drawings with many separate structures.
+- Anchor pinch zoom at the gesture and preserve the fitted view at minimum zoom.
+- Prevent shortcuts from interrupting formula subscripts or triggering
+  unintended canvas edits.
+- Block Replace Page when the replacement CDXML file has unsaved changes.
+
 - Export straight reaction arrows with editable condition captions in CDXML
   figures. Keep conditions attached in Chemvas working documents.
 - Preserve pasted soft line breaks in reaction conditions and explain how

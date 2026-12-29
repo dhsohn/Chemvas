@@ -13,9 +13,18 @@ if TYPE_CHECKING:
 
     from PyQt6.QtWidgets import QGraphicsItem, QGraphicsScene
 
-# Transient overlays that must never appear in an exported figure. Mirrors the
-# exclusion set used by the clipboard copy path (``_selection_items_for_copy``).
-EXPORT_EXCLUDED_KINDS = frozenset({"handle", "note_select", "selection_outline"})
+# Transient overlays that must never appear in an exported figure.
+EXPORT_EXCLUDED_KINDS = frozenset(
+    {
+        "handle",
+        "note_select",
+        "selection_outline",
+        "selection_lasso",
+        "snap_mark",
+        "bond_preview",
+        "template_preview",
+    }
+)
 
 
 def collect_export_items(scene: QGraphicsScene) -> list[QGraphicsItem]:

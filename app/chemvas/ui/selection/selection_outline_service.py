@@ -127,14 +127,26 @@ class SelectionOutlineService:
             bond_ids,
             getattr(graph, "atom_bond_ids", {}),
         )
-        for component in self.graph_service.connected_components(atom_ids):
-            component_bond_ids = {
-                bond_id
-                for bond_id in overlay_bond_ids
-                if (bond := self.canvas.model.bond_for_id(bond_id)) is not None
-                and bond.a in component
-                and bond.b in component
+        components = self.graph_service.connected_components(atom_ids)
+        # Components partition the selected atoms. Route each bond once while
+        # preserving component order and the original per-component insertion order.
+        bonds_by_component: list[set[int]] = [set() for _ in components]
+        if overlay_bond_ids:
+            component_index = {
+                atom_id: index
+                for index, component in enumerate(components)
+                for atom_id in component
             }
+            for bond_id in overlay_bond_ids:
+                bond = self.canvas.model.bond_for_id(bond_id)
+                if bond is None:
+                    continue
+                index = component_index.get(bond.a)
+                if index is not None and bond.b in components[index]:
+                    bonds_by_component[index].add(bond_id)
+        for component, component_bond_ids in zip(
+            components, bonds_by_component, strict=True
+        ):
             self.add_selection_component_overlay(component, component_bond_ids, color)
 
         center = self.selection_center_for_atoms(atom_ids)

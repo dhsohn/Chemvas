@@ -8,6 +8,7 @@ from PyQt6.QtWidgets import QGraphicsTextItem, QGraphicsView, QWidget
 
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.canvas.input_view_access import (
+    apply_pinch_for,
     fit_canvas_to_view_for,
     focused_scene_item_for,
     follow_history_for,
@@ -61,6 +62,13 @@ _SCROLL_KEYS = frozenset(
         Qt.Key.Key_PageDown,
     }
 )
+_DELETE_KEYS = (Qt.Key.Key_Backspace, Qt.Key.Key_Delete)
+
+
+def _modified_delete(event: QKeyEvent) -> bool:
+    return event.key() in _DELETE_KEYS and bool(
+        event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+    )
 
 
 class CanvasInputController:
@@ -164,6 +172,10 @@ class CanvasInputController:
                 self.scene_delete.delete_selected_items()
                 event.accept()
                 return
+            # A refused Shift+Delete cut must never become a plain deletion.
+            if event.key() in _DELETE_KEYS:
+                event.accept()
+                return
         if event.matches(QKeySequence.StandardKey.Paste):
             self._prepare_for_document_edit()
             if self.scene_clipboard.paste_selection_from_clipboard():
@@ -175,8 +187,13 @@ class CanvasInputController:
             event.accept()
             return
         if (
-            event.modifiers() & Qt.KeyboardModifier.ControlModifier
-            and event.key() == Qt.Key.Key_G
+            event.key() == Qt.Key.Key_G
+            and shortcut_modifiers_for(event)
+            in (
+                Qt.KeyboardModifier.ControlModifier,
+                Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+            )
+            and not event.modifiers() & Qt.KeyboardModifier.MetaModifier
         ):
             self._prepare_for_document_edit()
             if event.modifiers() & Qt.KeyboardModifier.ShiftModifier:
@@ -185,7 +202,10 @@ class CanvasInputController:
                 group_selection_for(self.canvas)
             event.accept()
             return
-        if event.key() in (Qt.Key.Key_Backspace, Qt.Key.Key_Delete):
+        if _modified_delete(event):
+            QGraphicsView.keyPressEvent(self.canvas, event)
+            return
+        if event.key() in _DELETE_KEYS:
             self._prepare_for_document_edit()
             # Cancellation restored the pre-drag geometry; resolve any hover
             # deletion against that state, never the discarded preview.
@@ -216,14 +236,20 @@ class CanvasInputController:
             "fit": fit_canvas_to_view_for,
         }
         key = event.key()
+        # Keep Meta (physical Control on macOS) distinct from a bare key.
+        modifiers = event.modifiers() & ~Qt.KeyboardModifier.KeypadModifier
+        control = Qt.KeyboardModifier.ControlModifier
         action: str | None
         if event.matches(QKeySequence.StandardKey.ZoomIn):
             action = "zoom_in"
         elif event.matches(QKeySequence.StandardKey.ZoomOut):
             action = "zoom_out"
-        elif event.modifiers() & Qt.KeyboardModifier.ControlModifier:
+        elif modifiers == control or (
+            modifiers == (control | Qt.KeyboardModifier.ShiftModifier)
+            and key in (Qt.Key.Key_Plus, Qt.Key.Key_Equal, Qt.Key.Key_Underscore)
+        ):
             action = ZOOM_KEY_ACTIONS.get(chr(key)) if 0 <= key < 128 else None
-        elif shortcut_modifiers_for(event) == Qt.KeyboardModifier.NoModifier:
+        elif modifiers == Qt.KeyboardModifier.NoModifier:
             action = next(
                 (
                     name
@@ -273,6 +299,10 @@ class CanvasInputController:
         self.tool_mode_controller.set_tool("select")
 
     def handle_chemdraw_shortcut(self, event) -> bool:
+        # Qt calls the Mac's Control key Meta. No tool, atom, bond or object
+        # key uses it, so such a combination must not act as the bare key.
+        if event.modifiers() & Qt.KeyboardModifier.MetaModifier:
+            return False
         if self._is_offsheet_structure_edit(event):
             notify_error_for(self.canvas, OFF_SHEET_EDIT_GUIDANCE)
             return True
@@ -303,6 +333,8 @@ class CanvasInputController:
         return False
 
     def _is_offsheet_structure_edit(self, event) -> bool:
+        if _modified_delete(event):
+            return False
         if shortcut_modifiers_for(event) not in (
             Qt.KeyboardModifier.NoModifier,
             Qt.KeyboardModifier.ShiftModifier,
@@ -324,10 +356,7 @@ class CanvasInputController:
         )
         if hit is None or hit.kind not in {"atom", "bond"}:
             return False
-        return event.key() in (
-            Qt.Key.Key_Backspace,
-            Qt.Key.Key_Delete,
-        ) or structure_edit_shortcut_matches(
+        return event.key() in _DELETE_KEYS or structure_edit_shortcut_matches(
             event, atom=hit.kind == "atom", bond=hit.kind == "bond"
         )
 
@@ -368,9 +397,11 @@ class CanvasInputController:
         if event.type() == QEvent.Type.NativeGesture and isinstance(
             event, native_gesture_event_type
         ):
+            if event.gestureType() == Qt.NativeGestureType.ZoomNativeGesture:
+                apply_pinch_for(self.canvas, event, on_viewport=False)
+                return True
             if event.gestureType() in {
                 Qt.NativeGestureType.PanNativeGesture,
-                Qt.NativeGestureType.ZoomNativeGesture,
                 Qt.NativeGestureType.RotateNativeGesture,
                 Qt.NativeGestureType.SmartZoomNativeGesture,
             }:

@@ -1,8 +1,14 @@
 import time
 
 import pytest
-from PyQt6.QtCore import QMimeData, Qt
-from PyQt6.QtGui import QInputMethodEvent, QTextCharFormat, QTextCursor, QTextDocument
+from PyQt6.QtCore import QEvent, QMimeData, Qt
+from PyQt6.QtGui import (
+    QInputMethodEvent,
+    QKeyEvent,
+    QTextCharFormat,
+    QTextCursor,
+    QTextDocument,
+)
 from PyQt6.QtTest import QTest
 
 from chemvas.features.annotations import formula_count_spans
@@ -183,6 +189,173 @@ def test_text_typed_after_the_command_is_not_subscript(qt_application, typed, ex
         else:
             QTest.keyClicks(editor, char)
     assert editor.label_value() == expected
+
+
+@pytest.mark.parametrize(
+    ("modifiers", "text", "expected"),
+    [
+        (Qt.KeyboardModifier.ControlModifier, "s", "H_{20}"),
+        (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.ShiftModifier,
+            "S",
+            "H_{20}",
+        ),
+        # AltGr reaches Qt as Ctrl+Alt and types its character.
+        (
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier,
+            "@",
+            "H_{2}@0",
+        ),
+    ],
+)
+def test_only_typed_characters_end_a_formula_count(
+    qt_application, monkeypatch, modifiers, text, expected
+):
+    if modifiers & Qt.KeyboardModifier.AltModifier:
+        # Exercise Windows AltGr even on a Mac, where this chord is Cmd+Option.
+        monkeypatch.setattr(formula_script, "platform", "win32")
+    editor = ArrowLabelEditor("H_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    editor.keyPressEvent(QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_S, modifiers, text))
+    QTest.keyClicks(editor, "0")
+    assert editor.label_value() == expected
+
+
+@pytest.mark.parametrize(
+    "system,modifiers,text",
+    [
+        ("darwin", Qt.KeyboardModifier.AltModifier, "µ"),
+        ("linux", Qt.KeyboardModifier.GroupSwitchModifier, "["),
+        (
+            "win32",
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier,
+            "@",
+        ),
+    ],
+)
+@pytest.mark.parametrize("label,start", [("H_{2}", 1), ("Fe^{3+}", 2)])
+def test_layout_input_resets_and_replaces_formula_script(
+    qt_application, monkeypatch, system, modifiers, text, label, start
+):
+    monkeypatch.setattr(formula_script, "platform", system)
+    editor = ArrowLabelEditor(label)
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    cursor = editor.textCursor()
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Q, modifiers, text)
+    assert formula_script.reset_formula_typing(cursor, event)
+    assert cursor.charFormat().verticalAlignment() == ROLES.AlignNormal
+    cursor.setPosition(start, QTextCursor.MoveMode.KeepAnchor)
+    editor.setTextCursor(cursor)
+    editor.keyPressEvent(event)
+    assert editor.label_value() == label[:start] + text
+    editor.undo()
+    assert editor.label_value() == label
+
+
+@pytest.mark.parametrize(
+    "system,modifiers,space",
+    [
+        ("darwin", Qt.KeyboardModifier.AltModifier, "\u00a0"),
+        ("linux", Qt.KeyboardModifier.GroupSwitchModifier, "\u202f"),
+        (
+            "win32",
+            Qt.KeyboardModifier.ControlModifier | Qt.KeyboardModifier.AltModifier,
+            "\u00a0",
+        ),
+        ("darwin", Qt.KeyboardModifier.NoModifier, "\u3000"),
+    ],
+)
+@pytest.mark.parametrize("label,start", [("H_{2}", 1), ("Fe^{3+}", 2)])
+@pytest.mark.parametrize("replace", [False, True])
+def test_space_separator_ends_formula_script(
+    qt_application, monkeypatch, system, modifiers, space, label, start, replace
+):
+    monkeypatch.setattr(formula_script, "platform", system)
+    editor = ArrowLabelEditor(label)
+    cursor = editor.textCursor()
+    if replace:
+        cursor.setPosition(start)
+    cursor.movePosition(
+        QTextCursor.MoveOperation.End,
+        QTextCursor.MoveMode.KeepAnchor if replace else QTextCursor.MoveMode.MoveAnchor,
+    )
+    editor.setTextCursor(cursor)
+    prefix = label[:start] if replace else label
+    event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_Space, modifiers, space)
+    editor.keyPressEvent(event)
+    assert editor.label_value() == prefix + space
+    assert editor.textCursor().charFormat().verticalAlignment() == ROLES.AlignNormal
+    QTest.keyClicks(editor, "aq")
+    assert editor.label_value() == prefix + space + "aq"
+
+    # Qt may merge consecutive typing with the space, or undo it separately.
+    editor.undo()
+    if editor.label_value() == prefix + space:
+        editor.undo()
+    assert editor.label_value() == label
+
+
+@pytest.mark.parametrize(
+    "text", ["\x08", "\x7f", "\x13", "\r", "\n", "\t", "\u2028", "\u2029"]
+)
+def test_layout_controls_leave_script_intact(qt_application, monkeypatch, text):
+    monkeypatch.setattr(formula_script, "platform", "darwin")
+    editor = ArrowLabelEditor("H_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    cursor = editor.textCursor()
+    event = QKeyEvent(
+        QEvent.Type.KeyPress, Qt.Key.Key_Space, Qt.KeyboardModifier.AltModifier, text
+    )
+    assert not formula_script.reset_formula_typing(cursor, event)
+    cursor.setPosition(1, QTextCursor.MoveMode.KeepAnchor)
+    assert not formula_script.insert_formula_text(cursor, event)
+
+
+@pytest.mark.parametrize("system", ["darwin", "linux"])
+def test_shortcuts_leave_formula_selection_and_typing_intact(
+    qt_application, monkeypatch, system
+):
+    monkeypatch.setattr(formula_script, "platform", system)
+    flags = Qt.KeyboardModifier
+    editor = ArrowLabelEditor("H_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    cursor = editor.textCursor()
+    selection = QTextCursor(cursor)
+    selection.setPosition(1, QTextCursor.MoveMode.KeepAnchor)
+    ctrl_alt = flags.ControlModifier | flags.AltModifier
+    for modifiers in (
+        flags.MetaModifier,
+        flags.MetaModifier | ctrl_alt,
+        flags.ControlModifier,
+        ctrl_alt if system == "darwin" else flags.AltModifier,
+    ):
+        event = QKeyEvent(QEvent.Type.KeyPress, Qt.Key.Key_S, modifiers, "s")
+        assert not formula_script.reset_formula_typing(cursor, event)
+        assert not formula_script.insert_formula_text(selection, event)
+    assert cursor.charFormat().verticalAlignment() == ROLES.AlignSubScript
+    assert selection.selectedText() == "2"
+    assert editor.label_value() == "H_{2}"
+
+
+@pytest.mark.parametrize("key", [Qt.Key.Key_Return, Qt.Key.Key_Enter])
+def test_only_plain_or_shifted_enter_ends_formula_script(qt_application, key):
+    flags = Qt.KeyboardModifier
+    editor = ArrowLabelEditor("H_{2}")
+    editor.moveCursor(QTextCursor.MoveOperation.End)
+    cursor = editor.textCursor()
+    for modifiers in (
+        flags.ControlModifier,
+        flags.AltModifier,
+        flags.MetaModifier,
+        flags.ControlModifier | flags.AltModifier,
+        flags.GroupSwitchModifier,
+    ):
+        event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers, "\r")
+        assert not formula_script.reset_formula_typing(cursor, event)
+    assert cursor.charFormat().verticalAlignment() == ROLES.AlignSubScript
+    for modifiers in (flags.KeypadModifier, flags.ShiftModifier):
+        event = QKeyEvent(QEvent.Type.KeyPress, key, modifiers)
+        assert formula_script.reset_formula_typing(QTextCursor(cursor), event)
 
 
 @pytest.mark.parametrize("separator", [", ", " ", "; ", "\n", " + ", "(s), "])

@@ -169,7 +169,7 @@ class SessionRecoveryService:
         if self._recovering or is_quit_pending():
             return 0
         if self._pending_release:
-            # These copies are already open. Retry only their durable handoff.
+            # The copies were opened previously. Retry only the handoff.
             self.snapshot_now()
             return 0
         self._recovering = True
@@ -272,8 +272,7 @@ class SessionRecoveryService:
                 default_action=True,
             ):
                 return
-        # Both entry points use restore_previous's handoff rule: retry saving
-        # already-open copies before considering any source documents again.
+        # A pending handoff retries the snapshot and cleanup without reopening files.
         try:
             count = self.restore_previous(window)
         except Exception as error:
@@ -282,11 +281,18 @@ class SessionRecoveryService:
             )
             return
         if retrying_handoff:
-            QMessageBox.information(
-                window,
-                "Recover Unsaved Work",
-                "Recovered drawings are already open. Save them to keep your work.",
-            )
+            if self._pending_release:
+                message = (
+                    "Recovery cleanup is still pending. Chemvas will retry automatically. "
+                    "To retry now, choose File > Recover Unsaved Work again."
+                )
+            else:
+                message = (
+                    "Recovery cleanup is complete. No drawings were reopened. "
+                    "Choose File > Recover Unsaved Work again to check for "
+                    "other unsaved drawings."
+                )
+            QMessageBox.information(window, "Recover Unsaved Work", message)
         elif self._recovery_warning:
             QMessageBox.warning(window, "Recovery Incomplete", self._recovery_warning)
         elif not count:

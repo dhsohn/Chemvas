@@ -1034,7 +1034,10 @@ class MainWindowDocumentActionService:
 
     def confirm_close_window(self, window: MainWindowLike) -> bool:
         finish_bond_length_edit_for_window(window)
-        for canvas in list(window.tab_references.all_canvases()):
+        # Check the visible gesture before switching tabs triggers Hide.
+        current = window.tab_references.canvas_tabs.currentWidget()
+        canvases = window.tab_references.all_canvases()
+        for canvas in sorted(canvases, key=lambda tab: tab is not current):
             index = window.tab_references.active_canvas_tab_index(canvas)
             if index >= 0:
                 window.tab_references.canvas_tabs.setCurrentIndex(index)

@@ -4,7 +4,7 @@ import contextlib
 import logging
 from typing import TYPE_CHECKING, override
 
-from PyQt6.QtCore import QRectF, QTimer, pyqtSlot
+from PyQt6.QtCore import QEvent, QRectF, QTimer, pyqtSlot
 from PyQt6.QtGui import QNativeGestureEvent
 from PyQt6.QtWidgets import (
     QGraphicsView,
@@ -211,6 +211,13 @@ class CanvasView(QGraphicsView):
         pointer_controller = pointer_controller_for_view(self)
         if pointer_controller is None:
             return base_viewport_event(event)
+        event_type = getattr(event, "type", None)
+        if callable(event_type) and event_type() == QEvent.Type.Hide:
+            try:
+                pointer_controller.prepare_for_viewport_hide()
+            except Exception:
+                # Hide cannot veto a tab change. Still clean up and forward it.
+                self._report_input_event_failure(event, "viewport-hide")
         return pointer_controller.viewport_event(
             event,
             single_shot=self.single_shot,

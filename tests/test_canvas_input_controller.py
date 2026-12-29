@@ -294,6 +294,56 @@ class CanvasInputControllerTest(unittest.TestCase):
         group_event.accept.assert_called_once_with()
         ungroup_event.accept.assert_called_once_with()
 
+    def test_key_press_g_with_extra_modifiers_does_not_group(self) -> None:
+        canvas = _Canvas()
+        controller = _input_controller(canvas)
+        control = Qt.KeyboardModifier.ControlModifier
+        alt = Qt.KeyboardModifier.AltModifier
+        meta = Qt.KeyboardModifier.MetaModifier
+        shift = Qt.KeyboardModifier.ShiftModifier
+
+        with (
+            mock.patch(
+                "chemvas.ui.canvas.canvas_input_controller.group_selection_for"
+            ) as group,
+            mock.patch(
+                "chemvas.ui.canvas.canvas_input_controller.ungroup_selection_for"
+            ) as ungroup,
+            mock.patch.object(
+                QGraphicsView, "keyPressEvent", new=mock.Mock(return_value=None)
+            ),
+        ):
+            for modifiers in (
+                control | alt,
+                control | alt | shift,
+                control | meta,
+                control | meta | shift,
+            ):
+                controller.key_press_event(
+                    _FakeEvent(key=Qt.Key.Key_G, modifiers=modifiers)
+                )
+
+        group.assert_not_called()
+        ungroup.assert_not_called()
+
+    def test_meta_combinations_are_not_chemdraw_shortcuts(self) -> None:
+        canvas = _Canvas()
+        controller = _input_controller(canvas)
+        canvas.chemdraw_shortcut_service.handle_shortcut.return_value = True
+        canvas.runtime_state.hover_preview_state.atom_id = 3
+        meta = Qt.KeyboardModifier.MetaModifier
+
+        with mock.patch(
+            "chemvas.ui.canvas.canvas_input_controller.scene_pos_from_global_pos_for",
+            return_value=None,
+        ):
+            for modifiers in (meta, meta | Qt.KeyboardModifier.ShiftModifier):
+                event = _FakeEvent(key=Qt.Key.Key_1, text="1", modifiers=modifiers)
+                self.assertFalse(controller.handle_chemdraw_shortcut(event))
+                self.assertFalse(controller.should_override_chemdraw_shortcut(event))
+
+        canvas.chemdraw_shortcut_service.handle_shortcut.assert_not_called()
+
     def test_handle_view_key_applies_only_zoom_and_fit_keys(self) -> None:
         canvas = _Canvas()
         controller = _input_controller(canvas)
@@ -396,6 +446,106 @@ class CanvasInputControllerTest(unittest.TestCase):
         controller.tool_mode_controller.set_tool.assert_called_once_with("select")
         copy_event.accept.assert_not_called()
         paste_event.accept.assert_not_called()
+
+    def test_modified_delete_without_cut_leaves_scene_and_gesture_alone(self):
+        canvas = _Canvas()
+        controller = _input_controller(canvas)
+        flags = Qt.KeyboardModifier
+        delete = controller.scene_delete
+        hover = canvas.runtime_state.hover_preview_state
+        targets = ((7, None), (8, None), (None, 0), (None, None))
+        with mock.patch.object(QGraphicsView, "keyPressEvent") as forward:
+            for key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                for modifiers in (
+                    flags.ControlModifier,
+                    flags.AltModifier,
+                    flags.ShiftModifier,
+                    flags.MetaModifier,
+                    flags.MetaModifier | flags.KeypadModifier,
+                ):
+                    with self.subTest(key=key, modifiers=modifiers):
+                        for atom, bond in targets:
+                            hover.atom_id, hover.bond_id = atom, bond
+                            if atom is None and bond is None:
+                                canvas.add_selected_item()
+                            event = _FakeEvent(key=key, modifiers=modifiers)
+                            controller.key_press_event(event)
+                            forward.assert_called_with(canvas, event)
+                            event.accept.assert_not_called()
+                            canvas.scene_obj.clearSelection()
+        controller._prepare_for_document_edit.assert_not_called()
+        delete.delete_selected_items.assert_not_called()
+        delete.delete_atom.assert_not_called()
+        delete.delete_bond.assert_not_called()
+        controller.atom_labels.add_or_update_atom_label.assert_not_called()
+
+    def test_offsheet_delete_override_leaves_modified_keys_to_qt(self):
+        canvas = _Canvas()
+        controller = _input_controller(canvas)
+        canvas.services.selection.preferred_structure_hit_at_scene_pos = mock.Mock(
+            return_value=SimpleNamespace(kind="atom")
+        )
+        module = "chemvas.ui.canvas.canvas_input_controller"
+        flags = Qt.KeyboardModifier
+        with (
+            mock.patch(f"{module}.scene_pos_from_global_pos_for"),
+            mock.patch(f"{module}.scene_pos_in_sheet_for", return_value=False),
+            mock.patch(f"{module}.notify_error_for") as notify,
+            mock.patch.object(QGraphicsView, "keyPressEvent"),
+        ):
+            for key in (Qt.Key.Key_Delete, Qt.Key.Key_Backspace):
+                plain = _FakeEvent(key=key, modifiers=flags.KeypadModifier)
+                self.assertTrue(controller.should_override_chemdraw_shortcut(plain))
+                for modifiers in (flags.MetaModifier, flags.ShiftModifier):
+                    event = _FakeEvent(key=key, modifiers=modifiers)
+                    self.assertFalse(
+                        controller.should_override_chemdraw_shortcut(event)
+                    )
+                    controller.key_press_event(event)
+            notify.assert_not_called()
+            controller._prepare_for_document_edit.assert_not_called()
+
+    def test_modified_delete_in_note_is_forwarded_before_scene_cut(self):
+        canvas = _Canvas()
+        controller = _input_controller(canvas)
+        note = QGraphicsTextItem()
+        note.setData(0, "note")
+        note.setTextInteractionFlags(Qt.TextInteractionFlag.TextEditorInteraction)
+        canvas.scene_obj.focus_item_override = note
+        event = _FakeEvent(
+            key=Qt.Key.Key_Delete,
+            modifiers=Qt.KeyboardModifier.ShiftModifier,
+            matches={QKeySequence.StandardKey.Cut},
+        )
+        with mock.patch.object(QGraphicsView, "keyPressEvent") as forward:
+            controller.key_press_event(event)
+            forward.assert_called_once_with(canvas, event)
+        controller.scene_clipboard.copy_selection_to_clipboard.assert_not_called()
+        controller._prepare_for_document_edit.assert_not_called()
+
+    def test_refused_shift_delete_cut_preserves_selection_and_hover_target(self):
+        for selected in (True, False):
+            with self.subTest(selected=selected):
+                canvas = _Canvas()
+                controller = _input_controller(canvas)
+                if selected:
+                    canvas.add_selected_item()
+                canvas.runtime_state.hover_preview_state.atom_id = 7
+                # Model Qt platforms that bind Shift+Delete to Cut.
+                event = _FakeEvent(
+                    key=Qt.Key.Key_Delete,
+                    modifiers=Qt.KeyboardModifier.ShiftModifier,
+                    matches={QKeySequence.StandardKey.Cut},
+                )
+                controller.key_press_event(event)
+                clipboard = canvas.services.scene_clipboard_controller
+                clipboard.copy_selection_to_clipboard.assert_called_once_with(
+                    cutting=True
+                )
+                delete = canvas.services.scene_delete_controller
+                delete.delete_selected_items.assert_not_called()
+                delete.delete_atom.assert_not_called()
+                event.accept.assert_called_once_with()
 
     def test_key_press_event_covers_delete_chemdraw_and_fallback_paths(self) -> None:
         canvas = _Canvas()

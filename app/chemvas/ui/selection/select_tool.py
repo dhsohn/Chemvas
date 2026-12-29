@@ -40,6 +40,7 @@ class SelectTool(SelectionDragMixin, Tool):
         self._pending_object_handle_item = None
         self._pending_object_handle_action: str | None = None
         self._lasso: SelectionLasso | None = None
+        self._marquee_pending = False
         self._reset_selection_drag_state()
         self._drag_interval = 1.0 / 60.0
         self._last_drag_time = 0.0
@@ -47,7 +48,14 @@ class SelectTool(SelectionDragMixin, Tool):
     @property
     @override
     def has_active_gesture(self) -> bool:
-        return self._drag_transaction is not None
+        # A late release can replace the selection restored by Undo or Paste
+        # even when the gesture has no document transaction.
+        return (
+            self._drag_transaction is not None
+            or self._lasso is not None
+            or self._marquee_pending
+            or not self.canvas.rubberBandRect().isEmpty()
+        )
 
     @override
     def activate(self) -> None:
@@ -55,6 +63,7 @@ class SelectTool(SelectionDragMixin, Tool):
 
     @override
     def deactivate(self) -> None:
+        self._marquee_pending = False
         self._cancel_active_interaction()
         # Qt owns marquee dragging separately from our item transactions.
         # Changing mode stops it even if the mouse button is still held.
@@ -180,6 +189,11 @@ class SelectTool(SelectionDragMixin, Tool):
             return True
         if clear_notes and not additive:
             self.canvas.services.selection.clear_note_selection()
+        # Qt arms the marquee before its rectangle has any area.
+        self._marquee_pending = (
+            isinstance(self.canvas, QGraphicsView)
+            and self.canvas.dragMode() == QGraphicsView.DragMode.RubberBandDrag
+        )
         return False
 
     def _cancel_active_interaction(self) -> None:
@@ -315,6 +329,7 @@ class SelectTool(SelectionDragMixin, Tool):
     def on_mouse_press(self, event) -> bool:
         if event.button() != Qt.MouseButton.LeftButton:
             return False
+        self._marquee_pending = False
         # A failed release or an interrupted tool switch must not let this press
         # overwrite the only savepoint for the prior interaction.
         self._cancel_active_interaction()
@@ -479,6 +494,8 @@ class SelectTool(SelectionDragMixin, Tool):
 
     @override
     def on_mouse_release(self, event) -> bool:
+        if event.button() == Qt.MouseButton.LeftButton:
+            self._marquee_pending = False
         if self._lasso is not None:
             # Other buttons pressed mid-lasso were never ours; only the left
             # release that began it closes the polygon.

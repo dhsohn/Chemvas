@@ -74,23 +74,31 @@ def _digest(value: object) -> bool:
     return isinstance(value, str) and _DIGEST.fullmatch(value) is not None
 
 
+def _finite_number(value: Any) -> bool:
+    if type(value) not in (int, float, Decimal):
+        return False
+    try:
+        return math.isfinite(value)
+    except OverflowError:
+        # A JSON integer can exceed the range of the layout engine's floats.
+        return False
+
+
 def _frame(value: Any) -> Rect:
     if (
         not isinstance(value, list)
         or len(value) != 4
-        or any(
-            type(n) not in (int, float, Decimal) or not math.isfinite(n) for n in value
-        )
+        or not all(_finite_number(n) for n in value)
     ):
         raise ValueError(
             "CDXML layout reference frame must contain four finite numbers"
         )
-    frame = tuple(float(n) for n in value)
-    if frame[0] != 0 or frame[1] != 0 or frame[2] <= 0 or frame[3] <= 0:
+    width, height = float(value[2]), float(value[3])
+    if value[0] != 0 or value[1] != 0 or width <= 0 or height <= 0:
         raise ValueError(
             "CDXML layout reference frame must start at zero with positive size"
         )
-    return frame[0], frame[1], frame[2], frame[3]
+    return 0.0, 0.0, width, height
 
 
 def _same_options(actual: Any, expected: dict[str, Any]) -> bool:
@@ -99,11 +107,7 @@ def _same_options(actual: Any, expected: dict[str, Any]) -> bool:
     for key, want in expected.items():
         got = actual[key]
         if type(want) in (int, float):
-            if (
-                type(got) not in (int, float, Decimal)
-                or not math.isfinite(got)
-                or float(got) != float(want)
-            ):
+            if not _finite_number(got) or Decimal(str(got)) != Decimal(str(want)):
                 return False
         elif type(got) is not type(want) or got != want:
             return False
