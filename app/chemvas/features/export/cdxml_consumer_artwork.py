@@ -144,23 +144,24 @@ def _validate_arrows(
 def validate_order(
     source: _Scene, measured: _Scene, matched_arrows: dict[ET.Element, ET.Element]
 ) -> None:
-    fills = {
-        key: item
+    if not matched_arrows:
+        return
+    native_graphics = measured.objects("graphic")
+    fills = [
+        (item, native_graphics[key])
         for key, item in source.objects("graphic").items()
         if item.get("GraphicType") == "Rectangle"
         and item.get("RectangleType") == "Filled"
-    }
-    if not fills or not matched_arrows:
+    ]
+    if not fills:
         return
-    native_graphics = measured.objects("graphic")
     # Cache only for this validation. A native shape is needed only if the
     # original pair did not already overlap.
     bounds = cache(fill_bounds)
     for old_line, new_line in matched_arrows.items():
         original = line_polygon(old_line, source.inherited(old_line, "LineWidth", ""))
         native = None
-        for fill_identity, old_fill in fills.items():
-            new_fill = native_graphics[fill_identity]
+        for old_fill, new_fill in fills:
             if not polygon_overlaps_box(original, bounds(old_fill)):
                 if native is None:
                     native = line_polygon(

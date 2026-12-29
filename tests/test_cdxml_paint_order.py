@@ -32,6 +32,29 @@ def test_overlapping_line_cannot_move_below_fill_or_tie(z):
         validate_consumer_objects(a, b, {})
 
 
+def test_reordered_fills_match_by_id_for_each_line():
+    source = _scene()
+    page = source.find("page")
+    fill = deepcopy(page.find("graphic"))
+    fill.attrib.update(id="4", BoundingBox="15 30 5 20")
+    page.append(fill)
+    line = deepcopy(page.find("arrow"))
+    line.attrib.update(id="5", Tail3D="0 25 0", Head3D="20 25 0")
+    page.append(line)
+
+    native = deepcopy(source)
+    page = native.find("page")
+    second = page.find("graphic[@id='4']")
+    page.remove(second)
+    page.insert(0, second)
+    second.set("Z", "103")
+    page.find("arrow[@id='3']").set("Z", "2")
+    validate_consumer_objects(source, native, {})
+    second.set("Z", "105")
+    with pytest.raises(ValueError, match="paint order"):
+        validate_consumer_objects(source, native, {})
+
+
 def test_native_z_renumbering_preserves_relative_order():
     a = _scene()
     b = deepcopy(a)
