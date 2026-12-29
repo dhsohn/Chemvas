@@ -163,7 +163,8 @@ def _electronic_mark_totals(
 ) -> dict[int, dict[str, int]]:
     mark_totals: dict[int, dict[str, int]] = {}
     for raw_mark in marks:
-        if not isinstance(raw_mark, Mapping):
+        # Most marks are plain dicts. Avoid the ABC check on that hot path.
+        if not isinstance(raw_mark, (dict, Mapping)):
             raise ValueError("Invalid Chemvas document state: mark entry is invalid.")
         atom_id = raw_mark.get("atom_id")
         kind = raw_mark.get("kind")

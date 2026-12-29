@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 from itertools import combinations_with_replacement
+from types import MappingProxyType
 
 import pytest
 
@@ -118,4 +119,13 @@ def test_interleaved_marks_preserve_explicit_zero_and_ignore_unattached_marks():
     assert document_annotations({"marks": marks}, model) == {
         a: {"formal_charge": 0},
         b: {"radical_electrons": 2},
+    }
+
+
+def test_inspection_accepts_read_only_mark_mappings_alongside_dicts():
+    model = MoleculeModel()
+    atom_id = model.add_atom("N", 0, 0)
+    marks = [MappingProxyType(_mark("plus", atom_id)), _mark("radical", atom_id)]
+    assert document_annotations({"marks": marks}, model) == {
+        atom_id: {"formal_charge": 1, "radical_electrons": 1}
     }
