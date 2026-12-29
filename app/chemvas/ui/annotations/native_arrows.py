@@ -12,8 +12,6 @@ from PyQt6.QtGui import QBrush, QColor, QPainterPath, QPainterPathStroker, QPen
 from chemvas.ui.canvas.graphics_items import drawn_element_count
 
 if TYPE_CHECKING:
-    import xml.etree.ElementTree as ET
-
     from chemvas.domain.document import Arrow
 
 
@@ -40,8 +38,7 @@ def native_arrow_styles(state: dict[str, Any]) -> dict[int, NativeArrowStyle]:
     from chemvas.features.cdxml_preservation import PreservingImporter
 
     reader = PreservingImporter(source["xml"])
-    root, parents = reader.root, reader.parents
-    byid = {e.get("id"): e for e in root.iter()}
+    byid = {e.get("id"): e for e in reader.root.iter()}
     baseline = dict(
         zip(
             source["baseline_items"].get("arrows", []),
@@ -55,19 +52,14 @@ def native_arrow_styles(state: dict[str, Any]) -> dict[int, NativeArrowStyle]:
             continue
         e = byid[identity]
 
-        def inherited(key: str, default: str, node: ET.Element = e) -> float:
-            while key not in node.attrib and node in parents:
-                node = parents[node]
-            return float(node.get(key, default))
-
         line = e.get("LineType", "Solid")
-        width = inherited("LineWidth", "0.6")
+        width = float(reader.inherited(e, "LineWidth", "0.6"))
         # CDXML arrowhead dimensions are expressed in hundredths of LineWidth;
         # ChemDraw strokes only the shaft of a Bold line at BoldWidth.
         result[index] = NativeArrowStyle(
             kind=baseline[identity]["kind"],
             width=width,
-            bold_width=float(inherited("BoldWidth", "2")),
+            bold_width=float(reader.inherited(e, "BoldWidth", "2")),
             bold="Bold" in line.split(),
             head_size=float(e.get("HeadSize", "600")) * width / 100,
             head_width=float(e.get("ArrowheadWidth", "200")) * width / 100,

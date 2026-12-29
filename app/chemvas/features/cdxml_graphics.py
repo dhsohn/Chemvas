@@ -93,11 +93,15 @@ def native_image_z(
     """
     if e.tag == "ColoredMolecularArea":
         return -3.0
-    chemical = (
-        reader.nodes + reader.native_bonds
-        if bounds is None
-        else _overlapping_chemistry(reader, bounds)
-    )
+    if bounds is None:
+        if not reader.nodes and not reader.native_bonds:
+            return 1.0
+        return (
+            -3.0
+            if reader.number(e.get("Z", "0"), e) < reader.minimum_chemistry_z
+            else 1.0
+        )
+    chemical = _overlapping_chemistry(reader, bounds)
     if chemical and reader.number(e.get("Z", "0"), e) < min(
         reader.number(node.get("Z", "0"), node) for node in chemical
     ):

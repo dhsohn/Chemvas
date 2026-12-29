@@ -245,6 +245,23 @@ def test_scene_native_strokes_retain_metrics_during_edit_and_kind_change(attrs, 
         assert external["arrows"][0]["kind"] == "line_dashed"
 
 
+def test_native_arrows_compare_each_rank_to_lowest_bond_and_inherit_widths():
+    from chemvas.ui.annotations.native_arrows import native_arrow_styles
+
+    state = imported(
+        '<fragment id="30"><n id="31" p="40 50" Z="5"/><n id="32" p="60 50" Z="6"/>'
+        '<b id="33" B="31" E="32" Z="3"/></fragment>'
+        '<group id="40" BoldWidth="4">'
+        '<arrow id="10" Tail3D="20 50 0" Head3D="100 50 0" Z="2"/>'
+        '<arrow id="11" Tail3D="20 70 0" Head3D="100 70 0" Z="3" LineWidth="1"/>'
+        "</group>"
+    )
+    styles = native_arrow_styles(state)
+    assert (styles[0].z, styles[1].z) == (-3, 1)
+    assert (styles[0].width, styles[1].width) == (0.75, 1)
+    assert styles[0].bold_width == styles[1].bold_width == 4
+
+
 def test_native_background_line_remains_behind_chemical_structure():
     from chemvas.bootstrap.document_cli_shared import offscreen_canvas
 

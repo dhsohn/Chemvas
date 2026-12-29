@@ -10,7 +10,9 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from copy import deepcopy
+from functools import cached_property
 from html import escape
+from itertools import chain
 from typing import Any, NoReturn
 
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
@@ -228,6 +230,14 @@ class PreservingImporter:
                     next_id += 1
                 bond.set("id", str(next_id))
                 next_id += 1
+
+    @cached_property
+    def minimum_chemistry_z(self) -> float:
+        """Lowest native rank for editable arrows in this import snapshot."""
+        return min(
+            self.number(element.get("Z", "0"), element)
+            for element in chain(self.nodes, self.native_bonds)
+        )
 
     @staticmethod
     def unsupported(e: ET.Element, reason: str) -> NoReturn:
