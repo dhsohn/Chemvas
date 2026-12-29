@@ -177,26 +177,39 @@ def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
     }
 
 
-def inspect_cdxml_roundtrip(
-    producer: bytes, native: bytes | None = None
-) -> dict[str, Any]:
-    """Inspect the measured writer profile without changing RGB or font requests."""
+def _inspect_producer(producer: bytes) -> tuple[ET.Element, list[RGB], dict[str, Any]]:
     source = _root(producer)
+    colors = _source_palette(source)
     result: dict[str, Any] = {
         "version": 1,
         "scope": "font metadata and eight-bit palette only",
         "source_sha256": hashlib.sha256(producer).hexdigest(),
         "writer_profile": NATIVE_COLOR_PROFILE,
-        "palette": _palette_analysis(_source_palette(source)),
+        "palette": _palette_analysis(colors),
         "nearest_stable_colors_applied": False,
         "full_fidelity_accepted": False,
     }
+    return source, colors, result
+
+
+def _inspect_native(
+    source: ET.Element, native: bytes, report: dict[str, Any]
+) -> ET.Element:
+    target = _root(native)
+    report["native_sha256"] = hashlib.sha256(native).hexdigest()
+    report["native_creation_program"] = target.get("CreationProgram", "")
+    report["fonts"] = _font_analysis(source, target)
+    return target
+
+
+def inspect_cdxml_roundtrip(
+    producer: bytes, native: bytes | None = None
+) -> dict[str, Any]:
+    """Inspect the measured writer profile without changing RGB or font requests."""
+    source, _, report = _inspect_producer(producer)
     if native is not None:
-        target = _root(native)
-        result["native_sha256"] = hashlib.sha256(native).hexdigest()
-        result["native_creation_program"] = target.get("CreationProgram", "")
-        result["fonts"] = _font_analysis(source, target)
-    return result
+        _inspect_native(source, native, report)
+    return report
 
 
 def recover_native_cdxml_palette(
@@ -210,14 +223,14 @@ def recover_native_cdxml_palette(
     Matching measured writer values cannot reveal byte-identical intentional
     edits or prove save history; it only rejects nonmatching palette numbers.
     """
-    report = inspect_cdxml_roundtrip(producer, native)
-    source, target = _root(producer), _root(native)
+    source, colors, report = _inspect_producer(producer)
+    target = _inspect_native(source, native, report)
     if target.get("CreationProgram") != NATIVE_COLOR_PROFILE:
         raise ValueError(
             "Palette recovery requires the measured ChemDraw 25.0.2.14 profile"
         )
     validate_consumer_paint_colors(source, target)
-    authorized = set(_source_palette(source))
+    authorized = set(colors)
     if len(target.findall("colortable")) != 1:
         raise ValueError("Palette recovery requires one explicit native color table")
     rows = target.findall("./colortable/color")
