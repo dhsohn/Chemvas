@@ -47,7 +47,7 @@ from chemvas.features.rendering import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
 NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
@@ -96,6 +96,24 @@ def _graphics_by_superseding_id(
             (position, graphic)
         )
     return fallbacks
+
+
+def _arrow_fallbacks(
+    identity: str,
+    fallbacks: Mapping[str | None, list[tuple[int, ET.Element]]],
+) -> Iterator[ET.Element]:
+    """Visit each fallback once, in document order within each level."""
+    pending: set[str | None] = {identity}
+    visited: set[str | None] = set()
+    while pending:
+        wave = [entry for target in pending for entry in fallbacks.get(target, ())]
+        visited.update(pending)
+        pending.clear()
+        for _, graphic in sorted(wave, key=lambda entry: entry[0]):
+            target = graphic.get("id")
+            if target not in visited:
+                pending.add(target)
+            yield graphic
 
 
 def is_native_pure_element_label(symbol: str) -> bool:
@@ -912,38 +930,28 @@ class _NativeWriter:
                     update_arrow(e, before, after, self.offset, self.palette.index)
                     # Update transitive legacy line copies as well. Their IDs may
                     # themselves be used by reaction metadata.
-                    pending: set[str | None] = {identity}
                     fallbacks = _graphics_by_superseding_id(self.root)
-                    while pending:
-                        targets, pending = pending, set()
-                        # Branches in the same wave are handled in document order.
-                        wave = [
-                            entry
-                            for target in targets
-                            for entry in fallbacks.pop(target, [])
-                        ]
-                        for _, graphic in sorted(wave, key=lambda entry: entry[0]):
-                            if graphic.find(".//represent") is not None:
-                                raise ValueError(
-                                    "Editing a native chemical annotation requires updating its atom property."
-                                )
-                            pending.add(graphic.get("id"))
-                            if graphic.get("GraphicType", "Line") != "Line":
-                                raise ValueError("Native arrow fallback is not a line.")
-                            coordinates = [
-                                after[key][axis] + self.offset[axis]
-                                for key in ("end", "start")
-                                for axis in (0, 1)
-                            ]
-                            graphic.set(
-                                "BoundingBox",
-                                " ".join(f"{v:.12g}" for v in coordinates),
+                    for graphic in _arrow_fallbacks(identity, fallbacks):
+                        if graphic.find(".//represent") is not None:
+                            raise ValueError(
+                                "Editing a native chemical annotation requires updating its atom property."
                             )
-                            if after.get("color") != before.get("color"):
-                                graphic.set(
-                                    "color",
-                                    self.palette.index(after.get("color") or "#000000"),
-                                )
+                        if graphic.get("GraphicType", "Line") != "Line":
+                            raise ValueError("Native arrow fallback is not a line.")
+                        coordinates = [
+                            after[key][axis] + self.offset[axis]
+                            for key in ("end", "start")
+                            for axis in (0, 1)
+                        ]
+                        graphic.set(
+                            "BoundingBox",
+                            " ".join(f"{v:.12g}" for v in coordinates),
+                        )
+                        if after.get("color") != before.get("color"):
+                            graphic.set(
+                                "color",
+                                self.palette.index(after.get("color") or "#000000"),
+                            )
                 elif collection == "notes":
                     transform_native(
                         e, tx=after["x"] - before["x"], ty=after["y"] - before["y"]
