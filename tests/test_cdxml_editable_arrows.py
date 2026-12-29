@@ -430,3 +430,32 @@ def test_bold_dashed_line_keeps_native_dash_period():
         assert pen.capStyle() == Qt.PenCapStyle.FlatCap
         # The measured consumer SVG uses 50 twentieth-points for dash and gap.
         assert [round(v * pen.widthF(), 6) for v in pen.dashPattern()] == [2.5, 2.5]
+
+
+def test_multiple_arrow_edits_share_one_fallback_scan(monkeypatch):
+    from chemvas.features import cdxml_native_writer as writer
+
+    state = imported(
+        '<graphic id="8" SupersededBy="9"/><graphic id="9" SupersededBy="10"/>'
+        '<arrow id="10" Tail3D="20 50 0" Head3D="100 50 0"/>'
+        '<graphic id="11" SupersededBy="12"/>'
+        '<arrow id="12" Tail3D="20 80 0" Head3D="100 80 0"/>'
+    )
+    state["arrows"][0]["start"][0] += 10
+    state["arrows"][1]["end"][0] += 20
+    scans = 0
+    original = writer._graphics_by_superseding_id
+
+    def counted(root):
+        nonlocal scans
+        scans += 1
+        return original(root)
+
+    monkeypatch.setattr(writer, "_graphics_by_superseding_id", counted)
+    root = ET.fromstring(update_native_document(state))
+    assert scans == 1
+    assert [g.get("BoundingBox") for g in root.iter("graphic")] == [
+        "100 50 30 50",
+        "100 50 30 50",
+        "120 80 20 80",
+    ]

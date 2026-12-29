@@ -850,6 +850,9 @@ class _NativeWriter:
             if identity is not None
         )
         for collection, original_bindings in self.source["baseline_items"].items():
+            # Coordinate and style edits preserve fallback membership. Rebuild
+            # after a deletion or conversion from a legacy graphic to an arrow.
+            fallbacks = None
             active_bindings = self.source["items"].get(
                 collection, [None] * len(self.state.get(collection, []))
             )
@@ -877,6 +880,7 @@ class _NativeWriter:
                         )
                     self.removed_ids.add(identity)
                     self.delete(e)
+                    fallbacks = None
                     continue
                 if after == before:
                     continue
@@ -904,7 +908,8 @@ class _NativeWriter:
                     transform_native(
                         e, sx=sx, sy=sy, tx=tx, ty=ty, independent_captions=captions
                     )
-                    fallbacks = _graphics_by_superseding_id(self.root)
+                    if fallbacks is None:
+                        fallbacks = _graphics_by_superseding_id(self.root)
                     for _, graphic in fallbacks.get(identity, []):
                         transform_native(
                             graphic,
@@ -927,10 +932,12 @@ class _NativeWriter:
                 elif collection == "arrows":
                     from chemvas.features.cdxml_editable_arrows import update_arrow
 
+                    original_tag = e.tag
                     update_arrow(e, before, after, self.offset, self.palette.index)
                     # Update transitive legacy line copies as well. Their IDs may
                     # themselves be used by reaction metadata.
-                    fallbacks = _graphics_by_superseding_id(self.root)
+                    if fallbacks is None or original_tag != e.tag:
+                        fallbacks = _graphics_by_superseding_id(self.root)
                     for graphic in _arrow_fallbacks(identity, fallbacks):
                         if graphic.find(".//represent") is not None:
                             raise ValueError(
