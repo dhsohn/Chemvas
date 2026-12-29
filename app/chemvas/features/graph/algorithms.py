@@ -12,7 +12,7 @@ import math
 from collections import deque
 from typing import TYPE_CHECKING, Protocol
 
-from chemvas.domain.document import connected_atom_components
+from chemvas.domain.document import bond_pair_key, connected_atom_components
 from chemvas.domain.points import PointLike
 
 if TYPE_CHECKING:
@@ -181,7 +181,6 @@ def _fundamental_cycle_candidates(
     """
     parent: dict[int, int | None] = {}
     depth: dict[int, int] = {}
-    tree_edges: set[frozenset[int]] = set()
     for root in sorted(adjacency):
         if root in parent:
             continue
@@ -195,12 +194,11 @@ def _fundamental_cycle_candidates(
                     continue
                 parent[neighbor] = current
                 depth[neighbor] = depth[current] + 1
-                tree_edges.add(frozenset((current, neighbor)))
                 stack.append(neighbor)
 
     cycles: list[list[int]] = []
     for u, v in edge_list:
-        if frozenset((u, v)) in tree_edges:
+        if parent[u] == v or parent[v] == u:
             continue
         path_u = [u]
         path_v = [v]
@@ -266,21 +264,20 @@ def find_rings(bonds: Iterable[BondLike | None]) -> list[list[int]]:
     if not adjacency:
         return []
     edge_list: list[tuple[int, int]] = []
-    seen_edges: set[frozenset[int]] = set()
+    edge_index: dict[tuple[int, int], int] = {}
     for bond in bond_list:
-        if bond is None:
+        if bond is None or bond.a == bond.b:
             continue
-        key = frozenset((bond.a, bond.b))
-        if len(key) != 2 or key in seen_edges:
+        key = bond_pair_key(bond.a, bond.b)
+        if key in edge_index:
             continue
-        seen_edges.add(key)
+        # Keep the first orientation for the shortest-path tie break.
+        edge_index[key] = len(edge_list)
         edge_list.append((bond.a, bond.b))
-    nodes = set(adjacency)
-    num_components = len(connected_components_for_nodes(nodes, adjacency))
-    cycle_rank = len(edge_list) - len(nodes) + num_components
+    num_components = len(connected_atom_components(adjacency, edge_list))
+    cycle_rank = len(edge_list) - len(adjacency) + num_components
     if cycle_rank <= 0:
         return []
-    edge_index = {frozenset(edge): index for index, edge in enumerate(edge_list)}
 
     candidates: list[list[int]] = []
     for u, v in edge_list:
@@ -289,32 +286,22 @@ def find_rings(bonds: Iterable[BondLike | None]) -> list[list[int]]:
             candidates.append(ring)
     candidates.extend(_fundamental_cycle_candidates(adjacency, edge_list))
 
-    unique: dict[frozenset[frozenset[int]], list[int]] = {}
+    unique: dict[frozenset[int], list[int]] = {}
     for ring in candidates:
-        ring_key = frozenset(
-            frozenset((ring[index], ring[(index + 1) % len(ring)]))
-            for index in range(len(ring))
+        edge_ids = frozenset(
+            edge_index[bond_pair_key(ring[i - 1], atom_id)]
+            for i, atom_id in enumerate(ring)
         )
-        if ring_key not in unique or len(ring) < len(unique[ring_key]):
-            unique[ring_key] = ring
+        unique.setdefault(edge_ids, ring)
 
     chosen: list[list[int]] = []
     pivots: dict[int, int] = {}
-    for ring in sorted(
-        unique.values(), key=lambda candidate: (len(candidate), tuple(candidate))
+    for edge_ids, ring in sorted(
+        unique.items(), key=lambda item: (len(item[1]), item[1])
     ):
-        vector = 0
-        valid = True
-        for index in range(len(ring)):
-            edge_key = frozenset((ring[index], ring[(index + 1) % len(ring)]))
-            edge_id = edge_index.get(edge_key)
-            if edge_id is None:
-                valid = False
-                break
-            vector ^= 1 << edge_id
-        if not valid or vector == 0:
-            continue
-        reduced = vector
+        reduced = 0
+        for edge_id in edge_ids:
+            reduced ^= 1 << edge_id
         while reduced:
             high_bit = reduced.bit_length() - 1
             existing = pivots.get(high_bit)

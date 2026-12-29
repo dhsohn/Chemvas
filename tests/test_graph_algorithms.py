@@ -108,6 +108,23 @@ def test_find_rings_completes_cycle_basis_when_shortest_candidates_are_dependent
     )
 
 
+def test_find_rings_keeps_first_edge_orientation_across_duplicate_and_empty_slots():
+    bonds = [
+        None,
+        _bond(8, 3),
+        _bond(2, 3),
+        _bond(8, 2),
+        _bond(8, 4),
+        _bond(4, 3),
+        _bond(2, 8),
+        _bond(8, 8),
+        _bond(3, 8),
+        _bond(99, 99),
+    ]
+
+    assert find_rings(iter(bonds)) == [[8, 2, 3], [8, 3, 4]]
+
+
 def test_find_rings_accepts_single_pass_bond_iterables() -> None:
     bonds = (_bond(a, b) for a, b in ((0, 1), (1, 2), (2, 0)))
 
