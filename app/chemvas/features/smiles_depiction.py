@@ -10,7 +10,7 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
 from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
@@ -724,6 +724,12 @@ def _drawn_label(atom: DrawnAtom, index: int) -> tuple[str, int, int | None]:
     return symbol, 0, hydrogens
 
 
+class _StereoEnd(NamedTuple):
+    atom: int
+    substituent: int
+    position: tuple[float, float]
+
+
 def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
     """Check each written cis/trans against the drawn coordinates and set it.
 
@@ -736,30 +742,27 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
 
     conformer = drawn.GetConformer()
 
-    def side(
-        end: int,
-        far: int,
-        substituent: int,
-        origin: tuple[float, float],
-        target: tuple[float, float],
-        limit: float,
-    ) -> int:
+    def side(end: _StereoEnd, far: _StereoEnd, limit: float) -> int:
         """Return the substituent's side of end-far, or 0 when it is unclear."""
-        ax, ay = origin
-        dx, dy = target[0] - ax, target[1] - ay
-        sides: dict[int, int] = {}
-        for near in drawn.GetAtomWithIdx(end).GetNeighbors():
+        ax, ay = end.position
+        dx, dy = far.position[0] - ax, far.position[1] - ay
+        occupied: set[int] = set()
+        result = 0
+        for near in drawn.GetAtomWithIdx(end.atom).GetNeighbors():
             index = near.GetIdx()
-            if index == far:
+            if index == far.atom:
                 continue
-            x, y = _xy(conformer, index)
-            cross = dx * (y - ay) - dy * (x - ax)
-            if abs(cross) <= limit * math.dist(origin, (x, y)):
+            point = _xy(conformer, index)
+            cross = dx * (point[1] - ay) - dy * (point[0] - ax)
+            if abs(cross) <= limit * math.dist(end.position, point):
                 return 0
-            sides[index] = 1 if cross > 0 else -1
-        if len(set(sides.values())) != len(sides):
-            return 0
-        return sides.get(substituent, 0)
+            direction = 1 if cross > 0 else -1
+            if direction in occupied:
+                return 0
+            occupied.add(direction)
+            if index == end.substituent:
+                result = direction
+        return result
 
     trans = (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOTRANS)
     for bond in expected.GetBonds():
@@ -770,12 +773,11 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
         if shown is None or shown.GetBondType() != Chem.BondType.DOUBLE:
             continue
         first, second = bond.GetStereoAtoms()
-        start, finish = _xy(conformer, a), _xy(conformer, b)
-        limit = _AXIS_SINE * math.dist(start, finish)
+        start = _StereoEnd(a, first, _xy(conformer, a))
+        finish = _StereoEnd(b, second, _xy(conformer, b))
+        limit = _AXIS_SINE * math.dist(start.position, finish.position)
         # The two ends view the axis from opposite directions.
-        geometry = side(a, b, first, start, finish, limit) * side(
-            b, a, second, finish, start, limit
-        )
+        geometry = side(start, finish, limit) * side(finish, start, limit)
         if not geometry:
             raise ValueError(f"double bond {a}-{b} is drawn without clear geometry")
         if (geometry > 0) != (bond.GetStereo() in trans):
