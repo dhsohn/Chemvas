@@ -318,3 +318,17 @@ def test_branched_tree_outlier_needs_no_bridge_search(monkeypatch):
         bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 3), Bond(2, 4), Bond(4, 5)],
     )
     assert uneven_bond_lengths(model) == [(4, 5, 3.0, 1.0)]
+
+
+def test_length_check_counts_only_cycle_atoms_for_the_isolated_ring_limit():
+    for size in (8, 9):
+        atoms = {i: Atom("C", i, 0) for i in range(size)}
+        atoms[size] = Atom("C", size + 2, 0)
+        model = MoleculeModel(
+            atoms=atoms,
+            bonds=[Bond(i, i + 1) for i in range(size)] + [Bond(size - 1, 0)],
+        )
+        expected = [(size - 1, size, 3.0, 1.0)]
+        if size == 8:
+            expected.insert(0, (0, 7, 7.0, 1.0))
+        assert uneven_bond_lengths(model) == expected

@@ -215,7 +215,15 @@ def _acyclic_or_small_ring_bonds(
     if len(pairs) == atom_count - 1:
         # A connected tree has no rings to exclude.
         return set(pairs)
+    single_cycle = len(pairs) == atom_count
+    if single_cycle and atom_count <= _JUDGED_RING_ATOMS:
+        return set(pairs)
     bridges = _bridge_indices(pairs)
+    if single_cycle:
+        # Every non-bridge edge belongs to the component's only cycle.
+        if len(pairs) - len(bridges) <= _JUDGED_RING_ATOMS:
+            return set(pairs)
+        return {pairs[index] for index in bridges}
 
     # Removing bridges leaves independent ring systems. Only a single cycle
     # has as many edges as atoms within one such system.
