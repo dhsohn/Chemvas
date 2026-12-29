@@ -433,22 +433,28 @@ def _update_atom(
 def _move_atom(
     context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
-    state, model = context.state, context.model
     _require_exact_keys(operation, {"op", "atom_id", "x", "y"}, "move_atom")
     atom_id = _atom_id(operation.get("atom_id"), "atom_id")
-    atom = _existing_atom(model, atom_id)
+    atom = _existing_atom(context.model, atom_id)
     x = _number(operation.get("x"), "x")
     y = _number(operation.get("y"), "y")
+    _set_atom_position(context, atom_id, atom, x, y)
+    return {"op": "move_atom", "atom_id": atom_id, "x": x, "y": y}
+
+
+def _set_atom_position(
+    context: _PatchContext, atom_id: int, atom: Atom, x: float, y: float
+) -> None:
+    """Move an atom and all document records anchored to its position."""
     dx, dy = x - atom.x, y - atom.y
     if dx == 0.0 and dy == 0.0:
         raise ValueError("move_atom must change the atom position")
     atom.x, atom.y = x, y
-    _move_ring_points(state, atom_id, x, y)
+    _move_ring_points(context.state, atom_id, x, y)
     for mark in context.marks_by_atom.get(atom_id, ()):
         mark["x"] = float(mark["x"]) + dx
         mark["y"] = float(mark["y"]) + dy
-    _move_perspective_coordinate(state, atom_id, dx, dy)
-    return {"op": "move_atom", "atom_id": atom_id, "x": x, "y": y}
+    _move_perspective_coordinate(context.state, atom_id, dx, dy)
 
 
 def _set_terminal_angle(
@@ -531,7 +537,7 @@ def _set_terminal_angle(
         )
     if math.hypot(x - terminal.x, y - terminal.y) <= length * 1e-12:
         raise ValueError("set_terminal_angle must change the terminal position")
-    _move_atom(context, {"op": "move_atom", "atom_id": terminal_id, "x": x, "y": y})
+    _set_atom_position(context, terminal_id, terminal, _number(x, "x"), _number(y, "y"))
     return {
         "op": "set_terminal_angle",
         "pivot_id": pivot_id,
