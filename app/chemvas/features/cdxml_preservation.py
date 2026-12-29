@@ -44,6 +44,31 @@ SPECIAL_BOND_STYLES = {
     "5": "dotted",
 }
 
+_BOND_ORDERS = {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "1.5": 2,
+    "2.5": 3,
+    **dict.fromkeys(SPECIAL_BOND_STYLES, 1),
+}
+_BOND_STYLES: dict[str, Mapping[int, str]] = {
+    "Solid": DEFAULT_BOND_STYLE_BY_ORDER,
+    "WedgeBegin": {1: "wedge"},
+    "WedgeEnd": {1: "wedge"},
+    "WedgedHashBegin": {1: "hash"},
+    "WedgedHashEnd": {1: "hash"},
+    "Hash": {1: "hash_plain"},
+    "Wavy": {1: "wavy", 2: "double_either"},
+    "Dash": {1: "dotted", 2: "dotted_double"},
+    "Bold": {1: "bold_in", 2: "bold_center", 3: "bold_in"},
+}
+_DOUBLE_FAMILIES = {
+    "bold_center": "bold",
+    "dotted_double": "dotted",
+    "double": "plain",
+}
+
 _SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
 
 
@@ -365,26 +390,10 @@ class PreservingImporter:
         if e.get("B") not in self.node_ids or e.get("E") not in self.node_ids:
             raise ValueError("Native bond references missing visible atom.")
         native_order = e.get("Order", "1")
-        orders = {"1": 1, "2": 2, "3": 3, "1.5": 2, "2.5": 3}
-        # Keep the full chemical order in the retained source. The editor
-        # uses a supported stroke and integer connectivity for its projection.
-        if native_order in SPECIAL_BOND_STYLES:
-            orders[native_order] = 1
-        if native_order not in orders:
+        order = _BOND_ORDERS.get(native_order)
+        if order is None:
             self.unsupported(e, "bond order")
-        order = orders[native_order]
         display = e.get("Display", "Solid")
-        styles: dict[str, Mapping[int, str]] = {
-            "Solid": DEFAULT_BOND_STYLE_BY_ORDER,
-            "WedgeBegin": {1: "wedge"},
-            "WedgeEnd": {1: "wedge"},
-            "WedgedHashBegin": {1: "hash"},
-            "WedgedHashEnd": {1: "hash"},
-            "Hash": {1: "hash_plain"},
-            "Wavy": {1: "wavy", 2: "double_either"},
-            "Dash": {1: "dotted", 2: "dotted_double"},
-            "Bold": {1: "bold_in", 2: "bold_center", 3: "bold_in"},
-        }
         if native_order in {"1.5", "2.5"} and display in {
             "WedgeBegin",
             "WedgeEnd",
@@ -392,7 +401,7 @@ class PreservingImporter:
             "WedgedHashEnd",
         }:
             order = 1
-        style = styles.get(display, {}).get(order)
+        style = _BOND_STYLES.get(display, {}).get(order)
         if style is None:
             self.unsupported(e, "bond display")
         # Fractional native orders remain exact in the source, independently
@@ -408,11 +417,7 @@ class PreservingImporter:
         # Resolve the family after fractional-order normalization. A solid
         # native 1.5 also uses dotted double placement in the editor.
         if order == 2:
-            family = {
-                "bold_center": "bold",
-                "dotted_double": "dotted",
-                "double": "plain",
-            }.get(style)
+            family = _DOUBLE_FAMILIES.get(style)
             if family:
                 style = (
                     style_for_recorded_double_position(family, e.get("DoublePosition"))
