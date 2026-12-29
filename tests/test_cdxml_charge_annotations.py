@@ -635,6 +635,15 @@ def test_two_plus_marks_matching_model_are_supported_for_inspection():
     assert annotations_for(state) == {0: {"formal_charge": 2}}
 
 
+def test_cancelling_new_marks_are_neutral_but_cannot_be_saved_as_one_edit():
+    state = imported(neutral_n_document())
+    for offset, kind in enumerate(("plus", "minus")):
+        append_mark(state, kind=kind, atom_id=0, x=10 + offset, y=10, dx=offset, dy=0)
+    assert annotations_for(state) == {0: {"formal_charge": 0}}
+    with pytest.raises(ValueError, match="several new charge marks"):
+        update_native_document(state)
+
+
 def test_undeleted_native_plus_and_new_minus_remain_an_inspection_conflict():
     state = imported(charge_document())
     atom = state["model"]["atoms"][0]

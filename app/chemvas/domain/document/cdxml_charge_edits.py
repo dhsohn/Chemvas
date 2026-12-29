@@ -76,7 +76,8 @@ def charge_edit_plan(
         if marks or deleted
         else {}
     )
-    marked: dict[str, list[int]] = {}
+    marked: dict[str, int] = {}
+    repeated: set[str] = set()
     for identity, mark in zip(
         source.get("items", {}).get("marks", repeat(None, len(marks))),
         marks,
@@ -92,7 +93,10 @@ def charge_edit_plan(
         key = str(mark["atom_id"])
         if key not in atoms:
             raise ValueError("Invalid Chemvas document state: mark atom is invalid.")
-        marked.setdefault(key, []).append(CHARGE_MARK_POLARITY[kind])
+        # Even cancelling marks are multiple edits. Report them in atom order below.
+        if for_write and key in marked:
+            repeated.add(key)
+        marked[key] = marked.get(key, 0) + CHARGE_MARK_POLARITY[kind]
 
     if not marked and not deleted:
         return ChargeEditPlan(charges, {}, frozenset())
@@ -105,8 +109,7 @@ def charge_edit_plan(
     for key in sorted(cleared | set(marked)):
         if key not in atoms:
             continue  # The native atom was deleted together with its glyph.
-        deltas = marked.get(key, [])
-        charge = sum(deltas)
+        charge = marked.get(key, 0)
         native = native_atoms.get(key)
         node = byid[native] if native is not None else None
         before = int(node.get("Charge", "0")) if node is not None else 0
@@ -115,7 +118,7 @@ def charge_edit_plan(
             if retained and before:
                 # The resolver compares the undeleted native Charge with marks.
                 continue
-        elif len(deltas) > 1:
+        elif key in repeated:
             raise ValueError(
                 f"Chemvas atom {key} has several new charge marks; a native save supports one per atom."
             )
