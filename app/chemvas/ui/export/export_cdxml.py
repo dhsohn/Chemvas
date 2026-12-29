@@ -17,7 +17,7 @@ import xml.etree.ElementTree as ET
 from collections.abc import Mapping
 from copy import deepcopy
 from dataclasses import dataclass
-from functools import cache
+from functools import cache, cached_property
 from itertools import combinations
 from typing import TYPE_CHECKING
 
@@ -905,20 +905,42 @@ def _refuse_atom(atom_id: int | str, reason: str) -> CdxmlUnsupportedObjectError
     return CdxmlUnsupportedObjectError("atom", str(atom_id), reason)
 
 
+@dataclass(frozen=True)
+class _LabelGraph:
+    model: MoleculeModel
+
+    @cached_property
+    def attachments(self) -> dict[int, list[tuple[int, Bond]]]:
+        """Index only group labels, in model order, on first attachment check."""
+        by_atom: dict[int, list[tuple[int, Bond]]] = {
+            aid: []
+            for aid, atom in self.model.atoms.items()
+            if atom.element == "Ar" or atom.element in _VERIFIED_FRAGMENTS
+        }
+        for bond_id, bond in enumerate(self.model.bonds):
+            if bond is None:
+                continue
+            if bond.a in by_atom:
+                by_atom[bond.a].append((bond_id, bond))
+            if bond.b != bond.a and bond.b in by_atom:
+                by_atom[bond.b].append((bond_id, bond))
+        return by_atom
+
+
 def _resolve_label_plan(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_id: int,
     label_bindings: LabelBindings | None,
 ) -> _LabelPlan:
     """Return the typed meaning of an atom label, or refuse."""
-    label = model.atoms[atom_id].element
+    label = graph.model.atoms[atom_id].element
     binding = label_bindings.get(atom_id) if label_bindings else None
     if binding is not None:
-        return _bound_label_plan(model, atom_id, label, binding, label_bindings)
+        return _bound_label_plan(graph, atom_id, label, binding, label_bindings)
     if label in _VERIFIED_FRAGMENTS:
         return _LabelPlan(
             fragment=label,
-            neighbor_id=_group_label_attachment(model, atom_id, label, label_bindings),
+            neighbor_id=_group_label_attachment(graph, atom_id, label, label_bindings),
         )
     if label in ATOM_ALIAS_DEFINITIONS:
         raise _refuse_atom(
@@ -951,12 +973,13 @@ def _resolve_label_plan(
 
 
 def _bound_label_plan(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_id: int,
     label: str,
     binding: object,
     label_bindings: LabelBindings | None = None,
 ) -> _LabelPlan:
+    model = graph.model
     if not isinstance(binding, CdxmlLabelBinding):
         raise _refuse_atom(atom_id, "label binding must be a CdxmlLabelBinding")
     _check_binding_fields(atom_id, binding)
@@ -987,7 +1010,7 @@ def _bound_label_plan(
                 f"an aryl binding applies only to the label 'Ar', not '{label}'",
             )
         if binding.meaning == "generic_aryl":
-            neighbor_id = _check_generic_aryl_connections(model, atom_id)
+            neighbor_id = _check_generic_aryl_connections(graph, atom_id)
             return _LabelPlan(generic_nickname="ARY", neighbor_id=neighbor_id)
         fragment = binding.fragment
         definition = _bound_aryl_definition(fragment) if type(fragment) is str else None
@@ -998,7 +1021,7 @@ def _bound_label_plan(
             )
         return _LabelPlan(
             fragment=fragment,
-            neighbor_id=_group_label_attachment(model, atom_id, label, label_bindings),
+            neighbor_id=_group_label_attachment(graph, atom_id, label, label_bindings),
         )
     if binding.meaning == "aryl_label":
         if label != "Ar":
@@ -1082,7 +1105,7 @@ def _require_supported_element_neighbor(
             f"atom {neighbor_id}, which carries a typed label binding; only an "
             "unbound supported element symbol at bond.a is accepted for this batch",
         )
-    plan = _resolve_label_plan(model, neighbor_id, None)
+    plan = _resolve_label_plan(_LabelGraph(model), neighbor_id, None)
     if plan.atomic_number is None:
         raise _refuse_atom(
             group_atom_id,
@@ -1111,17 +1134,14 @@ def _is_bound_para_fluorophenyl_aryl(
     return definition is not None and definition.aryl
 
 
-def _check_generic_aryl_connections(model: MoleculeModel, atom_id: int) -> int | None:
+def _check_generic_aryl_connections(graph: _LabelGraph, atom_id: int) -> int | None:
     """Validate the explicit generic aryl binding and its shared attachment.
 
     The visible Ar nickname contains the documented ARY query, never argon.
     The source node remains the endpoint of each outer bond.
     """
-    attached = [
-        (bond_id, bond)
-        for bond_id, bond in enumerate(model.bonds)
-        if bond is not None and atom_id in (bond.a, bond.b)
-    ]
+    model = graph.model
+    attached = graph.attachments[atom_id]
     if len(attached) > 2:
         raise _refuse_atom(atom_id, "generic aryl supports at most two connections")
     annotation = model.atom_annotation_for(atom_id) or {}
@@ -1149,7 +1169,7 @@ def _check_generic_aryl_connections(model: MoleculeModel, atom_id: int) -> int |
 
 
 def _group_label_attachment(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_id: int,
     label: str,
     label_bindings: LabelBindings | None = None,
@@ -1170,11 +1190,8 @@ def _group_label_attachment(
     Generic aryl uses _check_generic_aryl_connections instead; it is a query,
     not a fixed fragment.
     """
-    attached = [
-        (bond_id, bond)
-        for bond_id, bond in enumerate(model.bonds)
-        if bond is not None and atom_id in (bond.a, bond.b)
-    ]
+    model = graph.model
+    attached = graph.attachments[atom_id]
     if len(attached) != 1:
         raise _refuse_atom(
             atom_id,
@@ -1237,7 +1254,7 @@ def _group_label_attachment(
         label,
         atom_id=atom_id,
         attachments=(attachment,),
-        annotation=model.atom_annotation_for(atom_id),
+        annotation=annotation,
     )
     if contract_error is not None:
         raise _refuse_atom(atom_id, contract_error)
@@ -1314,9 +1331,10 @@ def _export_label_plans(
     model = context.model
     _check_label_bindings(model, label_bindings)
     label_bindings = _native_label_bindings(context, atom_ids_in_export, label_bindings)
+    graph = _LabelGraph(model)
     for atom_id in model.atoms:
         if atom_id in atom_ids_in_export:
-            yield atom_id, _resolve_label_plan(model, atom_id, label_bindings)
+            yield atom_id, _resolve_label_plan(graph, atom_id, label_bindings)
 
 
 def _check_atom_label_glyphs(
@@ -2016,6 +2034,7 @@ def _validated_documentary_plan(
         )
     permitted: set[int] = set()
     authorized: list[CdxmlDocumentaryContact] = []
+    graph = _LabelGraph(model)
     for index, contact in enumerate(documentary_contacts):
         where = f"documentary_contacts[{index}]"
         try:
@@ -2081,7 +2100,7 @@ def _validated_documentary_plan(
                 str(contact.bond_id),
                 "documentary contact must name exactly one aryl_label Ar endpoint",
             )
-        partner_plan = _resolve_label_plan(model, partner_id, label_bindings)
+        partner_plan = _resolve_label_plan(graph, partner_id, label_bindings)
         if partner_plan.atomic_number is None:
             raise CdxmlUnsupportedObjectError(
                 "documentary_contacts",
