@@ -101,6 +101,16 @@ def test_native_insertion_adds_exact_ring_and_preserves_source(style, anchor):
     build_document_payload(candidate, CANVAS_FILE_VERSION)
 
 
+def test_insertion_respects_reserved_atom_ids():
+    state = _state()
+    state["model"]["next_atom_id"] = 53
+    request = validate_template_request(state, _request(), source_sha256=SOURCE_HASH)
+    candidate, added = insert_template(state, request)
+    assert added == list(range(53, 59))
+    assert candidate["model"]["next_atom_id"] == 59
+    assert state["model"]["next_atom_id"] == 53
+
+
 @pytest.mark.parametrize("style", ["regular", "benzene"])
 def test_atom_anchor_and_repeat_are_deterministic(style):
     state = _state()
