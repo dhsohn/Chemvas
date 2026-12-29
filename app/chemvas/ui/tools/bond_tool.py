@@ -53,7 +53,7 @@ class BondTool(Tool):
         self._start_atom_id: int | None = None
         self._press_scene_pos: QPointF | None = None
         self._preview_items: list = []
-        self._preview_signature: str | None = None
+        self._preview_signature: str | tuple[tuple[float, float], ...] | None = None
         self._chain_anchor: tuple[float, float] | None = None
         # Whether the last live preview was a chain (None: nothing moved yet).
         self._previewed_chain: bool | None = None
@@ -137,8 +137,7 @@ class BondTool(Tool):
         )
 
     def _set_chain_preview(self, chain: ZigzagChain) -> None:
-        signature = f"chain:{chain.points}"
-        if self._preview_items and self._preview_signature == signature:
+        if self._preview_items and self._preview_signature == chain.points:
             return
         self._clear_preview_items()
         points = [QPointF(x, y) for x, y in chain.points]
@@ -159,7 +158,7 @@ class BondTool(Tool):
                 items.extend(segment)
         added = list(add_bond_preview_items_for(self.canvas, items)) if items else []
         self._preview_items = [*added, self._chain_count_label(chain)]
-        self._preview_signature = signature
+        self._preview_signature = chain.points
         self._angle_guide = (chain.points[0], chain.axis_end)
 
     def _chain_count_label(self, chain: ZigzagChain) -> QGraphicsPathItem:
