@@ -331,3 +331,23 @@ def test_fragment_bounds_fallback_includes_labels_but_skips_nested_atoms():
     assert fragment_atom_bounds(fragment) == (-14, -12, 28, 20)
     with pytest.raises(ValueError, match="fragment has no positioned atoms"):
         fragment_atom_bounds(ET.Element("fragment"))
+
+
+def test_contracted_label_replaces_atom_ink_but_preserves_bond_anchor():
+    from chemvas.features.reaction_assembly.contours import (
+        ContourBand,
+        fragment_contour_bands,
+    )
+
+    fragment = ET.fromstring(
+        '<fragment><n id="1" NodeType="Nickname" p="0 0">'
+        '<t BoundingBox="4 4 12 8"/></n>'
+        '<n id="2" NodeType="Fragment" p="10 0"/>'
+        '<b B="1" E="2"/></fragment>'
+    )
+    assert fragment_contour_bands(fragment, half_bond_width=0.5) == [
+        ContourBand(-1, -0.5, 9, 11),
+        ContourBand(-0.5, 0.5, -0.5, 11),
+        ContourBand(0.5, 1, 9, 11),
+        ContourBand(4, 8, 4, 12),
+    ]

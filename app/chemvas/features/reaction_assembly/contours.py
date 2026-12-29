@@ -44,11 +44,10 @@ def _parse_bbox(value: str) -> Rect:
     return left, top, right, bottom
 
 
-def _rect_to_bands(rect: Rect) -> list[ContourBand]:
+def _append_rect(bands: list[ContourBand], rect: Rect) -> None:
     left, top, right, bottom = rect
-    if right <= left or bottom <= top:
-        return []
-    return [ContourBand(top, bottom, left, right)]
+    if right > left and bottom > top:
+        bands.append(ContourBand(top, bottom, left, right))
 
 
 def _union_bands(bands: list[ContourBand]) -> list[ContourBand]:
@@ -91,58 +90,40 @@ def _stroke_bounds(
     return left, top, right, bottom
 
 
-def _contracted_label_rect(node: ET.Element) -> Rect | None:
-    node_type = node.get("NodeType")
-    if node_type not in {"Nickname", "Fragment"}:
-        return None
-    text = node.find("t")
-    if text is not None and (box := text.get("BoundingBox")):
-        return _parse_bbox(box)
-    point = parse_point(node.attrib["p"])
-    return point[0] - 1.0, point[1] - 1.0, point[0] + 1.0, point[1] + 1.0
-
-
-def _direct_fragment_rects(fragment: ET.Element) -> list[Rect]:
-    rects: list[Rect] = []
-    direct_atoms = {
-        atom.get("id"): atom for atom in fragment.findall("n") if atom.get("id")
-    }
-    for atom in direct_atoms.values():
-        contracted = _contracted_label_rect(atom)
-        if contracted is not None:
-            rects.append(contracted)
-            continue
-        point = parse_point(atom.attrib["p"])
-        rects.append((point[0] - 1.0, point[1] - 1.0, point[0] + 1.0, point[1] + 1.0))
-        text = atom.find("t")
-        if text is not None and (box := text.get("BoundingBox")):
-            rects.append(_parse_bbox(box))
-    return rects
-
-
 def fragment_contour_bands(
     fragment: ET.Element, *, half_bond_width: float
 ) -> list[ContourBand]:
     """Bands from direct atoms, visible labels and bond strokes only."""
-    rects = _direct_fragment_rects(fragment)
-    direct_atoms = {
-        atom.get("id"): parse_point(atom.attrib["p"])
-        for atom in fragment.findall("n")
-        if atom.get("id")
-    }
-    for bond in fragment.findall("b"):
+    bands: list[ContourBand] = []
+    positions: dict[str, tuple[float, float]] = {}
+    contracted: list[ET.Element] = []
+    for atom in fragment.iterfind("n"):
+        if not (identity := atom.get("id")):
+            continue
+        text = atom.find("t")
+        box = text.get("BoundingBox") if text is not None else None
+        if box and atom.get("NodeType") in {"Nickname", "Fragment"}:
+            # Only the label contributes ink. Validate bond anchors after labels.
+            contracted.append(atom)
+        else:
+            x, y = parse_point(atom.attrib["p"])
+            positions[identity] = (x, y)
+            _append_rect(bands, (x - 1, y - 1, x + 1, y + 1))
+        if box:
+            _append_rect(bands, _parse_bbox(box))
+
+    for atom in contracted:
+        positions[atom.attrib["id"]] = parse_point(atom.attrib["p"])
+    for bond in fragment.iterfind("b"):
         start_id = bond.get("B")
         end_id = bond.get("E")
-        if start_id not in direct_atoms or end_id not in direct_atoms:
+        if start_id not in positions or end_id not in positions:
             continue
-        rects.append(
-            _stroke_bounds(
-                direct_atoms[start_id],
-                direct_atoms[end_id],
-                half_width=half_bond_width,
-            )
+        stroke = _stroke_bounds(
+            positions[start_id], positions[end_id], half_width=half_bond_width
         )
-    return _union_bands([band for rect in rects for band in _rect_to_bands(rect)])
+        _append_rect(bands, stroke)
+    return _union_bands(bands)
 
 
 def fragment_contour_bands_in_placement_coords(
