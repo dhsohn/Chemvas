@@ -328,10 +328,9 @@ class SelectionController:
 
     def preferred_structure_hit_at_scene_pos(self, pos: QPointF) -> StructureHit | None:
         item = self.item_at_scene_pos(pos)
-        item_hit, _, _ = self.structure_hit_from_item(item)
-        if item is not None and (
-            item.data(0) in {"mark", "note"} or item.data(0) in VALID_ARROW_KINDS
-        ):
+        item_hit, _, ring_atom_ids = self.structure_hit_from_item(item)
+        kind = item.data(0) if item is not None else None
+        if kind in {"mark", "note"} or kind in VALID_ARROW_KINDS:
             return item_hit
         if item_hit is not None and item_hit.kind == "atom":
             return item_hit
@@ -342,25 +341,21 @@ class SelectionController:
             preferred_item = self.structure_item_for_hit(preferred_hit)
             if preferred_item is not None:
                 return preferred_hit
-        if item is not None and item.data(0) == "ring":
-            ring_atom_ids = item.data(2)
-            if isinstance(ring_atom_ids, list):
-                nearest_atom_id = nearest_ring_atom_id(
-                    [
-                        (atom_id, math.hypot(atom.x - pos.x(), atom.y - pos.y()))
-                        for atom_id in ring_atom_ids
-                        for atom in [self.canvas.model.atom_for_id(atom_id)]
-                        if atom is not None
-                    ],
-                    max_distance=self.canvas.renderer.style.bond_length_px * 0.4,
-                )
-                if nearest_atom_id is not None:
-                    ring_atom_item = visible_atom_item_for(self.canvas, nearest_atom_id)
-                    if ring_atom_item is not None:
-                        return StructureHit(kind="atom", id=nearest_atom_id)
-            return StructureHit(kind="ring")
-        fallback_hit, _, _ = self.structure_hit_from_item(item)
-        return fallback_hit
+        if ring_atom_ids is not None:
+            nearest_atom_id = nearest_ring_atom_id(
+                [
+                    (atom_id, math.hypot(atom.x - pos.x(), atom.y - pos.y()))
+                    for atom_id in ring_atom_ids
+                    for atom in [self.canvas.model.atom_for_id(atom_id)]
+                    if atom is not None
+                ],
+                max_distance=self.canvas.renderer.style.bond_length_px * 0.4,
+            )
+            if nearest_atom_id is not None:
+                ring_atom_item = visible_atom_item_for(self.canvas, nearest_atom_id)
+                if ring_atom_item is not None:
+                    return StructureHit(kind="atom", id=nearest_atom_id)
+        return item_hit
 
     def preferred_structure_item_at_scene_pos(self, pos: QPointF):
         hit = self.preferred_structure_hit_at_scene_pos(pos)
