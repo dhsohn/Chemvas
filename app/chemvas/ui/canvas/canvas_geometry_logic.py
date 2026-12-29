@@ -239,6 +239,15 @@ def mark_click_offset(
     return direction_x * target, direction_y * target
 
 
+def farthest_corner_distance(point: Point, rect: Rect) -> float:
+    """The farthest corner uses the farther edge on each axis."""
+    x, y = point
+    left, top, right, bottom = rect
+    return math.hypot(
+        max(abs(left - x), abs(right - x)), max(abs(top - y), abs(bottom - y))
+    )
+
+
 def shortcut_mark_offset(
     atom: Point,
     local_ink: Rect,
@@ -292,12 +301,7 @@ def shortcut_mark_offset(
             if fits(dx, dy) and (blocked is None or not blocked(dx, dy)):
                 return dx, dy
     extent = max(
-        (
-            math.hypot(x - atom[0], y - atom[1])
-            for ol, ot, oright, ob in expanded
-            for x, y in ((ol, ot), (oright, ot), (ol, ob), (oright, ob))
-        ),
-        default=0.0,
+        (farthest_corner_distance(atom, rect) for rect in expanded), default=0.0
     )
     radius = extent + math.hypot(right - left, bottom - top) + gap
     return radius / math.sqrt(2), -radius / math.sqrt(2)
@@ -306,6 +310,7 @@ def shortcut_mark_offset(
 __all__ = [
     "Point",
     "Rect",
+    "farthest_corner_distance",
     "glyph_clearance_radius",
     "glyph_contour_clip_t",
     "glyph_convex_hull",

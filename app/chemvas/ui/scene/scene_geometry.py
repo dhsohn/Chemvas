@@ -25,6 +25,7 @@ from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.graph import build_ring_edge_index, ring_atom_ids_for_bond
 from chemvas.features.rendering import line_normal
 from chemvas.ui.canvas.canvas_geometry_logic import (
+    farthest_corner_distance,
     glyph_clearance_radius,
     glyph_contour_clip_t,
     mark_clearance,
@@ -309,17 +310,7 @@ class SceneGeometry:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return None
-        corners = [
-            rect.topLeft(),
-            rect.topRight(),
-            rect.bottomLeft(),
-            rect.bottomRight(),
-        ]
-        max_dist = 0.0
-        for corner in corners:
-            max_dist = max(
-                max_dist, math.hypot(corner.x() - atom.x, corner.y() - atom.y)
-            )
+        max_dist = farthest_corner_distance((atom.x, atom.y), _bounds(rect))
         pad = max(0.02, self.context.renderer.style.bond_line_width * 0.03)
         return (max_dist + pad) * 0.6
 
