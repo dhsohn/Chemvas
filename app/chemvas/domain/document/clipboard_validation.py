@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 
 from chemvas.domain.document.schema import (
     CLIPBOARD_SELECTION_PAYLOAD_KEYS,
@@ -48,7 +48,8 @@ def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
     """
     try:
         version = _validate_clipboard_envelope(payload)
-        atom_ids, atom_positions = _validate_clipboard_atoms(payload.get("atoms"))
+        atom_positions = _validate_clipboard_atoms(payload.get("atoms"))
+        atom_ids = atom_positions.keys()
         bond_pairs = _validated_bond_pairs(
             payload.get("bonds"), atom_ids, clipboard=True
         )
@@ -87,10 +88,9 @@ def _validate_clipboard_envelope(payload: Mapping[str, object]) -> int:
 
 def _validate_clipboard_atoms(
     atoms: object,
-) -> tuple[set[int], dict[int, AtomPosition]]:
+) -> dict[int, AtomPosition]:
     if not isinstance(atoms, list):
         raise ValueError("Invalid clipboard payload.")
-    atom_ids: set[int] = set()
     atom_positions: dict[int, AtomPosition] = {}
     for atom_state in atoms:
         if not isinstance(atom_state, Mapping):
@@ -98,19 +98,18 @@ def _validate_clipboard_atoms(
         if not _REQUIRED_ATOM_KEYS <= set(atom_state) <= _ALLOWED_ATOM_KEYS:
             raise ValueError("Invalid clipboard payload.")
         atom_id = _validated_clipboard_id(atom_state.get("id"))
-        if atom_id in atom_ids:
+        if atom_id in atom_positions:
             raise ValueError("Invalid clipboard payload.")
         atom_positions[atom_id] = _validate_atom_fields(
             atom_state, error="Invalid clipboard payload."
         )
         if "annotation" in atom_state:
             _validate_atom_annotation(atom_state["annotation"])
-        atom_ids.add(atom_id)
 
-    return atom_ids, atom_positions
+    return atom_positions
 
 
-def _validate_clipboard_perspective(state: object, atom_ids: set[int]) -> None:
+def _validate_clipboard_perspective(state: object, atom_ids: Collection[int]) -> None:
     if state is None:
         return
     atom_coords_3d = _perspective_coordinates(state)
@@ -132,7 +131,7 @@ def _validate_clipboard_perspective(state: object, atom_ids: set[int]) -> None:
 
 def _validate_clipboard_ring(
     ring_state: Mapping[str, object],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
     atom_positions: Mapping[int, AtomPosition],
 ) -> None:
@@ -149,7 +148,7 @@ def _validate_clipboard_ring(
 
 
 def _validate_clipboard_mark(
-    mark_state: Mapping[str, object], atom_ids: set[int]
+    mark_state: Mapping[str, object], atom_ids: Collection[int]
 ) -> None:
     if mark_state.get("kind") != "mark":
         raise ValueError("Invalid clipboard payload.")
