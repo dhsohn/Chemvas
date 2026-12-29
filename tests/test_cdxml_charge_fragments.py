@@ -108,3 +108,26 @@ def test_charge_definition_retains_atom_bonds_label_and_each_port(
             "wedge": "WedgeBegin",
             "dotted": "Dash",
         }.get(bonds[index].style)
+
+
+def test_adjacent_charged_atoms_keep_their_own_outer_bond_order():
+    state = _simple_state(
+        atoms={i: Atom("N", i * 35.0, 0.0) for i in range(4)},
+        bonds=[Bond(2, 3), Bond(2, 1), Bond(0, 1)],
+        atom_annotations={1: {"formal_charge": 1}, 2: {"formal_charge": -1}},
+    )
+    raw, _ = _export_bound(state, {})
+    root = ET.fromstring(raw)
+    nodes = {n.get("id"): n for n in _top_nodes(root)}
+    charged = [n for n in nodes.values() if n.get("NodeType") == "Fragment"]
+    assert len(charged) == 2
+    for node in charged:
+        identity = node.get("id")
+        bonds = [b for b in _top_bonds(root) if identity in (b.get("B"), b.get("E"))]
+        assert len(bonds) == 2
+        assert node.get("BondOrdering").split() == [b.get("id") for b in bonds]
+        ports = node.findall('./fragment/n[@NodeType="ExternalConnectionPoint"]')
+        assert [p.get("p") for p in ports] == [
+            nodes[b.get("E") if b.get("B") == identity else b.get("B")].get("p")
+            for b in bonds
+        ]

@@ -2835,12 +2835,30 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
     A defined fragment keeps that label while explicitly mapping every outer
     bond to its own internal connection point on the charged atom.
     """
-    nodes = {node.attrib["id"]: node for node in fragment.findall("n")}
-    for identity, node in nodes.items():
-        label = node.find("t")
+    charged = []
+    incident: dict[str, list[ET.Element]] = {}
+    for node in fragment.iterfind("n"):
         charge = int(node.get("Charge", "0"))
-        if not charge or label is None:
+        if not charge:
             continue
+        label = node.find("t")
+        if label is not None:
+            charged.append((node, label, charge))
+            incident[node.attrib["id"]] = []
+    if not charged:
+        return
+
+    nodes = {node.attrib["id"]: node for node in fragment.iterfind("n")}
+    # Preserve outer bond order for both ends of a charged pair.
+    for bond in fragment.iterfind("b"):
+        begin, end = bond.attrib["B"], bond.attrib["E"]
+        if begin in incident:
+            incident[begin].append(bond)
+        if end != begin and end in incident:
+            incident[end].append(bond)
+
+    for node, label, charge in charged:
+        identity = node.attrib["id"]
         atomic_number = node.get("Element", "6")
         del node.attrib["Charge"]
         node.attrib.pop("Element", None)
@@ -2875,10 +2893,8 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
         )
         atom.append(text)
         bonds, points = [], []
-        for bond in fragment.findall("b"):
+        for bond in incident[identity]:
             begin, end = bond.attrib["B"], bond.attrib["E"]
-            if identity not in {begin, end}:
-                continue
             neighbor = nodes[end if begin == identity else begin]
             bonds.append(bond.attrib["id"])
             connection = ET.SubElement(
