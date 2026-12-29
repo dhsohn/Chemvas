@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import cast
 
@@ -667,15 +667,13 @@ def _validate_group_states(
             seen_item_refs.add((kind, index))
 
 
-def _validated_scene_state_list(states: object) -> list[Mapping[str, object]]:
+def _validated_scene_state_list(states: object) -> Sequence[Mapping[str, object]]:
     if not isinstance(states, list):
         raise ValueError("Invalid Chemvas file.")
-    validated: list[Mapping[str, object]] = []
     for state in states:
         if not isinstance(state, Mapping):
             raise ValueError("Invalid Chemvas file.")
-        validated.append(state)
-    return validated
+    return states
 
 
 def validate_settings_state(settings: Mapping[str, object]) -> None:
