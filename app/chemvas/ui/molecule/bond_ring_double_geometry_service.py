@@ -298,15 +298,9 @@ class BondRingDoubleGeometryService:
             )
         if offset_unit is not None:
             nx, ny = offset_unit[0], offset_unit[1]
-            if center_3d is None:
-                mid_x = (a.x + b.x) / 2.0
-                mid_y = (a.y + b.y) / 2.0
-                to_cx = center.x() - mid_x
-                to_cy = center.y() - mid_y
-                if nx * to_cx + ny * to_cy < 0:
-                    nx = -nx
-                    ny = -ny
-        elif not rotated:
+        # A 3D target already orients its offset. All other unrotated
+        # normals need the same check against the projected ring center.
+        if not rotated and (offset_unit is None or center_3d is None):
             mid_x = (a.x + b.x) / 2.0
             mid_y = (a.y + b.y) / 2.0
             to_cx = center.x() - mid_x
