@@ -11,7 +11,7 @@ from PyQt6.QtWidgets import QApplication
 
 from chemvas.domain.document import Atom, Bond, MoleculeModel
 from chemvas.features.hover import HoverState
-from chemvas.features.selection import nearest_bond_id
+from chemvas.features.selection import BondPickCache, nearest_bond_id
 from chemvas.ui.canvas.canvas_bond_graphics_state import (
     CanvasBondGraphicsState,
     set_bond_items_for,
@@ -355,7 +355,7 @@ def test_long_diagonal_uses_local_grid_and_recovers_after_move():
     )
     service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
     assert service.find_bond_near(QPointF(400, 400), 5) == 0
-    assert state.bond_grid is None and not state.dirty
+    assert isinstance(state.bond_grid, BondPickCache) and not state.dirty
     assert service.find_atom_near(-2000, -2000, 1) == 0
     assert service.find_bond_near(QPointF(0, 0), 5) == 2
     assert service.find_bond_near(QPointF(500, 400), 5) is None
@@ -363,7 +363,7 @@ def test_long_diagonal_uses_local_grid_and_recovers_after_move():
     model.atoms[1].x = model.atoms[1].y = 20
     service.mark_spatial_index_dirty()
     assert service.find_bond_near(QPointF(0, 0), 5) == 2
-    assert state.bond_grid is not None
+    assert isinstance(state.bond_grid, dict)
 
 
 def test_local_bond_cache_rechecks_distances_and_invalidates_on_grid_rebuild():

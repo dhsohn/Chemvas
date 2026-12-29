@@ -274,16 +274,23 @@ def _grid_candidates(grid: Any, bounds: tuple[int, int, int, int]) -> Iterable[i
 class BondPickCache:
     """Retain one local candidate list for a single spatial index generation."""
 
-    def __init__(self) -> None:
+    def __init__(self, atom_cells: Mapping[int, tuple[int, int]]) -> None:
+        self._atom_cells = atom_cells
         self._bounds: tuple[int, int, int, int] | None = None
         self._ids: tuple[int, ...] = ()
 
     def candidates(
-        self, model: Any, x: float, y: float, max_dist: float, cell_size: float
+        self,
+        bonds: Sequence[Bond | None],
+        x: float,
+        y: float,
+        max_dist: float,
+        cell_size: float,
     ) -> Iterable[int]:
         bounds = _pick_bounds(x, y, max_dist, cell_size)
         if bounds != self._bounds:
-            grid = build_bond_grid(model, cell_size, bounds=bounds)
+            grid: dict[tuple[int, int], set[int]] = {}
+            _fill_bond_grid(grid, bonds, self._atom_cells.get, bounds=bounds)
             # Match nearest_bond_id's first visit order, including ties.
             self._ids = tuple(dict.fromkeys(_grid_candidates(grid, bounds)))
             self._bounds = bounds
@@ -320,7 +327,7 @@ def build_bond_grid(
 
 def build_cached_bond_grid(
     bonds: Sequence[Bond | None], atom_cells: Mapping[int, tuple[int, int]]
-) -> dict[tuple[int, int], set[int]] | None:
+) -> dict[tuple[int, int], set[int]] | BondPickCache:
     """Reuse indexed atom cells, falling back to local picks for long diagonals."""
     # A standard bond spans at most four cells. Allow overhead for longer
     # bonds while keeping storage linear in the number of bond slots.
@@ -329,7 +336,7 @@ def build_cached_bond_grid(
         grid, bonds, atom_cells.get, entry_limit=max(4096, 8 * len(bonds))
     ):
         return grid
-    return None
+    return BondPickCache(atom_cells)
 
 
 def _fill_bond_grid(
