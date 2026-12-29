@@ -401,7 +401,9 @@ def wrap_layout_row(
             f"block 0 requires width {block_widths[0]:.6g}, exceeding max_row_width "
             f"{max_row_width:.6g}; increase the width or edit the source layout"
         )
-    # Check every indivisible unit before returning any layout plan.
+    slices: list[tuple[int, int]] = []
+    start = 0
+    width = block_widths[0]
     for index in range(1, len(block_widths)):
         incoming = arrow_widths[index - 1] + gap if arrow_widths else 0.0
         required = incoming + block_widths[index]
@@ -415,12 +417,6 @@ def wrap_layout_row(
                 f"{subject} require width {required:.6g}, exceeding max_row_width "
                 f"{max_row_width:.6g}; increase the width or edit the source layout"
             )
-    slices: list[tuple[int, int]] = []
-    start = 0
-    width = block_widths[0]
-    for index in range(1, len(block_widths)):
-        incoming = arrow_widths[index - 1] + gap if arrow_widths else 0.0
-        required = incoming + block_widths[index]
         if width + gap + required <= max_row_width:
             width += gap + required
         else:
