@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
 from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
@@ -298,8 +299,18 @@ def _scope_native_components(payload: dict[str, Any]) -> None:
         data["native_atoms"] = sorted(owned)
 
 
+@dataclass(frozen=True, slots=True)
+class _TransferBonds:
+    """Index each endpoint pair once for stereo checks and ordered transfer."""
+
+    baseline: dict[str, dict[str, Any]]
+    selected: dict[str, dict[str, Any]]
+    ordered: list[tuple[str, dict[str, Any]]]
+
+
 def _changed_atoms(
     payload: dict[str, Any],
+    bonds: _TransferBonds,
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     membership: LiveNativeMembership,
@@ -336,8 +347,7 @@ def _changed_atoms(
     coordination = local.copy()
     # Charge edits and unselected live bonds cannot be treated as detachments.
     blocked = local.copy()
-    old = {native_bond_key(b["a"], b["b"]): b for b in model["bonds"]}
-    new = {native_bond_key(b["a"], b["b"]): b for b in payload["bonds"]}
+    old, new = bonds.baseline, bonds.selected
     for pair in old.keys() | new.keys():
         if (
             pair not in old
@@ -367,7 +377,7 @@ def _changed_atoms(
 def _transfer_bonds(
     root: ET.Element,
     neighbors: Mapping[int, set[int]],
-    payload: dict[str, Any],
+    bonds: _TransferBonds,
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     changed: set[int],
@@ -376,10 +386,9 @@ def _transfer_bonds(
     parents: dict[ET.Element, ET.Element],
 ) -> tuple[dict[str, list[Any]], dict[str, dict[str, Any]], set[int]]:
     """Use the same effective order for transfer and hydrogen validation."""
-    model = source["baseline"]["model"]
     bond_attrs = {}
-    old_bonds = {native_bond_key(b["a"], b["b"]): b for b in model["bonds"]}
-    selected = {native_bond_key(b["a"], b["b"]) for b in payload["bonds"]}
+    old_bonds = bonds.baseline
+    selected = bonds.selected.keys()
     retyped = set(membership.retyped_atoms)
     # A crossing owned outside the selection would dangle after Cut.
     # A deleted owner is only still named by the baseline XML.
@@ -394,8 +403,7 @@ def _transfer_bonds(
     orders = {}
     bound: set[int | None] = set(map(int, source["atoms"]))
     chemical_bonds: list[tuple[int, int, float]] = []
-    for bond in payload["bonds"]:
-        key = native_bond_key(bond["a"], bond["b"])
+    for key, bond in bonds.ordered:
         chemical_order = bond["order"]
         identity = source["bonds"].get(key)
         attrs: dict[str, Any] = {}
@@ -572,13 +580,23 @@ def retain_structure(
 ) -> None:
     """A native binding can outlive a retype or bond edit. Transfer only live data."""
     parents = {child: parent for parent in root.iter() for child in parent}
+    # Transfer every record in source order, even before duplicate validation.
+    ordered = [(native_bond_key(b["a"], b["b"]), b) for b in payload["bonds"]]
+    bonds = _TransferBonds(
+        baseline={
+            native_bond_key(b["a"], b["b"]): b
+            for b in source["baseline"]["model"]["bonds"]
+        },
+        selected=dict(ordered),
+        ordered=ordered,
+    )
     changed, local, stale_coordination, blocked = _changed_atoms(
-        payload, source, by_id, membership
+        payload, bonds, source, by_id, membership
     )
     pairs = {identity: pair for pair, identity in source["bonds"].items()}
     coordination: dict[str, dict[str, Any]] = {}
     orders, bond_attrs, incompatible = _transfer_bonds(
-        root, neighbors, payload, source, by_id, changed, pairs, membership, parents
+        root, neighbors, bonds, source, by_id, changed, pairs, membership, parents
     )
     atom_attrs: dict[str, dict[str, Any]] = {}
     definitions = {}

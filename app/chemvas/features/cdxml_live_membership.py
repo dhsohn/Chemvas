@@ -13,7 +13,7 @@ from chemvas.domain.document.cdxml_source import native_bond_key
 from chemvas.domain.document.cdxml_stereo_descriptors import added_bond_sites
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping
+    from collections.abc import Container, Mapping
 
     from chemvas.domain.document import MoleculeModel
 
@@ -79,7 +79,7 @@ def copied_circular_ordering(
     resolved: list[str],
     *,
     endpoints: tuple[int, int],
-    selected: set[str],
+    selected: Container[str],
     membership: LiveNativeMembership,
 ) -> list[str] | None:
     """Keep a live circular order, or drop one a new bond has invalidated.
