@@ -48,6 +48,10 @@ def meeting_cotangent(cosine: float) -> float:
     return max(cosine / sine, -_FURTHEST_MEETING * sine)
 
 
+def _bisector_cotangent(cosine: float) -> float:
+    return math.sqrt((1.0 + cosine) / (1.0 - cosine))
+
+
 def endpoint_cotangent(
     axis: Point2D,
     normal: Point2D,
@@ -80,7 +84,46 @@ def endpoint_cotangent(
         return None
     if meeting:
         return meeting_cotangent(nearest)
-    return math.sqrt((1.0 + nearest) / (1.0 - nearest))
+    return _bisector_cotangent(nearest)
+
+
+def miter_cotangent(
+    axis: Point2D, normal: Point2D, vectors: tuple[Point2D, ...]
+) -> float:
+    """Outer-perimeter miter cotangent at one stroke endpoint.
+
+    Multi-bond junctions with neighbors on both sides of the stroke have no
+    exposed reflex outer corner and end flat so acute pairs cannot shoot a
+    spike past the vertex. When all neighbors lie on one side, the outer
+    edge meets the furthest perimeter neighbor (smallest cotangent). A
+    centered double bond leaves the vertex to its neighbors, so it is not one.
+    """
+    vx, vy = axis
+    nx, ny = normal
+    length = math.hypot(vx, vy)
+    if length <= 1e-9:
+        return 0.0
+    furthest: float | None = None
+    sign = 0.0
+    for ux, uy in vectors:
+        dist = math.hypot(ux, uy)
+        if dist <= 1e-9:
+            continue
+        side = ux * nx + uy * ny
+        cosine = max(-1.0, min(1.0, (vx * ux + vy * uy) / (length * dist)))
+        if abs(side) <= 1e-9 * dist:
+            if cosine < 0.0:
+                return 0.0
+            continue
+        if cosine >= 1.0 - 1e-9:
+            continue
+        current = 1.0 if side > 0.0 else -1.0
+        if furthest is not None and current != sign:
+            return 0.0
+        sign = current
+        if furthest is None or cosine < furthest:
+            furthest = cosine
+    return sign * _bisector_cotangent(furthest) if furthest is not None else 0.0
 
 
 def inset_segment(

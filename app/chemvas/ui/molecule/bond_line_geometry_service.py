@@ -24,6 +24,7 @@ from chemvas.features.rendering import (
     is_dotted_double_bond_style,
     is_positionable_double_bond_style,
     meeting_cotangent,
+    miter_cotangent,
     native_double_position,
     normalized_plain_double_style,
     trimmed_line_segment,
@@ -426,47 +427,11 @@ class BondLineGeometryService:
         nx: float,
         ny: float,
     ) -> float:
-        """Outer-perimeter miter cotangent at one stroke endpoint.
-
-        Multi-bond junctions with neighbors on both sides of the stroke have no
-        exposed reflex outer corner and end flat so acute pairs cannot shoot a
-        spike past the vertex. When all neighbors lie on one side, the outer
-        edge meets the furthest perimeter neighbor (smallest cotangent). A
-        centered double bond leaves the vertex to its neighbors, so it is not one.
-        """
-        length = math.hypot(vx, vy)
-        if length <= 1e-9:
-            return 0.0
-        vectors = self._neighbor_vectors(atom_id, other_id, on_vertex=True)
-        if not vectors:
-            return 0.0
-        pos_min: float | None = None
-        neg_min: float | None = None
-        for ux, uy in vectors:
-            dist = math.hypot(ux, uy)
-            if dist <= 1e-9:
-                continue
-            side = ux * nx + uy * ny
-            cosine = max(-1.0, min(1.0, (vx * ux + vy * uy) / (length * dist)))
-            if abs(side) <= 1e-9 * dist:
-                if cosine < 0.0:
-                    return 0.0
-                continue
-            if cosine >= 1.0 - 1e-9:
-                continue
-            cot = math.sqrt((1.0 + cosine) / (1.0 - cosine))
-            if side > 0.0:
-                if pos_min is None or cot < pos_min:
-                    pos_min = cot
-            elif neg_min is None or cot < neg_min:
-                neg_min = cot
-            if pos_min is not None and neg_min is not None:
-                return 0.0
-        if pos_min is not None:
-            return pos_min
-        if neg_min is not None:
-            return -neg_min
-        return 0.0
+        return miter_cotangent(
+            (vx, vy),
+            (nx, ny),
+            self._neighbor_vectors(atom_id, other_id, on_vertex=True),
+        )
 
     def native_double_segments(
         self, x1, y1, x2, y2, *, style, normal, a_id=None, b_id=None
