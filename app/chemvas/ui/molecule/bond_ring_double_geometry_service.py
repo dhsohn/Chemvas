@@ -247,16 +247,27 @@ class BondRingDoubleGeometryService:
         tuple[float, float, float, float],
         tuple[float, float],
     ]:
+        # Explicit CDXML sides follow the directed page axis, independent of
+        # the inward ring normal and any 3D projection.
+        lines = self.renderer.line_geometry
+        if lines._has_directed_side(a_id, b_id):
+            return lines.native_double_segments(
+                a.x,
+                a.y,
+                b.x,
+                b.y,
+                style=style,
+                normal=self.context.geometry.line_normal(a.x, a.y, b.x, b.y, None),
+                a_id=a_id,
+                b_id=b_id,
+            )
         positions = getattr(self.context.state, "display_atom_positions", None)
         rotated = bool(positions and a_id in positions and b_id in positions)
-        # An explicit CDXML side is relative to the projected page axis.
-        # The 3D inward vector can point in the opposite direction.
         if (
             not rotated
             and center_3d is not None
             and a_id is not None
             and b_id is not None
-            and not self.renderer.line_geometry._has_directed_side(a_id, b_id)
         ):
             projected = self._projected_3d_segments(
                 a,
@@ -309,7 +320,7 @@ class BondRingDoubleGeometryService:
                 nx = -nx
                 ny = -ny
 
-        return self.renderer.line_geometry.native_double_segments(
+        return lines.native_double_segments(
             a.x,
             a.y,
             b.x,

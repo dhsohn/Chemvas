@@ -462,11 +462,7 @@ class BondLineGeometryService:
     def native_double_segments(
         self, x1, y1, x2, y2, *, style, normal, a_id=None, b_id=None
     ):
-        """Shared native axis/side placement for rings, chains and previews."""
-        # Ring callers supply an inward normal. Explicit CDXML sides instead
-        # follow the directed B–E axis, even on a clockwise ring.
-        if self._has_directed_side(a_id, b_id):
-            normal = self.context.geometry.line_normal(x1, y1, x2, y2, None)
+        """Place both strokes using the resolved chain or ring normal."""
         inner_nx, inner_ny = normal
         distances = self._native_double_distances(style)
         offsets = tuple((inner_nx * d, inner_ny * d) for d in distances)
