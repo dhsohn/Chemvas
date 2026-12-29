@@ -9,7 +9,7 @@ from PyQt6.QtCore import QRectF
 from chemvas.bootstrap.document_cli_shared import offscreen_canvas
 from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
 from chemvas.ui.canvas.graphics_items import note_paint_scene_path
-from chemvas.ui.dialogs.scheme_layout_service import _molecular_bounds
+from chemvas.ui.dialogs.scheme_layout_service import _LayoutGeometry, _molecular_bounds
 from chemvas.ui.export.export_scope import content_bounds, export_item_closure
 
 
@@ -44,9 +44,10 @@ def _measure(state, plan, gap):
     blocks = plan["blocks"]
     min_pitch = 0.0
     with offscreen_canvas(state, command="repair-route") as (canvas, _):
+        geometry = _LayoutGeometry(canvas)
         items = document_item_lists_for(canvas)
         for i, block in enumerate(blocks):
-            rect = _molecular_bounds(canvas, set(block["atoms"]))
+            rect = _molecular_bounds(geometry, set(block["atoms"]))
             center = rect.center()
             slots["block", i] = _Slot(
                 2 * block["column"], block["row"], center.x(), center.y(), rect
