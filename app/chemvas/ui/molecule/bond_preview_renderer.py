@@ -90,9 +90,7 @@ def build_bond_preview_items(
         primitives = _planned_preview(
             start, end, style, order, a_id, b_id, bond_renderer
         )
-        return [
-            bond_renderer.graphics_builder._item_for_primitive(p) for p in primitives
-        ]
+        return bond_renderer.graphics_builder.items_for_primitives(primitives)
     if order >= 2:
         return bond_renderer.draw_parallel_bonds(
             start.x(), start.y(), end.x(), end.y(), order, a_id, b_id
@@ -150,14 +148,7 @@ def update_bond_preview_items(
         primitives = _planned_preview(
             start, end, style, order, a_id, b_id, bond_renderer
         )
-        updater = bond_renderer.geometry_updater
-        try:
-            updater._validate_topology(items, primitives)
-        except (ValueError, TypeError):
-            return False
-        for item, primitive in zip(items, primitives, strict=True):
-            updater._apply_primitive(item, primitive)
-        return True
+        return bond_renderer.geometry_updater.update_preview(items, primitives)
     if order >= 2:
         segments = tuple(
             bond_renderer.parallel_bond_segments(

@@ -14,6 +14,13 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
 
+_EXPECTED_ITEM_TYPES = {
+    BondLinePrimitive: QGraphicsLineItem,
+    BondPathPrimitive: QGraphicsPathItem,
+    BondPolygonPrimitive: QGraphicsPolygonItem,
+}
+
+
 class BondGeometryUpdateService:
     def __init__(self, context: SceneRenderContext, *, planner) -> None:
         self.context = context
@@ -45,13 +52,8 @@ class BondGeometryUpdateService:
     def _validate_topology(items, primitives) -> None:
         if len(items) != len(primitives):
             raise ValueError("bond graphics topology does not match geometry plan")
-        expected_item_types = {
-            BondLinePrimitive: QGraphicsLineItem,
-            BondPathPrimitive: QGraphicsPathItem,
-            BondPolygonPrimitive: QGraphicsPolygonItem,
-        }
         for item, primitive in zip(items, primitives, strict=True):
-            expected_type = expected_item_types.get(type(primitive))
+            expected_type = _EXPECTED_ITEM_TYPES.get(type(primitive))
             if expected_type is None or not isinstance(item, expected_type):
                 raise TypeError("bond graphics topology does not match geometry plan")
             if (
@@ -60,6 +62,17 @@ class BondGeometryUpdateService:
                 and not hasattr(item, "set_stroke_polygon")
             ):
                 raise TypeError("bond stroke item cannot retain its paint outline")
+
+    @classmethod
+    def update_preview(cls, items, primitives) -> bool:
+        """Keep preview positions intact and reject incompatible items before painting."""
+        try:
+            cls._validate_topology(items, primitives)
+        except (ValueError, TypeError):
+            return False
+        for item, primitive in zip(items, primitives, strict=True):
+            cls._apply_primitive(item, primitive)
+        return True
 
     def update_or_request_redraw(
         self, bond_id: int, *, allow_topology_rebuild: bool

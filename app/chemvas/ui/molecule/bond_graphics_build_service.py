@@ -48,6 +48,10 @@ class BondGraphicsBuildService:
             )
         raise TypeError(f"unsupported bond primitive: {type(primitive).__name__}")
 
+    def items_for_primitives(self, primitives) -> list:
+        """Create detached items for a preview or a committed bond."""
+        return [self._item_for_primitive(primitive) for primitive in primitives]
+
     def add_bond_graphics(self, bond_id: int) -> None:
         bond = self.context.model.bond_for_id(bond_id)
         if bond is None:
@@ -59,7 +63,7 @@ class BondGraphicsBuildService:
 
         color = QColor(bond.color or self.context.renderer.style.bond_color)
         primitives = self.planner.primitives_for_bond(bond, a, b)
-        items = [self._item_for_primitive(primitive) for primitive in primitives]
+        items = self.items_for_primitives(primitives)
         for item in items:
             item.setData(0, "bond")
             item.setData(1, bond_id)

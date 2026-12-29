@@ -182,7 +182,7 @@ class WavyBondPreviewTest(unittest.TestCase):
             context=SimpleNamespace(model=MoleculeModel(atoms={4: Atom("C", 0, 0)})),
             geometry_planner=SimpleNamespace(primitives_for_bond=primitives_for_bond),
             graphics_builder=SimpleNamespace(
-                _item_for_primitive=lambda planned: ("item", planned)
+                items_for_primitives=lambda plan: [("item", p) for p in plan]
             ),
             geometry_updater=BondGeometryUpdateService,
         )
