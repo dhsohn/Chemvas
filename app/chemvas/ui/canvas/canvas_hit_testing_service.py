@@ -102,10 +102,26 @@ def _mark_hit_distance(item, pos: QPointF) -> float:
     rect = item.export_scene_bounding_rect()
     if rect.isEmpty():
         return math.inf
+    x, y = pos.x(), pos.y()
     return math.hypot(
-        max(rect.left() - pos.x(), pos.x() - rect.right(), 0.0),
-        max(rect.top() - pos.y(), pos.y() - rect.bottom(), 0.0),
+        max(rect.left() - x, x - rect.right(), 0.0),
+        max(rect.top() - y, y - rect.bottom(), 0.0),
     )
+
+
+def _nearest_mark(marks: list, pos: QPointF):
+    """Keep the frontmost mark on ties and skip measuring a lone mark."""
+    if len(marks) == 1:
+        return marks[0]
+    nearest = marks[0]
+    best = math.inf
+    for mark in marks:
+        distance = _mark_hit_distance(mark, pos)
+        if distance == 0:
+            return mark
+        if distance < best:
+            nearest, best = mark, distance
+    return nearest
 
 
 class CanvasHitTestingService:
@@ -128,7 +144,7 @@ class CanvasHitTestingService:
     ):
         handle_items = []
         atom_item = None
-        mark_item = None
+        mark_items = []
         bond_item = None
         ring_item = None
         other_item = None
@@ -167,12 +183,7 @@ class CanvasHitTestingService:
                 atom_item = item
                 continue
             if kind == "mark":
-                # Pick the nearest symbol before comparing it to the atom.
-                # Descending scene order still resolves ties on visible ink.
-                if mark_item is None or _mark_hit_distance(
-                    item, pos
-                ) < _mark_hit_distance(mark_item, pos):
-                    mark_item = item
+                mark_items.append(item)
                 continue
             if kind == "bond" and bond_item is None:
                 bond_item = item
@@ -182,10 +193,9 @@ class CanvasHitTestingService:
                 continue
             if (
                 is_caption
-                and all(
-                    candidate is None
-                    for candidate in (mark_item, bond_item, other_item)
-                )
+                and not mark_items
+                and bond_item is None
+                and other_item is None
                 and (
                     atom_item is None
                     or (
@@ -209,7 +219,8 @@ class CanvasHitTestingService:
             # at the pointer. Invisible carbon hit targets and nearby-bond
             # margins must not let an edit reach through the visible caption.
             return foreground_caption
-        if mark_item is not None:
+        if mark_items:
+            mark_item = _nearest_mark(mark_items, pos)
             # Explicit mark actions must still reach a glyph placed exactly
             # on an atom. Ordinary selection keeps its distance-based choice.
             if atom_item is None or prefer_marks:

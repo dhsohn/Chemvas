@@ -5,7 +5,7 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPointF
+from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QTransform
 from PyQt6.QtWidgets import QApplication
 
@@ -395,3 +395,23 @@ def test_local_bond_cache_rechecks_distances_and_invalidates_on_grid_rebuild():
     service.mark_spatial_index_dirty()
     assert service.find_bond_near(QPointF(5, 15), 3) == 1
     assert service.find_bond_near(QPointF(5, 100), 3) is None
+
+
+def test_mark_pick_measures_each_contender_once_and_keeps_first_direct_hit():
+    marks = [_FakeItem("mark") for _ in range(5)]
+    for item, x in zip(marks, (3, 4, 2, 0, 0), strict=True):
+        item.export_scene_bounding_rect = mock.Mock(return_value=QRectF(x, 0, 1, 1))
+    canvas = SimpleNamespace(
+        viewportTransform=QTransform,
+        scene=lambda: _FakeScene(marks),
+        runtime_state=canvas_runtime_state(hover_preview_state=HoverState()),
+    )
+    service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
+    assert service.item_at_scene_pos(QPointF(0, 0)) is marks[3]
+    assert [item.export_scene_bounding_rect.call_count for item in marks] == [
+        1,
+        1,
+        1,
+        1,
+        0,
+    ]
