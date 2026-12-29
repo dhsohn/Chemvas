@@ -773,7 +773,9 @@ class SelectionController:
         finally:
             state.expanding = False
 
-    def _stale_group_notes(self, state, active_group_ids: set[int]) -> list:
+    def _stale_group_notes(
+        self, state, active_group_ids: set[int], selected_notes: list
+    ) -> list:
         """Selected note members of groups that are no longer scene-selected.
 
         Qt's rubber band and clearSelection only touch scene selection, so once an
@@ -781,25 +783,24 @@ class SelectionController:
         still-selected note would keep re-triggering the group. These notes must be
         dropped so the group deselects as a unit.
         """
-        selected_notes = selected_scene_notes_for(self.canvas)
-        if not selected_notes:
+        if not selected_notes or len(active_group_ids) == len(state.groups):
             return []
+        positions: dict[int, list[int]] = {}
+        for index, note in enumerate(selected_notes):
+            positions.setdefault(require_scene_record_id(note), []).append(index)
         stale: list = []
         for group_id, group in state.groups.items():
             if group_id in active_group_ids:
                 continue
-            member_notes = [
-                note
-                for note in selected_notes
-                if require_scene_record_id(note) in group.item_ids
-            ]
-            if not member_notes:
-                continue
-            # A notes-only group is never scene-triggered; leave its manual
-            # note-tool selection alone.
-            if not _group_has_scene_members(self.canvas, group):
-                continue
-            stale.extend(member_notes)
+            indices = {
+                index
+                for record_id in group.item_ids
+                for index in positions.get(record_id, ())
+            }
+            # Preserve group order and the original note selection order.
+            # Notes-only groups keep their manual selection.
+            if indices and _group_has_scene_members(self.canvas, group):
+                stale.extend(selected_notes[index] for index in sorted(indices))
         return stale
 
     def expand_selection_to_groups(self) -> None:
@@ -821,10 +822,11 @@ class SelectionController:
             )
             member_items.extend(group_projections(self.canvas, group.item_ids))
         selected_ids = {id(item) for item in selected if selection_target_item(item)}
-        selected_ids.update(map(id, selected_scene_notes_for(self.canvas)))
+        selected_notes = selected_scene_notes_for(self.canvas)
+        selected_ids.update(map(id, selected_notes))
         missing_atoms = member_atom_ids - atom_ids
         missing_items = [item for item in member_items if id(item) not in selected_ids]
-        stale_notes = self._stale_group_notes(state, group_ids)
+        stale_notes = self._stale_group_notes(state, group_ids, selected_notes)
         if not missing_atoms and not missing_items and not stale_notes:
             return
         state.expanding = True

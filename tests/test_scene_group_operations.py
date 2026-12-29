@@ -390,6 +390,25 @@ class SceneGroupOperationsTest(unittest.TestCase):
             canvas.selection_controller.update_selection_outline.call_count, 2
         )
 
+    def test_stale_notes_follow_group_then_selection_order(self) -> None:
+        canvas = _Canvas()
+        notes = [_add_note(canvas, selected=True) for _ in range(6)]
+        for pair in ((4, 2), (5, 0), (3, 1)):
+            atom_id, _ = _add_atom(canvas)
+            register_group_for(
+                canvas, {atom_id}, [require_scene_record_id(notes[i]) for i in pair]
+            )
+        with mock.patch(
+            "chemvas.ui.selection.selection_controller.require_scene_record_id",
+            wraps=require_scene_record_id,
+        ) as lookup:
+            canvas.services.selection.expand_selection_to_groups()
+        self.assertEqual(lookup.call_count, len(notes))
+        self.assertEqual(
+            canvas.selection_controller.toggle_note_selection.call_args_list,
+            [mock.call(notes[i]) for i in (2, 4, 0, 5, 1, 3)],
+        )
+
     def test_expand_selection_keeps_notes_only_group_selection(self) -> None:
         canvas = _Canvas()
         note_a = _add_note(canvas, selected=True)
