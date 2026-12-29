@@ -485,10 +485,13 @@ def _depiction(
 
     molecule = Chem.Mol(laid_out)
     conformer = molecule.GetConformer()
+    canvas_positions: list[tuple[float, float]] = []
     for index, (x, y) in enumerate(positions):
         if quarter_turn:
             x, y = -y, x
-        conformer.SetAtomPosition(index, Point3D(x * sx, y * sy, 0.0))
+        x, y = x * sx, y * sy
+        conformer.SetAtomPosition(index, Point3D(x, y, 0.0))
+        canvas_positions.append((x, -y))
     Chem.Kekulize(molecule, clearAromaticFlags=True)
     Chem.WedgeMolBonds(molecule, conformer)
 
@@ -513,10 +516,9 @@ def _depiction(
         bonds.append(DrawnBond(a=begin, b=end, order=order, style=style))
     atoms = []
     for atom in molecule.GetAtoms():
-        x, y = _xy(conformer, atom.GetIdx())
-        atoms.append(
-            _drawn_atom(atom, x=x, y=-y, valence=valences[atom.GetIdx()], entry=entry)
-        )
+        index = atom.GetIdx()
+        x, y = canvas_positions[index]
+        atoms.append(_drawn_atom(atom, x=x, y=y, valence=valences[index], entry=entry))
     atoms = _fragments_in_row(
         atoms,
         bonds,
