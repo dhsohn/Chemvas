@@ -226,9 +226,10 @@ class AtomLabelRenderer:
             (position.x(), position.y()),
         )
 
-    def _isotope_bond_envelopes(self, atom_id: int, scale: float) -> list[QPainterPath]:
+    def _isotope_bond_envelopes(
+        self, model, atom_id: int, scale: float
+    ) -> list[QPainterPath]:
         """Untrimmed strokes relative to the element, in label coordinates."""
-        model = self._display_model()
         atom = model.atoms[atom_id]
         renderer = self.context.renderer
         radius = glyph_clearance_radius(renderer.bond_line_width())
@@ -255,9 +256,9 @@ class AtomLabelRenderer:
         return envelopes
 
     def _clear_isotope_mass(
-        self, atom_id: int, item: AtomLabelItem, scale: float
+        self, model, atom_id: int, item: AtomLabelItem, scale: float
     ) -> None:
-        vectors = connected_atom_unit_vectors(self._display_model(), atom_id)
+        vectors = connected_atom_unit_vectors(model, atom_id)
         northwest = any(dx < -0.45 and dy < -0.25 for dx, dy in vectors)
         top_occupied = any(dy < -0.89 for _, dy in vectors)
         centered = northwest and not top_occupied
@@ -277,7 +278,7 @@ class AtomLabelRenderer:
         # the full stereo band. Clearing only the axis can erase the stem.
         if len(vectors) > 1 or (bond is not None and bond.style in ("wedge", "hash")):
             item.clear_isotope_bonds(
-                self._isotope_bond_envelopes(atom_id, scale), centered=centered
+                self._isotope_bond_envelopes(model, atom_id, scale), centered=centered
             )
             return
         dx, dy = vectors[0]
@@ -409,8 +410,7 @@ class AtomLabelRenderer:
         finally:
             self._resolving_collisions = False
 
-    def _fit_isotope_label(self, atom_id: int, item: AtomLabelItem) -> None:
-        model = self._display_model()
+    def _fit_isotope_label(self, model, atom_id: int, item: AtomLabelItem) -> None:
         atom = model.atoms[atom_id]
         scale = 1.0
         if parse_isotope_label(atom.element) is not None:
@@ -425,7 +425,7 @@ class AtomLabelRenderer:
                     length = hypot(other.x - atom.x, other.y - atom.y)
                     if length > 0:
                         scale = min(scale, 2 * length / (3 * advance))
-            self._clear_isotope_mass(atom_id, item, scale)
+            self._clear_isotope_mass(model, atom_id, item, scale)
             # Both bond clipping and CDXML font sizing use the scene transform.
             item.setTransformOriginPoint(item.label_position_center())
         if item.scale() != scale:
@@ -459,8 +459,9 @@ class AtomLabelRenderer:
             item.apply_native(native, atom.color)
             item.position_native(native, atom.x, atom.y)
             return self._label_presentation_signature(item) != before
-        apply_label_presentation(item, self._display_model(), atom_id)
-        self._fit_isotope_label(atom_id, item)
+        model = self._display_model()
+        apply_label_presentation(item, model, atom_id)
+        self._fit_isotope_label(model, atom_id, item)
         x, y = self.display_atom_coords(atom_id)
         self.position_label(item, x, y)
         if not self._relayout_batch_active:
