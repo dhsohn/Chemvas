@@ -14,7 +14,17 @@ from chemvas.ui.scene.scene_record_ids import (
 )
 
 if TYPE_CHECKING:
+    from PyQt6.QtCore import QPointF
+
     from chemvas.domain.document.annotation_collection import AnnotationCollection
+
+
+def mark_item_center(item: QGraphicsItem) -> QPointF:
+    """Text marks use the box center, while dots and circles use their origin."""
+    position = item.pos()
+    if isinstance(item, QGraphicsTextItem):
+        return position + item.boundingRect().center()
+    return position
 
 
 class MarkItem:
@@ -76,14 +86,10 @@ class MarkItem:
         current = self.marks.records.get(self.record_id)
         if current is None:
             return
-        native = cast("QGraphicsItem", self)
-        center = native.pos()
-        if isinstance(self, QGraphicsTextItem):
-            center += self.boundingRect().center()
-        if (current.x, current.y) != (center.x(), center.y()):
-            self.marks.records[self.record_id] = replace(
-                current, x=center.x(), y=center.y()
-            )
+        center = mark_item_center(cast("QGraphicsItem", self))
+        x, y = center.x(), center.y()
+        if (current.x, current.y) != (x, y):
+            self.marks.records[self.record_id] = replace(current, x=x, y=y)
 
     def itemChange(self, change: QGraphicsItem.GraphicsItemChange, value: Any) -> Any:  # noqa: N802 - Qt virtual
         if change == QGraphicsItem.GraphicsItemChange.ItemPositionHasChanged:

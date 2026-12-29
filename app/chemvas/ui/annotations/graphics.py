@@ -33,7 +33,7 @@ from chemvas.features.annotations import (
     normalized_bracket_kind,
     orbital_geometry,
 )
-from chemvas.ui.annotations.marks import MarkItem
+from chemvas.ui.annotations.marks import MarkItem, mark_item_center
 from chemvas.ui.annotations.shape_geometry import (
     DEFAULT_SHAPE_KIND,
     DEFAULT_STROKE_STYLE,
@@ -291,17 +291,11 @@ class AnnotationGraphics:
             )
 
     def mark_center(self, item) -> QPointF:
-        if isinstance(item, QGraphicsTextItem):
-            rect = item.boundingRect()
-            return QPointF(
-                item.pos().x() + rect.center().x(), item.pos().y() + rect.center().y()
-            )
-        return item.pos()
+        return mark_item_center(item)
 
     def set_mark_center(self, item, center: QPointF) -> None:
         if isinstance(item, QGraphicsTextItem):
-            rect = item.boundingRect()
-            item.setPos(center.x() - rect.center().x(), center.y() - rect.center().y())
+            item.setPos(center - item.boundingRect().center())
             return
         item.setPos(center)
 
