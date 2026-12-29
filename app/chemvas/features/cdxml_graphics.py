@@ -117,16 +117,20 @@ def _segment_in_box(
 ) -> bool:
     """Clip a segment against a stroke-expanded box, including boundary contact."""
     start, end = 0.0, 1.0
-    for p, q, low, high in zip(a, b, bounds[:2], bounds[2:], strict=True):
-        low, high = low - padding, high + padding
-        if p == q:
-            if not low <= p <= high:
+    for axis in (0, 1):
+        origin = a[axis]
+        delta = b[axis] - origin
+        low, high = bounds[axis] - padding, bounds[axis + 2] + padding
+        if delta == 0:
+            if not low <= origin <= high:
                 return False
-        else:
-            near, far = sorted(((low - p) / (q - p), (high - p) / (q - p)))
-            start, end = max(start, near), min(end, far)
-            if start > end:
-                return False
+            continue
+        near, far = (low - origin) / delta, (high - origin) / delta
+        if near > far:
+            near, far = far, near
+        start, end = max(start, near), min(end, far)
+        if start > end:
+            return False
     return True
 
 

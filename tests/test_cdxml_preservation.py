@@ -465,6 +465,20 @@ def test_native_negative_quarter_arc_does_not_draw_three_quarters():
     assert native(state).find(".//arrow").get("AngularSize") == "-90"
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_native_fill_counts_stroke_boundary_contact_in_either_direction(reverse):
+    a, b = ("2", "1") if reverse else ("1", "2")
+    raw = (
+        '<CDXML><page><fragment><n id="1" p="10 20"/><n id="2" p="80 20"/>'
+        f'<b id="3" B="{a}" E="{b}" LineWidth="2" Z="10"/></fragment>'
+        '<graphic id="4" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="30 21 40 30"/>'
+        '<graphic id="5" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="30 21.01 40 30"/>'
+        "</page></CDXML>"
+    )
+    state = parse_cdxml_document(raw.encode()).state
+    assert [shape["z"] for shape in state["shapes"]] == [-3.0, 1.0]
+
+
 def test_native_fills_use_their_own_contact_with_a_diagonal_bond():
     raw = (
         b'<CDXML><page><fragment><n id="1" p="0 0"/><n id="2" p="80 80"/>'
