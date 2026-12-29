@@ -58,7 +58,7 @@ from chemvas.ui.export.cdxml_graphics import (
     _item_touches,
     _line_element,
     _serialize_ts_brackets,
-    _ts_bracket_reach,
+    _ts_bracket_contact_rects,
 )
 from chemvas.ui.export.cdxml_note_text import (
     _check_note_box,
@@ -1621,7 +1621,7 @@ def _check_item_fragment_interleave(
     frag_items: dict[int, list[QGraphicsItem]],
     scene_pos: dict[int, int],
     export_set: set[QGraphicsItem],
-    bracket_reach: Mapping[int, list[_Rect]],
+    context: SceneRenderContext,
     frag_anchor_ranks: Mapping[int, int],
     charge_ink: Mapping[QGraphicsItem, QPainterPath],
     painted_bounds: Callable[[QGraphicsItem], QRectF],
@@ -1657,42 +1657,45 @@ def _check_item_fragment_interleave(
         else:
             role_key = str(role)
         item_rank = scene_pos.get(id(item), -1)
+        candidates = [idx for low, high, idx in frag_ranges if low < item_rank < high]
+        if not candidates:
+            continue
+        is_text = role in {"mark", "note", ARROW_LABEL_ROLE}
         mark_ink = charge_ink.get(item)
         if mark_ink is not None:
             item_bounds = mark_ink.boundingRect()
-        elif role in {"mark", "note", ARROW_LABEL_ROLE}:
+        elif is_text:
             item_bounds = _text_ink_bounds(item)
         else:
             item_bounds = item.sceneBoundingRect()
-        reach = bracket_reach.get(id(item))
-        for frag_min, frag_max, comp_idx in frag_ranges:
-            if frag_min < item_rank < frag_max:
-                for frag_item in frag_items.get(comp_idx, []):
-                    if frag_item is item or frag_item not in export_set:
+        reach = (
+            _ts_bracket_contact_rects(context, item) if role == "ts_bracket" else None
+        )
+        for comp_idx in candidates:
+            for frag_item in frag_items.get(comp_idx, []):
+                if frag_item is item or frag_item not in export_set:
+                    continue
+                frag_bounds = (
+                    painted_bounds(frag_item)
+                    if is_text or frag_item.data(0) == "mark" or reach is not None
+                    else frag_item.sceneBoundingRect()
+                )
+                if _item_touches(item_bounds, reach, frag_bounds) and (
+                    mark_ink is None or mark_ink.intersects(frag_bounds)
+                ):
+                    if reach is not None and (
+                        scene_pos.get(id(frag_item), -1) < item_rank
+                    ) == (frag_anchor_ranks[comp_idx] < item_rank):
+                        # The contacting ink retains its side of the bracket
+                        # when the fragment is placed at its top atom rank.
                         continue
-                    frag_bounds = (
-                        painted_bounds(frag_item)
-                        if role in {"mark", "note", ARROW_LABEL_ROLE}
-                        or frag_item.data(0) == "mark"
-                        or reach is not None
-                        else frag_item.sceneBoundingRect()
+                    raise CdxmlUnsupportedObjectError(
+                        role_key,
+                        str(item.data(3) or item.data(1) or "?"),
+                        "item interleaves with a fragment's z-order "
+                        "(between its bonds and atoms); CDXML cannot "
+                        "represent this stacking",
                     )
-                    if _item_touches(item_bounds, reach, frag_bounds) and (
-                        mark_ink is None or mark_ink.intersects(frag_bounds)
-                    ):
-                        if reach is not None and (
-                            scene_pos.get(id(frag_item), -1) < item_rank
-                        ) == (frag_anchor_ranks[comp_idx] < item_rank):
-                            # The contacting ink retains its side of the bracket
-                            # when the fragment is placed at its top atom rank.
-                            continue
-                        raise CdxmlUnsupportedObjectError(
-                            role_key,
-                            str(item.data(3) or item.data(1) or "?"),
-                            "item interleaves with a fragment's z-order "
-                            "(between its bonds and atoms); CDXML cannot "
-                            "represent this stacking",
-                        )
 
 
 def _check_fragment_pair_interleave(
@@ -1830,7 +1833,7 @@ def _check_fragment_interleaving(
         frag_items,
         scene_pos,
         export_set,
-        _ts_bracket_reach(context, export_items),
+        context,
         anchor_ranks,
         charge_ink,
         painted_bounds,
