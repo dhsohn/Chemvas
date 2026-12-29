@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_objects_with_ids,
+    parse_native_xml,
+)
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -224,10 +227,8 @@ def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[st
     parents = {child: parent for parent in root.iter() for child in parent}
     nodes = [e for e in page.iter("n") if not _has_ancestor(e, "n", parents)]
     node_native = [e.get("id") for e in nodes]
-    by_id = {
-        e.get("id"): e
-        for e in root.iter()
-        if e.get("id") and e.tag not in {"font", "objecttag"}
+    by_id: dict[str | None, ET.Element] = {
+        key: element for key, element in native_objects_with_ids(root) if key
     }
     baseline_items = source["baseline_items"]
     bindings = {

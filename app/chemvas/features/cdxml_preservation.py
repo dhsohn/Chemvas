@@ -16,7 +16,11 @@ from itertools import chain
 from typing import Any, NoReturn
 
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
-from chemvas.domain.document.cdxml_source import native_bond_key, parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_bond_key,
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
 from chemvas.features.cdxml_graphics import ChemistryGeometry
@@ -54,13 +58,18 @@ def _css_string_literal(value: str) -> str:
 
 def _native_id_summary(root: ET.Element) -> tuple[int, bool]:
     """Return the next numeric object ID and whether any object IDs collide."""
-    ids = [
-        element.attrib["id"]
-        for element in root.iter()
-        if element.get("id") and element.tag not in {"font", "objecttag"}
-    ]
-    highest = max((int(value) for value in ids if value.isdigit()), default=0)
-    return highest + 1, len(set(ids)) != len(ids)
+    seen: set[str] = set()
+    highest = 0
+    duplicates = False
+    for identity, _ in native_objects_with_ids(root):
+        if not identity:
+            continue
+        if identity in seen:
+            duplicates = True
+        seen.add(identity)
+        if identity.isdigit():
+            highest = max(highest, int(identity))
+    return highest + 1, duplicates
 
 
 def _separate_graph_ids(page: ET.Element, next_id: int) -> None:
@@ -536,20 +545,21 @@ class PreservingImporter:
                     bindings["images"].append(e.get("id"))
         from chemvas.features.cdxml_native_groups import editor_groups_from_native
 
-        by_id = {
-            element.get("id"): element
-            for element in self.root.iter()
-            if element.get("id") and element.tag not in {"font", "objecttag"}
-        }
-        groups = editor_groups_from_native(
-            self.page,
-            parents=self.parents,
-            node_ids={key: index for key, index in self.node_ids.items() if key},
-            bindings=bindings,
-            by_id=by_id,
-        )
-        if groups:
-            state["groups"] = groups
+        if any(group.get("id") for group in self.page.findall("group")):
+            by_id: dict[str | None, ET.Element] = {
+                key: element
+                for key, element in native_objects_with_ids(self.root)
+                if key
+            }
+            groups = editor_groups_from_native(
+                self.page,
+                parents=self.parents,
+                node_ids={key: index for key, index in self.node_ids.items() if key},
+                bindings=bindings,
+                by_id=by_id,
+            )
+            if groups:
+                state["groups"] = groups
         baseline = deepcopy(state)
         state["cdxml_source"] = dict(
             xml=ET.tostring(self.root, encoding="unicode"),
