@@ -595,13 +595,13 @@ class _NativeWriter:
             self._record_removed_ids(label)
             e.remove(label)
 
-    def new_atom_fragments(self) -> dict[str, tuple[str, ET.Element | None]]:
-        """Decide each new atom's native fragment from the whole graph.
+    def _new_atom_fragments(self) -> Iterator[tuple[str, ET.Element]]:
+        """Yield new atoms and their destination fragments in model order.
 
         New atoms bonded to each other form one component, whatever order the
         model stores them in (Undo re-inserts a deleted atom at the end). A
         component bonded to an existing native fragment joins it; any other
-        component maps to ``None`` and gets one fresh fragment. A component
+        component gets one fresh fragment. A component
         bridging two existing fragments is left to the bond check, which
         refuses that merge.
         """
@@ -610,7 +610,7 @@ class _NativeWriter:
         )
         new = components.atom_ids
         if not new:
-            return {}
+            return
 
         anchors: dict[str, set[str]] = {}
         for bond in self.state["model"]["bonds"]:
@@ -629,23 +629,19 @@ class _NativeWriter:
             component: self.parents[self.byid[min(natives, key=int)]]
             for component, natives in component_natives.items()
         }
-        planned = {}
+        # Allocate a fresh fragment just before its first atom so that fragment
+        # and atom IDs remain interleaved in the original model order.
         for key in new:
             component = components.root(key)
-            planned[key] = (component, component_fragment.get(component))
-        return planned
+            fragment = component_fragment.get(component)
+            if fragment is None:
+                fragment = ET.SubElement(self.page, "fragment", id=self.fresh())
+                component_fragment[component] = fragment
+            yield key, fragment
 
     def add_atoms(self, *, atomic_numbers: dict[str, int] | None = None) -> None:
-        planned = self.new_atom_fragments()
-        fresh_fragments: dict[str, ET.Element] = {}
-        # The plan retains model order, which determines native ID allocation.
-        for key, (component, fragment) in planned.items():
+        for key, fragment in self._new_atom_fragments():
             after = self.atoms[key]
-            if fragment is None:
-                fragment = fresh_fragments.get(component)
-                if fragment is None:
-                    fragment = ET.SubElement(self.page, "fragment", id=self.fresh())
-                    fresh_fragments[component] = fragment
             node = ET.SubElement(
                 fragment,
                 "n",
