@@ -65,6 +65,18 @@ def _submodel_from_atoms(
     return submodel, bounds_getter(selected_atoms), id_map
 
 
+def _annotation_for_kinds(kinds: Iterable[str]) -> dict[str, int] | None:
+    formal_charge, radical_electrons = annotation_totals(kinds)
+    if not formal_charge and not radical_electrons:
+        return None
+    annotation = {}
+    if formal_charge:
+        annotation["formal_charge"] = formal_charge
+    if radical_electrons:
+        annotation["radical_electrons"] = radical_electrons
+    return annotation
+
+
 def build_atom_annotations(
     atom_ids: Collection[int],
     id_map: Mapping[int, int],
@@ -75,15 +87,9 @@ def build_atom_annotations(
         new_id = id_map.get(old_id)
         if new_id is None:
             continue
-        formal_charge, radical_electrons = annotation_totals(
-            mark_kinds_by_atom.get(old_id, ())
-        )
-        if formal_charge or radical_electrons:
-            annotations[new_id] = {}
-            if formal_charge:
-                annotations[new_id]["formal_charge"] = formal_charge
-            if radical_electrons:
-                annotations[new_id]["radical_electrons"] = radical_electrons
+        annotation = _annotation_for_kinds(mark_kinds_by_atom.get(old_id, ()))
+        if annotation:
+            annotations[new_id] = annotation
     return annotations
 
 
@@ -154,6 +160,18 @@ class MarkRebindPlan:
     after_annotations: AtomAnnotations
 
 
+def _annotations_for_bound_marks(
+    marks: Mapping[int, Sequence[Any]],
+) -> AtomAnnotations:
+    annotations = {}
+    for atom_id in sorted(marks):
+        kinds = ((mark.data(1) or {})["kind"] for mark in marks[atom_id])
+        annotation = _annotation_for_kinds(kinds)
+        if annotation:
+            annotations[atom_id] = annotation
+    return annotations
+
+
 def plan_mark_rebind(
     model: MoleculeModel,
     item: Any,
@@ -178,14 +196,7 @@ def plan_mark_rebind(
     before_annotations = {
         key: dict(annotations[key]) for key in affected_ids if key in annotations
     }
-    expected = build_atom_annotations(
-        affected_ids,
-        {key: key for key in affected_ids},
-        {
-            key: [(mark.data(1) or {})["kind"] for mark in items]
-            for key, items in before_marks.items()
-        },
-    )
+    expected = _annotations_for_bound_marks(before_marks)
     normalized = {
         key: {k: v for k, v in value.items() if v}
         for key, value in before_annotations.items()
@@ -201,14 +212,7 @@ def plan_mark_rebind(
             mark for mark in before_marks[old_id] if mark is not item
         )
     after_marks[atom_id] = (*before_marks[atom_id], item)
-    after_annotations = build_atom_annotations(
-        affected_ids,
-        {key: key for key in affected_ids},
-        {
-            key: [(mark.data(1) or {})["kind"] for mark in items]
-            for key, items in after_marks.items()
-        },
-    )
+    after_annotations = _annotations_for_bound_marks(after_marks)
     return MarkRebindPlan(
         old_id, before_marks, after_marks, before_annotations, after_annotations
     )
@@ -218,14 +222,8 @@ def opposite_charge_mark(items: Sequence[Any], delta: int) -> Any | None:
     """A charge shortcut cancels the last opposite mark before adding a new one."""
     if delta not in {-1, 1}:
         raise ValueError("Charge shortcuts require a change of +1 or -1.")
-    opposite = {
-        kind for kind, polarity in CHARGE_MARK_POLARITY.items() if polarity == -delta
-    }
-    return next(
-        (
-            item
-            for item in reversed(items)
-            if (item.data(1) or {}).get("kind") in opposite
-        ),
-        None,
-    )
+    for item in reversed(items):
+        kind = (item.data(1) or {}).get("kind")
+        if kind is not None and CHARGE_MARK_POLARITY.get(kind) == -delta:
+            return item
+    return None
