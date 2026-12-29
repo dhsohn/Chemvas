@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 
 from chemvas.adapters.qt.renderer import Renderer
 from chemvas.domain.document import Arrow, MoleculeModel
+from chemvas.ui.annotations.projections import group_projections
 from chemvas.ui.canvas.canvas_atom_graphics_state import CanvasAtomGraphicsState
 from chemvas.ui.canvas.canvas_bond_graphics_state import CanvasBondGraphicsState
 from chemvas.ui.canvas.canvas_callback_state import CanvasCallbackState
@@ -40,6 +41,7 @@ from chemvas.ui.history.history_operations import CanvasHistoryOperations
 from chemvas.ui.scene.scene_group_operations import (
     group_selection_for,
     group_selection_targets_for,
+    notes_only_group_member_notes_for,
     selected_group_rects_for,
     ungroup_selection_for,
 )
@@ -538,6 +540,17 @@ class SceneGroupOperationsTest(unittest.TestCase):
         self.assertEqual(
             canvas.selection_controller.update_selection_outline.call_count, 3
         )
+
+    def test_notes_only_lookup_resolves_attached_members_once(self) -> None:
+        canvas = _Canvas()
+        notes = [_add_note(canvas), _add_note(canvas)]
+        register_group_for(canvas, set(), [require_scene_record_id(n) for n in notes])
+        with mock.patch(
+            "chemvas.ui.scene.scene_group_operations.group_projections",
+            wraps=group_projections,
+        ) as resolve:
+            self.assertEqual(notes_only_group_member_notes_for(canvas, notes[0]), notes)
+            resolve.assert_called_once()
 
     def test_selected_group_rects_for_notes_only_group(self) -> None:
         canvas = _Canvas()

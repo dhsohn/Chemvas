@@ -298,12 +298,18 @@ def group_selection_targets_for(canvas, targets: list) -> list:
     return extended
 
 
-def _group_has_scene_members(canvas, group) -> bool:
+def notes_only_members_for(canvas, group) -> list | None:
+    """Return attached notes, or None if scene selection controls this group."""
     if any(atom_id in canvas.model.atoms for atom_id in group.atom_ids):
-        return True
-    return any(
-        member.data(0) != "note" for member in group_projections(canvas, group.item_ids)
-    )
+        return None
+    members = group_projections(canvas, group.item_ids)
+    if any(member.data(0) != "note" for member in members):
+        return None
+    return members
+
+
+def _group_has_scene_members(canvas, group) -> bool:
+    return notes_only_members_for(canvas, group) is None
 
 
 def selected_group_rects_for(canvas, *, scene_items=None) -> list:
@@ -322,20 +328,13 @@ def selected_group_rects_for(canvas, *, scene_items=None) -> list:
     _, group_ids = scene_group_selection_for(canvas, scene_items)
     selected_notes = selected_scene_notes_for(canvas)
     if selected_notes:
+        selected_ids = set(map(id, selected_notes))
         for group_id, group in state.groups.items():
-            if group_id in group_ids or _group_has_scene_members(canvas, group):
+            if group_id in group_ids:
                 continue
-            member_notes = [
-                member
-                for member in group_projections(canvas, group.item_ids)
-                if member.data(0) == "note"
-            ]
-            # Draw the box only when the whole note group is selected, so it
-            # never claims more than drag/delete/copy would actually act on.
-            if member_notes and all(
-                any(member is note for note in selected_notes)
-                for member in member_notes
-            ):
+            # A notes-only box requires the whole explicit note selection.
+            notes = notes_only_members_for(canvas, group)
+            if notes and all(id(note) in selected_ids for note in notes):
                 group_ids.add(group_id)
     if not group_ids:
         return []
@@ -372,16 +371,12 @@ def notes_only_group_member_notes_for(canvas, note) -> list:
     state = canvas.runtime_state.group_state
     if state.expanding or not state.groups:
         return []
+    note_id = require_scene_record_id(note)
     for group in state.groups.values():
-        if require_scene_record_id(note) not in group.item_ids:
-            continue
-        if _group_has_scene_members(canvas, group):
-            continue
-        return [
-            member
-            for member in group_projections(canvas, group.item_ids)
-            if member.data(0) == "note"
-        ]
+        if note_id in group.item_ids:
+            notes = notes_only_members_for(canvas, group)
+            if notes is not None:
+                return notes
     return []
 
 
@@ -395,6 +390,7 @@ __all__ = [
     "group_selection_targets_for",
     "group_updates_for_atom_merge",
     "notes_only_group_member_notes_for",
+    "notes_only_members_for",
     "scene_group_selection_for",
     "selected_group_rects_for",
     "selection_forms_group_for",

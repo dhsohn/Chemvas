@@ -31,6 +31,7 @@ from chemvas.ui.scene.scene_group_operations import (
     _structure_items_for_atom_ids,
     group_selection_targets_for,
     notes_only_group_member_notes_for,
+    notes_only_members_for,
     scene_group_selection_for,
 )
 from chemvas.ui.scene.scene_item_access import attached_canvas_scene_items
@@ -232,8 +233,7 @@ class SelectionController:
         members = [
             item
             for group_id in group_ids_for_members_for(self.canvas, set(), hits)
-            if not _group_has_scene_members(self.canvas, groups[group_id])
-            for item in group_projections(self.canvas, groups[group_id].item_ids)
+            for item in (notes_only_members_for(self.canvas, groups[group_id]) or ())
         ]
         if members:
             with batch_selection_updates(self.canvas):
