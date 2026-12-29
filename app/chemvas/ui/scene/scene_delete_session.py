@@ -8,6 +8,7 @@ from typing import TYPE_CHECKING, Protocol
 from PyQt6 import sip
 from PyQt6.QtWidgets import QGraphicsItem, QGraphicsPolygonItem
 
+from chemvas.domain.document import bond_pair_key
 from chemvas.domain.document.groups import SceneGroup
 from chemvas.domain.transactions import add_recovery_error_note
 from chemvas.ui.canvas.canvas_group_state import restore_group_for
@@ -407,10 +408,6 @@ class SceneDeleteTransactionSession:
             self.active = False
         return errors
 
-    @staticmethod
-    def _bond_pair(atom_a: int, atom_b: int) -> tuple[int, int]:
-        return (atom_a, atom_b) if atom_a < atom_b else (atom_b, atom_a)
-
     def _forget_bonds(
         self,
         bond_ids,
@@ -427,7 +424,7 @@ class SceneDeleteTransactionSession:
             self.atom_bond_ids.get(atom_b, set()).discard(bond_id)
             if atom_a == atom_b:
                 continue
-            pair = self._bond_pair(atom_a, atom_b)
+            pair = bond_pair_key(atom_a, atom_b)
             count = self.bond_pair_counts.get(pair, 0) - 1
             if count > 0:
                 self.bond_pair_counts[pair] = count
@@ -444,7 +441,7 @@ class SceneDeleteTransactionSession:
             self.atom_bond_ids.setdefault(atom_b, set()).add(bond_id)
             if atom_a == atom_b:
                 continue
-            pair = self._bond_pair(atom_a, atom_b)
+            pair = bond_pair_key(atom_a, atom_b)
             self.bond_pair_counts[pair] = self.bond_pair_counts.get(pair, 0) + 1
             self.live_bond_pairs.add(pair)
 

@@ -8,6 +8,7 @@ from chemvas.core.history import (
     HistoryCommand,
 )
 from chemvas.domain.document import (
+    bond_pair_key,
     model_bond_pairs,
     orphaned_atom_ids,
     ring_fill_is_intact,
@@ -273,7 +274,7 @@ class SceneDeleteController:
             atom_bond_ids.setdefault(bond.a, set()).add(bond_id)
             atom_bond_ids.setdefault(bond.b, set()).add(bond_id)
             if bond.a != bond.b:
-                pair = SceneDeleteTransactionSession._bond_pair(bond.a, bond.b)
+                pair = bond_pair_key(bond.a, bond.b)
                 bond_pair_counts[pair] = bond_pair_counts.get(pair, 0) + 1
 
         group_members_by_id: dict[int, tuple[set[int], set[int]]] = {}
@@ -363,7 +364,7 @@ class SceneDeleteController:
                 raw_atom_ids = cast("list[int]", raw_atom_ids)
                 atom_ids = set(raw_atom_ids)
                 bond_pairs = {
-                    SceneDeleteTransactionSession._bond_pair(atom_a, atom_b)
+                    bond_pair_key(atom_a, atom_b)
                     for atom_a, atom_b in zip(
                         raw_atom_ids,
                         [*raw_atom_ids[1:], raw_atom_ids[0]],
