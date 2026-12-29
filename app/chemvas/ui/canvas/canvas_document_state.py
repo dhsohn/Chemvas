@@ -136,10 +136,18 @@ def require_preserved_calculation_plan_for(canvas: CanvasView) -> None:
 
 
 def _add_projection_state(canvas, state: dict) -> None:
+    coords = canvas.runtime_state.atom_coords_3d_state.atom_coords_3d
+    if not coords:
+        return
     rotation = canvas.runtime_state.rotation_state
+    atoms = canvas.model.atoms
     perspective = saved_perspective(
-        canvas.runtime_state.atom_coords_3d_state.atom_coords_3d,
-        {atom_id: (atom.x, atom.y) for atom_id, atom in canvas.model.atoms.items()},
+        coords,
+        {
+            atom_id: (atom.x, atom.y)
+            for atom_id in coords
+            if (atom := atoms.get(atom_id)) is not None
+        },
         rotation.projection_center_3d,
         rotation.projection_anchor_2d,
         bond_length_px=canvas.renderer.style.bond_length_px,
