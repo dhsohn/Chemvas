@@ -736,19 +736,25 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
 
     conformer = drawn.GetConformer()
 
-    def side(end: int, far: int, substituent: int) -> int:
+    def side(
+        end: int,
+        far: int,
+        substituent: int,
+        origin: tuple[float, float],
+        target: tuple[float, float],
+        limit: float,
+    ) -> int:
         """Return the substituent's side of end-far, or 0 when it is unclear."""
-        ax, ay = _xy(conformer, end)
-        bx, by = _xy(conformer, far)
+        ax, ay = origin
+        dx, dy = target[0] - ax, target[1] - ay
         sides: dict[int, int] = {}
         for near in drawn.GetAtomWithIdx(end).GetNeighbors():
             index = near.GetIdx()
             if index == far:
                 continue
             x, y = _xy(conformer, index)
-            cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
-            limit = _AXIS_SINE * math.dist((ax, ay), (bx, by))
-            if abs(cross) <= limit * math.dist((ax, ay), (x, y)):
+            cross = dx * (y - ay) - dy * (x - ax)
+            if abs(cross) <= limit * math.dist(origin, (x, y)):
                 return 0
             sides[index] = 1 if cross > 0 else -1
         if len(set(sides.values())) != len(sides):
@@ -764,8 +770,12 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
         if shown is None or shown.GetBondType() != Chem.BondType.DOUBLE:
             continue
         first, second = bond.GetStereoAtoms()
+        start, finish = _xy(conformer, a), _xy(conformer, b)
+        limit = _AXIS_SINE * math.dist(start, finish)
         # The two ends view the axis from opposite directions.
-        geometry = side(a, b, first) * side(b, a, second)
+        geometry = side(a, b, first, start, finish, limit) * side(
+            b, a, second, finish, start, limit
+        )
         if not geometry:
             raise ValueError(f"double bond {a}-{b} is drawn without clear geometry")
         if (geometry > 0) != (bond.GetStereo() in trans):
