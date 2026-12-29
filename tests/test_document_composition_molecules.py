@@ -426,7 +426,14 @@ def test_the_gate_reads_painted_positions() -> None:
         verify_composed_molecules(result.state, result.molecules, shown_positions=shown)
 
 
-def test_repeated_smiles_share_one_layout_search() -> None:
+def test_repeated_smiles_share_parsing_and_layout_search(monkeypatch) -> None:
+    parsed = []
+
+    def counted_parse(smiles, *, name):
+        parsed.append(smiles)
+        return parse_smiles(smiles, name=name)
+
+    monkeypatch.setattr(service, "parse_smiles", counted_parse)
     scored = []
 
     def scorer(state) -> int:
@@ -438,7 +445,11 @@ def test_repeated_smiles_share_one_layout_search() -> None:
     )
 
     assert len(scored) == 2
+    assert parsed == ["CCO"]
     assert [item.first_atom_id for item in result.molecules] == [0, 3, 6, 9, 12]
+    first, second = result.molecules[:2]
+    first.parsed.molecule.GetAtomWithIdx(0).SetFormalCharge(1)
+    assert second.parsed.molecule.GetAtomWithIdx(0).GetFormalCharge() == 0
 
 
 @pytest.mark.parametrize("smiles", ["CC=[C@]=CC", "CC=[C@@]=CC", "[2H]C(C)=[C@]=CCl"])

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
@@ -394,6 +395,7 @@ def _append_molecules(
     entries = _list(root["molecules"], "molecules", maximum=MAX_MOLECULES)
     positions: list[tuple[float, float] | None] = []
     parsed: list[ParsedSmiles] = []
+    by_smiles: dict[str, ParsedSmiles] = {}
     for index, raw in enumerate(entries):
         name = f"molecule {index}"
         entry = _mapping(raw, name)
@@ -405,7 +407,14 @@ def _append_molecules(
             if "x" in entry
             else None
         )
-        parsed.append(parse_smiles(entry["smiles"], name=name))
+        smiles = entry["smiles"]
+        if isinstance(smiles, str) and smiles in by_smiles:
+            # Each result exposes its own mutable RDKit molecule.
+            parsed.append(deepcopy(by_smiles[smiles]))
+        else:
+            item = parse_smiles(smiles, name=name)
+            by_smiles[item.smiles] = item
+            parsed.append(item)
     placed = [position is not None for position in positions]
     if any(placed) and not all(placed):
         raise ValueError(
