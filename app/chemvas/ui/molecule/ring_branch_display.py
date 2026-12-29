@@ -401,6 +401,7 @@ class _Stroke:
 # indexed geometry so later branches see the actual displayed obstacles.
 _Key = tuple[str, int]
 _Obstacle = _Stroke | _LabelObstacle
+_Cells = list[tuple[int, int]] | None
 
 
 class _ObstacleGrid:
@@ -411,7 +412,7 @@ class _ObstacleGrid:
         self.entries: dict[_Key, _Obstacle] = {}
         self.large: set[_Key] = set()
 
-    def _cells(self, obj: _Obstacle):
+    def cells_for(self, obj: _Obstacle) -> _Cells:
         if isinstance(obj, _Stroke):
             rect = _segment_aabb(
                 obj.line, obj.half + max(self.width, 0.12 * obj.line.length())
@@ -426,20 +427,21 @@ class _ObstacleGrid:
 
     def update(self, entries: dict[_Key, _Obstacle]) -> None:
         for key, obj in entries.items():
-            if key in self.entries:
-                self.large.discard(key)
-                for cell in self._cells(self.entries[key]) or ():
-                    self.cells[cell].discard(key)
-            self.entries[key] = obj
-            cells = self._cells(obj)
-            if cells is None:
-                self.large.add(key)
-            else:
-                for cell in cells:
-                    self.cells.setdefault(cell, set()).add(key)
+            self.place(key, obj, self.cells_for(obj))
 
-    def nearby(self, obj: _Obstacle):
-        cells = self._cells(obj)
+    def place(self, key: _Key, obj: _Obstacle, cells: _Cells) -> None:
+        if key in self.entries:
+            self.large.discard(key)
+            for cell in self.cells_for(self.entries[key]) or ():
+                self.cells[cell].discard(key)
+        self.entries[key] = obj
+        if cells is None:
+            self.large.add(key)
+        else:
+            for cell in cells:
+                self.cells.setdefault(cell, set()).add(key)
+
+    def nearby(self, cells: _Cells):
         if cells is None:
             return self.entries.keys()
         keys = self.large.copy()
@@ -1042,8 +1044,10 @@ class _RingBranchDisplaySolver:
         moved = self._obstacles([*cand_positions, candidate.pivot_id], bonds, trial)
         local = _ObstacleGrid(self.grid.size, self.bond_line_width)
         for key, obj in moved.items():
+            # Both grids use the same cell size and stroke padding.
+            cells = self.grid.cells_for(obj)
             for grid in (self.grid, local):
-                for other_key in grid.nearby(obj):
+                for other_key in grid.nearby(cells):
                     if grid is self.grid and other_key in moved:
                         continue
                     other = grid.entries[other_key]
@@ -1055,7 +1059,7 @@ class _RingBranchDisplaySolver:
                         hit = obj.intersects_label(other)
                     if hit:
                         return False
-            local.update({key: obj})
+            local.place(key, obj, cells)
         self.grid.update(moved)
         return True
 
