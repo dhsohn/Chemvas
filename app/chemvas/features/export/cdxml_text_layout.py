@@ -224,15 +224,12 @@ def _overlap(a: Rect, b: Rect) -> bool:
 def _commit_caption_positions(
     captions: list[CaptionGeometry],
     offsets: dict[int, list[float]],
-    selected: set[int],
     width: float,
     height: float,
 ) -> None:
     """Check all final anchors inside both frames before changing any XML."""
     planned: list[tuple[ET.Element, str]] = []
     for caption in captions:
-        if caption.note_index not in selected:
-            continue
         dx, dy = offsets[caption.note_index]
         for element in caption.texts:
             x, y = numbers(element.get("p", ""), 2)
@@ -377,12 +374,13 @@ def reflow_cdxml_captions(
         if identity is not None and identity in by_id:
             by_id[identity] = element
     selected = set(reference.note_indices)
-    if not selected <= {c.note_index for c in captions}:
+    # Keep source order for clearance checks and final XML updates.
+    moving = [c for c in captions if c.note_index in selected]
+    if not selected <= {c.note_index for c in moving}:
         raise ValueError("CDXML layout reference selects a missing or hidden note")
     bounds: dict[int, Rect] = {}
     inks: dict[int, list[Rect]] = {}
     all_anchored = True
-    offsets = {c.note_index: [0.0, 0.0] for c in captions}
     for caption in captions:
         rects = []
         for source in caption.texts:
@@ -392,7 +390,8 @@ def reflow_cdxml_captions(
             ink, anchored = _validate_text(source, measured)
             rects.append(ink)
             all_anchored = all_anchored and anchored
-        inks[caption.note_index] = rects
+        if caption.note_index in selected:
+            inks[caption.note_index] = rects
         bounds[caption.note_index] = _union(rects)
     layout_width = min(page_width, actual_frame[2])
     layout_height = min(page_height, actual_frame[3])
@@ -410,7 +409,8 @@ def reflow_cdxml_captions(
         raise ValueError(
             "CDXML consumer reference has a displaced caption bounding box"
         )
-    for index in selected:
+    offsets: dict[int, list[float]] = {}
+    for index in inks:
         box = bounds[index]
         dx = max(
             _PLACEMENT_MARGIN - box[0],
@@ -443,4 +443,4 @@ def reflow_cdxml_captions(
         ):
             raise ValueError("CDXML caption reflow cannot fit the fixed page")
     require_clear_translation(scene, inks, offsets)
-    _commit_caption_positions(captions, offsets, selected, layout_width, layout_height)
+    _commit_caption_positions(moving, offsets, layout_width, layout_height)
