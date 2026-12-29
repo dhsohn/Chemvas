@@ -111,7 +111,13 @@ def parse_cdxml_document(
         return CdxmlDocument(state, digest, has_snapshot=True)
     from chemvas.features.cdxml_preservation import PreservingImporter
 
-    if preprocess_for_render and not _MARKER.search(raw):
+    # Standard graph-only files are editable once a 2D layout exists.
+    # Never regenerate a partial drawing or replace supplied 3D coordinates.
+    graph_only = all(
+        not any(key in node.attrib for key in ("p", "xyz", "Position3D"))
+        for node in root.iter("n")
+    )
+    if (preprocess_for_render or graph_only) and not _MARKER.search(raw):
         from chemvas.features.cdxml_render_preprocessing import (
             maybe_preprocess_external_cdxml,
         )

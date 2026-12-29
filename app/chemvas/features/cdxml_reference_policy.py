@@ -20,6 +20,7 @@ STRUCTURE_REFERENCE_KEYS = (
     "BondCircularOrdering",
     "CrossingBonds",
     "BracketedObjectIDs",
+    "Attachments",
     "BondID",
     "InnerAtomID",
     *ATOM_MAP_KEYS,

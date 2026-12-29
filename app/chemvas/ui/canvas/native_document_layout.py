@@ -19,6 +19,7 @@ from chemvas.features.cdxml_bond_metrics import (
     resolve_bond_dimensions,
     resolved_native_bond_metrics,
 )
+from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES
 
 if TYPE_CHECKING:
     from PyQt6.QtWidgets import QGraphicsItem
@@ -102,10 +103,11 @@ def native_bond_metrics(
     dict[tuple[int, int], dict[str, float]],
     dict[int | None, dict[str, float]],
     dict[tuple[int, int], str],
+    dict[tuple[int, int], str],
 ]:
     source = state.get("cdxml_source")
     if source is None:
-        return {}, {}, {}
+        return {}, {}, {}, {}
     root = parse_native_xml(source["xml"])
     parents = {child: parent for parent in root.iter() for child in parent}
     bonds = {
@@ -120,17 +122,20 @@ def native_bond_metrics(
     }
     result = {}
     automatic = {}
+    native_orders = {}
     for key, native_id in source["bonds"].items():
         a, b = (int(part) for part in key.split(":"))
         bond = bonds[native_id]
         result[a, b] = resolved_native_bond_metrics(bond, parents, nodes)
+        direction = (a, b) if source["atoms"][str(a)] == bond.get("B") else (b, a)
+        if (order := bond.get("Order")) and order in SPECIAL_BOND_STYLES:
+            native_orders[direction] = order
         # Only the unchanged automatic family follows neighboring atoms.
         if (
             bond.get("Order") in {"2", "1.5"}
             and bond.get("Display", "Solid") in {"Solid", "Dash"}
             and bond.get("DoublePosition") not in {"Left", "Right", "Center"}
         ):
-            direction = (a, b) if source["atoms"][str(a)] == bond.get("B") else (b, a)
             automatic[direction] = (
                 "dotted_double"
                 if bond.get("Display") == "Dash" or bond.get("Order") == "1.5"
@@ -154,7 +159,7 @@ def native_bond_metrics(
         defaults[None] = inherited(root.find("page"))
     for atom_id, native in source["atoms"].items():
         defaults[int(atom_id)] = inherited(parents[nodes[native]])
-    return result, defaults, automatic
+    return result, defaults, automatic, native_orders
 
 
 @contextmanager

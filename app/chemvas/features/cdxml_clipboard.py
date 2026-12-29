@@ -53,7 +53,7 @@ from chemvas.features.cdxml_native_writer import (
     native_hydrogen_count,
     validate_native_label,
 )
-from chemvas.features.cdxml_preservation import PreservingImporter
+from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES, PreservingImporter
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -468,6 +468,10 @@ def _transfer_bonds(
             if bond["a"] not in changed:
                 attrs.update(_attributes(node, BOND_STEREO_DESCRIPTORS))
             order = node.get("Order")
+            if order in SPECIAL_BOND_STYLES:
+                raise ValueError(
+                    f"Cannot copy native bond order {order!r} without losing its meaning. {_CUT_SUFFIX}"
+                )
             if order in ("1.5", "2.5"):
                 chemical_order = float(order)
                 orders[key] = [
@@ -593,6 +597,17 @@ def retain_structure(
             continue
         node = by_id[native]
         retyped = membership.dropped_baseline_chemistry(native)
+        kind = node.get("NodeType")
+        if not retyped and kind in {
+            "LinkNode",
+            "ElementList",
+            "AnonymousAlternativeGroup",
+            "MultiAttachment",
+            "VariableAttachment",
+        }:
+            raise ValueError(
+                f"Cannot copy native {kind} without losing its meaning. {_CUT_SUFFIX}"
+            )
         query = _validated_atom_query(node)
         # A hidden carbon draws no text, so its source label has no live form.
         hidden = atom["element"] == "C" and not atom["explicit_label"]

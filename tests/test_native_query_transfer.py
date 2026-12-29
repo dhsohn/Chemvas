@@ -247,3 +247,16 @@ def test_retype_drops_stale_isotope_until_undo(views, tmp_path):
         _copy(source)
     history.redo()
     assert_live_query(source)
+
+
+@pytest.mark.parametrize("order", [b"dative", b"1 2", b"5"])
+def test_native_order_refuses_lossy_cut(views, order):
+    source, _ = views
+    _open(source, QUERY.replace(b"<b id=", b'<b Order="' + order + b'" id='))
+    _cut_refused(source, "bond order")
+
+
+def test_link_node_refuses_lossy_cut(views):
+    source, _ = views
+    _open(source, QUERY.replace(b'Element="8"', b'NodeType="LinkNode"'))
+    _cut_refused(source, "LinkNode")

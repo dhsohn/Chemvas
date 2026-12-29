@@ -203,6 +203,20 @@ def _valid_dependent_z(
     dependent: dict[ET.Element, ET.Element] = {}
     for leaf in leaves:
         parent = parents.get(leaf)
+        # Alternatives nested inside a contracted node are definitions,
+        # not independent page artwork. ChemDraw omits their paint ranks.
+        if (
+            leaf.tag in {"n", "b"}
+            and "Z" not in leaf.attrib
+            and parent is not None
+            and parent.tag == "fragment"
+        ):
+            owner = parents.get(parent)
+            if (
+                owner is not None
+                and owner.get("NodeType") == "AnonymousAlternativeGroup"
+            ):
+                dependent[leaf] = owner
         if leaf.tag == "t" and "Z" not in leaf.attrib:
             # ChemDraw also nests enhanced stereo text inside an atom's
             # objecttag. It shares the node's rank just like its direct label.

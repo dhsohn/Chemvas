@@ -36,6 +36,7 @@ from chemvas.features.cdxml_pages import (
     PAGE_SOURCE_ATTRIBUTE,
     apply_extracted_page_size,
 )
+from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES
 from chemvas.features.cdxml_reference_policy import (
     PRUNABLE_STEP_KEYS,
     REFERENCE_KEYS,
@@ -419,6 +420,10 @@ class _NativeWriter:
                     "Element",
                     "NodeType",
                     "GenericNickname",
+                    "ElementList",
+                    "Attachments",
+                    "LinkCountLow",
+                    "LinkCountHigh",
                     "NumHydrogens",
                     "Charge",
                     "Radical",
@@ -524,11 +529,19 @@ class _NativeWriter:
         # After edits and clipboard restoration, XML holds the chemical order.
         # A fractional wedge or hash projects to a single bond in the model.
         bound_bonds = set(self.bond_native.values())
-        incompatible = incompatible_hydrogen_sites(
-            (bond.attrib["B"], bond.attrib["E"], float(bond.get("Order", "1")))
-            for bond in self.root.iter("b")
-            if bond.get("id") in bound_bonds
-        )
+        # Special orders have no supported valence for inferring OH or NH2.
+        ambiguous: set[str] = set()
+        ordinary = []
+        for bond in self.root.iter("b"):
+            if bond.get("id") not in bound_bonds:
+                continue
+            a, b = bond.attrib["B"], bond.attrib["E"]
+            order = bond.get("Order", "1")
+            if order in SPECIAL_BOND_STYLES:
+                ambiguous.update((a, b))
+            else:
+                ordinary.append((a, b, float(order)))
+        incompatible = ambiguous | incompatible_hydrogen_sites(ordinary)
         for node, identity in self.label_hydrogens.items():
             native = node.attrib["id"]
             validate_native_label(
