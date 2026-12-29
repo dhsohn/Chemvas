@@ -346,21 +346,23 @@ def _place_row_captions(
     request: LayoutRequest,
     item_moves: dict[tuple[str, int], tuple[float, float]],
 ) -> float:
-    levels = max(len(block.captions) for block in blocks)
-    for level in range(levels):
-        captions = [
-            block.captions[level] for block in blocks if level < len(block.captions)
-        ]
-        ascent = max(c.baseline - c.bounds.top() for c in captions)
-        descent = max(c.bounds.bottom() - c.baseline for c in captions)
+    # Group by baseline in block order, visiting only occupied caption slots.
+    levels: list[list[tuple[float, _Caption]]] = []
+    for center, block in zip(centers, blocks, strict=True):
+        for level, caption in enumerate(block.captions):
+            if level == len(levels):
+                levels.append([])
+            levels[level].append((center, caption))
+
+    for entries in levels:
+        ascent = max(c.baseline - c.bounds.top() for _, c in entries)
+        descent = max(c.bounds.bottom() - c.baseline for _, c in entries)
         baseline = caption_top + ascent
-        for center, block in zip(centers, blocks, strict=True):
-            if level < len(block.captions):
-                caption = block.captions[level]
-                item_moves[("notes", caption.index)] = (
-                    center - caption.bounds.center().x(),
-                    baseline - caption.baseline,
-                )
+        for center, caption in entries:
+            item_moves[("notes", caption.index)] = (
+                center - caption.bounds.center().x(),
+                baseline - caption.baseline,
+            )
         caption_top = baseline + descent + request.line_gap
     return caption_top - request.line_gap
 
