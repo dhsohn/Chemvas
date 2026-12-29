@@ -361,12 +361,14 @@ def reflow_cdxml_captions(
     scene = validated_consumer_scene(
         producer, native, reference.font_mapping, reference.unrotated_text_sizes
     )
-    by_id: dict[str, ET.Element] = {}
+    # Scene validation already guarantees unique IDs. Only retain captions,
+    # since atom labels can outnumber them by orders of magnitude.
+    by_id: dict[str, ET.Element | None] = dict.fromkeys(
+        text.get("id", "") for caption in captions for text in caption.texts
+    )
     for element in native.iter("t"):
         identity = element.get("id")
-        if identity is not None:
-            if identity in by_id:
-                raise ValueError("CDXML consumer reference has duplicate IDs")
+        if identity is not None and identity in by_id:
             by_id[identity] = element
     selected = set(reference.note_indices)
     if not selected <= {c.note_index for c in captions}:
@@ -378,8 +380,8 @@ def reflow_cdxml_captions(
     for caption in captions:
         rects = []
         for source in caption.texts:
-            measured = by_id.get(source.get("id", ""))
-            if measured is None or measured.tag != "t":
+            measured = by_id[source.get("id", "")]
+            if measured is None:
                 raise ValueError("CDXML consumer reference is missing a caption")
             ink, anchored = _validate_text(source, measured)
             rects.append(ink)
