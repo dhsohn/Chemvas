@@ -273,29 +273,21 @@ def _entry_from_json(raw: object) -> DocEntry | None:
     )
 
 
+_MANIFEST_FIELDS = frozenset({"version", "pid", "clean_exit", "docs"})
+_FIELDS_BY_VERSION = {
+    SESSION_SCHEMA_VERSION: _MANIFEST_FIELDS,
+    _DEVELOPMENT_SESSION_SCHEMA_VERSION: _MANIFEST_FIELDS | {"process_identity"},
+}
+
+
 def manifest_from_json(data: object) -> SessionManifest | None:
-    if not isinstance(data, dict) or type(data.get("version")) is not int:
+    if not isinstance(data, dict):
         return None
     version = data.get("version")
-    if version == SESSION_SCHEMA_VERSION:
-        if set(data) != {"version", "pid", "clean_exit", "docs"}:
-            return None
-        process_identity = None
-    elif version == _DEVELOPMENT_SESSION_SCHEMA_VERSION:
-        if set(data) != {
-            "version",
-            "pid",
-            "process_identity",
-            "clean_exit",
-            "docs",
-        }:
-            return None
-        process_identity = data.get("process_identity")
-        if process_identity is not None and not is_valid_process_identity(
-            process_identity
-        ):
-            return None
-    else:
+    if type(version) is not int or data.keys() != _FIELDS_BY_VERSION.get(version):
+        return None
+    process_identity = data.get("process_identity")
+    if process_identity is not None and not is_valid_process_identity(process_identity):
         return None
     pid = data.get("pid")
     clean_exit = data.get("clean_exit")
