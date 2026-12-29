@@ -96,23 +96,36 @@ def _witnessed_exceptional_hydrogen_context(
     )
 
 
+_HYDROGEN_ATTRIBUTES = {
+    "id",
+    "p",
+    "Z",
+    "color",
+    "NodeType",
+    "Element",
+    "Charge",
+    "NumHydrogens",
+    "GenericNickname",
+    "AtomID",
+    "NeedsClean",
+    "Warning",
+}
+
+# These labels contain no attached H count. Even in a TS graph that causes
+# a valence warning, native zero records the unchanged label's meaning;
+# it does not authorize repairing that graph or guessing implicit H.
+_WITNESSED_LABELS = {
+    ("15", "0"): ("P", {5}),
+    ("8", "0"): ("O", {2}),
+    ("1", "0"): ("H", {1, 2}),
+    ("15", "1"): ("P+", {4, 5}),
+    ("8", "-1"): ("O-", {1, 2}),
+}
+
+
 def _native_hydrogen_default(scene: _Scene, node: ET.Element) -> str | None:
     """Recognize only the native-witnessed omission/explicit-count forms."""
-    allowed = {
-        "id",
-        "p",
-        "Z",
-        "color",
-        "NodeType",
-        "Element",
-        "Charge",
-        "NumHydrogens",
-        "GenericNickname",
-        "AtomID",
-        "NeedsClean",
-        "Warning",
-    }
-    if set(node.attrib) - allowed:
+    if not node.attrib.keys() <= _HYDROGEN_ATTRIBUTES:
         return None
     kind = node.get("NodeType", "Element")
     text = node.find("t")
@@ -124,23 +137,18 @@ def _native_hydrogen_default(scene: _Scene, node: ET.Element) -> str | None:
     if kind != "Element" or scene.parents[node].tag != "fragment":
         return None
     bonds = scene.incident_bonds(node)
-    if not bonds or any(b.get("Order", "1") not in {"1", "2"} for b in bonds):
+    if not bonds:
         return None
-    total = sum(int(b.get("Order", "1")) for b in bonds)
+    total = 0
+    for bond in bonds:
+        order = bond.get("Order", "1")
+        if order not in {"1", "2"}:
+            return None
+        total += int(order)
     element, charge = node.get("Element", "6"), node.get("Charge", "0")
     if element == "6" and charge == "0" and text is None and total in {1, 4}:
         return str(4 - total)
-    # These labels contain no attached H count. Even in a TS graph that causes
-    # a valence warning, native zero records the unchanged label's meaning;
-    # it does not authorize repairing that graph or guessing implicit H.
-    witnessed = {
-        ("15", "0"): ("P", {5}),
-        ("8", "0"): ("O", {2}),
-        ("1", "0"): ("H", {1, 2}),
-        ("15", "1"): ("P+", {4, 5}),
-        ("8", "-1"): ("O-", {1, 2}),
-    }
-    expected = witnessed.get((element, charge))
+    expected = _WITNESSED_LABELS.get((element, charge))
     exceptional = (element, charge, total) in {
         ("1", "0", 2),
         ("15", "1", 5),
