@@ -184,12 +184,10 @@ def orbital_state_dict_for(canvas, item) -> dict:
 
 
 def scene_item_state(item, *, mark_center_getter: MarkCenterGetter) -> dict:
-    if item is None:
-        return {}
-    data_method = getattr(item, "data", None)
-    if not callable(data_method):
-        return {}
-    kind = item.data(0)
+    return _scene_item_state(item, _item_kind(item), mark_center_getter)
+
+
+def _scene_item_state(item, kind: object, mark_center_getter: MarkCenterGetter) -> dict:
     if kind == "image" and isinstance(item, ImageItem):
         return item.image_state()
     if kind == "ring" and isinstance(item, RingFillItem):
@@ -209,22 +207,19 @@ def _item_kind(item) -> object:
 
 
 def scene_item_state_for(canvas, item) -> dict:
-    if item is not None:
-        if _item_kind(item) in ARROW_KINDS and isinstance(item, QGraphicsPathItem):
+    kind = _item_kind(item)
+    if isinstance(item, QGraphicsPathItem):
+        if kind in ARROW_KINDS:
             return arrow_state_dict_for(canvas, item)
-        if _item_kind(item) == "shape" and isinstance(item, QGraphicsPathItem):
+        if kind == "shape":
             return shape_state_dict_for(canvas, item)
-        if _item_kind(item) == "ts_bracket" and isinstance(item, QGraphicsPathItem):
+        if kind == "ts_bracket":
             return ts_bracket_state_dict_for(canvas, item)
-        state = scene_item_state(
-            item,
-            mark_center_getter=lambda mark_item: (
-                canvas.services.scene_decoration_build_service.mark_center(mark_item)
-            ),
-        )
-        if state:
-            return state
-    return {}
+    return _scene_item_state(
+        item,
+        kind,
+        lambda mark: canvas.services.scene_decoration_build_service.mark_center(mark),
+    )
 
 
 MarkCenterSetter = Callable[[Any, QPointF], None]
