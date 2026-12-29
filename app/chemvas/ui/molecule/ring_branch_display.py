@@ -744,7 +744,7 @@ class _RingBranchDisplaySolver:
     def _find_candidate_pivots(self) -> list[_CandidatePivot]:
         atoms = self.model.atoms
         candidates: list[_CandidatePivot] = []
-        adjacency = {u: [v for v, _ in edges] for u, edges in self._full_adj.items()}
+        adjacency: dict[int, list[int]] | None = None
         for pivot_id in sorted(self._ring_adj):
             bridge_edges = [
                 (nb, bid)
@@ -788,15 +788,28 @@ class _RingBranchDisplaySolver:
                 continue
 
             branches: list[_Branch] = []
-            for root_id, _bid, _, idx, rel in inward_specs:
-                group = frozenset(
-                    reachable_component_without_edge(
-                        root_id, adjacency, blocked_edge=(pivot_id, root_id)
+            for root_id, bid, _, idx, rel in inward_specs:
+                if len(self._full_adj[root_id]) == 1:
+                    if self._fixed_atom(root_id):
+                        break
+                    group = frozenset((root_id,))
+                    bonds = frozenset((bid,))
+                else:
+                    if adjacency is None:
+                        adjacency = {
+                            u: [v for v, _ in edges]
+                            for u, edges in self._full_adj.items()
+                        }
+                    group = frozenset(
+                        reachable_component_without_edge(
+                            root_id, adjacency, blocked_edge=(pivot_id, root_id)
+                        )
                     )
-                )
-                bonds = frozenset(edge for u in group for _, edge in self._full_adj[u])
-                if any(self._fixed_atom(aid) for aid in group):
-                    break
+                    if any(self._fixed_atom(aid) for aid in group):
+                        break
+                    bonds = frozenset(
+                        edge for u in group for _, edge in self._full_adj[u]
+                    )
                 branches.append(_Branch(root_id, group, bonds, idx, rel))
             if len(branches) != len(inward_specs):
                 continue
