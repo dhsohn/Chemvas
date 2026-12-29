@@ -47,6 +47,20 @@ def test_disjoint_ink_order_is_not_constrained_by_bounding_boxes(tail, head):
     validate_consumer_objects(a, b, {})
 
 
+@pytest.mark.parametrize("overlap,blocked", [(0.0, False), (5e-9, False), (2e-8, True)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_flat_cap_contact_requires_overlap_beyond_tolerance(overlap, blocked, reverse):
+    tail, head = "0 5 0", f"{5 + overlap} 5 0"
+    source = _scene(head, tail) if reverse else _scene(tail, head)
+    native = deepcopy(source)
+    native.find(".//arrow").set("Z", "0")
+    if blocked:
+        with pytest.raises(ValueError, match="paint order"):
+            validate_consumer_objects(source, native, {})
+    else:
+        validate_consumer_objects(source, native, {})
+
+
 def test_line_below_fill_cannot_be_brought_to_front():
     a = _scene()
     a.find(".//arrow").set("Z", "0")

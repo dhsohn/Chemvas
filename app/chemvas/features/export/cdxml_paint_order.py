@@ -13,6 +13,10 @@ if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
 
 
+_MIN_EDGE_LENGTH = 1e-12
+_OVERLAP_TOLERANCE = 1e-8
+
+
 def line_overlaps_filled_rectangle(
     arrow: ET.Element, rectangle: ET.Element, width: str
 ) -> bool:
@@ -35,7 +39,7 @@ def _stroke_polygon(
 ) -> list[tuple[float, float]] | None:
     """Flat-capped shaft used for arrow lines and centered bond strokes."""
     length = math.hypot(hx - tx, hy - ty)
-    if stroke <= 0 or length <= 1e-12:
+    if stroke <= 0 or length <= _MIN_EDGE_LENGTH:
         return None
     nx = -(hy - ty) * stroke / (2 * length)
     ny = (hx - tx) * stroke / (2 * length)
@@ -67,15 +71,21 @@ def polygon_overlaps_box(
         bounds = point_bounds(polygon)
         assert bounds is not None
     x_min, y_min, x_max, y_max = bounds
-    if bottom - top > 1e-12 and min(right, x_max) - max(left, x_min) <= 1e-8:
+    if (
+        bottom - top > _MIN_EDGE_LENGTH
+        and min(right, x_max) - max(left, x_min) <= _OVERLAP_TOLERANCE
+    ):
         return False
-    if right - left > 1e-12 and min(bottom, y_max) - max(top, y_min) <= 1e-8:
+    if (
+        right - left > _MIN_EDGE_LENGTH
+        and min(bottom, y_max) - max(top, y_min) <= _OVERLAP_TOLERANCE
+    ):
         return False
     for index, q in enumerate(polygon):
         p = polygon[index - 1]
         ax, ay = -(q[1] - p[1]), q[0] - p[0]
         size = math.hypot(ax, ay)
-        if size <= 1e-12:
+        if size <= _MIN_EDGE_LENGTH:
             continue
         ax, ay = ax / size, ay / size
         # The signs of the normal select opposite corners at the two
@@ -85,7 +95,10 @@ def polygon_overlaps_box(
         box_min = near_x * ax + near_y * ay
         box_max = far_x * ax + far_y * ay
         projections = [x * ax + y * ay for x, y in polygon]
-        if min(max(projections), box_max) - max(min(projections), box_min) <= 1e-8:
+        if (
+            min(max(projections), box_max) - max(min(projections), box_min)
+            <= _OVERLAP_TOLERANCE
+        ):
             return False
     return True
 
