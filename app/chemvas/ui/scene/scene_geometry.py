@@ -122,6 +122,14 @@ def _glyph_line_clip_t(
     )
 
 
+@dataclass(frozen=True)
+class _MarkSearch:
+    """Geometry shared by all fallback directions of a single placement."""
+
+    local_ink: QPainterPath
+    label_path: QPainterPath
+
+
 class SceneGeometry:
     """Read-only molecular geometry shared by editing and document rendering."""
 
@@ -358,23 +366,37 @@ class SceneGeometry:
     def mark_offset_from_click(
         self, atom_id: int, click_pos: QPointF, *, kind: str
     ) -> QPointF:
+        return self._mark_offset(atom_id, _xy(click_pos), kind)
+
+    def _mark_label_path(self, atom_id: int) -> QPainterPath:
+        label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
+        return (
+            label.export_scene_glyph_path()
+            if isinstance(label, AtomLabelItem)
+            else QPainterPath()
+        )
+
+    def _mark_offset(
+        self,
+        atom_id: int,
+        click: tuple[float, float],
+        kind: str,
+        search: _MarkSearch | None = None,
+    ) -> QPointF:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return QPointF(0.0, 0.0)
         offset = QPointF(
             *mark_click_offset(
                 (atom.x, atom.y),
-                _xy(click_pos),
+                click,
                 bond_length=self.context.renderer.style.bond_length_px,
                 target_distance=lambda dx, dy: self.mark_target_distance_for_atom(
                     atom_id, dx, dy, kind
                 ),
             )
         )
-        label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
-        if not isinstance(label, AtomLabelItem):
-            return offset
-        label_path = label.export_scene_glyph_path()
+        label_path = search.label_path if search else self._mark_label_path(atom_id)
         ink = label_path.boundingRect()
         if ink.isEmpty():
             return offset
@@ -382,7 +404,12 @@ class SceneGeometry:
             # Preserve compact spacing when the actual glyphs fit, even if
             # their rectangles overlap. The pick halo is not painted.
             center = QPointF(atom.x, atom.y) + offset
-            symbol = self.context.decorations.plain_mark_ink(kind).translated(center)
+            local_ink = (
+                search.local_ink
+                if search
+                else self.context.decorations.plain_mark_ink(kind)
+            )
+            symbol = local_ink.translated(center)
             if not symbol.intersects(label_path):
                 return offset
             shift = mark_clearance_shift(
@@ -441,8 +468,13 @@ class SceneGeometry:
                         return True
             return False
 
+        search = None
+
         def tuple_offset(x: float, y: float) -> tuple[float, float]:
-            return _xy(self.mark_offset_from_click(atom_id, QPointF(x, y), kind=kind))
+            nonlocal search
+            if search is None:
+                search = _MarkSearch(local_ink, self._mark_label_path(atom_id))
+            return _xy(self._mark_offset(atom_id, (x, y), kind, search))
 
         return QPointF(
             *shortcut_mark_offset(
