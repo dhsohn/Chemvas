@@ -816,7 +816,6 @@ def extend_native_source(
     result = dict(source)
     baseline = result["baseline"] = dict(source["baseline"])
     model = baseline["model"] = dict(baseline["model"])
-    model["bonds"] = list(model["bonds"])
     current = state["model"]
     data = payload["native_structure"]
     new_ids = {id_map[i] for i in data.get("native_atoms", id_map)}
@@ -824,27 +823,25 @@ def extend_native_source(
     additions = {
         int(k): dict(v) for k, v in current["atoms"].items() if int(k) in new_ids
     }
-    if new_ids.intersection(map(int, model["atoms"])):
-        raise ValueError("Cannot reuse existing native atom identities.")
-    bonds = [
-        dict(b) for b in current["bonds"] if b["a"] in new_ids and b["b"] in new_ids
-    ]
-    # Reuse native allocation, color tables, bond displays and component logic.
-    # Contracted nodes are populated only after the writer has wired their ports.
     model["atoms"] = {int(k): v for k, v in model["atoms"].items()}
-    staged = {**model, "atoms": dict(model["atoms"]), "bonds": list(model["bonds"])}
+    if not new_ids.isdisjoint(model["atoms"]):
+        raise ValueError("Cannot reuse existing native atom identities.")
+    model["bonds"] = [
+        *model["bonds"],
+        *(dict(b) for b in current["bonds"] if b["a"] in new_ids and b["b"] in new_ids),
+    ]
+    # Stage contracted nodes as carbon until the writer wires their ports.
+    # The writer compares this private model with the untouched source baseline.
     for key, atom in additions.items():
-        staged["atoms"][key] = (
+        model["atoms"][key] = (
             dict(atom, element="C", explicit_label=False)
             if key in definitions
             else atom
         )
-    staged["bonds"].extend(bonds)
-    staged["next_atom_id"] = max(current["next_atom_id"], model["next_atom_id"])
+    model["next_atom_id"] = max(current["next_atom_id"], model["next_atom_id"])
     writer = _NativeWriter(
         {
             **baseline,
-            "model": staged,
             "cdxml_source": {**source, "items": source["baseline_items"]},
         },
         None,
@@ -942,9 +939,8 @@ def extend_native_source(
                 *([None] * len(charges)),
             ],
         }
-    model["atoms"].update(additions)
-    model["bonds"].extend(bonds)
-    model["next_atom_id"] = max(current["next_atom_id"], model["next_atom_id"])
+    for key in definitions:
+        model["atoms"][key] = additions[key]
     result.update(
         xml=ET.tostring(writer.root, encoding="unicode"),
         atoms=writer.atom_native,
