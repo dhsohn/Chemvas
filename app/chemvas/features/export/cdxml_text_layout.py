@@ -17,7 +17,7 @@ from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
 from .cdxml_consumer_text import _text_content, paired_spans
 from .cdxml_consumer_validation import parse_consumer_xml, validate_consumer_objects
-from .cdxml_text_geometry import Rect, Sizes, TextGeometry, unrotated_sizes
+from .cdxml_text_geometry import Rect, Sizes, measured_text_box, unrotated_sizes
 
 MAX_CDXML_CONSUMER_BYTES = 64 * 1024 * 1024
 MIN_CDXML_TEXT_MARGIN_PT = 72.0 / 25.4
@@ -286,7 +286,7 @@ def _validate_text(source: ET.Element, measured: ET.Element) -> tuple[Rect, bool
         raise ValueError("CDXML consumer reference changed caption rotation")
     # Relate the measured box to the unrounded producer baseline.
     ink = _translated(
-        TextGeometry.measure(measured).box,
+        measured_text_box(measured),
         original[0] - baseline[0],
         original[1] - baseline[1],
     )

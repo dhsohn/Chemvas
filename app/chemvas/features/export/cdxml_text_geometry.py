@@ -39,6 +39,13 @@ def unrotated_sizes(raw: Any) -> Sizes:
     return result
 
 
+def measured_text_box(text: ET.Element) -> Rect:
+    left, top, right, bottom = numbers(text.get("BoundingBox", ""), 4)
+    if right <= left or bottom <= top:
+        raise ValueError("CDXML consumer text has an empty bounding box")
+    return left, top, right, bottom
+
+
 @dataclass(frozen=True)
 class TextGeometry:
     box: Rect
@@ -47,15 +54,11 @@ class TextGeometry:
 
     @classmethod
     def measure(cls, text: ET.Element) -> TextGeometry:
-        left, top, right, bottom = numbers(text.get("BoundingBox", ""), 4)
-        if right <= left or bottom <= top:
-            raise ValueError("CDXML consumer text has an empty bounding box")
+        box = measured_text_box(text)
         angle = math.radians(
             (int(text.get("RotationAngle", "0")) % (360 * 65536)) / 65536
         )
-        return cls(
-            (left, top, right, bottom), abs(math.cos(angle)), abs(math.sin(angle))
-        )
+        return cls(box, abs(math.cos(angle)), abs(math.sin(angle)))
 
     def baseline_width(self, size: tuple[float, float] | None = None) -> float:
         left, top, right, bottom = self.box
