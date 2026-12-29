@@ -3,13 +3,17 @@
 from __future__ import annotations
 
 import math
-import re
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.domain.atom_aliases import (
     AMBIGUOUS_ELEMENT_LABELS,
     ATOM_ALIAS_DEFINITIONS,
+)
+from chemvas.domain.document.cdxml_labels import (
+    NEUTRAL_HYDROGEN_LABELS,
+    native_generic_nickname,
+    native_hydrogen_count,
 )
 from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
@@ -50,10 +54,6 @@ if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
 _REFERENCE_ATTRIBUTES = frozenset(REFERENCE_KEYS)
-_GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
-NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
-
-
 NATIVE_BOND_DISPLAYS = {
     "single": "Solid",
     "double": "Solid",
@@ -194,20 +194,6 @@ def explicit_ambiguous_number(node: ET.Element, symbol: str) -> int | None:
     ):
         raise ValueError("Native atom conflicts with its element label.")
     return number
-
-
-def native_generic_nickname(symbol: str) -> str | None:
-    """Return the native generic identity shared by writing and copy validation."""
-    if not _GENERIC_NICKNAME.fullmatch(symbol):
-        return None
-    return "R" if symbol.startswith("R") else symbol
-
-
-def native_hydrogen_count(value: str) -> int:
-    """Decode a native NumHydrogens token without accepting signs or fractions."""
-    if not value.isascii() or not value.isdecimal() or len(value) > 3:
-        raise ValueError("Invalid native NumHydrogens.")
-    return int(value)
 
 
 def validate_native_label(

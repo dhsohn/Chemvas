@@ -12,6 +12,7 @@ from chemvas.domain.atom_aliases import (
 )
 from chemvas.domain.elements import ATOMIC_NUMBERS
 
+from .cdxml_labels import NEUTRAL_HYDROGEN_LABELS, native_generic_nickname
 from .cdxml_source import native_bond_key
 from .cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
@@ -304,13 +305,13 @@ def validate_clipboard_structure(payload: Any) -> None:
         for i in labels:
             _require(type(i) is int and str(i) in atoms and str(i) not in definitions)
             symbol = atoms[str(i)]["element"]
-            if symbol in ("OH", "NH2"):
+            if symbol in NEUTRAL_HYDROGEN_LABELS:
                 attrs = data.get("atom_attributes", {})
                 _require(isinstance(attrs, dict))
                 record = attrs.get(str(i), {})
                 _require(isinstance(record, dict) and "NumHydrogens" not in record)
             else:
-                _require(re.fullmatch(r"R[0-9]*|X|A|Q", symbol) is not None)
+                _require(native_generic_nickname(symbol) is not None)
         _require(len(set(labels)) == len(labels))
     degree: Counter[int] = Counter()
     bonds = {}
@@ -364,7 +365,7 @@ def validate_clipboard_structure(payload: Any) -> None:
                     key not in definitions
                     and symbol not in ATOM_ALIAS_DEFINITIONS
                     and (
-                        symbol in ("OH", "NH2")
+                        symbol in NEUTRAL_HYDROGEN_LABELS
                         or (
                             symbol in ATOMIC_NUMBERS
                             and (

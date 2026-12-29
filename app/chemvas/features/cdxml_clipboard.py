@@ -7,6 +7,11 @@ from dataclasses import dataclass
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
+from chemvas.domain.document.cdxml_labels import (
+    NEUTRAL_HYDROGEN_LABELS,
+    native_generic_nickname,
+    native_hydrogen_count,
+)
 from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
@@ -46,13 +51,10 @@ from chemvas.features.cdxml_native_transfer_policy import (
     transferable_label,
 )
 from chemvas.features.cdxml_native_writer import (
-    NEUTRAL_HYDROGEN_LABELS,
     HydrogenLabelBonds,
     _NativeWriter,
     explicit_ambiguous_number,
     native_element_identity,
-    native_generic_nickname,
-    native_hydrogen_count,
     validate_native_label,
 )
 from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES, PreservingImporter

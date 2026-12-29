@@ -11,12 +11,12 @@ native writer cannot serialize a form are applied when ``for_write`` is set.
 
 from __future__ import annotations
 
-import re
 from collections.abc import Mapping
 from dataclasses import dataclass
 from itertools import repeat
 from typing import TYPE_CHECKING, Any
 
+from .cdxml_labels import native_generic_nickname
 from .cdxml_source import native_objects_with_ids
 from .cdxml_stereo_descriptors import has_native_radical
 from .marks import CHARGE_MARK_POLARITY
@@ -35,7 +35,6 @@ MARK_SYMBOLS = {
 _SYMBOL_CHARGES = {
     symbol: CHARGE_MARK_POLARITY[kind] for kind, symbol in MARK_SYMBOLS.items()
 }
-_GENERIC = re.compile(r"R[0-9]*|X|A|Q")
 
 
 @dataclass(frozen=True)
@@ -119,7 +118,7 @@ def charge_edit_plan(
             raise ValueError(
                 f"Chemvas atom {key} has several new charge marks; a native save supports one per atom."
             )
-        elif charge and _GENERIC.fullmatch(atoms[key]["element"]):
+        elif charge and native_generic_nickname(atoms[key]["element"]):
             # Checked on the current label: a native atom may have been renamed.
             raise ValueError(
                 "Charge marks on generic atoms are unsupported; the file was not replaced."

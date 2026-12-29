@@ -2,11 +2,11 @@
 
 from __future__ import annotations
 
-import re
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
 from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS
+from chemvas.domain.document.cdxml_labels import native_generic_nickname
 from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
 from chemvas.features.cdxml_native_transfer_policy import (
@@ -21,7 +21,6 @@ if TYPE_CHECKING:
 
     from chemvas.features.cdxml_live_membership import LiveNativeMembership
 
-_GENERIC = re.compile(r"R[0-9]*|X|A|Q")
 _KIND_BY_SYMBOL = {symbol: kind for kind, symbol in MARK_SYMBOLS.items()}
 _SYMBOL_CHARGE = {
     symbol: CHARGE_MARK_POLARITY[kind] for kind, symbol in MARK_SYMBOLS.items()
@@ -169,7 +168,7 @@ def _refuse_unplain_node(node: ET.Element, element: str, atom_id: int) -> None:
         node.get("NodeType", "Element") != "Element"
         or node.find("fragment") is not None
         or node.find(".//n") is not None
-        or _GENERIC.fullmatch(element)
+        or native_generic_nickname(element)
     ):
         _refuse(
             element,
