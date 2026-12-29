@@ -263,13 +263,14 @@ class _Scene:
             result[key] = item
         return result
 
-    def style_spans(self, text: ET.Element) -> list[tuple[int, RunStyle]]:
+    def style_spans(self, runs: list[ET.Element]) -> list[tuple[int, RunStyle]]:
         """Validate every run, retaining exclusive end offsets for nonempty runs."""
         result: list[tuple[int, RunStyle]] = []
         end = 0
-        for run in text.findall("s"):
+        for run in runs:
             identity = run.get("font", "")
-            if identity not in self.fonts:
+            font = self.fonts.get(identity)
+            if font is None:
                 raise ValueError("CDXML consumer reference has an undefined font ID")
             size = self.scalar(run.get("size", ""))
             if size <= 0:
@@ -278,7 +279,7 @@ class _Scene:
                 face = int(run.get("face", "0"))
             except ValueError as exc:
                 raise ValueError("CDXML consumer text face is invalid") from exc
-            style = (self.fonts[identity], size, face, self.color(run))
+            style = (font, size, face, self.color(run))
             if run.text:
                 end += len(run.text)
                 result.append((end, style))

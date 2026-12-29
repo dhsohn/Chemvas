@@ -15,7 +15,7 @@ if TYPE_CHECKING:
 
 from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
-from .cdxml_consumer_text import _text_content, paired_spans
+from .cdxml_consumer_text import paired_spans, text_runs
 from .cdxml_consumer_validation import parse_consumer_xml, validated_consumer_scene
 from .cdxml_text_geometry import Rect, Sizes, measured_text_box, unrotated_sizes
 
@@ -247,10 +247,10 @@ def _commit_caption_positions(
 type _CaptionStyle = tuple[float, str]
 
 
-def _style_spans(text: ET.Element) -> list[tuple[int, _CaptionStyle]]:
+def _style_spans(runs: list[ET.Element]) -> list[tuple[int, _CaptionStyle]]:
     styles: list[tuple[int, _CaptionStyle]] = []
     end = 0
-    for run in text.findall("s"):
+    for run in runs:
         size = numbers(run.get("size", ""), 1)[0]
         if size <= 0:
             raise ValueError("CDXML consumer font size must be positive")
@@ -262,11 +262,13 @@ def _style_spans(text: ET.Element) -> list[tuple[int, _CaptionStyle]]:
 
 def _validate_text(source: ET.Element, measured: ET.Element) -> tuple[Rect, bool]:
     """Return the translated ink box and whether it meets the source anchor."""
-    if _text_content(source) != _text_content(measured):
+    before, left = text_runs(source)
+    after, right = text_runs(measured)
+    if before != after:
         raise ValueError("CDXML consumer reference changed caption text")
     if "LineStarts" in measured.attrib:
         raise ValueError("CDXML consumer reference rewrapped a caption line")
-    source_styles, measured_styles = _style_spans(source), _style_spans(measured)
+    source_styles, measured_styles = _style_spans(left), _style_spans(right)
     if any(
         abs(sa - sb) > 0.051 or fa != fb
         for _, (sa, fa), (sb, fb) in paired_spans(source_styles, measured_styles)
