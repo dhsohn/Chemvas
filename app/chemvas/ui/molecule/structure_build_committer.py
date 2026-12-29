@@ -381,31 +381,22 @@ class StructureBuildCommitter:
             return resolved
         inverted = [1 if order == 2 else 2 for order in resolved]
         sums, existing = self._ring_bond_context(atom_ids)
-        valid_candidates = []
-        for index, candidate in enumerate((resolved, inverted)):
+        best = resolved
+        best_rank: tuple[bool, int] | None = None
+        for candidate in (resolved, inverted):
             count = self._projected_ring_double_bond_count(
                 atom_ids, candidate, sums, existing
             )
-            if count is not None:
-                valid_candidates.append((count, index, candidate))
-        exact_benzene_candidates = [
-            candidate for candidate in valid_candidates if candidate[0] == 3
-        ]
-        if exact_benzene_candidates:
-            return min(exact_benzene_candidates, key=lambda candidate: candidate[1])[2]
-        under_benzene_candidates = [
-            candidate for candidate in valid_candidates if candidate[0] < 3
-        ]
-        if under_benzene_candidates:
-            return max(
-                under_benzene_candidates,
-                key=lambda candidate: (candidate[0], -candidate[1]),
-            )[2]
-        if valid_candidates:
-            return min(
-                valid_candidates, key=lambda candidate: (candidate[0], candidate[1])
-            )[2]
-        return resolved
+            if count is None:
+                continue
+            if count == 3:
+                return candidate
+            # Prefer fewer than three double bonds to an excess, then the
+            # closest count. Keep the original orientation on ties.
+            rank = (count > 3, abs(count - 3))
+            if best_rank is None or rank < best_rank:
+                best, best_rank = candidate, rank
+        return best
 
     @staticmethod
     def _is_alternating_single_double_pattern(bond_orders: list[int]) -> bool:
