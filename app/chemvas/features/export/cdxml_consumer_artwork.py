@@ -187,18 +187,22 @@ def _curve_coordinates(raw: str) -> tuple[float, ...]:
     return number_fields(fields)
 
 
+_GRAPHIC_DEFAULTS = {
+    "GraphicType": "",
+    "LineType": "Solid",
+    "RectangleType": "Plain",
+    "OvalType": "Circle",
+    "ArrowType": "NoHead",
+}
+_EMBEDDED_SEPARATE = frozenset({"id", "color", "bgcolor"})
+_CURVE_SEPARATE = _EMBEDDED_SEPARATE | {"CurvePoints", "LineWidth"}
+
+
 def validate_artwork(
     source: _Scene, x: ET.Element, measured: _Scene, y: ET.Element
 ) -> None:
     if x.tag == "graphic":
-        defaults = {
-            "GraphicType": "",
-            "LineType": "Solid",
-            "RectangleType": "Plain",
-            "OvalType": "Circle",
-            "ArrowType": "NoHead",
-        }
-        if any(x.get(k, d) != y.get(k, d) for k, d in defaults.items()):
+        if any(x.get(k, d) != y.get(k, d) for k, d in _GRAPHIC_DEFAULTS.items()):
             raise ValueError(
                 "CDXML consumer reference changed graphic semantics or topology"
             )
@@ -217,9 +221,9 @@ def validate_artwork(
 
     # No native rewrite is established for opaque embedded data. Require
     # matching payload and attributes, allowing palette index remapping.
-    separate = {"id", "color", "bgcolor"}
+    separate = _EMBEDDED_SEPARATE
     if x.tag == "curve":
-        separate.update({"CurvePoints", "LineWidth"})
+        separate = _CURVE_SEPARATE
         raw = x.get("CurvePoints", "")
         original = _curve_coordinates(raw)
         measured_points = y.get("CurvePoints", "")
