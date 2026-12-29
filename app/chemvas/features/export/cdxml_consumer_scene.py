@@ -235,8 +235,8 @@ class _Scene:
             return ("CDXML",)
         if item.tag == "page":
             return ("page",)
-        parent = self.parents[item]
-        if item.tag == "fragment" and parent.tag == "n":
+        if item.tag == "fragment" and self.parents[item].tag == "n":
+            parent = self.parents[item]
             if len(parent.findall("fragment")) != 1:
                 raise ValueError("CDXML reference has ambiguous fragment ownership")
             # Native SaveAs renumbers a node's definition fragment, retaining
@@ -244,8 +244,11 @@ class _Scene:
             return (*self.path(parent), "fragment[0]")
         # ChemDraw drops IDs on atom-label text and attached object tags.
         # Anchor their full relative paths at the owning persistent object.
-        if item.tag not in {"t", "objecttag"} and item.get("id"):
-            return (item.tag, item.attrib["id"])
+        if item.tag not in {"t", "objecttag"}:
+            identity = item.get("id")
+            if identity:
+                return (item.tag, identity)
+        parent = self.parents[item]
         # Only anonymous or owner-relative paths need sibling positions.
         # Index matching siblings together on the first such lookup.
         if item not in self._sibling_indices:
