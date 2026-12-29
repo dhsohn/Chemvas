@@ -247,6 +247,21 @@ def _pid_alive_posix(pid: int) -> bool:
     return True
 
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _windows_process_api():  # pragma: no cover - Windows-only
+    """Configure the common handle operations for read-only process queries."""
+    from ctypes import wintypes
+
+    kernel32 = vars(ctypes)["windll"].kernel32
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
 def _pid_alive_windows(pid: int) -> bool:  # pragma: no cover - Windows-only
     # CRITICAL: os.kill(pid, 0) on Windows is not a probe — it routes to
     # TerminateProcess and would kill the target. Query existence via
@@ -257,18 +272,12 @@ def _pid_alive_windows(pid: int) -> bool:  # pragma: no cover - Windows-only
     if pid > _MAX_PID:
         return True
 
-    import ctypes
     from ctypes import wintypes
 
-    kernel32 = vars(ctypes)["windll"].kernel32
-    process_query_limited_information = 0x1000
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32 = _windows_process_api()
     kernel32.GetLastError.argtypes = []
     kernel32.GetLastError.restype = wintypes.DWORD
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         # ERROR_INVALID_PARAMETER is how OpenProcess reports a nonexistent PID.
         # Access denied and every other uncertain failure must remain "alive" so
@@ -401,15 +410,9 @@ def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
     if not _valid_pid(pid):
         return None
 
-    import ctypes
     from ctypes import wintypes
 
-    kernel32 = vars(ctypes)["windll"].kernel32
-    process_query_limited_information = 0x1000
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32 = _windows_process_api()
     kernel32.GetProcessTimes.argtypes = [
         wintypes.HANDLE,
         ctypes.POINTER(wintypes.FILETIME),
@@ -418,7 +421,7 @@ def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
         ctypes.POINTER(wintypes.FILETIME),
     ]
     kernel32.GetProcessTimes.restype = wintypes.BOOL
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return None
     creation = wintypes.FILETIME()
