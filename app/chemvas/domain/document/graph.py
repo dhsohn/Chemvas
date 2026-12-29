@@ -2,13 +2,12 @@ from __future__ import annotations
 
 import math
 import statistics
-from collections import Counter
 from typing import TYPE_CHECKING
 
 from .state_values import bond_pair_key
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable
+    from collections.abc import Collection, Iterable
 
     from .model import MoleculeModel
 
@@ -81,6 +80,20 @@ def connected_atom_components(
     return tuple(tuple(group) for group in groups.values())
 
 
+def _bond_components(
+    pairs: Collection[tuple[int, int]],
+) -> Iterable[list[tuple[int, int]]]:
+    """Group edges by connectivity without sorting or including isolated atoms."""
+    parents = {atom_id: atom_id for pair in pairs for atom_id in pair}
+    for a, b in pairs:
+        _join_atoms(parents, a, b)
+    groups: dict[int, list[tuple[int, int]]] = {}
+    for pair in pairs:
+        root = _find_root(parents, pair[0])
+        groups.setdefault(root, []).append(pair)
+    return groups.values()
+
+
 def uneven_bond_lengths(
     model: MoleculeModel, *, exempt_atoms: Iterable[int] = ()
 ) -> list[tuple[int, int, float, float]]:
@@ -105,29 +118,23 @@ def uneven_bond_lengths(
             lengths[bond_pair_key(bond.a, bond.b)] = length
     if len(lengths) < UNEVEN_MIN_BONDS:
         return []
-    judged = _acyclic_or_small_ring_bonds(list(lengths))
     exempt = set(exempt_atoms)
-    components = connected_atom_components(
-        {atom_id for pair in lengths for atom_id in pair}, lengths
-    )
-    component_of = {
-        atom_id: index
-        for index, component in enumerate(components)
-        for atom_id in component
-    }
-    grouped: list[list[tuple[int, int]]] = [[] for _ in components]
-    for pair in lengths:
-        grouped[component_of[pair[0]]].append(pair)
     found = []
-    for component, pairs in zip(components, grouped, strict=True):
-        if len(pairs) < UNEVEN_MIN_BONDS or exempt.intersection(component):
+    for pairs in _bond_components(lengths):
+        if len(pairs) < UNEVEN_MIN_BONDS:
+            continue
+        if exempt and any(a in exempt or b in exempt for a, b in pairs):
             continue
         median = statistics.median(lengths[pair] for pair in pairs)
+        # Ring topology matters only if a length falls outside the tolerance.
+        judged = None
         for pair in pairs:
             ratio = lengths[pair] / median
-            if pair in judged and not (
-                UNEVEN_SHORT_RATIO <= ratio <= UNEVEN_LONG_RATIO
-            ):
+            if UNEVEN_SHORT_RATIO <= ratio <= UNEVEN_LONG_RATIO:
+                continue
+            if judged is None:
+                judged = _acyclic_or_small_ring_bonds(pairs)
+            if pair in judged:
                 found.append((pair[0], pair[1], ratio, median))
     return sorted(found)
 
@@ -179,17 +186,11 @@ def _acyclic_or_small_ring_bonds(
     # has as many edges as atoms within one such system.
     judged = {pairs[index] for index in bridges}
     ring_edges = [pair for index, pair in enumerate(pairs) if index not in bridges]
-    parents = {atom_id: atom_id for pair in ring_edges for atom_id in pair}
-    for a, b in ring_edges:
-        _join_atoms(parents, a, b)
-
-    atom_counts = Counter(_find_root(parents, atom_id) for atom_id in parents)
-    systems: dict[int, list[tuple[int, int]]] = {}
-    for pair in ring_edges:
-        root = _find_root(parents, pair[0])
-        systems.setdefault(root, []).append(pair)
-    for root, edges in systems.items():
-        if len(edges) == atom_counts[root] <= _JUDGED_RING_ATOMS:
+    for edges in _bond_components(ring_edges):
+        if len(edges) > _JUDGED_RING_ATOMS:
+            continue
+        atoms = {atom_id for pair in edges for atom_id in pair}
+        if len(edges) == len(atoms):
             judged.update(edges)
     return judged
 

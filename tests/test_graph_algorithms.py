@@ -1,7 +1,8 @@
 from itertools import combinations
 from types import SimpleNamespace
 
-from chemvas.domain.document import connected_atom_components
+from chemvas.domain.document import Atom, Bond, MoleculeModel, connected_atom_components
+from chemvas.domain.document.graph import uneven_bond_lengths
 from chemvas.features.graph import (
     adjacency_for_bonds,
     connected_components_for_nodes,
@@ -201,9 +202,6 @@ def test_adjacency_for_bonds_and_reachable_from_ignore_empty_bond_slots() -> Non
 
 
 def test_length_check_distinguishes_ring_systems_on_opposite_sides_of_a_bridge():
-    from chemvas.domain.document import Atom, Bond, MoleculeModel
-    from chemvas.domain.document.graph import uneven_bond_lengths
-
     # Both squares have one displaced corner. A diagonal makes only the first
     # one a fused system. The long connecting edge is itself a bridge.
     atoms = {
@@ -222,3 +220,16 @@ def test_length_check_distinguishes_ring_systems_on_opposite_sides_of_a_bridge()
         (4, 7),
         (6, 7),
     ]
+
+
+def test_length_check_uses_each_components_scale_and_exempts_the_whole_component():
+    atoms = {}
+    bonds = []
+    for start, scale in ((20, 10.0), (0, 1.0)):
+        for i, x in enumerate((0, 1, 2, 3, 4, 7)):
+            atoms[start + i] = Atom("C", x * scale, start)
+        bonds.extend(Bond(start + i, start + i + 1) for i in range(5))
+    model = MoleculeModel(atoms=atoms, bonds=bonds)
+
+    assert uneven_bond_lengths(model) == [(4, 5, 3.0, 1.0), (24, 25, 3.0, 10.0)]
+    assert uneven_bond_lengths(model, exempt_atoms=iter([0])) == [(24, 25, 3.0, 10.0)]
