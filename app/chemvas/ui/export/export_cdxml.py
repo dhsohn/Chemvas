@@ -1742,7 +1742,6 @@ def _check_fragment_interleaving(
     scene_pos = {id(item): rank for rank, item in enumerate(scene_order)}
     item_ranges: dict[tuple[str, int], tuple[int, int]] = {}
     frag_items: dict[int, list[QGraphicsItem]] = {}
-    atom_ranks: dict[int, int] = {}
     # Preserve topmost-first fragment checks and the lowest rank per atom.
     for item in reversed(scene_order):
         role = item.data(0)
@@ -1757,7 +1756,6 @@ def _check_fragment_interleaving(
         previous = item_ranges.get(item_key)
         item_ranges[item_key] = (rank, rank if previous is None else previous[1])
         if role == "atom":
-            atom_ranks[key] = rank
             if key in atom_to_comp:
                 frag_items.setdefault(atom_to_comp[key], []).append(item)
         elif key not in documentary_bond_ids and 0 <= key < len(model.bonds):
@@ -1766,7 +1764,7 @@ def _check_fragment_interleaving(
                 frag_items.setdefault(atom_to_comp[bond.a], []).append(item)
 
     anchor_ranks = {
-        index: max(atom_ranks.get(aid, 0) for aid in component)
+        index: max(item_ranges.get(("atom", aid), (0, 0))[0] for aid in component)
         for index, component in enumerate(layout.components)
     }
     order = _FragmentPaintOrder(scene_pos, item_ranges, anchor_ranks)
@@ -1951,7 +1949,7 @@ def _collect_documentary_contact_z_elements(
     context: SceneRenderContext,
     model: MoleculeModel,
     contact_by_bond: Mapping[int, CdxmlDocumentaryContact],
-    scene_rank: dict[int, int],
+    order: _FragmentPaintOrder,
     ids: _IdAllocator,
     colors: _ColorTable,
     scale: float,
@@ -1977,7 +1975,7 @@ def _collect_documentary_contact_z_elements(
             line_width_scaled,
             bond_color_hex,
         )
-        z_elements.append((_bond_scene_rank(context, bond_id, scene_rank), graphic))
+        z_elements.append((_bond_scene_rank(context, bond_id, order), graphic))
     return z_elements
 
 
@@ -2128,22 +2126,18 @@ def _bond_pairs_for_export(
 def _bond_scene_rank(
     context: SceneRenderContext,
     bond_id: int,
-    scene_rank: dict[int, int],
+    order: _FragmentPaintOrder,
 ) -> int:
-    ranks = [
-        scene_rank.get(id(item), 0)
-        for item in context.state.bond_graphics_state.bond_items.get(bond_id) or []
-    ]
-    if ranks:
-        return max(ranks)
+    items = context.state.bond_graphics_state.bond_items.get(bond_id)
+    if items:
+        return max(order.scene_rank.get(id(item), 0) for item in items)
     bond = context.model.bonds[bond_id]
     assert bond is not None
-    atom_ranks = []
-    for atom_id in (bond.a, bond.b):
-        for item in context.scene.items():
-            if item.data(0) == "atom" and item.data(1) == atom_id:
-                atom_ranks.append(scene_rank.get(id(item), 0))
-    return max(atom_ranks) if atom_ranks else 0
+    # Without bond graphics, use the topmost item of either endpoint.
+    return max(
+        order.item_ranges.get(("atom", atom_id), (0, 0))[1]
+        for atom_id in (bond.a, bond.b)
+    )
 
 
 def _emit_documentary_contact_line(
@@ -2698,7 +2692,7 @@ def serialize_cdxml(
             context,
             model,
             export_layout.contact_by_bond,
-            scene_rank,
+            order,
             ids,
             colors,
             s,
