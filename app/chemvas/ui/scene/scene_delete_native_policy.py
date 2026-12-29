@@ -27,10 +27,7 @@ from chemvas.features.cdxml_reference_policy import STRUCTURE_REFERENCE_KEYS
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.molecule.atom_label_access import atom_has_visible_label_for
-from chemvas.ui.scene.scene_delete_plan import (
-    DeleteSelectionBuckets,
-    build_delete_selection_plan,
-)
+from chemvas.ui.scene.scene_delete_plan import structure_removal_ids
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -111,15 +108,15 @@ def _native_source(canvas) -> Mapping[str, object] | None:
 def _planned_removal(
     canvas, atom_ids: set[int], bond_ids: set[int]
 ) -> tuple[set[int], set[int]]:
-    plan = build_delete_selection_plan(
-        DeleteSelectionBuckets(atom_ids=set(atom_ids), bond_ids=set(bond_ids)),
+    marks = mark_registry_for(canvas).by_atom
+    return structure_removal_ids(
+        atom_ids,
+        bond_ids,
         bonds=canvas.model.bonds,
-        marks_by_atom=mark_registry_for(canvas).by_atom,
-        atom_has_visible_label=lambda atom_id: atom_has_visible_label_for(
-            canvas, atom_id
+        keeps_visible=lambda atom_id: (
+            atom_has_visible_label_for(canvas, atom_id) or bool(marks.get(atom_id))
         ),
     )
-    return set(plan.atom_ids), set(plan.bond_ids_to_remove)
 
 
 def _broken_labels(
