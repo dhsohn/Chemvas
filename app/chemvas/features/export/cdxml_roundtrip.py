@@ -6,6 +6,7 @@ import hashlib
 import re
 import xml.etree.ElementTree as ET
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
 from typing import Any
 from xml.parsers import expat
 
@@ -106,16 +107,19 @@ def _source_palette(root: ET.Element) -> list[RGB]:
     return result
 
 
+@lru_cache(maxsize=256)
+def _nearest_stable_channel(channel: int) -> int:
+    """Prefer the higher stable channel when two values are equally close."""
+    return min(_STABLE_CHANNELS, key=lambda value: (abs(value - channel), -value))
+
+
 def _palette_analysis(colors: list[RGB]) -> list[dict[str, Any]]:
     rows = []
     for index, rgb in enumerate(colors, 2):
         native = tuple(
             int((Decimal(n) / 255).quantize(_FOUR_PLACES) * 255) for n in rgb
         )
-        stable = tuple(
-            min(_STABLE_CHANNELS, key=lambda value: (abs(value - n), -value))
-            for n in rgb
-        )
+        stable = [_nearest_stable_channel(n) for n in rgb]
         rows.append(
             {
                 "index": index,
@@ -124,7 +128,7 @@ def _palette_analysis(colors: list[RGB]) -> list[dict[str, Any]]:
                 "modeled_native_delta": [
                     b - a for a, b in zip(rgb, native, strict=True)
                 ],
-                "nearest_stable_rgb8": list(stable),
+                "nearest_stable_rgb8": stable,
                 "nearest_stable_delta": [
                     b - a for a, b in zip(rgb, stable, strict=True)
                 ],
