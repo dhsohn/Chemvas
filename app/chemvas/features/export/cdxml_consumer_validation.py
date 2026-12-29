@@ -129,6 +129,17 @@ def validate_consumer_objects(
     sizes: Sizes | None = None,
 ) -> None:
     """Reject changed graph, object geometry and every text, including no-ID labels."""
+    validated_consumer_scene(source, measured, font_map, sizes)
+
+
+def validated_consumer_scene(
+    source: ET.Element,
+    measured: ET.Element,
+    font_map: dict[str, str],
+    sizes: Sizes | None = None,
+) -> _Scene:
+    """Keep the read-only measured scene available for subsequent clearance checks."""
     a, b = _Scene(source), _Scene(measured)
     _validate_objects(a, b, layout=True)
     _validate_all_text(a, b, font_map, sizes)
+    return b

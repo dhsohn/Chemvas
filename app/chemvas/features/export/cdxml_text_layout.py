@@ -16,7 +16,7 @@ if TYPE_CHECKING:
 from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
 from .cdxml_consumer_text import _text_content, paired_spans
-from .cdxml_consumer_validation import parse_consumer_xml, validate_consumer_objects
+from .cdxml_consumer_validation import parse_consumer_xml, validated_consumer_scene
 from .cdxml_text_geometry import Rect, Sizes, measured_text_box, unrotated_sizes
 
 MAX_CDXML_CONSUMER_BYTES = 64 * 1024 * 1024
@@ -358,7 +358,7 @@ def reflow_cdxml_captions(
         != reference.consumer_environment["creation_program"]
     ):
         raise ValueError("CDXML layout reference changed consumer environment")
-    validate_consumer_objects(
+    scene = validated_consumer_scene(
         producer, native, reference.font_mapping, reference.unrotated_text_sizes
     )
     by_id: dict[str, ET.Element] = {}
@@ -434,5 +434,5 @@ def reflow_cdxml_captions(
             or box[3] > layout_height - _PLACEMENT_MARGIN + 1e-9
         ):
             raise ValueError("CDXML caption reflow cannot fit the fixed page")
-    require_clear_translation(native, inks, offsets)
+    require_clear_translation(scene, inks, offsets)
     _commit_caption_positions(captions, offsets, selected, layout_width, layout_height)

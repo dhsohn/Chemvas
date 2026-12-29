@@ -329,12 +329,15 @@ def _molecular_bonds(
 
 
 def require_clear_translation(
-    root: ET.Element, inks: dict[int, list[Rect]], offsets: dict[int, list[float]]
+    root: ET.Element | _Scene,
+    inks: dict[int, list[Rect]],
+    offsets: dict[int, list[float]],
 ) -> None:
     """Compare each measured line independently, including pre-existing contacts."""
     if not any(dx or dy for dx, dy in offsets.values()):
         return
-    obstacles = list(_obstacles(_Scene(root)))
+    scene = root if isinstance(root, _Scene) else _Scene(root)
+    obstacles = list(_obstacles(scene))
     for index, (dx, dy) in offsets.items():
         if not (dx or dy):
             continue
