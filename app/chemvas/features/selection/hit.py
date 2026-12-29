@@ -253,16 +253,31 @@ def _segment_distance(
     return math.hypot(px - cx, py - cy)
 
 
+def _pick_bounds(
+    x: float, y: float, max_dist: float, cell_size: float
+) -> tuple[int, int, int, int]:
+    radius = math.ceil(max_dist / cell_size)
+    ix, iy = math.floor(x / cell_size), math.floor(y / cell_size)
+    return ix - radius, iy - radius, ix + radius, iy + radius
+
+
+def _grid_candidates(grid: Any, bounds: tuple[int, int, int, int]) -> Iterable[int]:
+    left, top, right, bottom = bounds
+    return (
+        item_id
+        for cx in range(left, right + 1)
+        for cy in range(top, bottom + 1)
+        for item_id in grid.get((cx, cy), ())
+    )
+
+
 def bond_pick_candidates(
     model: Any, x: float, y: float, max_dist: float, cell_size: float
 ) -> Iterable[int]:
     """Keep native grid traversal order, including equal-distance bond ties."""
-    radius = math.ceil(max_dist / cell_size)
-    ix, iy = math.floor(x / cell_size), math.floor(y / cell_size)
-    grid = build_bond_grid(
-        model, cell_size, bounds=(ix - radius, iy - radius, ix + radius, iy + radius)
-    )
-    return bond_grid_candidates(grid, x, y, max_dist, cell_size)
+    bounds = _pick_bounds(x, y, max_dist, cell_size)
+    grid = build_bond_grid(model, cell_size, bounds=bounds)
+    return _grid_candidates(grid, bounds)
 
 
 def build_bond_grid(
@@ -296,14 +311,7 @@ def build_bond_grid(
 def bond_grid_candidates(
     grid: Any, x: float, y: float, max_dist: float, cell_size: float
 ) -> Iterable[int]:
-    radius = math.ceil(max_dist / cell_size)
-    ix, iy = math.floor(x / cell_size), math.floor(y / cell_size)
-    return (
-        bond_id
-        for cx in range(ix - radius, ix + radius + 1)
-        for cy in range(iy - radius, iy + radius + 1)
-        for bond_id in grid.get((cx, cy), ())
-    )
+    return _grid_candidates(grid, _pick_bounds(x, y, max_dist, cell_size))
 
 
 def nearest_bond_id(
