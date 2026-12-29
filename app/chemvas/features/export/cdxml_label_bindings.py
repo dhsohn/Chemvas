@@ -89,7 +89,7 @@ _CONTACT_KEYS = frozenset(
         "classification",
     }
 )
-_CONTACT_OPTIONAL_KEYS = frozenset({"contact_id"})
+_CONTACT_ALLOWED_KEYS = _CONTACT_KEYS | {"contact_id"}
 _TS_CONTACT_CLASS = "ts_contact"
 _NATIVE_DOCUMENTARY_STYLE = "dotted"
 _NATIVE_DOCUMENTARY_ORDER = 1
@@ -366,13 +366,9 @@ def _parse_contact(raw_contact: object, index: int) -> CdxmlDocumentaryContact:
     where = f"documentary_contacts[{index}]"
     if type(raw_contact) is not dict:
         raise ValueError(f"label bindings: {where} must be a JSON object")
-    allowed = _CONTACT_KEYS | _CONTACT_OPTIONAL_KEYS
-    unknown = sorted(set(raw_contact) - allowed)
-    if unknown:
-        raise ValueError(f"label bindings: {where} has unknown keys {unknown}")
-    missing = sorted(_CONTACT_KEYS - set(raw_contact))
-    if missing:
-        raise ValueError(f"label bindings: {where} is missing keys {missing}")
+    _check_keys(
+        raw_contact, required=_CONTACT_KEYS, allowed=_CONTACT_ALLOWED_KEYS, where=where
+    )
     bond_id = raw_contact["bond_id"]
     if type(bond_id) is not int or bond_id < 0:
         raise ValueError(
@@ -422,12 +418,20 @@ def _parse_contact(raw_contact: object, index: int) -> CdxmlDocumentaryContact:
 
 
 def _check_keys(
-    record: dict[str, object], *, required: frozenset[str], where: str
+    record: dict[str, object],
+    *,
+    required: frozenset[str],
+    where: str,
+    allowed: frozenset[str] | None = None,
 ) -> None:
-    unknown = sorted(set(record) - required)
+    keys = record.keys()
+    accepted = required if allowed is None else allowed
+    if keys == required:
+        return
+    unknown = sorted(keys - accepted)
     if unknown:
         raise ValueError(f"label bindings: {where} has unknown keys {unknown}")
-    missing = sorted(required - set(record))
+    missing = sorted(required - keys)
     if missing:
         raise ValueError(f"label bindings: {where} is missing keys {missing}")
 
