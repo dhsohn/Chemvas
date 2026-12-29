@@ -66,6 +66,7 @@ class _Scene:
         self.parents = {
             child: parent for parent in self.root.iter() for child in parent
         }
+        self._sibling_indices: dict[ET.Element, int] = {}
         identities = [
             x.attrib["id"]
             for x in self.root.iter()
@@ -173,7 +174,12 @@ class _Scene:
         # Anchor their full relative paths at the owning persistent object.
         if item.tag not in {"t", "objecttag"} and item.get("id"):
             return (item.tag, item.attrib["id"])
-        index = list(parent.findall(item.tag)).index(item)
+        # Only anonymous or owner-relative paths need sibling positions.
+        # Index matching siblings together on the first such lookup.
+        if item not in self._sibling_indices:
+            for position, sibling in enumerate(parent.findall(item.tag)):
+                self._sibling_indices[sibling] = position
+        index = self._sibling_indices[item]
         return (*self.path(parent), f"{item.tag}[{index}]")
 
     def owner(self, item: ET.Element) -> tuple[str, ...]:
