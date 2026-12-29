@@ -199,6 +199,7 @@ class SelectionOutlineServiceTest(unittest.TestCase):
 
         service.update_selection_outline()
 
+        service.selection_center_for_atoms.assert_not_called()
         connected_components.assert_called_once_with({1, 2})
         service.add_selection_component_overlay.assert_called_once()
         self.assertEqual(

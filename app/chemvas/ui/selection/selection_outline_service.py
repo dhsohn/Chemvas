@@ -149,9 +149,10 @@ class SelectionOutlineService:
         ):
             self.add_selection_component_overlay(component, component_bond_ids, color)
 
-        center = self.selection_center_for_atoms(atom_ids)
-        if center is not None and self.selection_center_marker_enabled():
-            self.add_selection_center_marker(center)
+        if self.selection_center_marker_enabled():
+            center = self.selection_center_for_atoms(atom_ids)
+            if center is not None:
+                self.add_selection_center_marker(center)
 
         for item in object_items:
             self.add_selection_object_overlay(item, color)
