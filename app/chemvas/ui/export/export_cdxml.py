@@ -915,7 +915,8 @@ class _LabelGraph:
         by_atom: dict[int, list[tuple[int, Bond]]] = {
             aid: []
             for aid, atom in self.model.atoms.items()
-            if atom.element == "Ar" or atom.element in _VERIFIED_FRAGMENTS
+            if atom.element in AMBIGUOUS_ELEMENT_LABELS
+            or atom.element in _VERIFIED_FRAGMENTS
         }
         for bond_id, bond in enumerate(self.model.bonds):
             if bond is None:
@@ -1085,14 +1086,14 @@ def _check_binding_fields(atom_id: int, binding: CdxmlLabelBinding) -> None:
 
 
 def _require_supported_element_neighbor(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     neighbor_id: int,
     group_atom_id: int,
     group_label: str,
     label_bindings: LabelBindings | None,
 ) -> None:
     """Refuse unless ``neighbor_id`` is an unbound supported element export."""
-    neighbor = model.atoms.get(neighbor_id)
+    neighbor = graph.model.atoms.get(neighbor_id)
     if neighbor is None or neighbor_id == group_atom_id:
         raise _refuse_atom(
             group_atom_id,
@@ -1105,7 +1106,7 @@ def _require_supported_element_neighbor(
             f"atom {neighbor_id}, which carries a typed label binding; only an "
             "unbound supported element symbol at bond.a is accepted for this batch",
         )
-    plan = _resolve_label_plan(_LabelGraph(model), neighbor_id, None)
+    plan = _resolve_label_plan(graph, neighbor_id, None)
     if plan.atomic_number is None:
         raise _refuse_atom(
             group_atom_id,
@@ -1248,7 +1249,7 @@ def _group_label_attachment(
         )
     if is_wide_stereo_group:
         _require_supported_element_neighbor(
-            model, neighbor_id, atom_id, label, label_bindings
+            graph, neighbor_id, atom_id, label, label_bindings
         )
     contract_error = alias_attachment_error(
         label,
@@ -1324,14 +1325,14 @@ def _native_label_bindings(
 
 def _export_label_plans(
     context: SceneRenderContext,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
 ) -> Iterator[tuple[int, _LabelPlan]]:
     """Validate direct bindings and resolve label plans for exported atoms."""
-    model = context.model
+    model = graph.model
     _check_label_bindings(model, label_bindings)
     label_bindings = _native_label_bindings(context, atom_ids_in_export, label_bindings)
-    graph = _LabelGraph(model)
     for atom_id in model.atoms:
         if atom_id in atom_ids_in_export:
             yield atom_id, _resolve_label_plan(graph, atom_id, label_bindings)
@@ -1367,13 +1368,14 @@ def _check_atom_annotation(
 
 def _check_atoms(
     context: SceneRenderContext,
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
 ) -> None:
     """Preflight every exported atom's label meaning, annotation and glyphs."""
+    model = graph.model
     for atom_id, label_plan in _export_label_plans(
-        context, atom_ids_in_export, label_bindings
+        context, graph, atom_ids_in_export, label_bindings
     ):
         annotation = model.atom_annotation_for(atom_id)
         _check_atom_annotation(atom_id, annotation)
@@ -1892,13 +1894,13 @@ class _CdxmlCaptionExportLayout:
 
 
 def _cdxml_caption_export_layout(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
 ) -> _CdxmlCaptionExportLayout:
     documentary_bond_ids, authorized_contacts = _validated_documentary_plan(
-        model,
+        graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
@@ -1909,7 +1911,7 @@ def _cdxml_caption_export_layout(
     )
     chemical_atom_ids = atom_ids_in_export - caption_aryl_ids
     bond_pairs = _bond_pairs_for_export(
-        model,
+        graph.model,
         chemical_atom_ids,
         documentary_bond_ids,
         caption_aryl_ids,
@@ -2012,7 +2014,7 @@ def _documentary_aryl_caption_metadata(atom_id: int) -> str:
 
 
 def _validated_documentary_plan(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
@@ -2034,7 +2036,7 @@ def _validated_documentary_plan(
         )
     permitted: set[int] = set()
     authorized: list[CdxmlDocumentaryContact] = []
-    graph = _LabelGraph(model)
+    model = graph.model
     for index, contact in enumerate(documentary_contacts):
         where = f"documentary_contacts[{index}]"
         try:
@@ -2248,9 +2250,10 @@ def preflight_cdxml(
 
     bond_color = context.renderer.bond_pen().color().name()
 
-    _check_atoms(context, model, atom_ids_in_export, label_bindings)
+    graph = _LabelGraph(model)
+    _check_atoms(context, graph, atom_ids_in_export, label_bindings)
     export_layout = _cdxml_caption_export_layout(
-        model,
+        graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
@@ -2628,9 +2631,12 @@ def serialize_cdxml(
     export_set = set(export_items)
 
     atom_ids_in_export = visible_atom_ids(export_items)
-    label_plans = dict(_export_label_plans(context, atom_ids_in_export, label_bindings))
+    graph = _LabelGraph(model)
+    label_plans = dict(
+        _export_label_plans(context, graph, atom_ids_in_export, label_bindings)
+    )
     export_layout = _cdxml_caption_export_layout(
-        model,
+        graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
