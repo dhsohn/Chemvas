@@ -84,10 +84,12 @@ class NativeAtomLabelItem(AtomLabelItem):
         if (
             label.automatic_display
             and len(runs) == 1
-            and (label.chemvas_trailing or runs[0][3] & 0x60 == 0x60)
+            and (label.chemvas_formula or runs[0][3] & 0x60 == 0x60)
         ):
             text, family, size, face = runs[0]
-            if label.chemvas_trailing or label.alignment == "Right":
+            if label.alignment == "Right" or (
+                label.chemvas_formula and label.justification == "Right"
+            ):
                 # A label already typed towards its bond ("TBSO") stays.
                 text = (
                     facing_display_text(text, at_end=True)
@@ -118,7 +120,7 @@ class NativeAtomLabelItem(AtomLabelItem):
             font.setUnderline(bool(face & 4))
             if cursor.position() == 0:
                 self.setFont(font)
-            if face & 0x60 == 0x60:
+            if label.chemvas_formula or face & 0x60 == 0x60:
                 pieces = [(r.text, r.role) for r in parse_atom_label(text)]
             else:
                 role = {0x20: "sub", 0x40: "super"}.get(face & 0x60, "normal")

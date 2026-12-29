@@ -427,3 +427,25 @@ def test_chemvas_trailing_group_keeps_oxygen_next_to_the_bond(program, display):
     with detached_document_scene(document) as context:
         assert context.model.atoms[0].element == "OMe"
         assert context.state.atom_graphics_state.atom_items[0].toPlainText() == display
+
+
+@pytest.mark.parametrize(("direction", "display"), [("Left", "CF3"), ("Right", "F3C")])
+def test_chemvas_formula_subscript_follows_reversed_group(direction, display):
+    raw = f"""<CDXML CreationProgram="Chemvas"><page><fragment id="2">
+    <n id="3" p="50 60" NodeType="Nickname">
+    <t p="55 63" Justification="{direction}" LabelJustification="{direction}" InterpretChemically="no"><s size="10">CF3</s></t></n>
+    <n id="4" p="80 60"/><b id="5" B="3" E="4"/></fragment></page></CDXML>"""
+    with detached_document_scene(parse_cdxml_document(raw.encode()).state) as context:
+        item = context.state.atom_graphics_state.atom_items[0]
+        assert item.toPlainText() == display
+        it = item.document().begin().begin()
+        subscripts = []
+        while not it.atEnd():
+            fragment = it.fragment()
+            if (
+                fragment.charFormat().verticalAlignment()
+                == QTextCharFormat.VerticalAlignment.AlignSubScript
+            ):
+                subscripts.append(fragment.text())
+            it += 1
+        assert subscripts == ["3"]
