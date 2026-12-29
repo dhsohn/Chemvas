@@ -58,7 +58,7 @@ def _palette_color_starts(raw: bytes) -> list[int]:
     starts: list[int] = []
 
     def start(name: str, _attributes: dict[str, str]) -> None:
-        if stack == ["CDXML", "colortable"] and name == "color":
+        if name == "color" and stack == ["CDXML", "colortable"]:
             starts.append(parser.CurrentByteIndex)
         stack.append(name)
 
@@ -68,6 +68,10 @@ def _palette_color_starts(raw: bytes) -> list[int]:
         parser.Parse(raw, True)
     except expat.ExpatError as exc:
         raise ValueError("Native CDXML byte parsing failed") from exc
+    finally:
+        # The start callback closes over the parser to read byte positions.
+        # Release the cycle and its offsets before processing the next document.
+        parser.StartElementHandler = None
     return starts
 
 

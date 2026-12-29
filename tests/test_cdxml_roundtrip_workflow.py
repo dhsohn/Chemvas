@@ -340,13 +340,14 @@ def test_palette_recovery_preserves_byte_offsets_across_unusual_attribute_order(
 
 
 def test_recovery_preserves_explicit_end_tag_and_quoted_attribute_delimiters():
-    original = b'<color r="0.1451" g="0.1608" b="0.1882"/>'
+    attributes = b'r="0.1451" g="0.1608" b="0.1882"'
+    original = b"<color " + attributes + b"/>"
     prefix = b"""<!-- <color r='1' g='0' b='0'/> --><color note='/> " >' """
     suffix = b"""  ><!-- unchanged --></color>"""
-    native = document(native=True).replace(original, prefix + original[7:-2] + suffix)
+    native = document(native=True).replace(original, prefix + attributes + suffix)
     output, _ = recover_native_cdxml_palette(document(), native)
     canonical = b" ".join(
         f'{key}="{n / 255:.17g}"'.encode()
         for key, n in zip("rgb", (37, 41, 48), strict=True)
     )
-    assert output == native.replace(original[7:-2], canonical)
+    assert output == native.replace(attributes, canonical)
