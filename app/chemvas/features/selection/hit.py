@@ -165,7 +165,7 @@ def nearest_atom_id(
 
 
 def nearest_ring_atom_id(
-    atom_distances: Sequence[tuple[int, float]],
+    atom_distances: Iterable[tuple[int, float]],
     *,
     max_distance: float,
 ) -> int | None:

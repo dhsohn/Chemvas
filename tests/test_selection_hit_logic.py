@@ -118,6 +118,10 @@ class SelectionHitLogicTest(unittest.TestCase):
             )
         )
 
+    def test_ring_pick_keeps_last_tied_atom_at_radius_boundary(self) -> None:
+        distances = iter([(1, 3.0), (7, 4.0), (4, 3.0)])
+        self.assertEqual(nearest_ring_atom_id(distances, max_distance=3.0), 4)
+
     def test_nearest_ring_atom_id_returns_nearest_within_threshold(self) -> None:
         self.assertEqual(
             nearest_ring_atom_id([(10, 8.0), (11, 2.5), (12, 4.0)], max_distance=5.0),

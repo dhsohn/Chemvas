@@ -342,13 +342,13 @@ class SelectionController:
             if preferred_item is not None:
                 return preferred_hit
         if ring_atom_ids is not None:
+            x, y = pos.x(), pos.y()
             nearest_atom_id = nearest_ring_atom_id(
-                [
-                    (atom_id, math.hypot(atom.x - pos.x(), atom.y - pos.y()))
+                (
+                    (atom_id, math.hypot(atom.x - x, atom.y - y))
                     for atom_id in ring_atom_ids
-                    for atom in [self.canvas.model.atom_for_id(atom_id)]
-                    if atom is not None
-                ],
+                    if (atom := self.canvas.model.atom_for_id(atom_id)) is not None
+                ),
                 max_distance=self.canvas.renderer.style.bond_length_px * 0.4,
             )
             if nearest_atom_id is not None:
