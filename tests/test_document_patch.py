@@ -873,3 +873,22 @@ def test_patch_validates_final_geometry_and_allows_repairs(start):
         document_version=CANVAS_FILE_VERSION,
     )
     assert len(result.operations) == 2
+
+
+def test_patch_checks_retained_plan_against_the_same_inspection(monkeypatch):
+    from unittest.mock import Mock
+
+    from tests.calculation_plan_support import _document_state, _plan
+
+    state = _document_state()
+    state["calculation_plan"] = _plan()
+    deserialize = Mock(wraps=document_inspection.deserialize_model_state)
+    monkeypatch.setattr(document_inspection, "deserialize_model_state", deserialize)
+    result = apply_document_patch(
+        state,
+        _patch({"op": "move_atom", "atom_id": 0, "x": 1.0, "y": 2.0}),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert result.calculation_plan_present
+    deserialize.assert_called_once()

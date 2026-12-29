@@ -24,6 +24,7 @@ if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .calculation_plan import CalculationPlan
+    from .inspection import ComponentInventory
     from .model import MoleculeModel
 
 
@@ -41,6 +42,22 @@ def validate_calculation_plan(
     plan = calculation_plan_for_components(plan_state, graph.components)
     # Validate the plan's structure before interpreting marks and aliases.
     inventory = component_inventory(document_state, model, graph=graph)
+    return _check_plan_semantics(plan, inventory)
+
+
+def validate_inventory_plan(
+    inventory: ComponentInventory, plan_state: object
+) -> CalculationPlan:
+    """Check a retained plan against an already inspected document snapshot."""
+    components = tuple(summary.atom_ids for summary in inventory.components)
+    plan = calculation_plan_for_components(plan_state, components)
+    return _check_plan_semantics(plan, inventory)
+
+
+def _check_plan_semantics(
+    plan: CalculationPlan, inventory: ComponentInventory
+) -> CalculationPlan:
+    model = inventory.model
     components = {summary.atom_ids: summary for summary in inventory.components}
     for state in plan.states:
         modeled_charge = sum(
@@ -100,4 +117,5 @@ __all__ = [
     "CALCULATION_PLAN_GRAPH_MISMATCH_WARNING",
     "calculation_plan_save_warning",
     "validate_calculation_plan",
+    "validate_inventory_plan",
 ]

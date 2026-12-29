@@ -22,7 +22,6 @@ from chemvas.domain.document import (
     orphaned_atom_ids,
     ring_fill_is_intact,
     serialize_model_state,
-    validate_calculation_plan,
 )
 from chemvas.domain.document.graph import (
     model_atom_components,
@@ -31,9 +30,9 @@ from chemvas.domain.document.graph import (
 )
 from chemvas.domain.document.inspection import (
     inspect_component_inventory,
-    inspect_components,
 )
 from chemvas.domain.document.perspective import translate_projected_point_3d
+from chemvas.domain.document.plan_validation import validate_inventory_plan
 from chemvas.domain.document.source_digest import validate_source_digest
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
@@ -207,15 +206,15 @@ def apply_document_patch(
         payload = build_normalized_document_payload(candidate, document_version)
         # Validate the complete result, including alias attachment contracts
         # and dual mark/model annotation consistency, even without a plan.
-        components = inspect_components(candidate)
+        inventory = inspect_component_inventory(candidate)
         if candidate.get("calculation_plan") is not None:
-            validate_calculation_plan(candidate, candidate["calculation_plan"])
+            validate_inventory_plan(inventory, candidate["calculation_plan"])
     except ValueError as exc:
         raise ValueError(
             "patched document would violate a document or Calculation Plan invariant: "
             f"{exc}"
         ) from exc
-    after = _counts(model, candidate, component_count=len(components))
+    after = _counts(model, candidate, component_count=len(inventory.components))
     return DocumentPatchResult(
         payload=payload,
         operations=tuple(evidence),
