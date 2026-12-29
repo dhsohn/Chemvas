@@ -531,6 +531,21 @@ def test_molecular_area_uses_cdxml_color_mapping(index, expected):
         )
 
 
+def test_molecular_area_bond_references_match_their_distinct_endpoints():
+    def projected_image(basis):
+        raw = (
+            '<CDXML><page id="1"><fragment id="2">'
+            '<n id="3" p="10 10"/><n id="4" p="80 10"/><n id="5" p="40 80"/>'
+            '<n id="6" p="150 150"/><b id="7" B="3" E="4"/><b id="8" B="4" E="5"/>'
+            "</fragment>"
+            f'<ColoredMolecularArea id="9" BasisObjects="{basis}" bgcolor="3"/>'
+            "</page></CDXML>"
+        )
+        return parse_cdxml_document(raw.encode()).state["images"][0]
+
+    assert projected_image("7 8 4") == projected_image("3 4 5")
+
+
 @pytest.mark.parametrize("index", ["4", "99", "-1"])
 def test_missing_molecular_area_color_is_refused(index):
     raw = f'''<CDXML><page id="1" Width="100" Height="100"><fragment id="2">

@@ -391,18 +391,17 @@ class _GraphicProjection:
 
     def area(self) -> None:
         ids = set(self.e.get("BasisObjects", "").split())
-        positions = {
-            n.get("id"): (
-                float(n.get("p", "").split()[0]),
-                float(n.get("p", "").split()[1]),
-            )
-            for n in self.reader.nodes
-        }
         atom_ids = set(ids)
         for bond in self.reader.native_bonds:
             if bond.get("id") in ids:
                 atom_ids.update((bond.get("B"), bond.get("E")))
-        ps = [positions[identity] for identity in atom_ids if identity in positions]
+        ps = []
+        for identity in atom_ids:
+            index = self.reader.node_ids.get(identity)
+            if index is not None:
+                node = self.reader.nodes[index]
+                coordinates = node.get("p", "").split()
+                ps.append((float(coordinates[0]), float(coordinates[1])))
         if ps:
             cx, cy = (
                 sum(p[0] for p in ps) / len(ps),
