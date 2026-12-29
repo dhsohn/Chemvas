@@ -1939,34 +1939,18 @@ def _cdxml_caption_export_layout(
 
 
 def _collect_aryl_label_caption_z_elements(
-    context: SceneRenderContext,
+    export: _FragmentExport,
     caption_aryl_ids: frozenset[int],
     label_plans: Mapping[int, _LabelPlan],
     scene_rank: dict[int, int],
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
 ) -> list[tuple[int, ET.Element]]:
     z_elements: list[tuple[int, ET.Element]] = []
     for atom_id in sorted(caption_aryl_ids):
         note = label_plans[atom_id].documentary_aryl_note
         if note is None:
             continue
-        caption_el = _emit_documentary_aryl_caption(
-            context,
-            atom_id,
-            note,
-            ids,
-            fonts,
-            colors,
-            scale,
-            ox,
-            oy,
-        )
-        atom_item = context.state.atom_graphics_state.atom_items.get(atom_id)
+        caption_el = _emit_documentary_aryl_caption(export, atom_id, note)
+        atom_item = export.context.state.atom_graphics_state.atom_items.get(atom_id)
         caption_rank = scene_rank.get(id(atom_item), 0) if atom_item is not None else 0
         z_elements.append((caption_rank, caption_el))
     return z_elements
@@ -2415,21 +2399,34 @@ def _assign_z(
 # ── Fragment serialization ───────────────────────────────────────────
 
 
+@dataclass(frozen=True)
+class _FragmentExport:
+    context: SceneRenderContext
+    ids: _IdAllocator
+    colors: _ColorTable
+    fonts: _FontTable
+    scale: float
+    ox: float
+    oy: float
+
+    def point(self, x: float, y: float) -> tuple[float, float]:
+        return _scale_coord(x, self.ox, self.scale), _scale_coord(
+            y, self.oy, self.scale
+        )
+
+
 def _serialize_fragments(
     layout: _CdxmlCaptionExportLayout,
-    model: MoleculeModel,
-    ids: _IdAllocator,
-    colors: _ColorTable,
-    fonts: _FontTable,
-    s: float,
-    ox: float,
-    oy: float,
-    context: SceneRenderContext,
+    export: _FragmentExport,
     order: _FragmentPaintOrder,
     label_plans: Mapping[int, _LabelPlan],
     paint_ranges: dict[int, tuple[int, int]] | None = None,
     attached_marks: Mapping[int, list[QGraphicsTextItem]] | None = None,
 ) -> list[tuple[int, ET.Element]]:
+    context = export.context
+    model = context.model
+    ids, colors, fonts = export.ids, export.colors, export.fonts
+    s, ox, oy = export.scale, export.ox, export.oy
     atom_cdxml_ids: dict[int, int] = {}
     item_ranks = order.item_ranks
     if paint_ranges is None:
@@ -2458,8 +2455,7 @@ def _serialize_fragments(
             node_id = ids.next()
             atom_cdxml_ids[atom_id] = node_id
 
-            ax = _scale_coord(atom.x, ox, s)
-            ay = _scale_coord(atom.y, oy, s)
+            ax, ay = export.point(atom.x, atom.y)
 
             n = ET.SubElement(frag, "n")
             n.set("id", str(node_id))
@@ -2494,7 +2490,7 @@ def _serialize_fragments(
                     n,
                     _nickname_fragment_definition(label_plan.fragment),
                     (ax, ay),
-                    (_scale_coord(neighbor.x, ox, s), _scale_coord(neighbor.y, oy, s)),
+                    export.point(neighbor.x, neighbor.y),
                     ids,
                 )
 
@@ -2502,13 +2498,7 @@ def _serialize_fragments(
             if show_label:
                 _add_atom_label(
                     n,
-                    ids,
-                    fonts,
-                    colors,
-                    s,
-                    ox,
-                    oy,
-                    context,
+                    export,
                     atom_id,
                     isotope=label_plan.isotope,
                     # Native save/reopen proves these exact labels retain their
@@ -2530,10 +2520,7 @@ def _serialize_fragments(
                     neighbor_point = None
                     if label_plan.neighbor_id is not None:
                         neighbor = model.atoms[label_plan.neighbor_id]
-                        neighbor_point = (
-                            _scale_coord(neighbor.x, ox, s),
-                            _scale_coord(neighbor.y, oy, s),
-                        )
+                        neighbor_point = export.point(neighbor.x, neighbor.y)
                     _add_generic_aryl_fragment(n, neighbor_point, ids)
 
             for mark_item in (attached_marks or {}).get(atom_id, []):
@@ -2697,16 +2684,10 @@ def serialize_cdxml(
     )
     paint_ranges: dict[int, tuple[int, int]] = {}
 
+    fragment_export = _FragmentExport(context, ids, colors, fonts, s, ox, oy)
     for frag_rank, frag_el in _serialize_fragments(
         export_layout,
-        model,
-        ids,
-        colors,
-        fonts,
-        s,
-        ox,
-        oy,
-        context,
+        fragment_export,
         order,
         label_plans,
         paint_ranges,
@@ -2717,16 +2698,10 @@ def serialize_cdxml(
     if label_bindings:
         z_elements.extend(
             _collect_aryl_label_caption_z_elements(
-                context,
+                fragment_export,
                 export_layout.caption_aryl_ids,
                 label_plans,
                 scene_rank,
-                ids,
-                fonts,
-                colors,
-                s,
-                ox,
-                oy,
             )
         )
 
@@ -3019,13 +2994,7 @@ def _add_nickname_fragment(
 
 
 def _build_atom_label_element(
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
-    context: SceneRenderContext,
+    export: _FragmentExport,
     atom_id: int,
     *,
     interpret_chemically: bool = False,
@@ -3034,8 +3003,8 @@ def _build_atom_label_element(
 ) -> ET.Element:
     from PyQt6.QtGui import QFontInfo
 
-    renderer = context.renderer
-    atom_font = renderer.atom_font()
+    context = export.context
+    atom_font = context.renderer.atom_font()
     item = context.state.atom_graphics_state.atom_items.get(atom_id)
     alignment = "Left"
     if node_label:
@@ -3051,10 +3020,10 @@ def _build_atom_label_element(
         isotope_label=isotope_label,
     )
     pixel_size = _font_pixel_size(atom_font)
-    label_size = pixel_size * item_scale * scale
+    label_size = pixel_size * item_scale * export.scale
 
     family = QFontInfo(atom_font).family()
-    font_id = fonts.id_for(family)
+    font_id = export.fonts.id_for(family)
 
     color_ref = "3"
     atom_obj = context.model.atoms.get(atom_id)
@@ -3063,7 +3032,7 @@ def _build_atom_label_element(
             "atom", str(atom_id), "atom not found in model"
         )
     if atom_obj.color != "#000000":
-        color_ref = str(colors.reference(atom_obj.color))
+        color_ref = str(export.colors.reference(atom_obj.color))
 
     face = _FACE_BOLD if atom_font.bold() else 0
 
@@ -3074,11 +3043,10 @@ def _build_atom_label_element(
             "atom label baseline could not be determined from scene item; "
             "the label owner or layout record is missing",
         )
-    ax = _scale_coord(scene_label_x, ox, scale)
-    ay = _scale_coord(scene_baseline_y, oy, scale)
+    ax, ay = export.point(scene_label_x, scene_baseline_y)
 
     t = ET.Element("t")
-    t.set("id", str(ids.next()))
+    t.set("id", str(export.ids.next()))
     t.set("p", _pt_attr(ax, ay))
     if node_label:
         set_label_alignment(t, alignment, native=False)
@@ -3102,24 +3070,12 @@ def _build_atom_label_element(
 
 
 def _emit_documentary_aryl_caption(
-    context: SceneRenderContext,
+    export: _FragmentExport,
     atom_id: int,
     author_note: str,
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
 ) -> ET.Element:
     t = _build_atom_label_element(
-        ids,
-        fonts,
-        colors,
-        scale,
-        ox,
-        oy,
-        context,
+        export,
         atom_id,
         interpret_chemically=False,
         node_label=False,
@@ -3135,26 +3091,14 @@ def _emit_documentary_aryl_caption(
 
 def _add_atom_label(
     n: ET.Element,
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
-    context: SceneRenderContext,
+    export: _FragmentExport,
     atom_id: int,
     *,
     isotope: tuple[str, int] | None = None,
     interpret_chemically: bool = False,
 ) -> None:
     t = _build_atom_label_element(
-        ids,
-        fonts,
-        colors,
-        scale,
-        ox,
-        oy,
-        context,
+        export,
         atom_id,
         interpret_chemically=interpret_chemically,
         node_label=True,
