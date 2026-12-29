@@ -69,6 +69,15 @@ def _canvas_with_items(scene_obj):
 
 
 class CanvasDocumentGroupsTest(unittest.TestCase):
+    def test_structure_only_groups_do_not_read_annotation_collections(self) -> None:
+        canvas = SimpleNamespace(
+            runtime_state=SimpleNamespace(group_state=CanvasGroupState()),
+            model=MoleculeModel(atoms={1: Atom("C", 0, 0), 2: Atom("O", 5, 0)}),
+        )
+        self.assertEqual(snapshot_groups(canvas), [])
+        register_group_for(canvas, {2, 1}, [])
+        self.assertEqual(snapshot_groups(canvas), [{"atoms": [1, 2], "items": []}])
+
     def test_snapshot_groups_maps_members_to_stable_references(self) -> None:
         scene_obj = object()
         canvas, note_item, arrow_item, _ = _canvas_with_items(scene_obj)

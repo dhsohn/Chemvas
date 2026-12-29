@@ -183,15 +183,18 @@ def document_item_lists_for(canvas) -> dict[str, list]:
 
 
 def _snapshot_groups(canvas) -> list[dict]:
-    return snapshot_groups(
-        canvas.runtime_state.group_state.groups,
-        canvas.model.atoms,
-        {
+    runtime = canvas.runtime_state
+    groups = runtime.group_state.groups
+    if not groups:
+        return []
+    item_refs = {}
+    if any(group.item_ids for group in groups.values()):
+        item_refs = {
             record_id: (kind_key, index)
             for kind_key, name in GROUP_COLLECTION_STATES.items()
-            for index, record_id in enumerate(canvas.runtime_state.saved_order(name))
-        },
-    )
+            for index, record_id in enumerate(runtime.saved_order(name))
+        }
+    return snapshot_groups(groups, canvas.model.atoms, item_refs)
 
 
 def restore_document_groups(canvas, state: dict) -> None:
