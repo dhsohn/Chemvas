@@ -12,7 +12,7 @@ from PyQt6.QtWidgets import (
     QGraphicsTextItem,
 )
 
-from chemvas.domain.document import VALID_ARROW_KINDS, arrow_to_state
+from chemvas.domain.document import VALID_ARROW_KINDS, VALID_MARK_KINDS, arrow_to_state
 from chemvas.domain.document.marks import mark_center_coordinates
 from chemvas.features.annotations import normalized_bracket_kind, sanitize_note_html
 from chemvas.ui.annotations.items import ImageItem, NoteItem, OrbitalItem, RingFillItem
@@ -105,7 +105,7 @@ def mark_state_dict(item, *, mark_center_getter: MarkCenterGetter) -> dict:
     data = item.data(1) or {}
     center = mark_center_getter(item)
     mark_kind = data.get("kind")
-    if mark_kind not in {"plus", "minus", "circled_plus", "circled_minus", "radical"}:
+    if mark_kind not in VALID_MARK_KINDS:
         mark_kind = "plus"
     return {
         "kind": "mark",
@@ -126,9 +126,7 @@ def mark_state_dict_for(canvas, item) -> dict:
 
     return mark_state_dict(
         item,
-        mark_center_getter=lambda mark_item: (
-            canvas.services.scene_decoration_build_service.mark_center(mark_item)
-        ),
+        mark_center_getter=canvas.services.scene_decoration_build_service.mark_center,
     )
 
 
@@ -160,18 +158,19 @@ def orbital_state_dict_for(canvas, item) -> dict:
 
 
 def scene_item_state(item, *, mark_center_getter: MarkCenterGetter) -> dict:
-    return _scene_item_state(item, _item_kind(item), mark_center_getter)
+    kind = _item_kind(item)
+    if kind == "mark":
+        return mark_state_dict(item, mark_center_getter=mark_center_getter)
+    return _local_item_state(item, kind)
 
 
-def _scene_item_state(item, kind: object, mark_center_getter: MarkCenterGetter) -> dict:
+def _local_item_state(item, kind: object) -> dict:
     if kind == "image" and isinstance(item, ImageItem):
         return item.image_state()
     if kind == "ring" and isinstance(item, RingFillItem):
         return ring_state_dict(item)
     if kind == "note" and isinstance(item, QGraphicsTextItem):
         return note_state_dict(item)
-    if kind == "mark":
-        return mark_state_dict(item, mark_center_getter=mark_center_getter)
     if kind == "orbital" and isinstance(item, OrbitalItem):
         return orbital_state_dict(item)
     return {}
@@ -190,11 +189,9 @@ def scene_item_state_for(canvas, item) -> dict:
         return shape_state_dict_for(canvas, item)
     if kind == "ts_bracket":
         return ts_bracket_state_dict_for(canvas, item)
-    return _scene_item_state(
-        item,
-        kind,
-        lambda mark: canvas.services.scene_decoration_build_service.mark_center(mark),
-    )
+    if kind == "mark":
+        return mark_state_dict_for(canvas, item)
+    return _local_item_state(item, kind)
 
 
 MarkCenterSetter = Callable[[Any, QPointF], None]
