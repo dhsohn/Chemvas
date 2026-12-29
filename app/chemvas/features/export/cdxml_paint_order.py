@@ -50,6 +50,8 @@ def _stroke_polygon(
 def polygon_overlaps_box(
     polygon: tuple[tuple[float, float], ...] | list[tuple[float, float]],
     rect: tuple[float, ...],
+    *,
+    bounds: tuple[float, float, float, float] | None = None,
 ) -> bool:
     """Positive-area overlap of a convex polygon and an axis-aligned rectangle."""
     if len(polygon) < 3:
@@ -61,8 +63,9 @@ def polygon_overlaps_box(
         return False
     # The box edge normals are the coordinate axes. Test each once before
     # projecting onto polygon normals, preserving the short-edge cutoff.
-    bounds = point_bounds(polygon)
-    assert bounds is not None
+    if bounds is None:
+        bounds = point_bounds(polygon)
+        assert bounds is not None
     x_min, y_min, x_max, y_max = bounds
     if bottom - top > 1e-12 and min(right, x_max) - max(left, x_min) <= 1e-8:
         return False

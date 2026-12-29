@@ -8,6 +8,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document import Bond
+from chemvas.domain.points import point_bounds
 from chemvas.features.cdxml_artwork_geometry import (
     arrow_head,
     arrow_paths,
@@ -51,7 +52,7 @@ class Obstacle:
         if self.dots is not None:
             return self.dots.touches(box, self.stroke / 2)
         if self.polygon is not None:
-            return polygon_overlaps_box(self.polygon, box)
+            return polygon_overlaps_box(self.polygon, box, bounds=self.bounds)
         if self.stroke:
             return stroke_overlaps_box(*self.bounds, self.stroke, box)
         left, top, right, bottom = self.bounds
@@ -102,10 +103,11 @@ def _ellipse_obstacle(scene: _Scene, obj: ET.Element) -> Obstacle:
     )
 
 
-def _fill_bounds(points: tuple[tuple[float, float], ...]) -> Rect:
-    xs = [point[0] for point in points]
-    ys = [point[1] for point in points]
-    return (min(xs), min(ys), max(xs), max(ys))
+def _filled_obstacle(kind: str, points: Points) -> Obstacle:
+    bounds = point_bounds(points)
+    if bounds is None:
+        raise ValueError("CDXML fill requires at least one point")
+    return Obstacle(kind, bounds, polygon=points)
 
 
 def _bond_obstacles(
@@ -117,7 +119,7 @@ def _bond_obstacles(
 ) -> Iterator[Obstacle]:
     for piece in iter_painted_bond(scene, bond, start, end, layout):
         if isinstance(piece, BondFill):
-            yield Obstacle("bond", _fill_bounds(piece.points), polygon=piece.points)
+            yield _filled_obstacle("bond", piece.points)
         elif piece.width > 0:
             yield Obstacle(
                 "bond", (*piece.start, *piece.end), piece.width, dots=piece.dots
@@ -170,7 +172,7 @@ def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
 
     for points, filled in paths:
         if filled:
-            yield Obstacle("arrow", _fill_bounds(tuple(points)), polygon=tuple(points))
+            yield _filled_obstacle("arrow", tuple(points))
             points = [*points, points[0]]
         pen = width if filled else stroke
         if pen > 0:
@@ -317,7 +319,7 @@ def _molecular_bonds(
             for piece in bold_joins(
                 positions[key], peers, max(width for _, width in attached)
             ):
-                yield Obstacle("bond", _fill_bounds(piece.points), polygon=piece.points)
+                yield _filled_obstacle("bond", piece.points)
 
 
 def require_clear_translation(
