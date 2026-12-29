@@ -261,7 +261,8 @@ def _apply_planned_template(
             ring_ids.append(matches[0])
         else:
             ring_ids.append(expected.add_atom("C", x, y))
-    if len(set(ring_ids)) != request.ring_size or not anchor_ids <= set(ring_ids):
+    ring_atoms = set(ring_ids)
+    if len(ring_atoms) != request.ring_size or not anchor_ids <= ring_atoms:
         raise ValueError("native template plan does not preserve the explicit anchor")
     orders = (
         [order for _, _, order in alternating_ring_bond_specs(ring_ids)]
@@ -271,12 +272,10 @@ def _apply_planned_template(
     resolved_orders = StructureBuildCommitter.for_canvas(
         canvas
     ).resolved_ring_bond_orders(ring_ids, orders)
-    original_pairs = {
-        frozenset((bond.a, bond.b)) for bond in expected.bonds if bond is not None
-    }
+    # Only the two endpoints of a bond anchor can share a pre-existing edge.
     for index, a in enumerate(ring_ids):
         b = ring_ids[(index + 1) % len(ring_ids)]
-        if frozenset((a, b)) not in original_pairs:
+        if a not in anchor_ids or b not in anchor_ids:
             expected.bonds.append(Bond(a, b, order=resolved_orders[index]))
     ring_item = canvas.services.canvas_ring_fill_scene_service.create_ring_fill_item(
         [QPointF(x, y) for x, y in points], ring_ids
