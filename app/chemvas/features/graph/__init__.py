@@ -286,17 +286,11 @@ def build_bond_adjacency_index(
     return atom_neighbors, atom_bond_ids
 
 
-def bond_sets_for_atom_ids(
+def _candidate_bond_ids(
     atom_ids: set[int],
-    atom_bond_ids: MutableMapping[int, set[int]],
+    atom_bond_ids: Mapping[int, set[int]],
     bonds: Sequence[BondLike | None],
-    *,
-    bond_for_id: Callable[[int], BondLike | None],
-) -> tuple[set[int], set[int]]:
-    internal: set[int] = set()
-    boundary: set[int] = set()
-    if not atom_ids:
-        return internal, boundary
+) -> set[int]:
     bond_ids: set[int] = set()
     # Atoms with missing or empty index entries get a scan fallback, mirroring
     # bond_id_between_indexed_atoms: those entries cannot prove that no model
@@ -314,6 +308,18 @@ def bond_sets_for_atom_ids(
                 continue
             if bond.a in scan_atom_ids or bond.b in scan_atom_ids:
                 bond_ids.add(bond_id)
+    return bond_ids
+
+
+def _classify_bonds(
+    atom_ids: set[int],
+    bond_ids: set[int],
+    bond_for_id: Callable[[int], BondLike | None],
+    *,
+    junctions: set[int] | None = None,
+) -> tuple[set[int], set[int]]:
+    internal: set[int] = set()
+    boundary: set[int] = set()
     for bond_id in bond_ids:
         bond = bond_for_id(bond_id)
         if bond is None:
@@ -324,7 +330,20 @@ def bond_sets_for_atom_ids(
             internal.add(bond_id)
         elif a_in or b_in:
             boundary.add(bond_id)
+            if junctions is not None:
+                junctions.update((bond.a, bond.b))
     return internal, boundary
+
+
+def bond_sets_for_atom_ids(
+    atom_ids: set[int],
+    atom_bond_ids: MutableMapping[int, set[int]],
+    bonds: Sequence[BondLike | None],
+    *,
+    bond_for_id: Callable[[int], BondLike | None],
+) -> tuple[set[int], set[int]]:
+    candidates = _candidate_bond_ids(atom_ids, atom_bond_ids, bonds)
+    return _classify_bonds(atom_ids, candidates, bond_for_id)
 
 
 def geometry_bond_sets_for_atom_ids(
@@ -335,19 +354,24 @@ def geometry_bond_sets_for_atom_ids(
     bond_for_id: Callable[[int], BondLike | None],
 ) -> tuple[set[int], set[int]]:
     """Separate rigid edges from joins affected at either boundary endpoint."""
-    internal, boundary = bond_sets_for_atom_ids(
-        atom_ids, atom_bond_ids, bonds, bond_for_id=bond_for_id
+    junctions: set[int] = set()
+    internal, dependent = _classify_bonds(
+        atom_ids,
+        _candidate_bond_ids(atom_ids, atom_bond_ids, bonds),
+        bond_for_id,
+        junctions=junctions,
     )
-    junction_atoms: set[int] = set()
-    for bond_id in boundary:
+    if not junctions:
+        return internal, dependent
+
+    adjacent = _candidate_bond_ids(junctions, atom_bond_ids, bonds)
+    adjacent.difference_update(dependent)
+    for bond_id in adjacent:
         bond = bond_for_id(bond_id)
-        if bond is not None:
-            junction_atoms.update((bond.a, bond.b))
-    adjacent_internal, adjacent_boundary = bond_sets_for_atom_ids(
-        junction_atoms, atom_bond_ids, bonds, bond_for_id=bond_for_id
-    )
-    dependent = boundary | adjacent_internal | adjacent_boundary
-    return internal - dependent, dependent
+        if bond is not None and (bond.a in junctions or bond.b in junctions):
+            dependent.add(bond_id)
+            internal.discard(bond_id)
+    return internal, dependent
 
 
 def cached_bond_in_cycle(

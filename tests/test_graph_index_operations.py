@@ -10,6 +10,7 @@ from chemvas.features.graph import (
     ensure_bond_index_entry,
     ensure_neighbor_entry,
     first_matching_bond_id,
+    geometry_bond_sets_for_atom_ids,
     remove_bond_from_atom_index,
     remove_neighbor_edge,
     ring_atom_ids_for_bond,
@@ -337,3 +338,19 @@ def test_preferred_rings_require_adjacent_endpoints_including_the_closing_edge()
             == closing
         )
         assert ring_atom_ids_for_bond(bond, [diagonal], topology) == fallback
+
+
+def test_geometry_refresh_reads_crossing_bond_once_and_checks_both_joins():
+    bonds = [_bond(i, i + 1) for i in range(5)]
+    _, index = build_bond_adjacency_index(range(6), bonds)
+    index[3].add(4)  # Stale candidate unrelated to either junction.
+    reads = []
+
+    def lookup(bond_id):
+        reads.append(bond_id)
+        return bonds[bond_id]
+
+    assert geometry_bond_sets_for_atom_ids(
+        {0, 1, 2}, index, bonds, bond_for_id=lookup
+    ) == ({0}, {1, 2, 3})
+    assert reads.count(2) == 1
