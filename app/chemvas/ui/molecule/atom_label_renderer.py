@@ -43,7 +43,7 @@ class AtomLabelRenderer:
     def __init__(self, context: SceneRenderContext) -> None:
         self.context = context
         self._relayout_batch_active = False
-        self._pending_relayout_bond_ids: set[int] = set()
+        self._changed_relayout_atom_ids: set[int] = set()
         self._processed_relayout_bond_ids: set[int] = set()
         self._resolving_collisions = False
         self._collision_defer_depth = 0
@@ -475,9 +475,9 @@ class AtomLabelRenderer:
     ) -> None:
         """Relayout a batch and refresh each affected incident bond once.
 
-        A bond refresh calls back into this method for its own endpoints. The
-        pending sets turn those callbacks into more work for the active batch,
-        while the processed set prevents recursion and duplicate refreshes.
+        A bond refresh calls back into this method for its own endpoints. Collect
+        changed endpoints across those callbacks before scanning the live bonds
+        again. The processed set prevents recursion and duplicate refreshes.
         ``skip_bond_ids`` names geometry the caller is already about to update.
         """
 
@@ -494,9 +494,11 @@ class AtomLabelRenderer:
         self._relayout_batch_active = True
         try:
             self._relayout_atom_ids(requested_atom_ids)
-            while self._pending_relayout_bond_ids:
-                pending_bond_ids = sorted(self._pending_relayout_bond_ids)
-                self._pending_relayout_bond_ids.clear()
+            while self._changed_relayout_atom_ids:
+                pending_bond_ids = self._incident_bond_ids(
+                    self._changed_relayout_atom_ids
+                )
+                self._changed_relayout_atom_ids.clear()
                 for bond_id in pending_bond_ids:
                     if bond_id in self._processed_relayout_bond_ids:
                         continue
@@ -507,24 +509,24 @@ class AtomLabelRenderer:
                         continue
                     self.context.bonds.update_bond_geometry(bond_id)
         finally:
-            self._pending_relayout_bond_ids.clear()
+            self._changed_relayout_atom_ids.clear()
             self._processed_relayout_bond_ids.clear()
             self._relayout_batch_active = False
         self.resolve_terminal_label_collisions(skip_bond_ids=requested_skip_bond_ids)
 
     def _relayout_atom_ids(self, atom_ids: set[int]) -> None:
-        changed = {
-            atom_id for atom_id in sorted(atom_ids) if self.relayout_atom_label(atom_id)
-        }
-        if changed:
-            self._pending_relayout_bond_ids.update(self._incident_bond_ids(changed))
+        for atom_id in sorted(atom_ids):
+            if self.relayout_atom_label(atom_id):
+                self._changed_relayout_atom_ids.add(atom_id)
 
-    def _incident_bond_ids(self, atom_ids: set[int]) -> set[int]:
-        return {
+    def _incident_bond_ids(self, atom_ids: set[int]) -> list[int]:
+        # Model slot order is already the refresh order. Snapshot it before
+        # rendering, which can request another round of endpoint changes.
+        return [
             bond_id
             for bond_id, bond in enumerate(self.context.model.bonds)
             if bond is not None and (bond.a in atom_ids or bond.b in atom_ids)
-        }
+        ]
 
 
 __all__ = [
