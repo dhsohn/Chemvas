@@ -651,6 +651,13 @@ class DocumentStateTest(unittest.TestCase):
         invalid_states = [
             {
                 "perspective": {
+                    "atom_coords_3d": [{"atom_id": 0, "coords": [1, 2, 3]}],
+                    "projection_center_3d": None,
+                    "projection_anchor_2d": None,
+                }
+            },
+            {
+                "perspective": {
                     "atom_coords_3d": {"99": [1.0, 2.0, 3.0]},
                     "projection_center_3d": None,
                     "projection_anchor_2d": None,

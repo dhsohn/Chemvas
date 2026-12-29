@@ -582,22 +582,33 @@ def _validate_orbital_states(states: object) -> None:
         )
 
 
+def _perspective_coordinates(state: object) -> object:
+    """Check the shared projection fields, leaving coordinate encoding to the caller."""
+    if not isinstance(state, Mapping) or set(state) != {
+        "atom_coords_3d",
+        "projection_center_3d",
+        "projection_anchor_2d",
+    }:
+        raise ValueError("Invalid Chemvas file.")
+    center = state["projection_center_3d"]
+    anchor = state["projection_anchor_2d"]
+    if center is not None and not _is_point_3d(center):
+        raise ValueError("Invalid Chemvas file.")
+    if anchor is not None and not _is_point(anchor):
+        raise ValueError("Invalid Chemvas file.")
+    return state["atom_coords_3d"]
+
+
 def _validate_perspective_state(state: object, atom_ids: set[int]) -> None:
     if state is None:
         return
-    if not isinstance(state, Mapping):
-        raise ValueError("Invalid Chemvas file.")
-    if set(state) != {"atom_coords_3d", "projection_center_3d", "projection_anchor_2d"}:
-        raise ValueError("Invalid Chemvas file.")
-    atom_coords_3d = state.get("atom_coords_3d")
+    atom_coords_3d = _perspective_coordinates(state)
     if not isinstance(atom_coords_3d, Mapping):
         raise ValueError("Invalid Chemvas file.")
     for atom_id_value, coords in atom_coords_3d.items():
         atom_id = _validated_id(atom_id_value)
         if atom_id not in atom_ids or not _is_point_3d(coords):
             raise ValueError("Invalid Chemvas file.")
-    _validate_optional_point_3d(state.get("projection_center_3d"))
-    _validate_optional_point_2d(state.get("projection_anchor_2d"))
 
 
 def _validate_group_states(
@@ -646,16 +657,6 @@ def _validate_group_states(
             if not 0 <= index < item_counts[kind] or (kind, index) in seen_item_refs:
                 raise ValueError("Invalid Chemvas file.")
             seen_item_refs.add((kind, index))
-
-
-def _validate_optional_point_3d(value: object) -> None:
-    if value is not None and not _is_point_3d(value):
-        raise ValueError("Invalid Chemvas file.")
-
-
-def _validate_optional_point_2d(value: object) -> None:
-    if value is not None and not _is_point(value):
-        raise ValueError("Invalid Chemvas file.")
 
 
 def _validated_scene_state_list(states: object) -> list[Mapping[str, object]]:

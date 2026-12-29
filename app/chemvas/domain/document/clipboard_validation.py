@@ -14,14 +14,13 @@ from chemvas.domain.document.schema import (
     VALID_ARROW_KINDS,
 )
 from chemvas.domain.document.state_validation import (
+    _perspective_coordinates,
     _validate_atom_annotation,
     _validate_atom_fields,
     _validate_bond_fields,
     _validate_group_states,
     _validate_mark_fields,
     _validate_note_fields,
-    _validate_optional_point_2d,
-    _validate_optional_point_3d,
     _validate_orbital_fields,
     _validate_ring_fields,
     _validated_scene_state_list,
@@ -60,7 +59,7 @@ def validate_clipboard_selection_payload(payload: Mapping[str, object]) -> bool:
             from .clipboard_structure import validate_clipboard_structure
 
             validate_clipboard_structure(payload)
-        _validate_clipboard_perspective(payload, atom_ids)
+        _validate_clipboard_perspective(payload.get("perspective"), atom_ids)
         _validate_group_states(
             payload, atom_ids, item_keys=frozenset(("marks", "scene_items"))
         )
@@ -111,24 +110,10 @@ def _validate_clipboard_atoms(
     return atom_ids, atom_positions
 
 
-def _validate_clipboard_perspective(
-    payload: Mapping[str, object], atom_ids: set[int]
-) -> None:
-    perspective_state = payload.get("perspective")
-    if perspective_state is None:
+def _validate_clipboard_perspective(state: object, atom_ids: set[int]) -> None:
+    if state is None:
         return
-    version = payload.get("version")
-    if type(version) is not int or version not in SUPPORTED_CLIPBOARD_VERSIONS:
-        raise ValueError("Invalid clipboard payload.")
-    if not isinstance(perspective_state, Mapping):
-        raise ValueError("Invalid clipboard payload.")
-    if set(perspective_state) != {
-        "atom_coords_3d",
-        "projection_center_3d",
-        "projection_anchor_2d",
-    }:
-        raise ValueError("Invalid clipboard payload.")
-    atom_coords_3d = perspective_state.get("atom_coords_3d")
+    atom_coords_3d = _perspective_coordinates(state)
     if not isinstance(atom_coords_3d, list):
         raise ValueError("Invalid clipboard payload.")
     seen_atom_ids: set[int] = set()
@@ -143,8 +128,6 @@ def _validate_clipboard_perspective(
         ):
             raise ValueError("Invalid clipboard payload.")
         seen_atom_ids.add(atom_id)
-    _validate_optional_point_3d(perspective_state.get("projection_center_3d"))
-    _validate_optional_point_2d(perspective_state.get("projection_anchor_2d"))
 
 
 def _validate_clipboard_bonds(
