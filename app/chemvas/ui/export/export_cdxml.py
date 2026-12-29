@@ -3036,16 +3036,16 @@ def _build_atom_label_element(
 
     renderer = context.renderer
     atom_font = renderer.atom_font()
+    item = context.state.atom_graphics_state.atom_items.get(atom_id)
     alignment = "Left"
     if node_label:
         from chemvas.ui.canvas.graphics_items import AtomLabelItem
 
-        item = context.state.atom_graphics_state.atom_items.get(atom_id)
         if isinstance(item, AtomLabelItem) and item.anchor_at_end:
             alignment = "Right"
 
-    item_scale, scene_baseline_y, scene_label_x = _find_atom_item_info(
-        context,
+    item_scale, scene_baseline_y, scene_label_x = _atom_item_info(
+        item,
         atom_id,
         trailing=alignment == "Right",
         isotope_label=isotope_label,
@@ -3171,8 +3171,8 @@ def _add_atom_label(
     n.append(t)
 
 
-def _find_atom_item_info(
-    context: SceneRenderContext,
+def _atom_item_info(
+    item: QGraphicsItem | None,
     atom_id: int,
     *,
     trailing: bool = False,
@@ -3184,7 +3184,6 @@ def _find_atom_item_info(
 
     from chemvas.ui.canvas.graphics_items import AtomLabelItem
 
-    item = context.state.atom_graphics_state.atom_items.get(atom_id)
     if item is None:
         return 1.0, None, None
     if not item.isVisible():
@@ -3222,11 +3221,10 @@ def _find_atom_item_info(
     if layout is None or layout.lineCount() == 0:
         return x_s, None, None
     line = layout.lineAt(0)
-    local_x = layout.position().x() + line.x()
-    local_baseline_y = layout.position().y() + line.y() + line.ascent()
-    scene_label_x = (
-        transform.m11() * local_x + transform.m21() * local_baseline_y + transform.dx()
-    )
+    position = layout.position()
+    local_x = position.x() + line.x()
+    local_baseline_y = position.y() + line.y() + line.ascent()
+    scene_label_x = x_s * local_x + transform.m21() * local_baseline_y + transform.dx()
     scene_baseline_y = (
         transform.m12() * local_x + transform.m22() * local_baseline_y + transform.dy()
     )
