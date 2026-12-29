@@ -143,13 +143,14 @@ def ring_atom_ids_for_bond(
     topology: Mapping[tuple[int, int], list[int]],
 ) -> list[int] | None:
     """Prefer the first live document ring; fall back to cached graph topology."""
+    a, b = bond.a, bond.b
     for atom_ids in preferred_rings:
-        if any(
-            {atom_ids[index], atom_ids[(index + 1) % len(atom_ids)]} == {bond.a, bond.b}
-            for index in range(len(atom_ids))
-        ):
-            return list(atom_ids)
-    return topology.get((min(bond.a, bond.b), max(bond.a, bond.b)))
+        for index, atom_id in enumerate(atom_ids):
+            if atom_id == a and (
+                atom_ids[index - 1] == b or atom_ids[(index + 1) % len(atom_ids)] == b
+            ):
+                return list(atom_ids)
+    return topology.get((min(a, b), max(a, b)))
 
 
 def ensure_neighbor_entry(

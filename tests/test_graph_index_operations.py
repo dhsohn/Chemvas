@@ -12,6 +12,7 @@ from chemvas.features.graph import (
     first_matching_bond_id,
     remove_bond_from_atom_index,
     remove_neighbor_edge,
+    ring_atom_ids_for_bond,
 )
 
 
@@ -294,3 +295,16 @@ def test_ring_edge_index_keeps_aromatic_edges_out_of_dotted_pseudo_rings() -> No
         index = build_ring_edge_index(range(10), bonds)
         assert set(index[(0, 1)]) == {0, 1, 2, 3, 4, 5}
         assert set(index[(6, 7)]) == {0, 1, 6, 7, 8, 9}
+
+
+def test_preferred_rings_require_adjacent_endpoints_including_the_closing_edge():
+    diagonal = [1, 3, 2, 4]
+    closing = [1, 5, 6, 2]
+    fallback = [1, 2, 7]
+    topology = {(1, 2): fallback}
+    for bond in (_bond(1, 2), _bond(2, 1)):
+        assert (
+            ring_atom_ids_for_bond(bond, [[], diagonal, closing, fallback], topology)
+            == closing
+        )
+        assert ring_atom_ids_for_bond(bond, [diagonal], topology) == fallback
