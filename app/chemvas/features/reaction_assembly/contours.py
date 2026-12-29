@@ -12,12 +12,13 @@ from chemvas.features.reaction_assembly.geometry import (
     _numbers,
     fragment_atom_bounds,
     parse_point,
-    unattached_text_size,
 )
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
     from collections.abc import Sequence
+
+    from chemvas.features.reaction_assembly.geometry import Size
 
 Rect = tuple[float, float, float, float]
 READABLE_CLEARANCE_PT = 4.0
@@ -136,8 +137,7 @@ def fragment_contour_bands_in_placement_coords(
     ]
 
 
-def text_contour_bands_in_placement_coords(text: ET.Element) -> list[ContourBand]:
-    size = unattached_text_size(text)
+def text_contour_bands_in_placement_coords(size: Size) -> list[ContourBand]:
     return [ContourBand(0.0, size.height, 0.0, size.width)]
 
 

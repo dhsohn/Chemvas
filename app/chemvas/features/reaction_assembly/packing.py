@@ -34,19 +34,17 @@ class _BodyGroup:
 
 
 def _local_bands_for(
-    element: ET.Element,
-    *,
-    half_bond_width: float,
-    arrow_width: float,
+    placement: Placement, *, half_bond_width: float
 ) -> list[ContourBand]:
+    element = placement.element
     if element.tag == "fragment":
         return fragment_contour_bands_in_placement_coords(
             element, half_bond_width=half_bond_width
         )
     if element.tag == "t":
-        return text_contour_bands_in_placement_coords(element)
+        return text_contour_bands_in_placement_coords(placement.size)
     if element.tag == "arrow":
-        return arrow_contour_bands_in_placement_coords(width=arrow_width)
+        return arrow_contour_bands_in_placement_coords(width=placement.size.width)
     raise ValueError(f"unsupported reaction component {element.tag}")
 
 
@@ -58,8 +56,6 @@ def _body_groups(
     body = layout.body
     by_element = {p.element: p for p in placements}
     half_bond = line_width_half(reaction.root)
-    arrow_placement = by_element[layout.arrow]
-    arrow_width = arrow_placement.size.width
     groups: list[_BodyGroup] = []
     for element in body:
         attached: list[ET.Element] = []
@@ -75,11 +71,7 @@ def _body_groups(
             item_placement = by_element[item]
             dx = item_placement.x - anchor_placement.x
             dy = item_placement.y
-            for band in _local_bands_for(
-                item,
-                half_bond_width=half_bond,
-                arrow_width=arrow_width,
-            ):
+            for band in _local_bands_for(item_placement, half_bond_width=half_bond):
                 local.append(band.shifted(dx=dx, dy=dy))
         groups.append(
             _BodyGroup(

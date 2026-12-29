@@ -398,3 +398,14 @@ def test_packing_checks_earlier_protrusions_and_unsorted_local_bands():
         )
         == 27
     )
+
+
+def test_text_measurement_inherits_first_explicit_size_for_earlier_runs():
+    from chemvas.features.reaction_assembly.geometry import unattached_text_size
+
+    text = ET.fromstring('<t><s>AB</s><s size="16" face="1">C</s><s>D</s></t>')
+    size = unattached_text_size(text)
+    assert size.width == pytest.approx((3 * 0.55 + 0.62) * 16)
+    assert size.height == pytest.approx(1.2 * 16)
+    with pytest.raises(ValueError, match="invalid text size"):
+        unattached_text_size(ET.fromstring('<t><s size="">A</s></t>'))

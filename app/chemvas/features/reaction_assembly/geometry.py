@@ -87,17 +87,18 @@ def fragment_drawable_size(fragment: ET.Element) -> Size:
     return Size(right - left, bottom - top)
 
 
-def _default_size(text: ET.Element) -> float:
-    for run in text.findall("s"):
-        if run.get("size"):
-            return float(run.get("size", "10"))
+def _default_size(runs: list[ET.Element]) -> float:
+    for run in runs:
+        if size := run.get("size"):
+            return float(size)
     return 10.0
 
 
 def _run_extents(run: ET.Element, *, default_size: float) -> tuple[float, float]:
     text = run.text or ""
     try:
-        size = float(run.get("size", str(default_size)))
+        value = run.get("size")
+        size = default_size if value is None else float(value)
     except ValueError as exc:
         raise ValueError("invalid text size") from exc
     if not 0 < size <= 1000:
@@ -110,10 +111,10 @@ def _run_extents(run: ET.Element, *, default_size: float) -> tuple[float, float]
 
 
 def unattached_text_size(text: ET.Element) -> Size:
-    runs = list(text.findall("s"))
+    runs = text.findall("s")
     if not runs:
         return Size(width=12.0, height=12.0)
-    default = _default_size(text)
+    default = _default_size(runs)
     width = 0.0
     height = 0.0
     for run in runs:
