@@ -183,7 +183,7 @@ def validate_layout_request(
         caption_alignment=caption_alignment,
         arrow_color=arrow_color,
     )
-    merged_layout_groups(state, result)
+    _preserved_groups(state, result)
     return result
 
 
@@ -428,14 +428,13 @@ def wrap_layout_row(
     return tuple(slices)
 
 
-def merged_layout_groups(
+def _preserved_groups(
     state: Mapping[str, object], request: LayoutRequest
 ) -> list[dict[str, object]]:
-    """Return native groups for a validated request, preserving untouched groups.
-
-    Blocks replace only wholly contained groups. Row connectors remain separate and
-    may retain an existing sole-member group. The source state is never mutated.
-    """
+    """Validate group boundaries and identify source records to keep without copying."""
+    existing = cast("list[dict[str, object]]", state.get("groups", []))
+    if not existing:
+        return []
     blocks = [block for row in request.rows for block in row.blocks]
     # Validated blocks are disjoint. An unassigned member has owner None.
     block_by_member = {
@@ -447,7 +446,7 @@ def merged_layout_groups(
         reference for row in request.rows for reference in row.connectors
     }
     groups: list[dict[str, object]] = []
-    for raw_group in cast("list[dict[str, object]]", state.get("groups", [])):
+    for raw_group in existing:
         members = {
             ("atoms", atom_id) for atom_id in cast("list[int]", raw_group["atoms"])
         } | {
@@ -473,16 +472,29 @@ def merged_layout_groups(
                 f"a row {subject} belongs to a mixed group; leave that group untouched "
                 "or ungroup it explicitly in the GUI first"
             )
-        groups.append(deepcopy(raw_group))
+        groups.append(raw_group)
+    return existing if request.mode == "align-y" else groups
+
+
+def merged_layout_groups(
+    state: Mapping[str, object], request: LayoutRequest
+) -> list[dict[str, object]]:
+    """Return native groups for a validated request, preserving untouched groups.
+
+    Blocks replace only wholly contained groups. Row connectors remain separate and
+    may retain an existing sole-member group. The source state is never mutated.
+    """
+    groups = deepcopy(_preserved_groups(state, request))
+    if request.mode == "align-y":
+        return groups
     groups.extend(
         {
             "atoms": list(block.atoms),
             "items": [list(reference) for reference in _block_item_refs(block)],
         }
-        for block in blocks
+        for row in request.rows
+        for block in row.blocks
     )
-    if request.mode == "align-y":
-        return deepcopy(cast("list[dict[str, object]]", state.get("groups", [])))
     return groups
 
 

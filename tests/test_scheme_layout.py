@@ -267,6 +267,21 @@ def test_request_is_immutable_and_validation_preserves_source() -> None:
     assert before_request["rows"][0]["blocks"][0]["atoms"] == [0, 1]
 
 
+def test_layout_validation_checks_groups_without_copying_them(monkeypatch):
+    state = _state()
+    state["groups"] = [{"atoms": [4, 5], "items": [["notes", 2]]}]
+
+    def unexpected_copy(_value):
+        raise AssertionError("validation copied output groups")
+
+    monkeypatch.setattr(service, "deepcopy", unexpected_copy)
+    _validate(state, _request())
+    _validate(state, _align_request())
+    state["groups"][0]["atoms"].append(0)
+    with pytest.raises(ValueError, match="split an existing group"):
+        _validate(state, _align_request())
+
+
 def test_groups_replace_wholly_contained_and_preserve_untouched() -> None:
     state = _state()
     state["groups"] = [
