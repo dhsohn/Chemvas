@@ -623,10 +623,9 @@ class _NativeWriter:
     def add_atoms(self, *, atomic_numbers: dict[str, int] | None = None) -> None:
         planned = self.new_atom_fragments()
         fresh_fragments: dict[str, ET.Element] = {}
-        for key, after in self.atoms.items():
-            if key in self.atom_native:
-                continue
-            component, fragment = planned[key]
+        # The plan retains model order, which determines native ID allocation.
+        for key, (component, fragment) in planned.items():
+            after = self.atoms[key]
             if fragment is None:
                 fragment = fresh_fragments.get(component)
                 if fragment is None:
@@ -969,6 +968,8 @@ class _NativeWriter:
         # plain text. Once the caption is edited or deleted, or the structure
         # loses an object, the link no longer describes that text: drop the
         # link and keep whatever caption remains as ordinary text.
+        if not self.edited_notes and not self.removed_ids:
+            return
         for e in list(self.root.iter("chemicalproperty")):
             display = e.get("ChemicalPropertyDisplayID", "")
             references = {display, *e.get("BasisObjects", "").split()}
@@ -976,6 +977,8 @@ class _NativeWriter:
                 self.delete(e)
 
     def validate_references(self) -> None:
+        if not self.removed_ids:
+            return
         # An unwrapped group's members still exist, so a step naming the group
         # is not pruned like one naming a deleted object; it refuses the save.
         deleted = self.removed_ids - self.unwrapped_groups
@@ -983,14 +986,17 @@ class _NativeWriter:
             if e.tag == "step":
                 for key in PRUNABLE_STEP_KEYS:
                     references = e.get(key, "").split()
-                    if deleted.intersection(references):
+                    if not deleted.isdisjoint(references):
                         remaining = [r for r in references if r not in deleted]
                         if remaining:
                             e.set(key, " ".join(remaining))
                         else:
                             e.attrib.pop(key)
             for key in REFERENCE_KEYS:
-                broken = self.removed_ids.intersection(e.get(key, "").split())
+                value = e.get(key)
+                if not value:
+                    continue
+                broken = self.removed_ids.intersection(value.split())
                 if broken and broken <= self.unwrapped_groups:
                     raise ValueError(
                         f"Ungrouping this native group would break native {e.tag}.{key} references; group its members again before saving."
