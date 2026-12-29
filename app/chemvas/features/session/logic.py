@@ -233,6 +233,46 @@ def manifest_to_json(manifest: SessionManifest) -> JsonObject:
     }
 
 
+_DOC_FIELDS = frozenset({"file_path", "display_name", "dirty", "snapshot"})
+_DOC_FIELDS_WITH_SOURCE = _DOC_FIELDS | {"protected_import_source_path"}
+
+
+def _entry_from_json(raw: object) -> DocEntry | None:
+    if not isinstance(raw, dict) or raw.keys() not in (
+        _DOC_FIELDS,
+        _DOC_FIELDS_WITH_SOURCE,
+    ):
+        return None
+    display_name = raw.get("display_name")
+    file_path = raw.get("file_path")
+    dirty = raw.get("dirty")
+    snapshot = raw.get("snapshot")
+    protected = raw.get("protected_import_source_path")
+    if (
+        not isinstance(display_name, str)
+        or (file_path is not None and not isinstance(file_path, str))
+        or type(dirty) is not bool
+        or (snapshot is not None and not isinstance(snapshot, str))
+        or (
+            protected is not None
+            and (
+                not isinstance(protected, str)
+                or not protected
+                or not dirty
+                or snapshot is None
+            )
+        )
+    ):
+        return None
+    return DocEntry(
+        file_path=file_path,
+        display_name=display_name,
+        dirty=dirty,
+        snapshot=snapshot,
+        protected_import_source_path=protected,
+    )
+
+
 def manifest_from_json(data: object) -> SessionManifest | None:
     if not isinstance(data, dict) or type(data.get("version")) is not int:
         return None
@@ -269,48 +309,10 @@ def manifest_from_json(data: object) -> SessionManifest | None:
         return None
     docs: list[DocEntry] = []
     for raw in raw_docs:
-        allowed = {
-            "file_path",
-            "display_name",
-            "dirty",
-            "snapshot",
-            "protected_import_source_path",
-        }
-        if not isinstance(raw, dict) or set(raw) not in (
-            allowed,
-            allowed - {"protected_import_source_path"},
-        ):
+        entry = _entry_from_json(raw)
+        if entry is None:
             return None
-        display_name = raw.get("display_name")
-        file_path = raw.get("file_path")
-        dirty = raw.get("dirty")
-        snapshot = raw.get("snapshot")
-        protected = raw.get("protected_import_source_path")
-        if (
-            not isinstance(display_name, str)
-            or (file_path is not None and not isinstance(file_path, str))
-            or type(dirty) is not bool
-            or (snapshot is not None and not isinstance(snapshot, str))
-            or (
-                protected is not None
-                and (
-                    not isinstance(protected, str)
-                    or not protected
-                    or not dirty
-                    or snapshot is None
-                )
-            )
-        ):
-            return None
-        docs.append(
-            DocEntry(
-                file_path=file_path,
-                display_name=display_name,
-                dirty=dirty,
-                snapshot=snapshot,
-                protected_import_source_path=protected,
-            )
-        )
+        docs.append(entry)
     return SessionManifest(
         pid=pid,
         clean_exit=clean_exit,
