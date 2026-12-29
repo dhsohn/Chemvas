@@ -96,6 +96,7 @@ class _Scene:
         }
         self._texts: dict[tuple[str, ...], ET.Element] | None = None
         self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
+        self._owner_paths: dict[ET.Element, tuple[str, ...]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
         self._incident: dict[ET.Element, dict[str | None, list[ET.Element]]] = {}
         self._scalars: dict[str, float] = {}
@@ -248,7 +249,15 @@ class _Scene:
         return (*self.path(parent), f"{item.tag}[{index}]")
 
     def owner(self, item: ET.Element) -> tuple[str, ...]:
-        return self.path(self.parents[item])
+        parent = self.parents[item]
+        if len(parent) == 1:
+            return self.path(parent)
+        # Sibling nodes and bonds share the same validated fragment path.
+        path = self._owner_paths.get(parent)
+        if path is None:
+            path = self.path(parent)
+            self._owner_paths[parent] = path
+        return path
 
     def texts(self) -> Mapping[tuple[str, ...], ET.Element]:
         """Share the validated text inventory across font and color checks."""
