@@ -27,7 +27,10 @@ def _graph(order="1", extra="", label=""):
 
 
 def _round_trip(tmp_path, raw):
-    state = parse_cdxml_document(raw).state
+    return _round_trip_state(tmp_path, parse_cdxml_document(raw).state)
+
+
+def _round_trip_state(tmp_path, state):
     path = tmp_path / "saved.cdxml"
     with offscreen_canvas(state, command="external-cdxml") as (_, service):
         service.save_to_file(str(path))
@@ -112,3 +115,23 @@ def test_generate_coordinates_only_for_complete_graph(tmp_path):
 def test_invalid_document_remains_rejected(raw):
     with pytest.raises(ValueError):
         parse_cdxml_document(raw)
+
+
+def test_replacing_query_order_requires_removing_its_caption(tmp_path):
+    raw = _graph("any").replace(
+        b'Order="any"/>',
+        b'Order="any"><objecttag Name="query"><t p="60 45"><s>Any</s></t></objecttag></b>',
+    )
+    state = parse_cdxml_document(raw).state
+    state["model"]["bonds"][0].update(order=2, style="double")
+    path = tmp_path / "original.cdxml"
+    path.write_bytes(raw)
+    with offscreen_canvas(state, command="query-caption") as (_, service):
+        with pytest.raises(ValueError, match="Remove the query label 'Any'"):
+            service.save_to_file(str(path))
+    assert path.read_bytes() == raw
+    state["notes"].clear()
+    state["cdxml_source"]["items"]["notes"].clear()
+    root = _round_trip_state(tmp_path, state)
+    assert root.find(".//b").get("Order") == "2"
+    assert root.find(".//objecttag/t") is None

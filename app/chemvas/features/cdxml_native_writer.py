@@ -667,6 +667,19 @@ class _NativeWriter:
             else:
                 self.byid[native].attrib.pop("Charge", None)
 
+    def check_query_caption(self, bond: ET.Element) -> None:
+        # ChemDraw stores the query caption as editable text. Keeping
+        # "Any" on a newly explicit double bond would contradict its order.
+        if bond.get("Order") not in SPECIAL_BOND_STYLES:
+            return
+        for caption in bond.findall("objecttag[@Name='query']/t"):
+            if caption.get("id") in self.source["items"].get("notes", ()):
+                text = "".join(caption.itertext()).strip()
+                raise ValueError(
+                    f"Remove the query label {text!r} on bond #{bond.get('id')} "
+                    "or undo the bond change before saving. The file was not replaced."
+                )
+
     def update_bonds(self) -> None:
         old_bonds = {self.pair(b): b for b in self.original["model"]["bonds"]}
         bonds = {self.pair(b): b for b in self.state["model"]["bonds"]}
@@ -746,6 +759,7 @@ class _NativeWriter:
                 if native
                 else ET.SubElement(self.parents[self.byid[begin]], "b", id=self.fresh())
             )
+            self.check_query_caption(e)
             if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
                 for identity in (begin, end):
                     self.invalidate_hydrogens(identity)
