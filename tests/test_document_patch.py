@@ -260,6 +260,26 @@ def test_terminal_angle_rejects_unrepresentable_large_coordinate_rotation() -> N
     assert state == before
 
 
+def test_patch_detaches_the_model_without_copying_serialized_atoms():
+    class ReadOnlyAtoms(dict):
+        def __deepcopy__(self, memo):
+            raise AssertionError("patch copied the serialized atom table")
+
+    state = _angle_state()
+    model = state["model"]
+    model["atoms"] = ReadOnlyAtoms(model["atoms"])
+    result = apply_document_patch(
+        state,
+        _patch({"op": "move_atom", "atom_id": 2, "x": 25.0, "y": 0.0}),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    moved = result.payload["state"]["model"]["atoms"][2]
+    assert moved["x"] == 25.0
+    moved["x"] = 99.0
+    assert model["atoms"][2]["x"] == 18.0
+
+
 def test_patch_counts_the_components_remaining_after_splitting_a_bond():
     state = _state(
         MoleculeModel(

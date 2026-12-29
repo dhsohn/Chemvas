@@ -178,8 +178,11 @@ def apply_document_patch(
 ) -> DocumentPatchResult:
     """Apply a strict graph patch to a private copy and validate all invariants."""
     operations = _validated_patch_operations(patch, source_sha256=source_sha256)
-    candidate = cast("dict[str, Any]", deepcopy(dict(state)))
-    model = _document_model(candidate)
+    model = _document_model(state)
+    # Edits target the detached model. Keep the original coordinates read-only
+    # for linked charge images until serialization replaces the model entry.
+    candidate: dict[str, Any] = deepcopy({**state, "model": None})
+    candidate["model"] = state["model"]
     # A structurally valid drawing may need this patch to repair an invalid
     # alias attachment. Count topology without interpreting source chemistry.
     before = _counts(model, candidate)
