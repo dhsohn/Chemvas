@@ -8,6 +8,7 @@ from chemvas.domain.document.bond_line_offsets import (
     bond_line_offsets,
 )
 from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.features.graph import bond_matches_atoms
 from chemvas.features.rendering import (
     DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_DEFAULT,
@@ -41,31 +42,18 @@ class BondLineGeometryService:
         self.context = context
         self.graph = context.state.graph_state
 
-    def _dotted_dot_radius(self) -> float:
-        return dotted_radius(self.context.renderer.bond_line_width())
-
-    def _dotted_target_spacing(self) -> float:
-        radius = self._dotted_dot_radius()
-        return dotted_spacing(self.context.renderer.hash_spacing(), radius)
-
-    def _junction_trim_for_atom(
-        self, atom_id: int | None, other_id: int | None
-    ) -> float:
+    def _has_dotted_junction(self, atom_id: int | None, other_id: int | None) -> bool:
         if atom_id is None:
-            return 0.0
-        bond_ids = set(self.graph.atom_bond_ids.get(atom_id, ()))
-        if other_id is not None:
-            for bond_id in list(bond_ids):
-                bond = self.context.model.bond_for_id(bond_id)
-                if bond is None:
-                    continue
-                if {bond.a, bond.b} == {atom_id, other_id}:
-                    bond_ids.discard(bond_id)
-        if not bond_ids:
-            return 0.0
-        return dotted_trim(
-            self.context.renderer.hash_spacing(), self._dotted_dot_radius()
-        )
+            return False
+        bond_ids = self.graph.atom_bond_ids.get(atom_id, ())
+        if other_id is None:
+            return bool(bond_ids)
+        # Only a confirmed match is excluded. Stale slots still reserve space.
+        for bond_id in bond_ids:
+            bond = self.context.model.bond_for_id(bond_id)
+            if not bond_matches_atoms(bond, atom_id, other_id):
+                return True
+        return False
 
     def dotted_bond_dots(
         self,
@@ -77,20 +65,23 @@ class BondLineGeometryService:
         b_id: int | None = None,
     ) -> tuple[list[tuple[float, float]], float]:
         """Dot centres plus the radius to draw each of them at."""
+        radius = dotted_radius(self.context.renderer.bond_line_width())
         # Label trimming can consume the entire visible segment. Keep the
         # path primitive, but do not turn its collapsed span into a painted dot.
         if x1 == x2 and y1 == y2 and (a_id is not None or b_id is not None):
-            return [], self._dotted_dot_radius()
+            return [], radius
+        interval = self.context.renderer.hash_spacing()
+        trim = dotted_trim(interval, radius)
         centers = dotted_bond_dot_centers(
             x1,
             y1,
             x2,
             y2,
-            start_trim=self._junction_trim_for_atom(a_id, b_id),
-            end_trim=self._junction_trim_for_atom(b_id, a_id),
-            target_spacing=self._dotted_target_spacing(),
+            start_trim=trim if self._has_dotted_junction(a_id, b_id) else 0.0,
+            end_trim=trim if self._has_dotted_junction(b_id, a_id) else 0.0,
+            target_spacing=dotted_spacing(interval, radius),
         )
-        return centers, self._dotted_dot_radius()
+        return centers, radius
 
     def parallel_bond_segments(
         self,

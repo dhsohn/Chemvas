@@ -717,8 +717,7 @@ class BondRendererUnitTest(unittest.TestCase):
         self.canvas.model.bonds = [Bond(0, 1, 1), Bond(2, 1, 1)]
         del self.canvas.model.atoms[2]
 
-        trim = self.renderer.line_geometry._junction_trim_for_atom(0, 1)
-        self.assertGreater(trim, 0.0)
+        self.assertTrue(self.renderer.line_geometry._has_dotted_junction(0, 1))
         self.assertEqual(
             trim_segment((0.0, 0.0, 10.0, 0.0), 0.0), (0.0, 0.0, 10.0, 0.0)
         )
@@ -1012,30 +1011,27 @@ class BondRendererUnitTest(unittest.TestCase):
     def test_junction_trim_and_dotted_bond_path_cover_guard_scaling_and_midpoint_cases(
         self,
     ) -> None:
-        self.assertEqual(
-            self.renderer.line_geometry._junction_trim_for_atom(None, 1), 0.0
-        )
-
+        geometry = self.renderer.line_geometry
+        self.assertFalse(geometry._has_dotted_junction(None, 1))
         self.canvas.graph_state.atom_bond_ids = {0: {0, 1, 2}}
         self.canvas.model.bonds = [Bond(0, 1, 1), None, Bond(0, 2, 1)]
-        self.assertGreater(
-            self.renderer.line_geometry._junction_trim_for_atom(0, 1), 0.0
-        )
+        self.assertTrue(geometry._has_dotted_junction(0, 1))
+        trimmed, _ = geometry.dotted_bond_dots(0, 0, 20, 0, 0, 1)
 
-        self.canvas.graph_state.atom_bond_ids = {0: {0}}
-        self.canvas.model.bonds = [Bond(0, 1, 1)]
-        self.assertEqual(self.renderer.line_geometry._junction_trim_for_atom(0, 1), 0.0)
-        self.assertGreater(
-            self.renderer.line_geometry._junction_trim_for_atom(0, None), 0.0
-        )
+        self.canvas.graph_state.atom_bond_ids = {0: {0, 1}}
+        self.canvas.model.bonds = [Bond(0, 1, 1), Bond(1, 0, 1)]
+        self.assertFalse(geometry._has_dotted_junction(0, 1))
+        self.assertTrue(geometry._has_dotted_junction(0, None))
+        full, _ = geometry.dotted_bond_dots(0, 0, 20, 0, 0, 1)
+        self.assertGreater(trimmed[0][0], full[0][0])
 
         zero_length_path = self.renderer.dotted_bond_path(1.0, 2.0, 1.0, 2.0)
         self.assertFalse(zero_length_path.isEmpty())
 
         with mock.patch.object(
             self.renderer.line_geometry,
-            "_junction_trim_for_atom",
-            side_effect=[5.0, 5.0],
+            "_has_dotted_junction",
+            return_value=True,
         ):
             midpoint_path = self.renderer.dotted_bond_path(
                 0.0, 0.0, 0.000002, 0.0, 0, 1
