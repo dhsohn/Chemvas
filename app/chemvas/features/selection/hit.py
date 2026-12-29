@@ -237,17 +237,20 @@ def selection_hit_matches(request: SelectionHitRequest) -> bool:
 
 
 def distance_point_to_segment(p: Any, a: Any, b: Any) -> float:
-    abx = b.x() - a.x()
-    aby = b.y() - a.y()
-    apx = p.x() - a.x()
-    apy = p.y() - a.y()
+    return _segment_distance(p.x(), p.y(), a.x(), a.y(), b.x(), b.y())
+
+
+def _segment_distance(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    abx, aby = bx - ax, by - ay
+    apx, apy = px - ax, py - ay
     ab_len_sq = abx * abx + aby * aby
     if ab_len_sq == 0:
         return math.hypot(apx, apy)
     t = max(0.0, min(1.0, (apx * abx + apy * aby) / ab_len_sq))
-    cx = a.x() + abx * t
-    cy = a.y() + aby * t
-    return math.hypot(p.x() - cx, p.y() - cy)
+    cx, cy = ax + abx * t, ay + aby * t
+    return math.hypot(px - cx, py - cy)
 
 
 def bond_pick_candidates(
