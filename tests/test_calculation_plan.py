@@ -128,3 +128,11 @@ def test_plan_rejects_mapped_atoms_with_different_elements() -> None:
 
     with pytest.raises(ValueError, match="mapped atom labels must match"):
         validate_calculation_plan(state, bad)
+
+
+@pytest.mark.parametrize("ids", [[], [-1, 0], [0, 0], [1, 0], [0, True], [0, 1.0]])
+def test_plan_rejects_invalid_component_ids_before_graph_matching(ids):
+    plan = _plan()
+    plan["states"][0]["members"][0]["component_atom_ids"] = ids  # type: ignore[index]
+    with pytest.raises(ValueError, match="sorted unique integers"):
+        validate_calculation_plan(_document_state(), plan)

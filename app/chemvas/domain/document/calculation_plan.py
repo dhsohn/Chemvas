@@ -403,16 +403,14 @@ def _component_atom_ids(
 
 
 def _sorted_atom_ids(value: object) -> tuple[int, ...]:
-    if (
-        not isinstance(value, list)
-        or not value
-        or any(type(atom_id) is not int or atom_id < 0 for atom_id in value)
-        or len(set(value)) != len(value)
-        or value != sorted(value)
-    ):
-        raise ValueError(
-            "Calculation component atom ids must be sorted unique integers."
-        )
+    error = "Calculation component atom ids must be sorted unique integers."
+    if not isinstance(value, list) or not value:
+        raise ValueError(error)
+    previous = -1
+    for atom_id in value:
+        if type(atom_id) is not int or atom_id <= previous:
+            raise ValueError(error)
+        previous = atom_id
     return tuple(value)
 
 
