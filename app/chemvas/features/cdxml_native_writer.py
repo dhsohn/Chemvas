@@ -49,6 +49,7 @@ from chemvas.features.rendering import (
 if TYPE_CHECKING:
     from collections.abc import Iterable, Iterator, Mapping
 
+_REFERENCE_ATTRIBUTES = frozenset(REFERENCE_KEYS)
 _GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
 NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
 
@@ -1018,6 +1019,10 @@ class _NativeWriter:
         # is not pruned like one naming a deleted object; it refuses the save.
         deleted = self.removed_ids - self.unwrapped_groups
         for e in self.root.iter():
+            # Most nodes have no reference attributes. Keep the policy order
+            # below for nodes with multiple broken references.
+            if _REFERENCE_ATTRIBUTES.isdisjoint(e.attrib):
+                continue
             if e.tag == "step":
                 for key in PRUNABLE_STEP_KEYS:
                     references = e.get(key, "").split()
