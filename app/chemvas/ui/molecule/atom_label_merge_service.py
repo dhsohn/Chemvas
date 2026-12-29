@@ -61,8 +61,8 @@ class AtomLabelMergeService:
         if self.capture_history:
             self._capture_bond_states_touching_merged_atoms(removed, merge_info)
         self._remove_merged_atom_items(merge_ids)
-        self._retarget_bonds(removed, atom_id)
-        self._delete_self_loop_bonds(merge_info)
+        for bond_id in self._retarget_bonds(removed, atom_id):
+            self._delete_bond(bond_id, merge_info)
         self._delete_duplicate_bonds(merge_info)
         # Ring removal looks bonds up in the graph. Refresh that index before
         # the lookup, then again after the merged atoms are gone.
@@ -139,21 +139,19 @@ class AtomLabelMergeService:
 
                 remove_item_from_canvas_scene(self.canvas, dot)
 
-    def _retarget_bonds(self, merge_ids: set[int], atom_id: int) -> None:
-        for bond in self.canvas.model.bonds:
+    def _retarget_bonds(self, merge_ids: set[int], atom_id: int) -> list[int]:
+        """Return loops in slot order so graphics removal follows all endpoint edits."""
+        loops = []
+        for bond_id, bond in enumerate(self.canvas.model.bonds):
             if bond is None:
                 continue
             if bond.a in merge_ids:
                 bond.a = atom_id
             if bond.b in merge_ids:
                 bond.b = atom_id
-
-    def _delete_self_loop_bonds(self, merge_info: dict) -> None:
-        for bond_id, bond in enumerate(self.canvas.model.bonds):
-            if bond is None:
-                continue
             if bond.a == bond.b:
-                self._delete_bond(bond_id, merge_info)
+                loops.append(bond_id)
+        return loops
 
     def _delete_duplicate_bonds(self, merge_info: dict) -> None:
         pair_keep: dict[tuple[int, int], int] = {}
