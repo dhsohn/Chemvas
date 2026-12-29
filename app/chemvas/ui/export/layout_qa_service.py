@@ -27,8 +27,8 @@ from chemvas.domain.document.graph import (
     UNEVEN_LONG_RATIO,
     UNEVEN_MIN_BONDS,
     UNEVEN_SHORT_RATIO,
+    bond_has_zero_length,
     uneven_bond_lengths,
-    zero_length_bonds,
 )
 from chemvas.features.rendering import overvalent_atom_ids
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
@@ -241,7 +241,6 @@ def _graph_warnings(
             )
 
     painted = {(ids[0], ids[1]) for ids, _ in paths}
-    collapsed = zero_length_bonds(model)
     adjacent: dict[int, list[tuple[int, bool]]] = {}
     for bond in model.bonds:
         if bond is None:
@@ -250,7 +249,7 @@ def _graph_warnings(
         simple = bond.order == 1 and bond.style == "single"
         adjacent.setdefault(a, []).append((b, simple))
         adjacent.setdefault(b, []).append((a, simple))
-        if (a, b) in collapsed:
+        if bond_has_zero_length(model, a, b):
             code, message = (
                 "zero-length-bond",
                 "Bond endpoints have identical coordinates.",

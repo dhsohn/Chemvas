@@ -20,16 +20,19 @@ UNEVEN_LONG_RATIO = 2.0
 _JUDGED_RING_ATOMS = 8
 
 
+def bond_has_zero_length(model: MoleculeModel, a: int, b: int) -> bool:
+    """Use exact document coordinates, independent of display offsets."""
+    start, end = model.atoms[a], model.atoms[b]
+    return (start.x, start.y) == (end.x, end.y)
+
+
 def zero_length_bonds(model: MoleculeModel) -> set[tuple[int, int]]:
     """Identify collapsed edges by stable, undirected atom IDs."""
-    collapsed = set()
-    for bond in model.bonds:
-        if bond is None:
-            continue
-        a, b = model.atoms[bond.a], model.atoms[bond.b]
-        if (a.x, a.y) == (b.x, b.y):
-            collapsed.add(bond_pair_key(bond.a, bond.b))
-    return collapsed
+    return {
+        bond_pair_key(bond.a, bond.b)
+        for bond in model.bonds
+        if bond is not None and bond_has_zero_length(model, bond.a, bond.b)
+    }
 
 
 def reject_new_zero_length_bonds(
