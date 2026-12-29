@@ -9,7 +9,7 @@ from route_connectors import connectors
 from scheme_guard import _load, _page_origin, _parse_3d_attr
 
 from chemvas.bootstrap.document_cli_shared import offscreen_canvas
-from chemvas.ui.dialogs.scheme_layout_service import _molecular_bounds
+from chemvas.ui.dialogs.scheme_layout_service import _LayoutGeometry, _molecular_bounds
 
 
 def _check_group(group, arrow, origin):
@@ -32,8 +32,9 @@ def _ports(state, plan, origin, bond):
     margin = 0.45 * bond
     inputs, outputs = [], []
     with offscreen_canvas(state, command="repair-route") as (canvas, _):
+        geometry = _LayoutGeometry(canvas)
         for block in plan["blocks"]:
-            rect = _molecular_bounds(canvas, set(block["atoms"]))
+            rect = _molecular_bounds(geometry, set(block["atoms"]))
             y = round(rect.center().y() + dy, 6)
             inputs.append((round(rect.left() - margin + dx, 6), y))
             outputs.append((round(rect.right() + margin + dx, 6), y))

@@ -1,7 +1,8 @@
 from itertools import combinations
 from types import SimpleNamespace
 
-from chemvas.domain.document import connected_atom_components
+from chemvas.domain.document import Atom, Bond, MoleculeModel, connected_atom_components
+from chemvas.domain.document.graph import uneven_bond_lengths
 from chemvas.features.graph import (
     adjacency_for_bonds,
     connected_components_for_nodes,
@@ -16,31 +17,25 @@ def _bond(a: int, b: int) -> SimpleNamespace:
     return SimpleNamespace(a=a, b=b)
 
 
-def _union_find_components(
-    nodes: tuple[int, ...], edges: tuple[tuple[int, int], ...]
+def _components_by_traversal(
+    adjacency: dict[int, set[int]],
 ) -> tuple[tuple[int, ...], ...]:
-    parents = list(nodes)
-
-    def root(node: int) -> int:
-        while parents[node] != node:
-            parents[node] = parents[parents[node]]
-            node = parents[node]
-        return node
-
-    for first, second in edges:
-        first_root = root(first)
-        second_root = root(second)
-        if first_root != second_root:
-            parents[second_root] = first_root
-    groups: dict[int, list[int]] = {}
-    for node in nodes:
-        groups.setdefault(root(node), []).append(node)
-    return tuple(
-        sorted(
-            (tuple(group) for group in groups.values()),
-            key=lambda component: component[0],
-        )
-    )
+    remaining = set(adjacency)
+    components = []
+    while remaining:
+        start = min(remaining)
+        remaining.remove(start)
+        stack = [start]
+        members = []
+        while stack:
+            current = stack.pop()
+            members.append(current)
+            for neighbor in adjacency[current]:
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    stack.append(neighbor)
+        components.append(tuple(sorted(members)))
+    return tuple(components)
 
 
 def test_find_rings_returns_ordered_single_ring_for_simple_cycle() -> None:
@@ -113,6 +108,50 @@ def test_find_rings_completes_cycle_basis_when_shortest_candidates_are_dependent
     )
 
 
+def test_find_rings_keeps_first_edge_orientation_across_duplicate_and_empty_slots():
+    bonds = [
+        None,
+        _bond(8, 3),
+        _bond(2, 3),
+        _bond(8, 2),
+        _bond(8, 4),
+        _bond(4, 3),
+        _bond(2, 8),
+        _bond(8, 8),
+        _bond(3, 8),
+        _bond(99, 99),
+    ]
+
+    assert find_rings(iter(bonds)) == [[8, 2, 3], [8, 3, 4]]
+
+
+def test_single_ring_keeps_its_orientation_when_bridge_edges_come_first():
+    edges = [(9, 11), (1, 9), (10, 0), (0, 1), (1, 2), (2, 10), (90, 91)]
+
+    assert find_rings(_bond(a, b) for a, b in edges) == [[10, 2, 1, 0]]
+
+
+def test_disconnected_rings_are_sorted_by_size_then_path_across_components():
+    edges = [
+        (1, 2),
+        (7, 5),
+        (2, 3),
+        (5, 6),
+        (30, 31),
+        (3, 4),
+        (6, 7),
+        (4, 1),
+        (12, 11),
+        (11, 13),
+        (13, 12),
+    ]
+    assert find_rings(_bond(a, b) for a, b in edges) == [
+        [7, 6, 5],
+        [12, 13, 11],
+        [1, 4, 3, 2],
+    ]
+
+
 def test_find_rings_accepts_single_pass_bond_iterables() -> None:
     bonds = (_bond(a, b) for a, b in ((0, 1), (1, 2), (2, 0)))
 
@@ -151,12 +190,12 @@ def test_domain_and_ui_components_match_every_undirected_graph_through_five_node
             edges = tuple(
                 edge for index, edge in enumerate(possible_edges) if mask & (1 << index)
             )
-            expected = _union_find_components(nodes, edges)
             adjacency = {node: set() for node in nodes}
             for first, second in edges:
                 adjacency[first].add(second)
                 adjacency[second].add(first)
 
+            expected = _components_by_traversal(adjacency)
             canonical = connected_atom_components(reversed(nodes), reversed(edges))
             ui_components = connected_components_for_nodes(set(nodes), adjacency)
 
@@ -191,6 +230,19 @@ def test_reachability_helpers_can_skip_one_direct_edge() -> None:
     )
 
 
+def test_blocked_edge_is_undirected_even_when_neither_endpoint_is_the_seed():
+    adjacency = {1: {2}, 2: {1, 3}, 3: {2, 4}, 4: {3}}
+    for edge in ((2, 3), (3, 2)):
+        assert reachable_component_without_edge(1, adjacency, blocked_edge=edge) == {
+            1,
+            2,
+        }
+        assert reachable_component_without_edge(4, adjacency, blocked_edge=edge) == {
+            3,
+            4,
+        }
+
+
 def test_adjacency_for_bonds_and_reachable_from_ignore_empty_bond_slots() -> None:
     bonds = [
         SimpleNamespace(a=1, b=2),
@@ -204,3 +256,88 @@ def test_adjacency_for_bonds_and_reachable_from_ignore_empty_bond_slots() -> Non
     assert adjacency == {1: {2}, 2: {1}, 3: {4}, 4: {3, 5}, 5: {4}}
     assert reachable_from({3}, adjacency) == {3, 4, 5}
     assert reachable_from(set(), adjacency) == set()
+
+
+def test_length_check_distinguishes_ring_systems_on_opposite_sides_of_a_bridge():
+    # Both squares have one displaced corner. A diagonal makes only the first
+    # one a fused system. The long connecting edge is itself a bridge.
+    atoms = {
+        start + index: Atom("C", x + offset, y)
+        for start, offset in ((0, 0), (4, 10))
+        for index, (x, y) in enumerate(((0, 0), (1, 0), (1, 1), (0, 4)))
+    }
+    bonds = [Bond(start + i, start + (i + 1) % 4) for start in (0, 4) for i in range(4)]
+    atoms[8] = Atom("C", -1, 0)  # A unit tail keeps the median at sqrt(2).
+    model = MoleculeModel(
+        atoms=atoms, bonds=[*bonds, Bond(0, 2), Bond(1, 4), Bond(0, 8)]
+    )
+
+    assert [(a, b) for a, b, _, _ in uneven_bond_lengths(model)] == [
+        (1, 4),
+        (4, 7),
+        (6, 7),
+    ]
+
+
+def test_length_check_uses_each_components_scale_and_exempts_the_whole_component():
+    atoms = {}
+    bonds = []
+    for start, scale in ((20, 10.0), (0, 1.0)):
+        for i, x in enumerate((0, 1, 2, 3, 4, 7)):
+            atoms[start + i] = Atom("C", x * scale, start)
+        bonds.extend(Bond(start + i, start + i + 1) for i in range(5))
+    model = MoleculeModel(atoms=atoms, bonds=bonds)
+
+    assert uneven_bond_lengths(model) == [(4, 5, 3.0, 1.0), (24, 25, 3.0, 10.0)]
+    assert uneven_bond_lengths(model, exempt_atoms=iter([0])) == [(24, 25, 3.0, 10.0)]
+
+
+def test_uniform_length_range_skips_component_grouping(monkeypatch):
+    from chemvas.domain.document import graph
+
+    def unexpected_grouping(*args):
+        raise AssertionError("Every possible length ratio is within tolerance")
+
+    monkeypatch.setattr(graph, "_bond_components", unexpected_grouping)
+    model = MoleculeModel(
+        atoms={i: Atom("C", x, 0) for i, x in enumerate((0, 1, 2, 3, 4, 6))},
+        bonds=[Bond(i, i + 1) for i in range(5)],
+    )
+    assert uneven_bond_lengths(model) == []
+
+
+def test_branched_tree_outlier_needs_no_bridge_search(monkeypatch):
+    from chemvas.domain.document import graph
+
+    def unexpected_search(*args):
+        raise AssertionError("No cycle in a connected tree")
+
+    monkeypatch.setattr(graph, "_bridge_indices", unexpected_search)
+    model = MoleculeModel(
+        atoms={i: Atom("C", x, 0) for i, x in enumerate((0, 1, 2, 3, 4, 7))},
+        bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 3), Bond(2, 4), Bond(4, 5)],
+    )
+    assert uneven_bond_lengths(model) == [(4, 5, 3.0, 1.0)]
+
+
+def test_length_check_counts_only_cycle_atoms_for_the_isolated_ring_limit():
+    for size in (8, 9):
+        atoms = {i: Atom("C", i, 0) for i in range(size)}
+        atoms[size] = Atom("C", size + 2, 0)
+        model = MoleculeModel(
+            atoms=atoms,
+            bonds=[Bond(i, i + 1) for i in range(size)] + [Bond(size - 1, 0)],
+        )
+        expected = [(size - 1, size, 3.0, 1.0)]
+        if size == 8:
+            expected.insert(0, (0, 7, 7.0, 1.0))
+        assert uneven_bond_lengths(model) == expected
+
+
+def test_spiro_rings_are_one_exempt_system_despite_the_shared_cut_vertex():
+    # Each triangle has a short side, but no edge separates the two cycles.
+    model = MoleculeModel(
+        atoms={i: Atom("C", x, 0) for i, x in enumerate((0, 1, 5, -1, -5))},
+        bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 0), Bond(0, 3), Bond(3, 4), Bond(4, 0)],
+    )
+    assert uneven_bond_lengths(model) == []

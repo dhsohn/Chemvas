@@ -16,7 +16,11 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_bond_key,
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     bond_edit_keeps_stereo,
     has_elemental_coordination,
@@ -27,14 +31,11 @@ from chemvas.features.cdxml_reference_policy import STRUCTURE_REFERENCE_KEYS
 from chemvas.ui.canvas.canvas_mark_registry import mark_registry_for
 from chemvas.ui.canvas.canvas_window_access import notify_error_for
 from chemvas.ui.molecule.atom_label_access import atom_has_visible_label_for
-from chemvas.ui.scene.scene_delete_plan import (
-    DeleteSelectionBuckets,
-    build_delete_selection_plan,
-)
+from chemvas.ui.scene.scene_delete_plan import structure_removal_ids
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
     from chemvas.domain.document import Bond, MoleculeModel
     from chemvas.features.cdxml_live_membership import LiveNativeMembership
@@ -111,15 +112,15 @@ def _native_source(canvas) -> Mapping[str, object] | None:
 def _planned_removal(
     canvas, atom_ids: set[int], bond_ids: set[int]
 ) -> tuple[set[int], set[int]]:
-    plan = build_delete_selection_plan(
-        DeleteSelectionBuckets(atom_ids=set(atom_ids), bond_ids=set(bond_ids)),
+    marks = mark_registry_for(canvas).by_atom
+    return structure_removal_ids(
+        atom_ids,
+        bond_ids,
         bonds=canvas.model.bonds,
-        marks_by_atom=mark_registry_for(canvas).by_atom,
-        atom_has_visible_label=lambda atom_id: atom_has_visible_label_for(
-            canvas, atom_id
+        keeps_visible=lambda atom_id: (
+            atom_has_visible_label_for(canvas, atom_id) or bool(marks.get(atom_id))
         ),
     )
-    return set(plan.atom_ids), set(plan.bond_ids_to_remove)
 
 
 def _broken_labels(
@@ -132,12 +133,7 @@ def _broken_labels(
     if not isinstance(xml, str):
         return ()
     root = parse_native_xml(xml)
-    by_id = {
-        element.attrib["id"]: element
-        for element in root.iter()
-        if "id" in element.attrib and element.tag not in {"font", "objecttag"}
-    }
-    parents = {child: parent for parent in root.iter() for child in parent}
+    by_id = dict(native_objects_with_ids(root))
     removed, bond_natives = _removed_native_ids(
         source, model.bonds, by_id, removed_atoms, removed_bonds
     )
@@ -147,28 +143,34 @@ def _broken_labels(
     # Only surviving owners and ordering can make the proposed deletion unsafe.
     membership = current_live_native_membership(source, model)
     excluded = removed | membership.absent
-    earlier_bonds = [
-        native for native in _bond_natives(source) if native in membership.absent
-    ]
-    stale_ordering = _disposable_elemental_endpoints(
-        by_id, excluded, bond_natives + earlier_bonds
-    )
-    stale_circular = _rewritten_bonds(source, model.bonds, membership)
+    stale_ordering: set[str] | None = None
+    stale_circular: set[str] | None = None
     replaced = _replaced_children(by_id, membership)
     found: set[str] = set()
-    for element in root.iter():
-        if _within_removed(element, parents, excluded, replaced):
-            continue
+    for element in _surviving_elements(root, excluded, replaced):
         identity = element.get("id")
-        for key in STRUCTURE_REFERENCE_KEYS:
-            if removed.isdisjoint(element.get(key, "").split()):
+        for key, value in element.items():
+            if key not in _KEY_ORDER or removed.isdisjoint(value.split()):
                 continue
-            if key == "BondOrdering" and (
-                identity in stale_ordering or identity in membership.retyped_atoms
-            ):
-                continue
-            if key == "BondCircularOrdering" and identity in stale_circular:
-                continue
+            if key == "BondOrdering":
+                if identity in membership.retyped_atoms:
+                    continue
+                if stale_ordering is None:
+                    earlier_bonds = [
+                        native
+                        for native in _bond_natives(source)
+                        if native in membership.absent
+                    ]
+                    stale_ordering = _disposable_elemental_endpoints(
+                        by_id, excluded, bond_natives + earlier_bonds
+                    )
+                if identity in stale_ordering:
+                    continue
+            if key == "BondCircularOrdering":
+                if stale_circular is None:
+                    stale_circular = _rewritten_bonds(source, model.bonds, membership)
+                if identity in stale_circular:
+                    continue
             found.add(f"{element.tag}.{key}")
     return tuple(sorted(found, key=_label_order))
 
@@ -192,9 +194,7 @@ def _removed_native_ids(
         bond = bonds[bond_id]
         if bond is None:
             continue
-        native = _mapped_native(
-            bond_map, f"{min(bond.a, bond.b)}:{max(bond.a, bond.b)}"
-        )
+        native = _mapped_native(bond_map, native_bond_key(bond.a, bond.b))
         if native is not None:
             bond_natives.append(native)
             _take_native(native, removed, by_id)
@@ -262,7 +262,7 @@ def _rewritten_bonds(
     if not isinstance(raw_bonds, dict) or not isinstance(baseline, dict):
         return set()
     before = {
-        f"{min(b['a'], b['b'])}:{max(b['a'], b['b'])}": b
+        native_bond_key(b["a"], b["b"]): b
         for b in baseline["model"]["bonds"]
         if b is not None
     }
@@ -270,7 +270,7 @@ def _rewritten_bonds(
     for bond in bonds:
         if bond is None:
             continue
-        pair = f"{min(bond.a, bond.b)}:{max(bond.a, bond.b)}"
+        pair = native_bond_key(bond.a, bond.b)
         native = raw_bonds.get(pair)
         if native not in membership.live_bonds:
             continue
@@ -294,19 +294,20 @@ def _replaced_children(
     }
 
 
-def _within_removed(
-    element: ET.Element,
-    parents: dict[ET.Element, ET.Element],
-    removed: set[str],
+def _surviving_elements(
+    root: ET.Element,
+    excluded: set[str],
     replaced: set[ET.Element],
-) -> bool:
-    current: ET.Element | None = element
-    while current is not None:
-        identity = current.get("id")
-        if current in replaced or (identity and identity in removed):
-            return True
-        current = parents.get(current)
-    return False
+) -> Iterator[ET.Element]:
+    """Walk in document order, skipping entire deleted or replaced subtrees."""
+    pending = [root]
+    while pending:
+        element = pending.pop()
+        identity = element.get("id")
+        if element in replaced or (identity and identity in excluded):
+            continue
+        yield element
+        pending.extend(reversed(element))
 
 
 def _label_order(label: str) -> tuple[int, int, str]:

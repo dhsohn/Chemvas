@@ -2,11 +2,16 @@
 
 from __future__ import annotations
 
-import re
+from collections import defaultdict
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS
+from chemvas.domain.document.cdxml_charge_edits import (
+    MARK_SYMBOLS,
+    SYMBOL_CHARGES,
+    sole_charge_reference,
+)
+from chemvas.domain.document.cdxml_labels import native_generic_nickname
 from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
 from chemvas.features.cdxml_native_transfer_policy import (
@@ -17,15 +22,11 @@ from chemvas.features.cdxml_native_transfer_policy import (
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
-    from collections.abc import Mapping
+    from collections.abc import Mapping, Sequence
 
     from chemvas.features.cdxml_live_membership import LiveNativeMembership
 
-_GENERIC = re.compile(r"R[0-9]*|X|A|Q")
 _KIND_BY_SYMBOL = {symbol: kind for kind, symbol in MARK_SYMBOLS.items()}
-_SYMBOL_CHARGE = {
-    symbol: CHARGE_MARK_POLARITY[kind] for kind, symbol in MARK_SYMBOLS.items()
-}
 _DEFAULT_OFFSET = (8.0, -8.0)
 _SUFFIX = "Nothing was copied, so Cut will not delete the selection."
 _CHARGE_GLYPHS = frozenset([*TRAILING_SIGN, *CIRCLED_SIGN, "±"])
@@ -48,12 +49,12 @@ def transfer_charges(
 ) -> dict[str, int]:
     """Update the detached payload and map replaced native images to their mark."""
     marks = payload["marks"]
-    marked: dict[int, _MarkCharge] = {}
+    marked: defaultdict[int, _MarkCharge] = defaultdict(_MarkCharge)
     for mark in marks:
         atom_id = mark.get("atom_id")
         if atom_id is None:
             continue
-        totals = marked.setdefault(atom_id, _MarkCharge())
+        totals = marked[atom_id]
         kind = mark["mark_kind"]
         if kind == "radical":
             totals.radicals += 1
@@ -61,7 +62,7 @@ def transfer_charges(
             totals.total += CHARGE_MARK_POLARITY[kind]
             totals.count += 1
     # Match by native identity. Unrelated images can share a glyph's pixels.
-    graphics: dict[str, list[ET.Element]] = {}
+    graphics: defaultdict[str, list[ET.Element]] = defaultdict(list)
     for identity in images:
         graphic = by_id.get(identity)
         if graphic is None or graphic.tag != "graphic":
@@ -69,7 +70,8 @@ def transfer_charges(
         for ref in graphic.findall("represent"):
             target = ref.get("object")
             if target and ref.get("attribute") == "Charge":
-                graphics.setdefault(target, []).append(graphic)
+                graphics[target].append(graphic)
+    unmarked = _MarkCharge()
     replacements = {}
     for atom in payload["atoms"]:
         atom_id = atom["id"]
@@ -87,8 +89,8 @@ def transfer_charges(
             stale_isotope=membership.dropped_baseline_chemistry(native),
         )
         charge = annotations.get(atom_id, {}).get("formal_charge", 0)
-        totals = marked.get(atom_id, _MarkCharge())
-        live = graphics.get(native, [])
+        totals = marked.get(atom_id, unmarked)
+        live = graphics.get(native, ())
         if live and totals.count:
             _refuse(
                 element,
@@ -169,7 +171,7 @@ def _refuse_unplain_node(node: ET.Element, element: str, atom_id: int) -> None:
         node.get("NodeType", "Element") != "Element"
         or node.find("fragment") is not None
         or node.find(".//n") is not None
-        or _GENERIC.fullmatch(element)
+        or native_generic_nickname(element)
     ):
         _refuse(
             element,
@@ -206,7 +208,7 @@ def _element_for_signed_label(
 
 
 def _placed_graphic(
-    graphics: list[ET.Element],
+    graphics: Sequence[ET.Element],
     native: str,
     charge: int,
     images: Mapping[str, Mapping[str, Any]],
@@ -225,10 +227,12 @@ def _placed_graphic(
         return None, kind, None
     graphic = graphics[0]
     symbol = graphic.get("SymbolType", "")
+    ref = sole_charge_reference(graphic)
     if (
         graphic.get("GraphicType") != "Symbol"
-        or _SYMBOL_CHARGE.get(symbol) != charge
-        or not _sole_charge_represent(graphic, native)
+        or SYMBOL_CHARGES.get(symbol) != charge
+        or ref is None
+        or ref.get("object") != native
     ):
         _refuse(
             element,
@@ -237,18 +241,6 @@ def _placed_graphic(
         )
     image = images[graphic.attrib["id"]]
     return graphic.attrib["id"], _KIND_BY_SYMBOL[symbol], _center(image)
-
-
-def _sole_charge_represent(graphic: ET.Element, native: str) -> bool:
-    children = list(graphic)
-    if len(children) != 1 or children[0].tag != "represent":
-        return False
-    ref = children[0]
-    return (
-        ref.get("attribute") == "Charge"
-        and ref.get("object") == native
-        and list(graphic.iter()) == [graphic, ref]
-    )
 
 
 def _center(image: Mapping[str, Any]) -> tuple[float, float]:

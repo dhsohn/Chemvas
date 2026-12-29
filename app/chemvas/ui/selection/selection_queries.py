@@ -95,12 +95,16 @@ def selected_ids_from_items_for(
 
 
 def selected_mark_atom_ids_for(canvas) -> set[int]:
+    return mark_atom_ids_from_items(canvas, scene_selected_items_for(canvas))
+
+
+def mark_atom_ids_from_items(canvas, items) -> set[int]:
     try:
         model_atoms = canvas.model.atoms
     except AttributeError:
         model_atoms = {}
     atom_ids: set[int] = set()
-    for item in scene_selected_items_for(canvas):
+    for item in items:
         data = getattr(item, "data", None)
         if not callable(data) or item.data(0) != "mark":
             continue
@@ -112,13 +116,13 @@ def selected_mark_atom_ids_for(canvas) -> set[int]:
 
 
 def selected_chemical_ids_for(canvas) -> tuple[set[int], set[int]]:
-    atom_ids, bond_ids = selected_ids_for(canvas)
+    selected = scene_selected_items_for(canvas)
+    atom_ids, bond_ids = selected_ids_from_items_for(canvas, selected)
     if atom_ids or bond_ids:
         return atom_ids, bond_ids
     # Scene-only items such as arrows, notes, and bracket annotations should not
     # suppress a real atom-bound annotation selection from the 3D/export path.
-    atom_ids.update(selected_mark_atom_ids_for(canvas))
-    return atom_ids, bond_ids
+    return mark_atom_ids_from_items(canvas, selected), bond_ids
 
 
 def selected_structure_ids_for(
@@ -313,7 +317,11 @@ def selection_items_for_copy_for(canvas) -> list:
 
 
 def selected_atom_ids_for_transform_for(canvas) -> set[int]:
-    atom_ids, bond_ids = selected_ids_for(canvas)
+    return transform_atom_ids_from_items(canvas, scene_selected_items_for(canvas))
+
+
+def transform_atom_ids_from_items(canvas, items) -> set[int]:
+    atom_ids, bond_ids = selected_ids_from_items_for(canvas, items)
     for bond_id in bond_ids:
         bond = canvas.model.bond_for_id(bond_id)
         if bond is None:
@@ -337,12 +345,11 @@ def atom_bound_marks_for(canvas, atom_ids: set[int]) -> list:
 
 def rotation_targets_for(canvas) -> tuple[set[int], list, list]:
     """What a rotation turns: atoms, the marks bound to them, and other items."""
-    atom_ids = selected_atom_ids_for_transform_for(canvas)
+    selected = selected_items_for_transform_for(canvas)
+    atom_ids = transform_atom_ids_from_items(canvas, selected)
     items = [
         item
-        for item in independent_selection_items(
-            selected_items_for_transform_for(canvas), atom_ids
-        )
+        for item in independent_selection_items(selected, atom_ids)
         if item.data(0) in ROTATION_ITEM_KINDS
     ]
     return atom_ids, atom_bound_marks_for(canvas, atom_ids), items
@@ -359,6 +366,7 @@ __all__ = [
     "append_unique_scene_item",
     "atom_bound_marks_for",
     "independent_selection_items",
+    "mark_atom_ids_from_items",
     "rotation_targets_for",
     "selected_atom_ids_for_transform_for",
     "selected_bond_atom_ids_for",
@@ -374,6 +382,7 @@ __all__ = [
     "selection_status_count_for",
     "selection_status_item_identity",
     "selection_target_item",
+    "transform_atom_ids_from_items",
 ]
 
 

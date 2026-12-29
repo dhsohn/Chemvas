@@ -6,6 +6,7 @@ from typing import Any
 
 from chemvas.domain.document import Bond, MoleculeModel
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY, annotation_totals
+from chemvas.features.selection import selected_atom_ids_with_bond_endpoints
 
 Bounds = tuple[float, float, float, float]
 AtomAnnotations = dict[int, dict[str, int]]
@@ -18,16 +19,7 @@ def expand_atom_ids_for_structure(
     atom_ids: Collection[int],
     bond_ids: Collection[int],
 ) -> set[int]:
-    selected_atoms = set(atom_ids)
-    for bond_id in bond_ids:
-        if not (0 <= bond_id < len(model.bonds)):
-            continue
-        bond = model.bonds[bond_id]
-        if bond is None:
-            continue
-        selected_atoms.add(bond.a)
-        selected_atoms.add(bond.b)
-    return selected_atoms
+    return selected_atom_ids_with_bond_endpoints(atom_ids, bond_ids, bonds=model.bonds)
 
 
 def build_submodel(
@@ -38,6 +30,12 @@ def build_submodel(
     bounds_getter: BoundsGetter,
 ) -> tuple[MoleculeModel, Bounds, dict[int, int]]:
     selected_atoms = expand_atom_ids_for_structure(model, atom_ids, bond_ids)
+    return _submodel_from_atoms(model, selected_atoms, bounds_getter)
+
+
+def _submodel_from_atoms(
+    model: MoleculeModel, selected_atoms: set[int], bounds_getter: BoundsGetter
+) -> tuple[MoleculeModel, Bounds, dict[int, int]]:
     submodel = MoleculeModel()
     id_map: dict[int, int] = {}
 
@@ -59,6 +57,18 @@ def build_submodel(
     return submodel, bounds_getter(selected_atoms), id_map
 
 
+def _annotation_for_kinds(kinds: Iterable[str]) -> dict[str, int] | None:
+    formal_charge, radical_electrons = annotation_totals(kinds)
+    if not formal_charge and not radical_electrons:
+        return None
+    annotation = {}
+    if formal_charge:
+        annotation["formal_charge"] = formal_charge
+    if radical_electrons:
+        annotation["radical_electrons"] = radical_electrons
+    return annotation
+
+
 def build_atom_annotations(
     atom_ids: Collection[int],
     id_map: Mapping[int, int],
@@ -69,15 +79,9 @@ def build_atom_annotations(
         new_id = id_map.get(old_id)
         if new_id is None:
             continue
-        formal_charge, radical_electrons = annotation_totals(
-            mark_kinds_by_atom.get(old_id, ())
-        )
-        if formal_charge or radical_electrons:
-            annotations[new_id] = {}
-            if formal_charge:
-                annotations[new_id]["formal_charge"] = formal_charge
-            if radical_electrons:
-                annotations[new_id]["radical_electrons"] = radical_electrons
+        annotation = _annotation_for_kinds(mark_kinds_by_atom.get(old_id, ()))
+        if annotation:
+            annotations[new_id] = annotation
     return annotations
 
 
@@ -92,17 +96,12 @@ def build_structure_payload(
     selected_atom_ids = expand_atom_ids_for_structure(model, atom_ids, bond_ids)
     if not selected_atom_ids:
         raise ValueError("There is no chemical structure to export.")
-    export_model, bounds, id_map = build_submodel(
-        model,
-        atom_ids,
-        bond_ids,
-        bounds_getter=bounds_getter,
+    export_model, bounds, id_map = _submodel_from_atoms(
+        model, selected_atom_ids, bounds_getter
     )
     if not export_model.atoms:
         raise ValueError("There is no chemical structure to export.")
-    atom_annotations = build_atom_annotations(
-        selected_atom_ids, id_map, mark_kinds_by_atom
-    )
+    atom_annotations = build_atom_annotations(id_map.keys(), id_map, mark_kinds_by_atom)
     return export_model, atom_annotations, bounds
 
 
@@ -114,22 +113,15 @@ def build_mol_export_payload(
     *,
     bounds_getter: BoundsGetter,
 ) -> tuple[MoleculeModel, AtomAnnotations]:
-    if atom_ids or bond_ids:
-        export_model, atom_annotations, _ = build_structure_payload(
-            model,
-            atom_ids,
-            bond_ids,
-            mark_kinds_by_atom,
-            bounds_getter=bounds_getter,
-        )
-    else:
-        export_model, atom_annotations, _ = build_structure_payload(
-            model,
-            set(model.atoms),
-            (),
-            mark_kinds_by_atom,
-            bounds_getter=bounds_getter,
-        )
+    if not atom_ids and not bond_ids:
+        atom_ids = model.atoms.keys()
+    export_model, atom_annotations, _ = build_structure_payload(
+        model,
+        atom_ids,
+        bond_ids,
+        mark_kinds_by_atom,
+        bounds_getter=bounds_getter,
+    )
     return export_model, atom_annotations
 
 
@@ -160,6 +152,18 @@ class MarkRebindPlan:
     after_annotations: AtomAnnotations
 
 
+def _annotations_for_bound_marks(
+    marks: Mapping[int, Sequence[Any]],
+) -> AtomAnnotations:
+    annotations = {}
+    for atom_id in sorted(marks):
+        kinds = ((mark.data(1) or {})["kind"] for mark in marks[atom_id])
+        annotation = _annotation_for_kinds(kinds)
+        if annotation:
+            annotations[atom_id] = annotation
+    return annotations
+
+
 def plan_mark_rebind(
     model: MoleculeModel,
     item: Any,
@@ -184,14 +188,7 @@ def plan_mark_rebind(
     before_annotations = {
         key: dict(annotations[key]) for key in affected_ids if key in annotations
     }
-    expected = build_atom_annotations(
-        affected_ids,
-        {key: key for key in affected_ids},
-        {
-            key: [(mark.data(1) or {})["kind"] for mark in items]
-            for key, items in before_marks.items()
-        },
-    )
+    expected = _annotations_for_bound_marks(before_marks)
     normalized = {
         key: {k: v for k, v in value.items() if v}
         for key, value in before_annotations.items()
@@ -207,14 +204,7 @@ def plan_mark_rebind(
             mark for mark in before_marks[old_id] if mark is not item
         )
     after_marks[atom_id] = (*before_marks[atom_id], item)
-    after_annotations = build_atom_annotations(
-        affected_ids,
-        {key: key for key in affected_ids},
-        {
-            key: [(mark.data(1) or {})["kind"] for mark in items]
-            for key, items in after_marks.items()
-        },
-    )
+    after_annotations = _annotations_for_bound_marks(after_marks)
     return MarkRebindPlan(
         old_id, before_marks, after_marks, before_annotations, after_annotations
     )
@@ -224,14 +214,8 @@ def opposite_charge_mark(items: Sequence[Any], delta: int) -> Any | None:
     """A charge shortcut cancels the last opposite mark before adding a new one."""
     if delta not in {-1, 1}:
         raise ValueError("Charge shortcuts require a change of +1 or -1.")
-    opposite = {
-        kind for kind, polarity in CHARGE_MARK_POLARITY.items() if polarity == -delta
-    }
-    return next(
-        (
-            item
-            for item in reversed(items)
-            if (item.data(1) or {}).get("kind") in opposite
-        ),
-        None,
-    )
+    for item in reversed(items):
+        kind = (item.data(1) or {}).get("kind")
+        if kind is not None and CHARGE_MARK_POLARITY.get(kind) == -delta:
+            return item
+    return None

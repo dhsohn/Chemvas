@@ -325,10 +325,13 @@ def _render_offscreen(
     layout_reference: CdxmlTextLayoutReference | None = None,
 ) -> _RenderedDocument:
     with offscreen_document_scene(state, command="render-document") as context:
+        from chemvas.ui.canvas.canvas_document_state import document_groups_for
         from chemvas.ui.export.figure_export_service import FigureExportService
 
         groups = (
-            _restore_cli_groups(state, context) if output_format == "cdxml" else None
+            document_groups_for(state, model=context.model, runtime=context.state)
+            if output_format == "cdxml"
+            else None
         )
         service = FigureExportService(context, groups=groups)
         with tempfile.TemporaryDirectory(prefix="chemvas-render-document-") as raw_tmp:
@@ -394,26 +397,6 @@ def _render_offscreen(
             height_pixels=height_pixels,
             font_readability=font_readability,
         )
-
-
-def _restore_cli_groups(
-    state: dict[str, Any],
-    context: Any,
-) -> dict[int, Any]:
-    from chemvas.features.groups import restored_groups
-    from chemvas.ui.canvas.canvas_document_state import GROUP_COLLECTION_STATES
-
-    records = state.get("groups") or []
-    if not records:
-        return {}
-    item_lists: dict[str, list[int]] = {}
-    for key, name in GROUP_COLLECTION_STATES.items():
-        item_lists[key] = list(context.state.document_collection(name).order)
-    groups_list = restored_groups(records, context.model.atoms, item_lists)
-    result: dict[int, Any] = {}
-    for gid, group in enumerate(groups_list, start=1):
-        result[gid] = group
-    return result
 
 
 def _report_number(value: float) -> float:

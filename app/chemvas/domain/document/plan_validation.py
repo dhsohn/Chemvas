@@ -15,15 +15,16 @@ from typing import TYPE_CHECKING
 
 from .calculation_plan import (
     CalculationPlanGraphMismatchError,
-    calculation_plan_from_state,
+    calculation_plan_for_components,
 )
-from .inspection import component_inventory, document_model
-from .state_values import model_bond_pairs
+from .graph import model_atom_components
+from .inspection import component_inventory, document_model, graph_index
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
 
     from .calculation_plan import CalculationPlan
+    from .inspection import ComponentInventory
     from .model import MoleculeModel
 
 
@@ -37,14 +38,26 @@ def validate_calculation_plan(
     every mapped pair of atoms must share an element label.
     """
     model = document_model(document_state)
-    plan = calculation_plan_from_state(
-        plan_state,
-        atom_ids=set(model.atoms),
-        bond_pairs=model_bond_pairs(model),
-    )
-    # Structural errors precede mark/alias and semantic errors, as they do at
-    # the public validation boundary. Reuse this parsed model after that gate.
-    inventory = component_inventory(document_state, model)
+    graph = graph_index(model)
+    plan = calculation_plan_for_components(plan_state, graph.components)
+    # Validate the plan's structure before interpreting marks and aliases.
+    inventory = component_inventory(document_state, model, graph=graph)
+    return _check_plan_semantics(plan, inventory)
+
+
+def validate_inventory_plan(
+    inventory: ComponentInventory, plan_state: object
+) -> CalculationPlan:
+    """Check a retained plan against an already inspected document snapshot."""
+    components = tuple(summary.atom_ids for summary in inventory.components)
+    plan = calculation_plan_for_components(plan_state, components)
+    return _check_plan_semantics(plan, inventory)
+
+
+def _check_plan_semantics(
+    plan: CalculationPlan, inventory: ComponentInventory
+) -> CalculationPlan:
+    model = inventory.model
     components = {summary.atom_ids: summary for summary in inventory.components}
     for state in plan.states:
         modeled_charge = sum(
@@ -88,11 +101,7 @@ def calculation_plan_save_warning(
     if plan_state is None:
         return None
     try:
-        calculation_plan_from_state(
-            plan_state,
-            atom_ids=set(model.atoms),
-            bond_pairs=model_bond_pairs(model),
-        )
+        calculation_plan_for_components(plan_state, model_atom_components(model))
     except CalculationPlanGraphMismatchError:
         return CALCULATION_PLAN_GRAPH_MISMATCH_WARNING
     except ValueError as exc:
@@ -108,4 +117,5 @@ __all__ = [
     "CALCULATION_PLAN_GRAPH_MISMATCH_WARNING",
     "calculation_plan_save_warning",
     "validate_calculation_plan",
+    "validate_inventory_plan",
 ]

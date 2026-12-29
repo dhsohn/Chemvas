@@ -22,6 +22,7 @@ class Tool:
             else (context.canvas if context is not None else None)
         )
         self._context = context
+        self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
         self._pointer_pixel: QPoint | None = None
         self._pointer_scene_pos: QPointF | None = None
 
@@ -56,7 +57,12 @@ class Tool:
 
     @property
     def angle_guide(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
-        return None
+        return self._angle_guide
+
+    def _clear_angle_guide(self) -> None:
+        if self._angle_guide is not None:
+            self._angle_guide = None
+            self.canvas.viewport().update()
 
     def activate(self) -> None:
         pass

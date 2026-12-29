@@ -10,16 +10,27 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from copy import deepcopy
+from functools import cached_property
 from html import escape
-from typing import Any, NoReturn
+from itertools import chain
+from typing import TYPE_CHECKING, Any, NoReturn
 
 from chemvas.domain.document import CANVAS_FILE_VERSION, build_document_payload
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
+from chemvas.domain.document.cdxml_source import (
+    native_bond_key,
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.domain.document.sheet import MIN_SHEET_MM
 from chemvas.domain.elements import element_symbol
+from chemvas.features.cdxml_graphics import ChemistryGeometry
 from chemvas.features.cdxml_reference_policy import REFERENCE_KEYS
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.rendering import style_for_recorded_double_position
+
+if TYPE_CHECKING:
+    from collections.abc import Mapping
 
 # Connectivity is projected to ordinary editable strokes. The original
 # order string remains authoritative for native display and serialization.
@@ -31,6 +42,31 @@ SPECIAL_BOND_STYLES = {
     "1 1.5": "dotted",
     "2 1.5": "dotted",
     "5": "dotted",
+}
+
+_BOND_ORDERS = {
+    "1": 1,
+    "2": 2,
+    "3": 3,
+    "1.5": 2,
+    "2.5": 3,
+    **dict.fromkeys(SPECIAL_BOND_STYLES, 1),
+}
+_BOND_STYLES: dict[str, Mapping[int, str]] = {
+    "Solid": DEFAULT_BOND_STYLE_BY_ORDER,
+    "WedgeBegin": {1: "wedge"},
+    "WedgeEnd": {1: "wedge"},
+    "WedgedHashBegin": {1: "hash"},
+    "WedgedHashEnd": {1: "hash"},
+    "Hash": {1: "hash_plain"},
+    "Wavy": {1: "wavy", 2: "double_either"},
+    "Dash": {1: "dotted", 2: "dotted_double"},
+    "Bold": {1: "bold_in", 2: "bold_center", 3: "bold_in"},
+}
+_DOUBLE_FAMILIES = {
+    "bold_center": "bold",
+    "dotted_double": "dotted",
+    "double": "plain",
 }
 
 _SUPERSCRIPT_DIGITS = str.maketrans("0123456789", "⁰¹²³⁴⁵⁶⁷⁸⁹")
@@ -47,6 +83,22 @@ def _css_string_literal(value: str) -> str:
     ``style`` attribute once the declaration is HTML-escaped.
     """
     return "'" + value.replace("\\", "\\\\").replace("'", "\\'") + "'"
+
+
+def _native_id_summary(root: ET.Element) -> tuple[int, bool]:
+    """Return the next numeric object ID and whether any object IDs collide."""
+    seen: set[str] = set()
+    highest = 0
+    duplicates = False
+    for identity, _ in native_objects_with_ids(root):
+        if not identity:
+            continue
+        if identity in seen:
+            duplicates = True
+        seen.add(identity)
+        if identity.isdigit():
+            highest = max(highest, int(identity))
+    return highest + 1, duplicates
 
 
 def _separate_graph_ids(page: ET.Element, next_id: int) -> None:
@@ -144,22 +196,12 @@ class PreservingImporter:
         for e in root.iter():
             if e.tag not in known:
                 self.unsupported(e, "unrecognized native object")
-        ids = [
-            e.attrib["id"]
-            for e in root.iter()
-            if e.get("id") and e.tag not in {"font", "objecttag"}
-        ]
-        next_id = max((int(v) for v in ids if v.isdigit()), default=0) + 1
-        if len(set(ids)) != len(ids):
+        next_id, duplicates = _native_id_summary(root)
+        if duplicates:
             _separate_graph_ids(self.page, next_id)
-            ids = [
-                e.attrib["id"]
-                for e in root.iter()
-                if e.get("id") and e.tag not in {"font", "objecttag"}
-            ]
-            if len(set(ids)) != len(ids):
+            next_id, duplicates = _native_id_summary(root)
+            if duplicates:
                 raise ValueError("Duplicate native CDXML object IDs.")
-            next_id = max((int(v) for v in ids if v.isdigit()), default=0) + 1
         # Text inside an object tag can be visible without a native ID. Give
         # such objects a stable ID in the owned XML, never in the input file.
         for e in root.iter():
@@ -228,6 +270,18 @@ class PreservingImporter:
                 bond.set("id", str(next_id))
                 next_id += 1
 
+    @cached_property
+    def chemistry_geometry(self) -> ChemistryGeometry:
+        return ChemistryGeometry(self)
+
+    @cached_property
+    def minimum_chemistry_z(self) -> float:
+        """Lowest native rank for editable arrows in this import snapshot."""
+        return min(
+            self.number(element.get("Z", "0"), element)
+            for element in chain(self.nodes, self.native_bonds)
+        )
+
     @staticmethod
     def unsupported(e: ET.Element, reason: str) -> NoReturn:
         raise ValueError(
@@ -271,7 +325,7 @@ class PreservingImporter:
             p = self.parents.get(p)
         return False
 
-    def atom(self, e: ET.Element, index: int) -> dict[str, Any]:
+    def _atom_state(self, e: ET.Element) -> dict[str, Any]:
         text = e.find("t")
         label = ""
         if text is not None:
@@ -321,43 +375,25 @@ class PreservingImporter:
         if kind != "Element" and not label:
             self.unsupported(e, "missing contracted node label")
         x, y = self.point(e.get("p", ""), e)
-        result = dict(
-            id=index,
+        # Native labels/charge marks already specify appearance. Preserve the
+        # underlying charge and radical in XML; separate represented graphics
+        # are imported below at their exact native location.
+        return dict(
             element=symbol,
             x=x,
             y=y,
             color=self.color(e),
             explicit_label=bool(label),
         )
-        # Native labels/charge marks already specify appearance. Preserve the
-        # underlying charge and radical in XML; separate represented graphics
-        # are imported below at their exact native location.
-        return result
 
     def bond(self, e: ET.Element) -> dict[str, Any]:
         if e.get("B") not in self.node_ids or e.get("E") not in self.node_ids:
             raise ValueError("Native bond references missing visible atom.")
         native_order = e.get("Order", "1")
-        orders = {"1": 1, "2": 2, "3": 3, "1.5": 2, "2.5": 3}
-        # Keep the full chemical order in the retained source. The editor
-        # uses a supported stroke and integer connectivity for its projection.
-        if native_order in SPECIAL_BOND_STYLES:
-            orders[native_order] = 1
-        if native_order not in orders:
+        order = _BOND_ORDERS.get(native_order)
+        if order is None:
             self.unsupported(e, "bond order")
-        order = orders[native_order]
         display = e.get("Display", "Solid")
-        styles = {
-            "Solid": {1: "single", 2: "double", 3: "triple"},
-            "WedgeBegin": {1: "wedge"},
-            "WedgeEnd": {1: "wedge"},
-            "WedgedHashBegin": {1: "hash"},
-            "WedgedHashEnd": {1: "hash"},
-            "Hash": {1: "hash_plain"},
-            "Wavy": {1: "wavy", 2: "double_either"},
-            "Dash": {1: "dotted", 2: "dotted_double"},
-            "Bold": {1: "bold_in", 2: "bold_center", 3: "bold_in"},
-        }
         if native_order in {"1.5", "2.5"} and display in {
             "WedgeBegin",
             "WedgeEnd",
@@ -365,7 +401,7 @@ class PreservingImporter:
             "WedgedHashEnd",
         }:
             order = 1
-        style = styles.get(display, {}).get(order)
+        style = _BOND_STYLES.get(display, {}).get(order)
         if style is None:
             self.unsupported(e, "bond display")
         # Fractional native orders remain exact in the source, independently
@@ -381,11 +417,7 @@ class PreservingImporter:
         # Resolve the family after fractional-order normalization. A solid
         # native 1.5 also uses dotted double placement in the editor.
         if order == 2:
-            family = {
-                "bold_center": "bold",
-                "dotted_double": "dotted",
-                "double": "plain",
-            }.get(style)
+            family = _DOUBLE_FAMILIES.get(style)
             if family:
                 style = (
                     style_for_recorded_double_position(family, e.get("DoublePosition"))
@@ -451,7 +483,7 @@ class PreservingImporter:
         )
         from chemvas.features.cdxml_graphics import graphic_image
 
-        atoms = [self.atom(e, i) for i, e in enumerate(self.nodes)]
+        atoms = {i: self._atom_state(e) for i, e in enumerate(self.nodes)}
         bonds = [self.bond(e) for e in self.native_bonds]
         state = compose_document_state(
             dict(
@@ -471,9 +503,7 @@ class PreservingImporter:
             )
         )
         state["model"] = {
-            "atoms": {
-                a["id"]: {k: v for k, v in a.items() if k != "id"} for a in atoms
-            },
+            "atoms": atoms,
             "bonds": bonds,
             "next_atom_id": len(atoms),
         }
@@ -524,27 +554,28 @@ class PreservingImporter:
                     bindings["images"].append(e.get("id"))
         from chemvas.features.cdxml_native_groups import editor_groups_from_native
 
-        by_id = {
-            element.get("id"): element
-            for element in self.root.iter()
-            if element.get("id") and element.tag not in {"font", "objecttag"}
-        }
-        groups = editor_groups_from_native(
-            self.page,
-            parents=self.parents,
-            node_ids={key: index for key, index in self.node_ids.items() if key},
-            bindings=bindings,
-            by_id=by_id,
-        )
-        if groups:
-            state["groups"] = groups
+        if any(group.get("id") for group in self.page.findall("group")):
+            by_id: dict[str | None, ET.Element] = {
+                key: element
+                for key, element in native_objects_with_ids(self.root)
+                if key
+            }
+            groups = editor_groups_from_native(
+                self.page,
+                parents=self.parents,
+                node_ids={key: index for key, index in self.node_ids.items() if key},
+                bindings=bindings,
+                by_id=by_id,
+            )
+            if groups:
+                state["groups"] = groups
         baseline = deepcopy(state)
         state["cdxml_source"] = dict(
             xml=ET.tostring(self.root, encoding="unicode"),
             offset=list(self.offset),
             atoms={str(i): e.get("id") for i, e in enumerate(self.nodes)},
             bonds={
-                f"{min(b['a'], b['b'])}:{max(b['a'], b['b'])}": e.get("id")
+                native_bond_key(b["a"], b["b"]): e.get("id")
                 for b, e in zip(bonds, self.native_bonds, strict=True)
             },
             items=bindings,

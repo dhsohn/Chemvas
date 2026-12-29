@@ -19,7 +19,7 @@ import subprocess
 import sys
 import time
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import TYPE_CHECKING
 
@@ -131,6 +131,11 @@ def _is_old_orphan(child: Path) -> bool:
         return False
 
 
+def _referenced_snapshots(entries: Sequence[DocEntry]) -> set[str]:
+    """Names still owned by a manifest, including retained recovery entries."""
+    return {entry.snapshot for entry in entries if entry.snapshot is not None}
+
+
 def _is_snapshot_name(name: str) -> bool:
     # The original format used a single index, later versions add a generation.
     return re.fullmatch(r"doc-[0-9]+(?:-[0-9]+)?\.json", name) is not None
@@ -206,6 +211,11 @@ class RestoreResult:
     warnings: list[str] = field(default_factory=list)
 
 
+def _valid_pid(pid: object, *, maximum: int = _MAX_PID) -> bool:
+    """Session records allow Windows DWORD PIDs even on hosts with signed pid_t."""
+    return type(pid) is int and 1 <= pid <= maximum
+
+
 def _pid_alive(pid: int) -> bool:
     """Best-effort liveness. Unknown → assume alive so we never restore (and
     delete) a session another running instance still owns."""
@@ -237,6 +247,21 @@ def _pid_alive_posix(pid: int) -> bool:
     return True
 
 
+_PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+
+def _windows_process_api():  # pragma: no cover - Windows-only
+    """Configure the common handle operations for read-only process queries."""
+    from ctypes import wintypes
+
+    kernel32 = vars(ctypes)["windll"].kernel32
+    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+    kernel32.OpenProcess.restype = wintypes.HANDLE
+    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+    kernel32.CloseHandle.restype = wintypes.BOOL
+    return kernel32
+
+
 def _pid_alive_windows(pid: int) -> bool:  # pragma: no cover - Windows-only
     # CRITICAL: os.kill(pid, 0) on Windows is not a probe — it routes to
     # TerminateProcess and would kill the target. Query existence via
@@ -247,18 +272,12 @@ def _pid_alive_windows(pid: int) -> bool:  # pragma: no cover - Windows-only
     if pid > _MAX_PID:
         return True
 
-    import ctypes
     from ctypes import wintypes
 
-    kernel32 = vars(ctypes)["windll"].kernel32
-    process_query_limited_information = 0x1000
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32 = _windows_process_api()
     kernel32.GetLastError.argtypes = []
     kernel32.GetLastError.restype = wintypes.DWORD
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         # ERROR_INVALID_PARAMETER is how OpenProcess reports a nonexistent PID.
         # Access denied and every other uncertain failure must remain "alive" so
@@ -274,7 +293,7 @@ def _process_identity(pid: int) -> str | None:
     Unknown is deliberately ``None``: recovery combines this with the separate
     liveness probe and treats an unidentifiable live process as the owner.
     """
-    if type(pid) is not int or not 1 <= pid <= _MAX_PID:
+    if not _valid_pid(pid):
         return None
     if sys.platform == "win32":
         return _process_identity_windows(pid)
@@ -290,7 +309,7 @@ def _process_identity(pid: int) -> str | None:
 
 def _process_identity_linux(pid: int) -> str | None:
     """Linux boot id + /proc start ticks; together they survive pid reuse."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_POSIX_PID:
+    if not _valid_pid(pid, maximum=_MAX_POSIX_PID):
         return None
     try:
         boot_id = (
@@ -323,7 +342,7 @@ def _load_darwin_libproc():
 
 def _process_identity_darwin(pid: int) -> str | None:
     """Darwin process start time with microsecond precision via libproc."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_POSIX_PID:
+    if not _valid_pid(pid, maximum=_MAX_POSIX_PID):
         return None
     try:
         libproc = _load_darwin_libproc()
@@ -362,7 +381,7 @@ def _process_identity_darwin(pid: int) -> str | None:
 
 def _process_identity_posix(pid: int) -> str | None:
     """Portable fallback for non-Linux, non-Darwin POSIX systems."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_POSIX_PID:
+    if not _valid_pid(pid, maximum=_MAX_POSIX_PID):
         return None
     environment = dict(os.environ)
     environment["LC_ALL"] = "C"
@@ -388,18 +407,12 @@ def _process_identity_posix(pid: int) -> str | None:
 
 def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
     """Windows process creation FILETIME, queried without signalling it."""
-    if type(pid) is not int or not 1 <= pid <= _MAX_PID:
+    if not _valid_pid(pid):
         return None
 
-    import ctypes
     from ctypes import wintypes
 
-    kernel32 = vars(ctypes)["windll"].kernel32
-    process_query_limited_information = 0x1000
-    kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
-    kernel32.OpenProcess.restype = wintypes.HANDLE
-    kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
-    kernel32.CloseHandle.restype = wintypes.BOOL
+    kernel32 = _windows_process_api()
     kernel32.GetProcessTimes.argtypes = [
         wintypes.HANDLE,
         ctypes.POINTER(wintypes.FILETIME),
@@ -408,7 +421,7 @@ def _process_identity_windows(pid: int) -> str | None:  # pragma: no cover
         ctypes.POINTER(wintypes.FILETIME),
     ]
     kernel32.GetProcessTimes.restype = wintypes.BOOL
-    handle = kernel32.OpenProcess(process_query_limited_information, False, pid)
+    handle = kernel32.OpenProcess(_PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
     if not handle:
         return None
     creation = wintypes.FILETIME()
@@ -513,33 +526,31 @@ class SessionSnapshotStore:
         left open but untouched does not churn the disk every interval.
         """
         persisted: list[tuple[Hashable | None, DocDescriptor | DocEntry]] = []
+        recoverable: set[Hashable] = set()
+        signature: list[tuple[object, ...]] = []
         for document in docs:
+            key = document.key
             if isinstance(document, WithheldDoc):
-                kept = self._committed_entries.get(document.key)
+                kept = self._committed_entries.get(key)
                 if kept is not None:
-                    persisted.append((document.key, kept))
+                    persisted.append((key, kept))
+                    signature.append((key, kept))
+                    if kept.snapshot is not None:
+                        recoverable.add(key)
             elif should_persist(
                 has_path=bool(document.file_path), dirty=document.dirty
             ):
-                persisted.append((document.key, document))
-        recoverable = {
-            key
-            for key, doc in persisted
-            if isinstance(doc, DocEntry) and doc.snapshot is not None
-        }
-        signature = tuple(
-            (key, doc)
-            if isinstance(doc, DocEntry)
-            else (
-                key,
-                doc.file_path,
-                doc.display_name,
-                doc.dirty,
-                doc.protected_import_source_path,
-                _snapshot_digest(doc),
-            )
-            for key, doc in persisted
-        )
+                persisted.append((key, document))
+                signature.append(
+                    (
+                        key,
+                        document.file_path,
+                        document.display_name,
+                        document.dirty,
+                        document.protected_import_source_path,
+                        _snapshot_digest(document),
+                    )
+                )
         if signature == self._last_signature:
             self._retry_prune(recoverable)
             return recoverable
@@ -556,37 +567,15 @@ class SessionSnapshotStore:
         intended_manifest: SessionManifest | None = None
         committed_entries: dict[Hashable, DocEntry] = {}
         try:
-            for index, (_key, doc) in enumerate(persisted):
-                if isinstance(doc, DocEntry):
-                    entries.append(doc)
-                    continue
-                snapshot_name: str | None = None
-                if needs_snapshot(dirty=doc.dirty):
-                    snapshot_name = f"doc-{generation}-{index}.json"
-                    try:
-                        self._write_snapshot(snapshot_name, doc.state)
-                    except (
-                        TypeError,
-                        ValueError,
-                        OverflowError,
-                        RecursionError,
-                    ) as exc:
-                        raise SnapshotRejectedError(doc, exc) from exc
-                    created.add(snapshot_name)
-                entries.append(
-                    DocEntry(
-                        file_path=doc.file_path,
-                        display_name=doc.display_name,
-                        dirty=doc.dirty,
-                        snapshot=snapshot_name,
-                        protected_import_source_path=doc.protected_import_source_path,
-                    )
+            for index, (key, doc) in enumerate(persisted):
+                entry = (
+                    doc
+                    if isinstance(doc, DocEntry)
+                    else self._write_entry(doc, generation, index, created)
                 )
-            committed_entries = {
-                key: entry
-                for (key, _doc), entry in zip(persisted, entries, strict=True)
-                if key is not None
-            }
+                entries.append(entry)
+                if key is not None:
+                    committed_entries[key] = entry
             intended_manifest = SessionManifest(
                 pid=self._pid,
                 clean_exit=False,
@@ -605,11 +594,29 @@ class SessionSnapshotStore:
         self._committed_entries = committed_entries
         self._last_signature = signature
         # Only the latest committed manifest defines the live snapshots.
-        self._pending_prune = {
-            entry.snapshot for entry in entries if entry.snapshot is not None
-        }
+        self._pending_prune = _referenced_snapshots(entries)
         self._retry_prune(recoverable)
         return recoverable
+
+    def _write_entry(
+        self, doc: DocDescriptor, generation: int, index: int, created: set[str]
+    ) -> DocEntry:
+        """Stage one live document and track only completed writes for rollback."""
+        snapshot_name: str | None = None
+        if needs_snapshot(dirty=doc.dirty):
+            snapshot_name = f"doc-{generation}-{index}.json"
+            try:
+                self._write_snapshot(snapshot_name, doc.state)
+            except (TypeError, ValueError, OverflowError, RecursionError) as exc:
+                raise SnapshotRejectedError(doc, exc) from exc
+            created.add(snapshot_name)
+        return DocEntry(
+            file_path=doc.file_path,
+            display_name=doc.display_name,
+            dirty=doc.dirty,
+            snapshot=snapshot_name,
+            protected_import_source_path=doc.protected_import_source_path,
+        )
 
     def _discard_uncommitted(
         self,
@@ -640,9 +647,7 @@ class SessionSnapshotStore:
             else:
                 return
         else:
-            keep = {
-                entry.snapshot for entry in manifest.docs if entry.snapshot is not None
-            }
+            keep = _referenced_snapshots(manifest.docs)
             published_intended = (
                 intended_manifest is not None
                 and manifest.pid == intended_manifest.pid
@@ -692,8 +697,7 @@ class SessionSnapshotStore:
         The service must durably snapshot opened copies before pruning their
         sources. Unreadable snapshots and live owners' sessions are retained.
         """
-        manifests: dict[str, SessionManifest] = {}
-        order: dict[str, float] = {}
+        sessions: dict[str, tuple[SessionManifest, float]] = {}
         result = RestoreResult()
         for child in self._sibling_dirs():
             manifest = self._read_manifest(child)
@@ -720,13 +724,8 @@ class SessionSnapshotStore:
             except OSError:
                 # Another instance consumed this sibling between listing and now.
                 continue
-            manifests[child.name] = manifest
-            order[child.name] = mtime
+            sessions[child.name] = (manifest, mtime)
 
-        candidates = [
-            (session_id, manifests[session_id], order[session_id])
-            for session_id in manifests
-        ]
         identities: dict[int, str | None] = {}
 
         def process_identity_for(pid: int) -> str | None:
@@ -734,6 +733,10 @@ class SessionSnapshotStore:
                 identities[pid] = _process_identity(pid)
             return identities[pid]
 
+        candidates = (
+            (session_id, manifest, mtime)
+            for session_id, (manifest, mtime) in sessions.items()
+        )
         recoverable = plan_restore(
             candidates,
             is_alive=_pid_alive,
@@ -741,21 +744,20 @@ class SessionSnapshotStore:
         )
 
         for session_id in recoverable:
-            manifest = manifests[session_id]
+            manifest, _ = sessions[session_id]
+            session_dir = self._root / session_id
             recovered: list[str] = []
             failed = False
             for entry in entries_to_restore(manifest):
-                restored = self._restore_entry(self._root / session_id, entry)
+                restored = self._restore_entry(session_dir, entry)
                 if restored is None or entry.snapshot is None:
                     failed = True
                     result.warnings.append(
                         f"Could not recover unsaved edits for {entry.display_name}. "
-                        f"Recovery files have been kept in {self._root / session_id}."
+                        f"Recovery files have been kept in {session_dir}."
                     )
                     continue
-                result.docs.append(
-                    replace(restored, recovery_key=f"{session_id}/{entry.snapshot}")
-                )
+                result.docs.append(restored)
                 result.recovered_unsaved += 1
                 recovered.append(entry.snapshot)
             # Defer deletion: the caller releases these only after the documents
@@ -800,7 +802,12 @@ class SessionSnapshotStore:
                     )
                 _finish_session_dir_removal(path)
                 continue
-            kept = [entry for entry in manifest.docs if entry.snapshot not in recovered]
+            recovered_names = frozenset(recovered)
+            kept = [
+                entry
+                for entry in manifest.docs
+                if entry.snapshot not in recovered_names
+            ]
             if not any(entry.dirty for entry in kept) and _contains_only_session_files(
                 path, allow_snapshots=True
             ):
@@ -809,11 +816,14 @@ class SessionSnapshotStore:
             if kept != manifest.docs:
                 manifest.docs = kept
                 self._commit_manifest(path, manifest)
-            referenced = {entry.snapshot for entry in kept}
+            referenced = _referenced_snapshots(kept)
             for snapshot in path.glob("doc-*.json"):
                 if (
                     snapshot.name not in referenced
-                    and (snapshot.name in recovered or _is_snapshot_name(snapshot.name))
+                    and (
+                        snapshot.name in recovered_names
+                        or _is_snapshot_name(snapshot.name)
+                    )
                     and not snapshot.is_symlink()
                     and snapshot.is_file()
                 ):
@@ -878,24 +888,26 @@ class SessionSnapshotStore:
             if entry.file_path and is_saved_document_path(entry.file_path)
             else None
         )
-        if entry.snapshot:
-            snapshot = session_dir / entry.snapshot
-            if (
-                Path(entry.snapshot).name != entry.snapshot
-                or "\\" in entry.snapshot
-                or snapshot.is_symlink()
-            ):
-                return None
-            state = self._read_state(snapshot)
-            if state is not None:
-                return RestoredDoc(
-                    state=state,
-                    file_path=file_path,
-                    display_name=entry.display_name,
-                    dirty=entry.dirty,
-                    protected_import_source_path=entry.protected_import_source_path,
-                )
-        return None
+        if not entry.snapshot:
+            return None
+        snapshot = session_dir / entry.snapshot
+        if (
+            Path(entry.snapshot).name != entry.snapshot
+            or "\\" in entry.snapshot
+            or snapshot.is_symlink()
+        ):
+            return None
+        state = self._read_state(snapshot)
+        if state is None:
+            return None
+        return RestoredDoc(
+            state=state,
+            file_path=file_path,
+            display_name=entry.display_name,
+            dirty=entry.dirty,
+            protected_import_source_path=entry.protected_import_source_path,
+            recovery_key=f"{session_dir.name}/{entry.snapshot}",
+        )
 
     def _read_state(self, path: Path) -> dict | None:
         # Same narrowing as _read_manifest: a missing or unreadable file raises
@@ -927,15 +939,13 @@ class SessionSnapshotStore:
         manifest = manifest_from_json(data)
         if manifest is None:
             return None
-        owner_exists, process_identity = self._read_owner_identity(
-            session_dir, manifest.pid
-        )
-        if owner_exists:
-            # A malformed/unreadable sidecar makes ownership uncertain. Clear
-            # even a development-v2 embedded identity so recovery fails closed.
-            manifest.process_identity = process_identity
-        # With no sidecar, retain an identity embedded by the short-lived v2
-        # development format; legacy v1 manifests remain identity-less.
+        owner = self._read_owner_record(session_dir)
+        if owner.exists:
+            # Only a missing sidecar permits the development-v2 embedded identity.
+            # A malformed record or PID mismatch makes ownership uncertain.
+            manifest.process_identity = (
+                owner.process_identity if owner.pid == manifest.pid else None
+            )
         return manifest
 
     def _commit_manifest(self, session_dir: Path, manifest: SessionManifest) -> None:
@@ -952,16 +962,6 @@ class SessionSnapshotStore:
         # safe: new readers fall back to conservative PID-only ownership.
         with contextlib.suppress(OSError):
             self._write_owner_identity()
-
-    def _read_owner_identity(
-        self, session_dir: Path, manifest_pid: int
-    ) -> tuple[bool, str | None]:
-        owner = self._read_owner_record(session_dir)
-        if not owner.exists:
-            return False, None
-        if owner.pid != manifest_pid:
-            return True, None
-        return True, owner.process_identity
 
     def _read_owner_record(self, session_dir: Path) -> _OwnerRecord:
         try:
@@ -984,8 +984,7 @@ class SessionSnapshotStore:
         if (
             type(version) is not int
             or version != _OWNER_SCHEMA_VERSION
-            or type(pid) is not int
-            or not 1 <= pid <= _MAX_PID
+            or not _valid_pid(pid)
             or not is_valid_process_identity(process_identity)
         ):
             return _OwnerRecord(exists=True)
@@ -1009,10 +1008,8 @@ class SessionSnapshotStore:
 
     def _write_owner_identity(self) -> None:
         owner_path = self._owner_path(self._dir)
-        if (
-            not is_valid_process_identity(self._process_identity)
-            or type(self._pid) is not int
-            or not 1 <= self._pid <= _MAX_PID
+        if not is_valid_process_identity(self._process_identity) or not _valid_pid(
+            self._pid
         ):
             owner_path.unlink(missing_ok=True)
             return

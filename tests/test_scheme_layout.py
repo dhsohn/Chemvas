@@ -267,6 +267,21 @@ def test_request_is_immutable_and_validation_preserves_source() -> None:
     assert before_request["rows"][0]["blocks"][0]["atoms"] == [0, 1]
 
 
+def test_layout_validation_checks_groups_without_copying_them(monkeypatch):
+    state = _state()
+    state["groups"] = [{"atoms": [4, 5], "items": [["notes", 2]]}]
+
+    def unexpected_copy(_value):
+        raise AssertionError("validation copied output groups")
+
+    monkeypatch.setattr(service, "deepcopy", unexpected_copy)
+    _validate(state, _request())
+    _validate(state, _align_request())
+    state["groups"][0]["atoms"].append(0)
+    with pytest.raises(ValueError, match="split an existing group"):
+        _validate(state, _align_request())
+
+
 def test_groups_replace_wholly_contained_and_preserve_untouched() -> None:
     state = _state()
     state["groups"] = [
@@ -309,6 +324,18 @@ def test_row_arrow_cannot_escape_mixed_group() -> None:
     state["groups"] = [{"atoms": [], "items": [["arrows", 0], ["notes", 2]]}]
     with pytest.raises(ValueError, match="row arrow belongs to a mixed group"):
         _validate(state, _request())
+
+
+def test_layout_normalizes_decimal_ids_and_preserves_bond_diagnostic_order():
+    state = _state()
+    model = state["model"]
+    model["atoms"] = {str(key).zfill(3): atom for key, atom in model["atoms"].items()}
+    model["bonds"][0].update(a="001", b="000")
+    request = _request()
+    assert _validate(state, request) == _validate(_state(), request)
+    request["rows"][0]["blocks"][0]["atoms"] = [0]
+    with pytest.raises(ValueError, match="bond 1–0 would cross"):
+        _validate(state, request)
 
 
 def test_explicit_block_can_include_several_complete_components() -> None:

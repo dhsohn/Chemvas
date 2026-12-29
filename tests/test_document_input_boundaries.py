@@ -81,10 +81,11 @@ def test_note_unicode_error_has_field_and_index(field):
         build_document_payload(state, 7)
 
 
-def test_invalid_atom_coordinate_error_has_stable_id_and_field():
+@pytest.mark.parametrize("axis", ["x", "y"])
+def test_invalid_atom_coordinate_error_has_stable_id_and_field(axis):
     state = _state()
-    state["model"]["atoms"][0]["x"] = "not a coordinate"
-    with pytest.raises(ValueError, match=r"atoms\[0\].*x"):
+    state["model"]["atoms"][0][axis] = "not a coordinate"
+    with pytest.raises(ValueError, match=rf"atoms\[0\].*{axis} must be a finite"):
         build_document_payload(state, 7)
 
 

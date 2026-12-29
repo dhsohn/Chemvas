@@ -140,16 +140,9 @@ class StructureBenzeneBuildService:
             merge = closure_merge
         atom_ids = self.committer.planned_ring_atom_ids(points, merge)
         orders = [order for _, _, order in alternating_ring_bond_specs(atom_ids)]
-        orders = self.committer.resolved_ring_bond_orders(atom_ids, orders)
-        # Shared edges retain their existing order in the committed graph.
-        for index, atom_id in enumerate(atom_ids):
-            bond = self.canvas.model.bond_for_id(
-                self.committer.bond_id_between(
-                    atom_id, atom_ids[(index + 1) % len(atom_ids)]
-                )
-            )
-            if bond is not None:
-                orders[index] = int(bond.order)
+        orders = self.committer.resolved_ring_bond_orders(
+            atom_ids, orders, retain_existing=True
+        )
         return BenzenePlacement(points, merge, orders)
 
     def _shared_edge_closure_merge(
@@ -159,6 +152,7 @@ class StructureBenzeneBuildService:
         # An unrelated atom at the same position is not a fusion connection.
         anchor_ids = {atom_id for atom_id, _, _ in merge}
         merge = list(merge)
+        checked_neighbors: dict[int, set[int]] = {}
         for _ in points:
             previous_count = len(merge)
             for index, point in enumerate(points):
@@ -174,11 +168,17 @@ class StructureBenzeneBuildService:
                     if (atom_id := self.committer.match_ring_atom(adjacent, merge))
                     is not None
                 }
+                # Geometry and bonds are fixed during planning. Recheck ambiguity
+                # only when the opposite path has connected another neighbor.
+                if not neighbors or checked_neighbors.get(index) == neighbors:
+                    continue
+                checked_neighbors[index] = neighbors
+                x, y = point.x(), point.y()
                 matches = [
                     (atom_id, atom.x, atom.y)
                     for atom_id, atom in self.canvas.model.atoms.items()
-                    if abs(point.x() - atom.x) < 1e-6
-                    and abs(point.y() - atom.y) < 1e-6
+                    if abs(x - atom.x) < 1e-6
+                    and abs(y - atom.y) < 1e-6
                     and any(
                         self.committer.bond_id_between(atom_id, neighbor) is not None
                         for neighbor in neighbors
@@ -186,8 +186,6 @@ class StructureBenzeneBuildService:
                 ]
                 if len(matches) > 1:
                     return None
-                # The opposite path can expose ambiguity after this vertex was
-                # first reused, so recheck it until no more vertices connect.
                 if merged_id is None:
                     merge.extend(matches)
             if len(merge) == previous_count:
@@ -216,17 +214,17 @@ class StructureBenzeneBuildService:
             return None
         points, merge = placement.points, placement.merge
 
+        first_new_id = self.canvas.model.next_atom_id
         atom_ids: list[int] = []
         for point in points:
             atom_ids.append(add_atom_with_merge(point, "C", merge))
 
-        bonds_start = len(self.canvas.model.bonds)
-        for index, order in enumerate(placement.bond_orders):
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            if bond_exists(a_id, b_id):
-                continue
-            self.committer.add_bond(a_id, b_id, order)
+        bonds_start = self.committer.add_missing_ring_bonds(
+            atom_ids,
+            placement.bond_orders,
+            first_new_id=first_new_id,
+            bond_exists=bond_exists,
+        )
 
         factory = (
             create_ring_fill_item

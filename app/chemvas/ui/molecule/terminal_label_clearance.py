@@ -100,7 +100,7 @@ class _Terminal:
     bond_id: int
     pivot: QPointF
     canonical: QPointF
-    sibling_lines: tuple[QLineF, ...]
+    sibling_limits: tuple[tuple[QLineF, float], ...]
 
 
 @dataclass(frozen=True, slots=True)
@@ -116,10 +116,14 @@ _Pair = tuple[int, int, _Terminal | None, _Terminal | None]
 
 
 def _within_gap(
-    path_a: QPainterPath, rect_a: QRectF, glyph_b: _Glyph, delta_b: QPointF
+    path_a: QPainterPath,
+    rect_a: QRectF,
+    glyph_b: _Glyph,
+    delta_b: QPointF,
+    rect_b: QRectF,
 ) -> bool:
     gap = glyph_b.gap
-    padded = glyph_b.rect_shifted(delta_b).adjusted(-gap, -gap, gap, gap)
+    padded = rect_b.adjusted(-gap, -gap, gap, gap)
     if not rect_a.intersects(padded):
         return False
     if path_a.intersects(glyph_b.path_shifted(delta_b)):
@@ -190,17 +194,13 @@ class _TerminalLabelCollisionSolver:
                 break
         return resolved
 
-    def _resolve_pass(
-        self, colliding_pairs: list[tuple[int, int]], resolved: _Positions
-    ) -> bool:
+    def _resolve_pass(self, colliding_pairs: list[_Pair], resolved: _Positions) -> bool:
         changed = False
-        for u, v in colliding_pairs:
-            term_u, term_v = self._terminal_info(u), self._terminal_info(v)
-            if (term_u is None and term_v is None) or not self._currently_colliding(
-                u, v, resolved
-            ):
+        for pair in colliding_pairs:
+            u, v, term_u, term_v = pair
+            if not self._currently_colliding(u, v, resolved):
                 continue
-            choice = self._solve_pair((u, v, term_u, term_v), resolved)
+            choice = self._solve_pair(pair, resolved)
             if choice is None:
                 continue
             changed |= self._apply_rotation(term_u, choice[0], resolved) is not None
@@ -284,13 +284,14 @@ class _TerminalLabelCollisionSolver:
         self._glyphs[atom_id] = data
         return data
 
-    def _find_canonical_collisions(self) -> list[tuple[int, int]]:
+    def _find_canonical_collisions(self) -> list[_Pair]:
+        """Only movable pairs require collecting and trimming the scene's bonds."""
         ordered = sorted(
             self.records.values(),
             key=lambda rec: (rec.base_rect.left(), rec.atom_id),
         )
         neighbors_map = self.graph.atom_neighbors
-        pairs: list[tuple[int, int]] = []
+        pairs: list[_Pair] = []
         for idx, rec_u in enumerate(ordered):
             right_u = rec_u.base_rect.right()
             neighbors_u = neighbors_map.get(rec_u.atom_id, ())
@@ -310,10 +311,12 @@ class _TerminalLabelCollisionSolver:
                     and gu.path.intersects(gv.path)
                 ):
                     u, v = sorted((rec_u.atom_id, rec_v.atom_id))
-                    pairs.append((u, v))
+                    term_u, term_v = self._terminal_info(u), self._terminal_info(v)
+                    if term_u is not None or term_v is not None:
+                        pairs.append((u, v, term_u, term_v))
         return pairs
 
-    def _pair_sort_key(self, pair: tuple[int, int]) -> tuple[float, ...]:
+    def _pair_sort_key(self, pair: _Pair) -> tuple[float, ...]:
         cu, cv = self._glyph(pair[0]).rect.center(), self._glyph(pair[1]).rect.center()
         return (
             round(min(cu.y(), cv.y()), 3),
@@ -329,10 +332,11 @@ class _TerminalLabelCollisionSolver:
             self._terminals[atom_id] = self._compute_terminal_info(atom_id)
         return self._terminals[atom_id]
 
-    def _sibling_lines(
-        self, pivot_id: int, pivot_pt: QPointF, skip_bond_id: int
-    ) -> tuple[QLineF, ...]:
-        lines: list[QLineF] = []
+    def _sibling_limits(
+        self, pivot_id: int, canonical: QLineF, skip_bond_id: int
+    ) -> tuple[tuple[QLineF, float], ...]:
+        """Minimum angles relative to the original stem, fixed across trials."""
+        limits: list[tuple[QLineF, float]] = []
         for sib_id in self.graph.atom_bond_ids.get(pivot_id, ()):
             if sib_id == skip_bond_id:
                 continue
@@ -343,10 +347,14 @@ class _TerminalLabelCollisionSolver:
                 else self.model.atoms.get(bond.b if bond.a == pivot_id else bond.a)
             )
             if other is not None:
-                line = QLineF(pivot_pt, QPointF(other.x, other.y))
+                line = QLineF(canonical.p1(), QPointF(other.x, other.y))
                 if line.length() > 1e-6:
-                    lines.append(line)
-        return tuple(lines)
+                    angle = _angle_between_deg(canonical, line)
+                    minimum = min(
+                        _MIN_SIBLING_ANGLE_DEG, angle * _SIBLING_ANGLE_PRESERVE_RATIO
+                    )
+                    limits.append((line, minimum))
+        return tuple(limits)
 
     def _compute_terminal_info(self, atom_id: int) -> _Terminal | None:
         # Ring placement already checked this whole rigid component.
@@ -375,7 +383,8 @@ class _TerminalLabelCollisionSolver:
         if pivot is None:
             return None
         pivot_pt, canon_pt = QPointF(pivot.x, pivot.y), QPointF(atom.x, atom.y)
-        if QLineF(pivot_pt, canon_pt).length() <= 1e-6:
+        canonical = QLineF(pivot_pt, canon_pt)
+        if canonical.length() <= 1e-6:
             return None
         return _Terminal(
             atom_id,
@@ -383,7 +392,7 @@ class _TerminalLabelCollisionSolver:
             bond_id,
             pivot_pt,
             canon_pt,
-            self._sibling_lines(pivot_id, pivot_pt, bond_id),
+            self._sibling_limits(pivot_id, canonical, bond_id),
         )
 
     def _atom_point(self, atom_id: int, positions: _Positions) -> QPointF:
@@ -436,17 +445,11 @@ class _TerminalLabelCollisionSolver:
 
     @staticmethod
     def _preserves_sibling_angles(term: _Terminal, moved_pt: QPointF) -> bool:
-        canon_line, moved_line = (
-            QLineF(term.pivot, term.canonical),
-            QLineF(term.pivot, moved_pt),
-        )
-        for sibling in term.sibling_lines:
-            orig_ang = _angle_between_deg(canon_line, sibling)
-            new_ang = _angle_between_deg(moved_line, sibling)
-            min_allowed = min(
-                _MIN_SIBLING_ANGLE_DEG, orig_ang * _SIBLING_ANGLE_PRESERVE_RATIO
-            )
-            if new_ang < orig_ang and new_ang < min_allowed:
+        if not term.sibling_limits:
+            return True
+        moved_line = QLineF(term.pivot, moved_pt)
+        for sibling, minimum in term.sibling_limits:
+            if _angle_between_deg(moved_line, sibling) < minimum:
                 return False
         return True
 
@@ -465,9 +468,11 @@ class _TerminalLabelCollisionSolver:
             og = self._glyph(other_id)
             od = self._delta(other_id, positions)
             other_rect = og.rect_shifted(od)
-            if other_rect.isEmpty() or not _within_gap(cand_path, cand_rect, og, od):
+            if other_rect.isEmpty() or not _within_gap(
+                cand_path, cand_rect, og, od, other_rect
+            ):
                 continue
-            if not _within_gap(gu.path, gu.rect, og, _ZERO_POINT):
+            if not _within_gap(gu.path, gu.rect, og, _ZERO_POINT, og.rect):
                 return True
             if QLineF(cand_rect.center(), other_rect.center()).length() < (
                 QLineF(gu.rect.center(), og.rect.center()).length() - 1e-6
@@ -539,12 +544,16 @@ class _TerminalLabelCollisionSolver:
         return False
 
     def _check_moved_terminal(
-        self, term: _Terminal, moved_pt: QPointF, positions: _Positions, skip_id: int
+        self,
+        term: _Terminal,
+        moved_pt: QPointF,
+        cand_delta: QPointF,
+        positions: _Positions,
+        skip_id: int,
     ) -> bool:
         """Return whether one rotated terminal introduces a new obstruction."""
         if not self._preserves_sibling_angles(term, moved_pt):
             return True
-        cand_delta = self._delta(term.atom_id, positions)
         if self._hits_other_labels(term, cand_delta, positions, skip_id):
             return True
         rot_seg = self._trimmed_bond_segment(term.pivot_id, term.atom_id, positions)
@@ -577,12 +586,17 @@ class _TerminalLabelCollisionSolver:
         moved_v = self._apply_rotation(term_v, angles[1], trial)
         gu, gv = self._glyph(u), self._glyph(v)
         du, dv = self._delta(u, trial), self._delta(v, trial)
-        cleared = not _within_gap(gu.path_shifted(du), gu.rect_shifted(du), gv, dv)
-        for term, moved_pt, other_id in ((term_u, moved_u, v), (term_v, moved_v, u)):
+        cleared = not _within_gap(
+            gu.path_shifted(du), gu.rect_shifted(du), gv, dv, gv.rect_shifted(dv)
+        )
+        for term, moved_pt, delta, other_id in (
+            (term_u, moved_u, du, v),
+            (term_v, moved_v, dv, u),
+        ):
             if (
                 term is not None
                 and moved_pt is not None
-                and self._check_moved_terminal(term, moved_pt, trial, other_id)
+                and self._check_moved_terminal(term, moved_pt, delta, trial, other_id)
             ):
                 return cleared, True
         return cleared, False

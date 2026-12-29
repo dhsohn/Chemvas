@@ -79,3 +79,38 @@ def test_public_guard_handles_attached_default_without_a_color_table(run_color):
         error = "undefined color" if run_color == "4" else "changed text color"
         with pytest.raises(ValueError, match=error):
             validate_consumer_objects(source, native, fonts)
+
+
+def test_palette_rows_are_resolved_only_when_used_and_per_document():
+    for red in (0.25, 0.75):
+        root = ET.fromstring(
+            f'<CDXML><colortable><color r="{red}" g="0" b="1"/>'
+            '<color r="2" g="0" b="1"/></colortable>'
+            '<page color="2"><graphic/><graphic color="3"/></page></CDXML>'
+        )
+        scene = _Scene(root)
+        page = root.find("page")
+        assert scene.color(page) == scene.color(page[0]) == (red, 0, 1)
+        with pytest.raises(ValueError, match="color components"):
+            scene.color(page[1])
+
+
+def test_sibling_colors_keep_local_overrides_and_caller_defaults():
+    root = ET.fromstring(
+        '<CDXML><page><graphic/><graphic color="2"/><graphic/></page></CDXML>'
+    )
+    scene = _Scene(root)
+    first, overridden, last = root[0]
+    assert scene.inherited(first, "color", "") == ""
+    assert scene.color(overridden) == (1.0, 1.0, 1.0)
+    assert scene.color(last) == (0.0, 0.0, 0.0)
+
+
+def test_empty_parent_color_still_overrides_document_default():
+    root = ET.fromstring(
+        '<CDXML color="2"><page color=""><graphic/><graphic/></page></CDXML>'
+    )
+    scene = _Scene(root)
+    assert scene.inherited(root[0][0], "color", "3") == ""
+    with pytest.raises(ValueError, match="invalid color"):
+        scene.color(root[0][1])

@@ -1,6 +1,10 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
+
+if TYPE_CHECKING:
+    from chemvas.features.selection import BondPickCache
 
 
 @dataclass(slots=True, kw_only=True)
@@ -8,7 +12,9 @@ class CanvasSpatialIndexState:
     dirty: bool = True
     cell_size: float = 0.0
     atom_grid: dict[tuple[int, int], set[int]] = field(default_factory=dict)
-    bond_grid: dict[tuple[int, int], set[int]] = field(default_factory=dict)
+    bond_grid: dict[tuple[int, int], set[int]] | BondPickCache = field(
+        default_factory=dict
+    )
     indexed_atom_count: int = -1
     indexed_bond_slot_count: int = -1
 
@@ -41,7 +47,7 @@ def set_spatial_index_for(
     canvas,
     *,
     atom_grid: dict[tuple[int, int], set[int]],
-    bond_grid: dict[tuple[int, int], set[int]],
+    bond_grid: dict[tuple[int, int], set[int]] | BondPickCache,
     cell_size: float,
     atom_count: int = -1,
     bond_slot_count: int = -1,

@@ -12,6 +12,8 @@ from chemvas.domain.atom_aliases import (
 )
 from chemvas.domain.elements import ATOMIC_NUMBERS
 
+from .cdxml_labels import NEUTRAL_HYDROGEN_LABELS, native_generic_nickname
+from .cdxml_source import native_bond_key
 from .cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
     ATTACHMENT_ENDPOINTS,
@@ -20,7 +22,8 @@ from .cdxml_stereo_descriptors import (
     ENHANCED_STEREO,
     OUTER_ATOM_ATTRIBUTES,
 )
-from .state_values import _is_number
+from .graph import AtomComponents
+from .state_values import _is_number, bond_pair_key
 
 
 def _require(condition: bool) -> None:
@@ -77,26 +80,27 @@ def enhanced_group(attrs: dict[str, Any]) -> tuple[str, int] | None:
     return kind, int(group)
 
 
-def _attributes(
-    records: Any, targets: dict[str, Any], allowed: tuple[str, ...]
+def _validate_stereo_attribute(name: str, value: Any, allowed: tuple[str, ...]) -> None:
+    _require(name in allowed)
+    if name == "NumHydrogens":
+        _require(type(value) is int and 0 <= value <= 255)
+        return
+    letters = (
+        ("N", "U", "R", "S", "r", "s", "u")
+        if "AS" in allowed
+        else ("N", "U", "E", "Z", "e", "z", "u")
+    )
+    _require(isinstance(value, str) and value in letters)
+
+
+def _definition_attributes(
+    records: Any, targets: set[str], allowed: tuple[str, ...]
 ) -> None:
     _require(isinstance(records, dict) and bool(records))
     for key, attrs in records.items():
         _require(key in targets and isinstance(attrs, dict) and bool(attrs))
         for name, value in attrs.items():
-            _require(name in allowed)
-            if name == "NumHydrogens":
-                _require(type(value) is int and 0 <= value <= 255)
-            else:
-                _require(
-                    isinstance(value, str)
-                    and value
-                    in (
-                        ("N", "U", "R", "S", "r", "s", "u")
-                        if "AS" in allowed
-                        else ("N", "U", "E", "Z", "e", "z", "u")
-                    )
-                )
+            _validate_stereo_attribute(name, value, allowed)
 
 
 _GEOMETRIES = {
@@ -209,15 +213,12 @@ def _bond_attributes(records: Any, bonds: dict[str, Any], degree: Counter[int]) 
                 _require(other["a"] in (a, b) or other["b"] in (a, b))
                 _require(ref not in seen)
                 seen.add(ref)
-        if stereo:
-            _attributes({key: stereo}, bonds, BOND_STEREO_DESCRIPTORS)
+        for name, value in stereo.items():
+            _validate_stereo_attribute(name, value, BOND_STEREO_DESCRIPTORS)
 
 
-def _validate_stored_atom_attributes(
-    key: str, attrs: dict[str, Any], atoms: dict[str, Any]
-) -> None:
+def _validate_stored_atom_attributes(attrs: dict[str, Any]) -> None:
     """Stereo letters and hydrogen counts stay separate from query tokens."""
-    rest: dict[str, Any] = {}
     for name, value in attrs.items():
         if name in ("trailing_label", "plain_label"):
             _require(value is True)
@@ -241,9 +242,77 @@ def _validate_stored_atom_attributes(
         elif name in ATOM_QUERY_VALUES:
             _require(isinstance(value, str) and value in ATOM_QUERY_VALUES[name])
         else:
-            rest[name] = value
-    if rest:
-        _attributes({key: rest}, atoms, OUTER_ATOM_ATTRIBUTES)
+            _validate_stereo_attribute(name, value, OUTER_ATOM_ATTRIBUTES)
+
+
+def _native_atom_index(
+    records: list[dict[str, Any]], data: dict[str, Any]
+) -> dict[str, Any]:
+    """Resolve the native subset and check label identities against its atoms."""
+    atoms = {str(atom["id"]): atom for atom in records}
+    if "native_atoms" in data:
+        ids = data["native_atoms"]
+        _require(isinstance(ids, list) and 0 < len(ids) <= len(atoms))
+        selected = {}
+        for atom_id in ids:
+            _require(type(atom_id) is int)
+            key = str(atom_id)
+            _require(key in atoms and key not in selected)
+            selected[key] = atoms[key]
+        atoms = selected
+
+    definitions = data["definitions"]
+    if "atomic_numbers" in data:
+        numbers = data["atomic_numbers"]
+        _require(isinstance(numbers, dict) and 0 < len(numbers) <= len(atoms))
+        for key, number in numbers.items():
+            _require(key in atoms and key not in definitions and type(number) is int)
+            symbol = atoms[key]["element"]
+            _require(
+                symbol in AMBIGUOUS_ELEMENT_LABELS
+                and symbol not in ATOM_ALIAS_DEFINITIONS
+                and ATOMIC_NUMBERS.get(symbol) == number
+            )
+    if "native_labels" in data:
+        labels = data["native_labels"]
+        _require(isinstance(labels, list) and 0 < len(labels) <= len(atoms))
+        for atom_id in labels:
+            _require(type(atom_id) is int)
+            key = str(atom_id)
+            _require(key in atoms and key not in definitions)
+            symbol = atoms[key]["element"]
+            if symbol in NEUTRAL_HYDROGEN_LABELS:
+                attrs = data.get("atom_attributes", {})
+                _require(isinstance(attrs, dict))
+                record = attrs.get(key, {})
+                _require(isinstance(record, dict) and "NumHydrogens" not in record)
+            else:
+                _require(native_generic_nickname(symbol) is not None)
+        _require(len(set(labels)) == len(labels))
+    return atoms
+
+
+def _native_bond_index(
+    records: list[dict[str, Any]], atoms: dict[str, Any], data: dict[str, Any]
+) -> tuple[dict[str, Any], Counter[int]]:
+    """Always check the native boundary, indexing only what the records use."""
+    links = "coordination" in data or "bond_attributes" in data
+    need_degree = links or bool(data["definitions"])
+    need_pairs = links or bool(data["orders"])
+    degree: Counter[int] = Counter()
+    bonds = {}
+    for bond in records:
+        a, b = bond["a"], bond["b"]
+        native = str(a) in atoms
+        _require(native == (str(b) in atoms))
+        if not native:
+            continue
+        if need_degree:
+            degree[a] += 1
+            degree[b] += 1
+        if need_pairs:
+            bonds[native_bond_key(a, b)] = bond
+    return bonds, degree
 
 
 def validate_clipboard_structure(payload: Any) -> None:
@@ -279,48 +348,8 @@ def validate_clipboard_structure(payload: Any) -> None:
             or "atomic_numbers" in data
         )
     )
-    atoms = {str(atom["id"]): atom for atom in payload["atoms"]}
-    if "native_atoms" in data:
-        ids = data["native_atoms"]
-        _require(isinstance(ids, list) and 0 < len(ids) <= len(atoms))
-        _require(all(type(i) is int and str(i) in atoms for i in ids))
-        _require(len(set(ids)) == len(ids))
-        atoms = {str(i): atoms[str(i)] for i in ids}
-    if "atomic_numbers" in data:
-        numbers = data["atomic_numbers"]
-        _require(isinstance(numbers, dict) and 0 < len(numbers) <= len(atoms))
-        for key, number in numbers.items():
-            _require(key in atoms and key not in definitions and type(number) is int)
-            symbol = atoms[key]["element"]
-            _require(
-                symbol in AMBIGUOUS_ELEMENT_LABELS
-                and symbol not in ATOM_ALIAS_DEFINITIONS
-                and ATOMIC_NUMBERS.get(symbol) == number
-            )
-    if "native_labels" in data:
-        labels = data["native_labels"]
-        _require(isinstance(labels, list) and 0 < len(labels) <= len(atoms))
-        for i in labels:
-            _require(type(i) is int and str(i) in atoms and str(i) not in definitions)
-            symbol = atoms[str(i)]["element"]
-            if symbol in ("OH", "NH2"):
-                attrs = data.get("atom_attributes", {})
-                _require(isinstance(attrs, dict))
-                record = attrs.get(str(i), {})
-                _require(isinstance(record, dict) and "NumHydrogens" not in record)
-            else:
-                _require(re.fullmatch(r"R[0-9]*|X|A|Q", symbol) is not None)
-        _require(len(set(labels)) == len(labels))
-    degree: Counter[int] = Counter()
-    bonds = {}
-    for bond in payload["bonds"]:
-        a, b = bond["a"], bond["b"]
-        # A bond cannot cross between native and working serializers.
-        _require((str(a) in atoms) == (str(b) in atoms))
-        if str(a) not in atoms:
-            continue
-        degree.update((a, b))
-        bonds[f"{min(a, b)}:{max(a, b)}"] = bond
+    atoms = _native_atom_index(payload["atoms"], data)
+    bonds, degree = _native_bond_index(payload["bonds"], atoms, data)
     for key, record in orders.items():
         _require(
             isinstance(record, list) and len(record) == 2 and type(record[1]) is bool
@@ -363,7 +392,7 @@ def validate_clipboard_structure(payload: Any) -> None:
                     key not in definitions
                     and symbol not in ATOM_ALIAS_DEFINITIONS
                     and (
-                        symbol in ("OH", "NH2")
+                        symbol in NEUTRAL_HYDROGEN_LABELS
                         or (
                             symbol in ATOMIC_NUMBERS
                             and (
@@ -375,66 +404,72 @@ def validate_clipboard_structure(payload: Any) -> None:
                 )
                 attrs = {k: v for k, v in attrs.items() if k not in ENHANCED_STEREO}
             if attrs:
-                _validate_stored_atom_attributes(key, attrs, atoms)
+                _validate_stored_atom_attributes(attrs)
     if "bond_attributes" in data:
         _bond_attributes(data["bond_attributes"], bonds, degree)
     for key, definition in definitions.items():
         _require(key in atoms and degree[atoms[key]["id"]] == 1)
-        _require(
-            isinstance(definition, dict)
-            and {"nodes", "edges", "kind"}
-            <= set(definition)
-            <= {"nodes", "edges", "kind", "node_attributes", "edge_attributes"}
-        )
-        _require(definition["kind"] in ("Fragment", "Nickname"))
-        nodes, edges = definition["nodes"], definition["edges"]
-        _require(
-            isinstance(nodes, list)
-            and 2 <= len(nodes) <= 512
-            and isinstance(edges, list)
-            and len(edges) <= 1024
-        )
-        ports = []
-        for i, node in enumerate(nodes):
-            _require(isinstance(node, list) and len(node) == 4)
-            x, y, number, hydrogens = node
-            _require(all(_is_number(v) and abs(v) <= 1_000_000 for v in (x, y)))
-            _require(type(number) is int and 0 <= number <= 118)
-            _require(
-                hydrogens is None or (type(hydrogens) is int and 0 <= hydrogens <= 255)
-            )
-            if not number:
-                _require(hydrogens is None)
-                ports.append(i)
-        neighbors: list[set[int]] = [set() for _ in nodes]
-        for edge in edges:
-            _require(isinstance(edge, list) and len(edge) == 3)
-            a, b, token = edge
-            _require(all(type(v) is int and 0 <= v < len(nodes) for v in (a, b)))
-            _require(
-                a != b
-                and b not in neighbors[a]
-                and token in ("1", "2", "3", "1.5", "2.5")
-            )
-            neighbors[a].add(b)
-            neighbors[b].add(a)
-        _require(len(ports) == 1 and len(neighbors[ports[0]]) == 1)
-        seen = set(ports)
-        while ports:
-            for n in neighbors[ports.pop()] - seen:
-                ports.append(n)
-                seen.add(n)
-        _require(len(seen) == len(nodes))
+        _validate_definition(definition)
 
-        if "node_attributes" in definition:
-            _attributes(
-                definition["node_attributes"],
-                {str(i): n for i, n in enumerate(nodes) if n[2]},
-                ATOM_STEREO_DESCRIPTORS,
-            )
-        if "edge_attributes" in definition:
-            _attributes(
-                definition["edge_attributes"],
-                {str(i): e for i, e in enumerate(edges)},
-                BOND_STEREO_DESCRIPTORS,
-            )
+
+def _validate_definition(definition: Any) -> None:
+    """A contracted label must be one connected graph with a single terminal port."""
+    _require(
+        isinstance(definition, dict)
+        and {"nodes", "edges", "kind"}
+        <= set(definition)
+        <= {"nodes", "edges", "kind", "node_attributes", "edge_attributes"}
+    )
+    _require(definition["kind"] in ("Fragment", "Nickname"))
+    nodes, edges = definition["nodes"], definition["edges"]
+    _require(
+        isinstance(nodes, list)
+        and 2 <= len(nodes) <= 512
+        and isinstance(edges, list)
+        and len(edges) <= 1024
+    )
+    port = None
+    for i, node in enumerate(nodes):
+        _require(isinstance(node, list) and len(node) == 4)
+        x, y, number, hydrogens = node
+        _require(all(_is_number(v) and abs(v) <= 1_000_000 for v in (x, y)))
+        _require(type(number) is int and 0 <= number <= 118)
+        _require(
+            hydrogens is None or (type(hydrogens) is int and 0 <= hydrogens <= 255)
+        )
+        if not number:
+            _require(hydrogens is None and port is None)
+            port = i
+    if port is None:
+        raise ValueError("Invalid native clipboard structure.")
+    components = AtomComponents(range(len(nodes)))
+    pairs: set[tuple[int, int]] = set()
+    port_degree = 0
+    for edge in edges:
+        _require(isinstance(edge, list) and len(edge) == 3)
+        a, b, token = edge
+        _require(all(type(v) is int and 0 <= v < len(nodes) for v in (a, b)))
+        pair = bond_pair_key(a, b)
+        _require(
+            a != b and pair not in pairs and token in ("1", "2", "3", "1.5", "2.5")
+        )
+        pairs.add(pair)
+        components.join(a, b)
+        if port in pair:
+            port_degree += 1
+    _require(port_degree == 1)
+    root = components.root(port)
+    _require(all(components.root(node_id) == root for node_id in components.atom_ids))
+
+    if "node_attributes" in definition:
+        _definition_attributes(
+            definition["node_attributes"],
+            {str(i) for i, n in enumerate(nodes) if n[2]},
+            ATOM_STEREO_DESCRIPTORS,
+        )
+    if "edge_attributes" in definition:
+        _definition_attributes(
+            definition["edge_attributes"],
+            {str(i) for i in range(len(edges))},
+            BOND_STEREO_DESCRIPTORS,
+        )

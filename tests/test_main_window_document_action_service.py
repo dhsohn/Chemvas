@@ -1926,6 +1926,24 @@ class MainWindowDocumentActionServiceTest(unittest.TestCase):
             "Unsupported file type. Open a .cdxml or .mol file.",
         )
 
+    def test_mol_inherits_settings_without_copying_the_active_drawing(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+        session = canvas.services.canvas_document_session_service
+        expected = session.snapshot_state()["settings"]
+        source = MoleculeModel()
+        source.add_atom("O", 0, 0)
+        with tempfile.TemporaryDirectory() as temp_dir:
+            path = Path(temp_dir) / "oxygen.mol"
+            path.write_text(write_molfile(source))
+            with mock.patch.object(
+                session, "snapshot_state", side_effect=AssertionError
+            ):
+                imported = self.service._imported_molfile_state(self.window, str(path))
+        self.assertEqual(imported["settings"], expected)
+        self.assertEqual(imported["model"]["bonds"], [])
+        self.assertEqual(len(imported["model"]["atoms"]), 1)
+
     def test_mol_round_trips_keep_unbonded_ions_at_the_same_distance(self) -> None:
         source = MoleculeModel()
         source.add_atom("Na", -2.25, -0.75)

@@ -1,6 +1,7 @@
 import math
 import unittest
 from copy import deepcopy
+from decimal import Decimal
 
 from chemvas.domain.document import (
     CANVAS_FILE_VERSION,
@@ -14,11 +15,25 @@ from chemvas.domain.document import (
     build_document_payload,
     deserialize_model_state,
     extract_document_state,
+    normalize_json_numbers,
     selection_payload_to_canvas_state,
     serialize_model_state,
     serialize_model_state_with_warnings,
     serialize_settings,
 )
+
+
+def test_number_normalization_copies_only_changed_paths():
+    unchanged = {"labels": ["C", "H"], "position": (0, 1)}
+    original = [unchanged, {"points": [(Decimal("1.25"), 2), (3, Decimal(4))]}]
+    normalized = normalize_json_numbers(original)
+
+    assert normalized == [unchanged, {"points": [(1.25, 2), (3, 4.0)]}]
+    assert normalized[0] is unchanged
+    assert type(normalized[1]["points"][0][0]) is float
+    assert type(normalized[1]["points"][1][1]) is float
+    assert type(original[1]["points"][0][0]) is Decimal
+    assert normalize_json_numbers(normalized) is normalized
 
 
 def _settings() -> dict:
@@ -196,16 +211,58 @@ class DocumentStateTest(unittest.TestCase):
             [{"a": 0, "b": 1, "order": 1, "style": "single", "color": "#000000"}],
         )
         self.assertNotIn("atom_annotations", state)
-        self.assertIn("1 atom label was replaced with carbon.", warnings)
-        self.assertIn("1 atom position was reset to a finite coordinate.", warnings)
-        self.assertIn("1 atom color was reset to black.", warnings)
-        self.assertIn("2 invalid bonds were omitted.", warnings)
-        self.assertIn("1 duplicate bond was omitted.", warnings)
-        self.assertIn("1 bond order was reset.", warnings)
-        self.assertIn("1 bond style was reset.", warnings)
-        self.assertIn("1 bond color was reset to black.", warnings)
-        self.assertIn("1 stale atom annotation was omitted.", warnings)
-        self.assertEqual(warnings.count("1 stale atom annotation was omitted."), 1)
+        self.assertEqual(
+            warnings,
+            [
+                "1 atom label was replaced with carbon.",
+                "1 atom position was reset to a finite coordinate.",
+                "1 atom color was reset to black.",
+                "2 invalid bonds were omitted.",
+                "1 duplicate bond was omitted.",
+                "1 bond order was reset.",
+                "1 bond style was reset.",
+                "1 bond color was reset to black.",
+                "1 stale atom annotation was omitted.",
+            ],
+        )
+
+    def test_repairs_are_counted_once_per_position_and_final_bond_order(self):
+        model = MoleculeModel(
+            atoms={0: Atom("C", math.inf, -math.inf), 1: Atom("O", 1.0, 2.0)},
+            bonds=[Bond(0, 1, 4, "double_either")],
+        )
+
+        state, warnings = serialize_model_state_with_warnings(model)
+
+        self.assertEqual(state["atoms"][0]["x"], 0.0)
+        self.assertEqual(state["atoms"][0]["y"], 0.0)
+        self.assertEqual(state["bonds"][0]["order"], 2)
+        self.assertEqual(
+            warnings,
+            [
+                "1 atom position was reset to a finite coordinate.",
+                "1 bond order was reset.",
+            ],
+        )
+        self.assertEqual(model.atoms[0].x, math.inf)
+        self.assertEqual(model.bonds[0].order, 4)
+
+    def test_serialization_counts_only_stale_annotations_with_effective_values(self):
+        model = MoleculeModel(
+            atoms={1: Atom("O", 0.0, 0.0)},
+            atom_annotations={
+                1: {"formal_charge": -1},
+                2: {"formal_charge": 0},
+                3: {"radical_electrons": -1},
+                4: {"formal_charge": 1, "radical_electrons": 1},
+                5: {"radical_electrons": 2},
+            },
+        )
+
+        state, warnings = serialize_model_state_with_warnings(model)
+
+        self.assertEqual(state["atom_annotations"], {1: {"formal_charge": -1}})
+        self.assertEqual(warnings, ["2 stale atom annotations were omitted."])
 
     def test_deserialize_model_state_rebuilds_model(self) -> None:
         model = deserialize_model_state(
@@ -651,6 +708,13 @@ class DocumentStateTest(unittest.TestCase):
         invalid_states = [
             {
                 "perspective": {
+                    "atom_coords_3d": [{"atom_id": 0, "coords": [1, 2, 3]}],
+                    "projection_center_3d": None,
+                    "projection_anchor_2d": None,
+                }
+            },
+            {
+                "perspective": {
                     "atom_coords_3d": {"99": [1.0, 2.0, 3.0]},
                     "projection_center_3d": None,
                     "projection_anchor_2d": None,
@@ -853,6 +917,18 @@ class DocumentStateTest(unittest.TestCase):
         self.assertEqual(state["settings"], settings)
         self.assertIsNone(state["last_smiles_input"])
         build_document_payload(state, version=CANVAS_FILE_VERSION)
+
+        selection_payload["groups"] = [
+            {
+                "atoms": [3],
+                "items": [["scene_items", 3], ["marks", 0], ["scene_items", 1]],
+            }
+        ]
+        grouped = selection_payload_to_canvas_state(selection_payload, settings)
+        self.assertEqual(
+            grouped["groups"],
+            [{"atoms": [3], "items": [["orbitals", 0], ["marks", 0], ["arrows", 0]]}],
+        )
 
     def test_selection_payload_to_canvas_state_maps_v2_perspective_state(self) -> None:
         settings = _settings()

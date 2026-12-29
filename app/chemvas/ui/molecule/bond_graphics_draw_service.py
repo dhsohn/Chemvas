@@ -3,10 +3,9 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from chemvas.features.graph import bond_matches_atoms
 from chemvas.features.rendering import (
     BOLD_BOND_STYLES,
-    bold_double_strip_geometry,
-    double_position_for_style,
     is_bold_double_bond_style,
     line_intersection,
     strip_corners,
@@ -79,56 +78,20 @@ class BondGraphicsDrawService:
             corners = strip_corners(x1, y1, x2, y2, nx, ny, base_width, bold_width)
             return self.polygon_factory([self.point_factory(x, y) for x, y in corners])
         outer_off = -max(base_width, bold_width) / 2.0
-        inner_off = -outer_off
         dx = x2 - x1
         dy = y2 - y1
-        start_nb = self._bold_neighbor(a_id, b_id, dx, dy)
-        end_nb = self._bold_neighbor(b_id, a_id, -dx, -dy)
-        outer_start = self._miter_corner(
-            x1, y1, nx, ny, outer_off, dx, dy, a_id, start_nb, bold_width
+        outer_start, inner_start = self._miter_corners(
+            x1, y1, nx, ny, outer_off, dx, dy, a_id, b_id, bold_width
         )
-        outer_end = self._miter_corner(
-            x2, y2, nx, ny, outer_off, -dx, -dy, b_id, end_nb, bold_width
-        )
-        inner_end = self._miter_corner(
-            x2, y2, nx, ny, inner_off, -dx, -dy, b_id, end_nb, bold_width
-        )
-        inner_start = self._miter_corner(
-            x1, y1, nx, ny, inner_off, dx, dy, a_id, start_nb, bold_width
+        outer_end, inner_end = self._miter_corners(
+            x2, y2, nx, ny, outer_off, -dx, -dy, b_id, a_id, bold_width
         )
         return self.polygon_factory([outer_start, outer_end, inner_end, inner_start])
 
     def _bold_strip_normal(self, bond, a, b) -> tuple[float, float]:
         if is_bold_double_bond_style(bond.style, bond.order):
-            variant = double_position_for_style(bond.style, bond.order)
-            ring_center = self.renderer.ring_center_for_bond(bond)
-            if ring_center is not None:
-                segments = self.renderer.ring_double_segments(
-                    a,
-                    b,
-                    ring_center,
-                    bond.a,
-                    bond.b,
-                    center_3d=self.renderer.ring_center_3d_for_bond(bond),
-                    style=variant,
-                )
-            else:
-                segments = self.renderer.plain_double_segments(
-                    a.x,
-                    a.y,
-                    b.x,
-                    b.y,
-                    style=variant,
-                    a_id=bond.a,
-                    b_id=bond.b,
-                )
-            outer_seg, inner_seg, normal = segments
-            _, _, _, bold_normal = bold_double_strip_geometry(
-                outer_seg,
-                inner_seg,
-                normal,
-                is_ring=ring_center is not None,
-                position_style=variant,
+            _, _, bold_normal, _ = self.renderer.geometry_planner.bold_double_layout(
+                bond, a, b
             )
             return bold_normal
         ring_center = self.renderer.ring_center_for_bond(bond)
@@ -155,7 +118,7 @@ class BondGraphicsDrawService:
             neighbor = self.context.model.bond_for_id(bond_id)
             if neighbor is None or neighbor.style not in BOLD_BOND_STYLES:
                 continue
-            if {neighbor.a, neighbor.b} == {vertex_id, other_id}:
+            if bond_matches_atoms(neighbor, vertex_id, other_id):
                 continue
             far_id = neighbor.b if neighbor.a == vertex_id else neighbor.a
             far = self.context.model.atoms.get(far_id)
@@ -167,43 +130,50 @@ class BondGraphicsDrawService:
             score = -(ax * fdx / flen + ay * fdy / flen)
             if score > best_score:
                 best_score = score
-                best = neighbor
-        return best
+                best = neighbor, far
+        if best is None:
+            return None
+        neighbor, far = best
+        if neighbor.a == vertex_id:
+            return neighbor, vertex, far
+        if neighbor.b == vertex_id:
+            return neighbor, far, vertex
+        # A stale adjacency entry can point to an unrelated bond.
+        other = self.context.model.atoms.get(neighbor.b)
+        return (neighbor, far, other) if other is not None else None
 
-    def _miter_corner(
-        self, vx, vy, nx, ny, off, dx, dy, vertex_id, neighbor, bold_width
-    ) -> QPointF:
-        base = self.point_factory(vx + nx * off, vy + ny * off)
-        if neighbor is None or vertex_id is None:
-            return base
-        nb_a = self.context.model.atoms.get(neighbor.a)
-        nb_b = self.context.model.atoms.get(neighbor.b)
-        if nb_a is None or nb_b is None:
-            return base
+    def _miter_corners(
+        self, vx, vy, nx, ny, outer_off, dx, dy, vertex_id, other_id, bold_width
+    ) -> tuple[QPointF, QPointF]:
+        """Resolve the adjoining strip once for both corners at this vertex."""
+        match = self._bold_neighbor(vertex_id, other_id, dx, dy)
+        if match is None:
+            return (
+                self.point_factory(vx + nx * outer_off, vy + ny * outer_off),
+                self.point_factory(vx - nx * outer_off, vy - ny * outer_off),
+            )
+        neighbor, nb_a, nb_b = match
         nbnx, nbny = self._bold_strip_normal(neighbor, nb_a, nb_b)
-        far_id = neighbor.b if neighbor.a == vertex_id else neighbor.a
-        far = self.context.model.atoms.get(far_id)
-        if far is None:
-            return base
+        far = nb_b if neighbor.a == vertex_id else nb_a
+        fx, fy = far.x - vx, far.y - vy
         # Match the same boundary of two centered strips independently of B/E
         # direction or the legacy bold_in/out token.
-        if (dx * ny - dy * nx) * ((far.x - vx) * nbny - (far.y - vy) * nbnx) > 0:
+        if (dx * ny - dy * nx) * (fx * nbny - fy * nbnx) > 0:
             nbnx, nbny = -nbnx, -nbny
-        point = line_intersection(
-            vx + nx * off,
-            vy + ny * off,
-            dx,
-            dy,
-            vx + nbnx * off,
-            vy + nbny * off,
-            far.x - vx,
-            far.y - vy,
-        )
-        if point is None:
-            return base
-        if math.hypot(point[0] - vx, point[1] - vy) > _MITER_LIMIT * bold_width:
-            return base
-        return self.point_factory(point[0], point[1])
+
+        def corner(off):
+            x, y = vx + nx * off, vy + ny * off
+            point = line_intersection(
+                x, y, dx, dy, vx + nbnx * off, vy + nbny * off, fx, fy
+            )
+            if (
+                point is None
+                or math.hypot(point[0] - vx, point[1] - vy) > _MITER_LIMIT * bold_width
+            ):
+                return self.point_factory(x, y)
+            return self.point_factory(*point)
+
+        return corner(outer_off), corner(-outer_off)
 
     def draw_parallel_bonds(
         self,
@@ -229,14 +199,7 @@ class BondGraphicsDrawService:
         a_id: int | None = None,
         b_id: int | None = None,
     ):
-        t0, t1 = self.renderer.trim_line_for_labels(a_id, b_id, x1, y1, x2, y2)
-        start_x = x1 + (x2 - x1) * t0
-        start_y = y1 + (y2 - y1) * t0
-        end_x = x1 + (x2 - x1) * t1
-        end_y = y1 + (y2 - y1) * t1
-        path = self.renderer.dotted_bond_path(
-            start_x, start_y, end_x, end_y, a_id, b_id
-        )
+        path = self.renderer.label_trimmed_dotted_path(x1, y1, x2, y2, a_id, b_id)
         return [self.renderer.graphics.path_fill(path)]
 
     def draw_wedge_bond(
@@ -264,8 +227,7 @@ class BondGraphicsDrawService:
         a_id: int | None = None,
         b_id: int | None = None,
     ):
-        count = self.renderer.hash_topology_count(x1, y1, x2, y2, a_id, b_id)
-        segments = self.renderer.hash_segments(x1, y1, x2, y2, count, a_id, b_id)
+        segments = self.renderer.hash_segments(x1, y1, x2, y2, None, a_id, b_id)
         return [self._line_item(*segment) for segment in segments]
 
 

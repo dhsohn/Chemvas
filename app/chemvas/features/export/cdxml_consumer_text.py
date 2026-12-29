@@ -10,19 +10,56 @@ from .cdxml_consumer_scene import (
     _same_color,
     _Scene,
     compare_layout_properties,
-    numbers,
 )
 from .cdxml_text_geometry import Sizes, TextGeometry
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Iterator
+
+    from .cdxml_consumer_scene import RunStyle
 
 # Coordinate rounding, and the twentieth-point step used for native text sizes.
 _WRAP_TOLERANCE_PT = max(COORDINATE_TOLERANCE_PT, 0.025)
 
 
+def text_runs(text: ET.Element) -> tuple[str, list[ET.Element]]:
+    """Read content and retain the same runs for subsequent style validation."""
+    runs = text.findall("s")
+    if len(runs) == 1:
+        return runs[0].text or "", runs
+    return "".join(run.text or "" for run in runs), runs
+
+
 def _text_content(text: ET.Element) -> str:
-    return "".join(run.text or "" for run in text.findall("s"))
+    """Content-only entry point re-exported by consumer validation."""
+    return text_runs(text)[0]
+
+
+def paired_styles(
+    source: _Scene, left: list[ET.Element], measured: _Scene, right: list[ET.Element]
+) -> Iterator[tuple[int, RunStyle, RunStyle]]:
+    """Split equal text at either document's style boundaries."""
+    return paired_spans(source.style_spans(left), measured.style_spans(right))
+
+
+def paired_spans[T](
+    left: list[tuple[int, T]], right: list[tuple[int, T]]
+) -> Iterator[tuple[int, T, T]]:
+    """Pair styles by cumulative end offset, yielding each shared interval's length."""
+    i = j = start = 0
+    while i < len(left) and j < len(right):
+        x_end, before = left[i]
+        y_end, after = right[j]
+        end = min(x_end, y_end)
+        yield end - start, before, after
+        start = end
+        if x_end == end:
+            i += 1
+        if y_end == end:
+            j += 1
+    if i != len(left) or j != len(right):
+        raise ValueError("CDXML consumer reference changed text runs")
 
 
 def _validate_all_text(
@@ -32,14 +69,16 @@ def _validate_all_text(
     sizes: Sizes | None = None,
 ) -> None:
     a, b = source.texts(), measured.texts()
-    if set(a) != set(b):
+    if a.keys() != b.keys():
         raise ValueError("CDXML consumer reference changed text object inventory")
     remaining = dict(sizes or {})
     used_fonts: set[str] = set()
     for key, x in a.items():
         y = b[key]
         compare_layout_properties(source, x, measured, y)
-        if _text_content(x) != _text_content(y):
+        before, left = text_runs(x)
+        after, right = text_runs(y)
+        if before != after:
             raise ValueError("CDXML consumer reference changed caption text")
         if source.owner(x) != measured.owner(y):
             raise ValueError("CDXML consumer reference changed text ownership")
@@ -63,10 +102,9 @@ def _validate_all_text(
         _validate_word_wrap(
             source, x, measured, y, remaining.pop(y.get("id", ""), None)
         )
-        xr, yr = source.runs(x), measured.runs(y)
-        if len(xr) != len(yr):
-            raise ValueError("CDXML consumer reference changed text runs")
-        for (xf, xs, xb, xc), (yf, ys, yb, yc) in zip(xr, yr, strict=True):
+        for _, (xf, xs, xb, xc), (yf, ys, yb, yc) in paired_styles(
+            source, left, measured, right
+        ):
             used_fonts.add(xf)
             if font_map.get(xf) != yf:
                 raise ValueError(
@@ -86,7 +124,7 @@ def _validate_all_text(
                 raise ValueError("CDXML consumer reference changed text color")
     if remaining:
         raise ValueError("Unknown text ID in unrotated_text_sizes")
-    if used_fonts != set(font_map):
+    if used_fonts != font_map.keys():
         raise ValueError("CDXML expected font mapping does not match source fonts")
 
 
@@ -96,7 +134,7 @@ def _effective_wrap(scene: _Scene, text: ET.Element) -> float | None:
     if not raw:
         return None
     try:
-        value = numbers(raw, 1)[0]
+        value = scene.scalar(raw)
     except ValueError as exc:
         raise ValueError(
             "CDXML consumer reference has an incompatible WordWrapWidth"
@@ -143,11 +181,12 @@ def validate_text_colors(source: _Scene, measured: _Scene) -> None:
         raise ValueError("CDXML palette recovery changed text inventory")
     for key, text in before_text.items():
         other = after_text[key]
-        if _text_content(text) != _text_content(other):
+        before, left = text_runs(text)
+        after, right = text_runs(other)
+        if before != after:
             raise ValueError("CDXML palette recovery changed text content")
-        before_runs, after_runs = source.runs(text), measured.runs(other)
-        if len(before_runs) != len(after_runs) or any(
+        if any(
             not _same_color(a[3], b[3])
-            for a, b in zip(before_runs, after_runs, strict=True)
+            for _, a, b in paired_styles(source, left, measured, right)
         ):
             raise ValueError("CDXML palette recovery changed text color")

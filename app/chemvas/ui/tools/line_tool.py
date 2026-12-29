@@ -21,12 +21,6 @@ class LineTool(PreviewDragTool):
     def __init__(self, canvas, *, context=None) -> None:
         super().__init__("line", canvas, context=context)
         self._angle_locked = False
-        self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
-
-    @property
-    @override
-    def angle_guide(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
-        return self._angle_guide
 
     def _line_kind(self) -> str:
         return self.canvas.runtime_state.tool_settings_state.active_line_kind
@@ -42,7 +36,7 @@ class LineTool(PreviewDragTool):
         return self._redraw_preview()
 
     def _end_point(self, current_pos: QPointF) -> QPointF:
-        click_end = self._click_end_or_none(current_pos)
+        click_end = self._click_end_or_none()
         if click_end is not None:
             return click_end
         # An existing endpoint is the most specific target, but never the end
@@ -69,9 +63,7 @@ class LineTool(PreviewDragTool):
     @override
     def _clear_preview(self) -> None:
         super()._clear_preview()
-        if self._angle_guide is not None:
-            self._angle_guide = None
-            self.canvas.viewport().update()
+        self._clear_angle_guide()
 
     @override
     def _build_preview(self, current_pos):

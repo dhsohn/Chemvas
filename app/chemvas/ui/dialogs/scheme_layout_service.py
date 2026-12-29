@@ -104,15 +104,44 @@ def _caption(index: int, item: QGraphicsTextItem) -> _Caption:
     return _Caption(index, item, bounds, baseline)
 
 
+class _LayoutGeometry:
+    """Index ring membership for one read-only measurement pass."""
+
+    def __init__(self, canvas: CanvasView) -> None:
+        self.canvas = canvas
+        self.rings = canvas.runtime_state.ring_items()
+        self.rings_by_representative: dict[int, list[tuple[int, set[int]]]] = {}
+        self.empty: list[int] = []
+        for index, ring in enumerate(self.rings):
+            members = set(ring.data(2) or [])
+            if members:
+                # A complete match must contain any one representative atom.
+                self.rings_by_representative.setdefault(min(members), []).append(
+                    (index, members)
+                )
+            else:
+                self.empty.append(index)
+
+    def rings_for(self, atom_ids: set[int]) -> list[QGraphicsItem]:
+        if not self.rings:
+            return []
+        indices = self.empty.copy()
+        for atom in atom_ids:
+            for index, members in self.rings_by_representative.get(atom, ()):
+                if members <= atom_ids:
+                    indices.append(index)
+        return [self.rings[i] for i in sorted(indices)]
+
+
 def _block(
-    canvas: CanvasView, request: LayoutBlock, items: dict[str, list[Any]]
+    geometry: _LayoutGeometry, request: LayoutBlock, items: dict[str, list[Any]]
 ) -> _Block:
     bounds = _molecular_bounds(
-        canvas,
+        geometry,
         set(request.atoms),
         [items[kind][index] for kind, index in request.items],
     )
-    model = canvas.model
+    model = geometry.canvas.model
     anchor_y = (
         model.atoms[request.anchor_atom].y
         if request.anchor_atom is not None
@@ -127,23 +156,25 @@ def _block(
 
 
 def _molecular_bounds(
-    canvas: CanvasView,
+    geometry: _LayoutGeometry,
     atom_ids: set[int],
     extra: list[QGraphicsItem] | None = None,
 ) -> QRectF:
+    canvas = geometry.canvas
     labels = canvas.runtime_state.atom_graphics_state.atom_items
     graphics: list[QGraphicsItem] = [labels[a] for a in atom_ids if a in labels]
     model = canvas.model
-    for bond_id, pieces in canvas.runtime_state.bond_graphics_state.bond_items.items():
+    bond_items = canvas.runtime_state.bond_graphics_state.bond_items
+    # The disposable layout canvas draws bonds in model order.
+    incident = canvas.services.move_controller.bond_ids_for_atom_ids(atom_ids)
+    for bond_id in sorted(incident):
         bond = model.bonds[bond_id]
         if bond is not None and bond.a in atom_ids:
-            graphics.extend(pieces)
+            graphics.extend(bond_items.get(bond_id, ()))
     registry = mark_registry_for(canvas)
     for atom_id in atom_ids:
         graphics.extend(registry.get_for_atom(atom_id) or [])
-    for ring in canvas.runtime_state.ring_items():
-        if set(ring.data(2) or []).issubset(atom_ids):
-            graphics.append(ring)
+    graphics.extend(geometry.rings_for(atom_ids))
     graphics.extend(extra or [])
     bounds = content_bounds(export_item_closure(graphics))
     if bounds is None:
@@ -155,14 +186,16 @@ def _rect_values(bounds: QRectF) -> list[float]:
     return [bounds.left(), bounds.top(), bounds.right(), bounds.bottom()]
 
 
-def _plan_align_y(canvas: CanvasView, request: LayoutRequest) -> CanvasLayoutPlan:
+def _plan_align_y(
+    geometry: _LayoutGeometry, request: LayoutRequest
+) -> CanvasLayoutPlan:
     atom_moves: list[tuple[LayoutBlock, float, float]] = []
     item_moves: dict[tuple[str, int], tuple[float, float]] = {}
     placements: list[dict[str, object]] = []
     rows: list[dict[str, object]] = []
     extent = QRectF()
     for row_index, row in enumerate(request.rows):
-        bounds = [_molecular_bounds(canvas, set(block.atoms)) for block in row.blocks]
+        bounds = [_molecular_bounds(geometry, set(block.atoms)) for block in row.blocks]
         references = row.reference_blocks or tuple(range(len(row.blocks)))
         target = (
             min(bounds[i].top() for i in references)
@@ -173,7 +206,11 @@ def _plan_align_y(canvas: CanvasView, request: LayoutRequest) -> CanvasLayoutPla
         )
         for column, block in enumerate(row.blocks):
             for part_index, part in enumerate(block.parts or (block.atoms,)):
-                before = _molecular_bounds(canvas, set(part))
+                before = (
+                    _molecular_bounds(geometry, set(part))
+                    if block.parts
+                    else bounds[column]
+                )
                 dy = target - before.center().y()
                 after = before.translated(0, dy)
                 extent = extent.united(after)
@@ -212,40 +249,67 @@ def _plan_align_y(canvas: CanvasView, request: LayoutRequest) -> CanvasLayoutPla
     )
 
 
-def _line_geometry(
+@dataclass(frozen=True)
+class _Connector:
+    bounds: QRectF
+    axis: float
+
+
+def _measure_connector(
+    reference: tuple[str, int], items: dict[str, list[Any]], source: dict[str, Any]
+) -> _Connector:
+    kind, index = reference
+    item = items[kind][index]
+    bounds = (
+        note_paint_scene_path(item).boundingRect()
+        if kind == "notes"
+        else content_bounds(export_item_closure([item]))
+    )
+    if bounds is None or bounds.isEmpty():
+        raise ValueError(f"row connector {kind} {index} has no visible geometry")
+    # A plus sign is centered on its ink. Arrow labels may extend off the shaft.
+    axis = (
+        bounds.center().y()
+        if kind == "notes"
+        else float(source["arrows"][index]["start"][1])
+    )
+    return _Connector(bounds, axis)
+
+
+@dataclass
+class _ColumnWidths:
+    blocks: list[float]
+    gaps: list[float]
+    leading: float = 0.0
+
+    @property
+    def total(self) -> float:
+        return sum(self.blocks) + sum(self.gaps) + self.leading
+
+
+def _display_lines(
     request: LayoutRequest,
     rows: list[tuple[_Block, ...]],
-    connector_bounds: dict[tuple[str, int], QRectF],
-) -> tuple[
-    list[_Line],
-    dict[int | str, list[float]],
-    dict[int | str, list[float]],
-    dict[int | str, float],
-]:
-    """Resolve line breaks and widths before any scene mutation."""
-    wrapped = request.max_row_width is not None
+    connectors: dict[tuple[str, int], _Connector],
+) -> list[_Line]:
+    """Keep incoming arrows with their targets when wrapping a source row."""
     lines: list[_Line] = []
     for source_row, (row_request, blocks) in enumerate(
         zip(request.rows, rows, strict=True)
     ):
+        references = row_request.connectors
         slices: tuple[tuple[int, int], ...]
         if request.max_row_width is None:
             slices = ((0, len(blocks)),)
         else:
+            keep_with_next = [kind == "notes" for kind, _ in references]
             try:
                 slices = wrap_layout_row(
                     [block.width for block in blocks],
-                    [
-                        connector_bounds[index].width()
-                        for index in row_request.connectors
-                    ],
+                    [connectors[ref].bounds.width() for ref in references],
                     gap=request.gap,
                     max_row_width=request.max_row_width,
-                    keep_with_next=[
-                        kind == "notes" for kind, _ in row_request.connectors
-                    ]
-                    if any(kind == "notes" for kind, _ in row_request.connectors)
-                    else (),
+                    keep_with_next=keep_with_next if any(keep_with_next) else (),
                 )
             except ValueError as exc:
                 raise ValueError(f"source row {source_row}: {exc}") from exc
@@ -255,47 +319,52 @@ def _line_geometry(
                     source_row,
                     start,
                     blocks[start:stop],
-                    row_request.connectors[start : stop - 1],
-                    row_request.connectors[start - 1]
-                    if start and row_request.connectors
-                    else None,
+                    references[start : stop - 1],
+                    references[start - 1] if start and references else None,
                 )
             )
     if len(lines) > MAX_LAYOUT_ROWS:
         raise ValueError(f"wrapped layout exceeds the {MAX_LAYOUT_ROWS}-row limit")
 
+    return lines
+
+
+def _line_geometry(
+    request: LayoutRequest,
+    rows: list[tuple[_Block, ...]],
+    connectors: dict[tuple[str, int], _Connector],
+) -> list[tuple[_Line, _ColumnWidths]]:
+    lines = _display_lines(request, rows, connectors)
     # Explicit comparison groups share columns only with their own rows;
     # ungrouped rows retain block-count sharing. Captions count toward cell
     # widths. Width-limited lines keep independent widths to respect the budget.
-    columns: dict[int | str, list[float]] = {}
-    slots: dict[int | str, list[float]] = {}
+    groups: dict[int | str, _ColumnWidths] = {}
+    measured = []
     for line_index, line in enumerate(lines):
-        count = len(line.blocks)
         key = _column_key(request, line, line_index)
-        widths = columns.setdefault(key, [0.0] * count)
-        gaps = slots.setdefault(key, [request.gap] * (count - 1))
+        if key not in groups:
+            count = len(line.blocks)
+            groups[key] = _ColumnWidths([0.0] * count, [request.gap] * (count - 1))
+        widths = groups[key]
         for index, block in enumerate(line.blocks):
-            widths[index] = max(widths[index], block.width)
-        for index, arrow_index in enumerate(line.connectors):
-            gaps[index] = max(
-                gaps[index], connector_bounds[arrow_index].width() + 2 * request.gap
+            widths.blocks[index] = max(widths.blocks[index], block.width)
+        for index, reference in enumerate(line.connectors):
+            widths.gaps[index] = max(
+                widths.gaps[index],
+                connectors[reference].bounds.width() + 2 * request.gap,
             )
-    row_widths = {
-        count: sum(widths) + sum(slots[count]) for count, widths in columns.items()
-    }
-    if wrapped:
-        for line_index, line in enumerate(lines):
+        if request.max_row_width is not None:
             if line.leading_connector is not None:
-                row_widths[line_index] += (
-                    connector_bounds[line.leading_connector].width() + request.gap
+                widths.leading = (
+                    connectors[line.leading_connector].bounds.width() + request.gap
                 )
-            assert request.max_row_width is not None
-            if row_widths[line_index] > request.max_row_width + 1e-6:
+            if widths.total > request.max_row_width + 1e-6:
                 raise ValueError(
                     f"display row {line_index} exceeds max_row_width after measuring "
                     "all native structure, caption and arrow bounds"
                 )
-    return lines, columns, slots, row_widths
+        measured.append((line, widths))
+    return measured
 
 
 def _column_key(request: LayoutRequest, line: _Line, index: int) -> int | str:
@@ -311,21 +380,23 @@ def _place_row_captions(
     request: LayoutRequest,
     item_moves: dict[tuple[str, int], tuple[float, float]],
 ) -> float:
-    levels = max(len(block.captions) for block in blocks)
-    for level in range(levels):
-        captions = [
-            block.captions[level] for block in blocks if level < len(block.captions)
-        ]
-        ascent = max(c.baseline - c.bounds.top() for c in captions)
-        descent = max(c.bounds.bottom() - c.baseline for c in captions)
+    # Group by baseline in block order, visiting only occupied caption slots.
+    levels: list[list[tuple[float, _Caption]]] = []
+    for center, block in zip(centers, blocks, strict=True):
+        for level, caption in enumerate(block.captions):
+            if level == len(levels):
+                levels.append([])
+            levels[level].append((center, caption))
+
+    for entries in levels:
+        ascent = max(c.baseline - c.bounds.top() for _, c in entries)
+        descent = max(c.bounds.bottom() - c.baseline for _, c in entries)
         baseline = caption_top + ascent
-        for center, block in zip(centers, blocks, strict=True):
-            if level < len(block.captions):
-                caption = block.captions[level]
-                item_moves[("notes", caption.index)] = (
-                    center - caption.bounds.center().x(),
-                    baseline - caption.baseline,
-                )
+        for center, caption in entries:
+            item_moves[("notes", caption.index)] = (
+                center - caption.bounds.center().x(),
+                baseline - caption.baseline,
+            )
         caption_top = baseline + descent + request.line_gap
     return caption_top - request.line_gap
 
@@ -364,41 +435,31 @@ def _place_structure_captions(
 
 
 def plan_canvas_layout(
-    canvas: CanvasView, source: dict[str, Any], request: LayoutRequest
+    canvas: CanvasView,
+    source: dict[str, Any],
+    request: LayoutRequest,
+    *,
+    items: dict[str, list[Any]] | None = None,
 ) -> CanvasLayoutPlan:
     """Measure native paint and validate all line budgets before any mutation."""
+    geometry = _LayoutGeometry(canvas)
     if request.mode == "align-y":
-        return _plan_align_y(canvas, request)
-    items = document_item_lists_for(canvas)
+        return _plan_align_y(geometry, request)
+    if items is None:
+        items = document_item_lists_for(canvas)
     rows = [
-        tuple(_block(canvas, block, items) for block in row.blocks)
+        tuple(_block(geometry, block, items) for block in row.blocks)
         for row in request.rows
     ]
-    connector_bounds: dict[tuple[str, int], QRectF] = {}
-    connector_axes: dict[tuple[str, int], float] = {}
-    for row in request.rows:
-        for reference in row.connectors:
-            kind, index = reference
-            item = items[kind][index]
-            bounds = (
-                note_paint_scene_path(item).boundingRect()
-                if kind == "notes"
-                else content_bounds(export_item_closure([item]))
-            )
-            if bounds is None or bounds.isEmpty():
-                raise ValueError(
-                    f"row connector {kind} {index} has no visible geometry"
-                )
-            connector_bounds[reference] = bounds
-            connector_axes[reference] = (
-                bounds.center().y()
-                if kind == "notes"
-                else float(source["arrows"][index]["start"][1])
-            )
+    connectors = {
+        reference: _measure_connector(reference, items, source)
+        for row in request.rows
+        for reference in row.connectors
+    }
 
     wrapped = request.max_row_width is not None
-    lines, columns, slots, row_widths = _line_geometry(request, rows, connector_bounds)
-    total_width = max(row_widths.values())
+    lines = _line_geometry(request, rows, connectors)
+    total_width = max(widths.total for _, widths in lines)
     # Keep the requested content in its source region, not at the sheet centre.
     # Unassigned annotations do not participate in this anchor and stay put.
     source_bounds = QRectF(rows[0][0].bounds)
@@ -407,8 +468,8 @@ def plan_canvas_layout(
             source_bounds = source_bounds.united(block.bounds)
             for caption in block.captions:
                 source_bounds = source_bounds.united(caption.bounds)
-    for bounds in connector_bounds.values():
-        source_bounds = source_bounds.united(bounds)
+    for connector in connectors.values():
+        source_bounds = source_bounds.united(connector.bounds)
     origin_x, origin_y = source_bounds.left(), source_bounds.top()
     top = origin_y
     atom_moves: list[tuple[LayoutBlock, float, float]] = []
@@ -417,34 +478,27 @@ def plan_canvas_layout(
     line_provenance: list[dict[str, object]] = []
     caption_placements: list[dict[str, object]] = []
 
-    for row_number, line in enumerate(lines):
+    for row_number, (line, widths) in enumerate(lines):
         blocks = line.blocks
         count = len(blocks)
-        key = _column_key(request, line, row_number)
+        line_width = widths.total
         above = max(block.anchor_y - block.bounds.top() for block in blocks)
         below = max(block.bounds.bottom() - block.anchor_y for block in blocks)
         line_arrows = line.connectors + (
             (line.leading_connector,) if line.leading_connector is not None else ()
         )
-        for connector_reference in line_arrows:
-            above = max(
-                above,
-                connector_axes[connector_reference]
-                - connector_bounds[connector_reference].top(),
-            )
-            below = max(
-                below,
-                connector_bounds[connector_reference].bottom()
-                - connector_axes[connector_reference],
-            )
+        for reference in line_arrows:
+            connector = connectors[reference]
+            above = max(above, connector.axis - connector.bounds.top())
+            below = max(below, connector.bounds.bottom() - connector.axis)
         axis = top + above
-        cursor = origin_x + (0.0 if wrapped else (total_width - row_widths[key]) / 2)
+        cursor = origin_x + (0.0 if wrapped else (total_width - line_width) / 2)
         if line.leading_connector is not None:
             connector_reference = line.leading_connector
-            bounds = connector_bounds[connector_reference]
+            bounds = connectors[connector_reference].bounds
             item_moves[connector_reference] = (
                 origin_x - bounds.left(),
-                axis - connector_axes[connector_reference],
+                axis - connectors[connector_reference].axis,
             )
             cursor = origin_x + bounds.width() + request.gap
         if wrapped:
@@ -464,12 +518,12 @@ def plan_canvas_layout(
                         if kind == "arrows"
                     ],
                     "connectors": [list(reference) for reference in line.connectors],
-                    "width": row_widths[key],
+                    "width": line_width,
                 }
             )
         centers = []
         for column, block in enumerate(blocks):
-            center = cursor + columns[key][column] / 2
+            center = cursor + widths.blocks[column] / 2
             centers.append(center)
             dx, dy = center - block.bounds.center().x(), axis - block.anchor_y
             atom_moves.append((block.request, dx, dy))
@@ -491,16 +545,16 @@ def plan_canvas_layout(
                     source_row=line.source_row,
                     source_column=line.source_start + column,
                 )
-            cursor += columns[key][column]
+            cursor += widths.blocks[column]
             if column < count - 1:
                 if line.connectors:
                     connector_reference = line.connectors[column]
-                    bounds = connector_bounds[connector_reference]
+                    bounds = connectors[connector_reference].bounds
                     item_moves[connector_reference] = (
-                        cursor + slots[key][column] / 2 - bounds.center().x(),
-                        axis - connector_axes[connector_reference],
+                        cursor + widths.gaps[column] / 2 - bounds.center().x(),
+                        axis - connectors[connector_reference].axis,
                     )
-                cursor += slots[key][column]
+                cursor += widths.gaps[column]
 
         row_bottom = axis + below
         if request.caption_alignment == "structure":
@@ -555,6 +609,30 @@ def plan_canvas_layout(
     return CanvasLayoutPlan(tuple(atom_moves), item_moves, report, arrow_colors)
 
 
+_ITEM_COORDINATES = {
+    "notes": ("x", "y"),
+    "ts_brackets": ("left", "top", "right", "bottom"),
+    "shapes": ("left", "top", "right", "bottom"),
+    "arrows": ("start", "end", "control"),
+}
+
+
+def _update_item_coordinates(
+    kind: str, saved: dict[str, Any], current: dict[str, Any], *, vertical_only: bool
+) -> None:
+    """Preserve source precision on untouched axes and arrow control points."""
+    for key in _ITEM_COORDINATES[kind]:
+        if key not in saved:
+            continue
+        if vertical_only:
+            if key in {"x", "left", "right", "control"}:
+                continue
+            if key in {"start", "end"}:
+                saved[key] = [saved[key][0], current[key][1]]
+                continue
+        saved[key] = current[key]
+
+
 def arrange_canvas(
     canvas: CanvasView, source: dict[str, Any], request: LayoutRequest
 ) -> tuple[dict[str, Any], dict[str, object]]:
@@ -563,8 +641,8 @@ def arrange_canvas(
     Text HTML and unselected records retain their exact source values. Only
     explicitly requested row-arrow colors change outside geometry and groups.
     """
-    plan = plan_canvas_layout(canvas, source, request)
     items = document_item_lists_for(canvas)
+    plan = plan_canvas_layout(canvas, source, request, items=items)
     move_controller = canvas.services.move_controller
     for index, color in plan.arrow_colors.items():
         arrow = items["arrows"][index]
@@ -611,31 +689,14 @@ def arrange_canvas(
                 mark["y"] = current["y"]
             else:
                 mark.update(x=current["x"], y=current["y"])
-    coordinate_keys = {
-        "notes": ("x", "y"),
-        "ts_brackets": ("left", "top", "right", "bottom"),
-        "shapes": ("left", "top", "right", "bottom"),
-        "arrows": ("start", "end", "control"),
-    }
     for kind, index in plan.item_moves:
         current = scene_item_state_for(canvas, items[kind][index])
-        for coordinate_key in coordinate_keys[kind]:
-            if coordinate_key in candidate[kind][index]:
-                if request.mode == "align-y" and coordinate_key in {
-                    "x",
-                    "left",
-                    "right",
-                    "control",
-                }:
-                    continue
-                if request.mode == "align-y" and coordinate_key in {"start", "end"}:
-                    old = candidate[kind][index][coordinate_key]
-                    candidate[kind][index][coordinate_key] = [
-                        old[0],
-                        current[coordinate_key][1],
-                    ]
-                else:
-                    candidate[kind][index][coordinate_key] = current[coordinate_key]
+        _update_item_coordinates(
+            kind,
+            candidate[kind][index],
+            current,
+            vertical_only=request.mode == "align-y",
+        )
     if request.mode != "align-y":
         candidate["groups"] = merged_layout_groups(source, request)
     return candidate, plan.report

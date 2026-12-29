@@ -82,6 +82,19 @@ class BondRenderer:
     def ring_center_3d_for_bond(self, bond):
         return self.context.geometry.ring_center_3d_for_bond(bond)
 
+    def label_trimmed_dotted_path(
+        self,
+        x1: float,
+        y1: float,
+        x2: float,
+        y2: float,
+        a_id: int | None = None,
+        b_id: int | None = None,
+    ) -> QPainterPath:
+        """Trim a standalone dotted bond before placing dots along its axis."""
+        segment = self.line_geometry.label_trimmed_segment(a_id, b_id, x1, y1, x2, y2)
+        return self.dotted_bond_path(*segment, a_id, b_id)
+
     def dotted_bond_path(
         self,
         x1: float,
@@ -161,7 +174,7 @@ class BondRenderer:
         y1: float,
         x2: float,
         y2: float,
-        count: int,
+        count: int | None,
         a_id: int | None = None,
         b_id: int | None = None,
     ) -> list[tuple[float, float, float, float]]:
@@ -274,22 +287,13 @@ class BondRenderer:
     ) -> None:
         self._relayout_bond_atom_labels(bond_id)
         with native_bond_style(self.context, bond_id):
-            self._update_bond_geometry(
+            needs_redraw = self.geometry_updater.update_or_request_redraw(
                 bond_id, allow_topology_rebuild=allow_topology_rebuild
             )
-
-    def _update_bond_geometry(
-        self, bond_id: int, *, allow_topology_rebuild: bool
-    ) -> None:
-        if allow_topology_rebuild and self.geometry_updater.topology_is_stale(bond_id):
-            # A gesture or history step just finished: keeping the mid-gesture
-            # item identity would freeze a hash-mark count that reopening the
-            # document will not reproduce. Mid-gesture callers keep the
-            # default, because the drag transaction tracks the live items.
-            self.redraw_bond(bond_id)
-            return
-        self.geometry_updater.update_bond_geometry(bond_id)
-        self._fit_hash_strokes(bond_id)
+            if needs_redraw:
+                self.redraw_bond(bond_id)
+            else:
+                self._fit_hash_strokes(bond_id)
 
     def redraw_connected_bonds(
         self, atom_id: int, skip_bond_id: int | None = None

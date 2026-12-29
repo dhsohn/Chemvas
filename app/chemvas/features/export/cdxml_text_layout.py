@@ -5,17 +5,20 @@ from __future__ import annotations
 import hashlib
 import math
 import re
+from collections import deque
 from dataclasses import dataclass, field
 from decimal import Decimal
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Iterable, Iterator
 
 from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
-from .cdxml_consumer_validation import parse_consumer_xml, validate_consumer_objects
-from .cdxml_text_geometry import Rect, Sizes, TextGeometry, unrotated_sizes
+from .cdxml_consumer_text import paired_spans, text_runs
+from .cdxml_consumer_validation import parse_consumer_xml, validated_consumer_scene
+from .cdxml_text_geometry import Rect, Sizes, measured_text_box, unrotated_sizes
 
 MAX_CDXML_CONSUMER_BYTES = 64 * 1024 * 1024
 MIN_CDXML_TEXT_MARGIN_PT = 72.0 / 25.4
@@ -102,7 +105,7 @@ def _frame(value: Any) -> Rect:
 
 
 def _same_options(actual: Any, expected: dict[str, Any]) -> bool:
-    if not isinstance(actual, dict) or set(actual) != set(expected):
+    if not isinstance(actual, dict) or actual.keys() != expected.keys():
         return False
     for key, want in expected.items():
         got = actual[key]
@@ -114,16 +117,8 @@ def _same_options(actual: Any, expected: dict[str, Any]) -> bool:
     return True
 
 
-def parse_cdxml_text_layout_reference(
-    payload: Any,
-    *,
-    consumer_xml: bytes,
-    source_sha256: str,
-    reference_sha256: str,
-    export_options: dict[str, Any],
-    label_bindings_sha256: str | None,
-) -> CdxmlTextLayoutReference:
-    keys = {
+_REFERENCE_FIELDS = frozenset(
+    {
         "version",
         "source_sha256",
         "consumer_sha256",
@@ -137,7 +132,36 @@ def parse_cdxml_text_layout_reference(
         "font_mapping",
         "consumer_environment",
     }
-    if not isinstance(payload, dict) or set(payload) - {"unrotated_text_sizes"} != keys:
+)
+_REFERENCE_FIELDS_WITH_SIZES = _REFERENCE_FIELDS | {"unrotated_text_sizes"}
+
+
+def _note_indices(notes: Any) -> tuple[int, ...]:
+    if not isinstance(notes, list) or not notes:
+        raise ValueError("CDXML layout reference notes must be distinct note indices")
+    seen: set[int] = set()
+    for index in notes:
+        if type(index) is not int or index < 0 or index in seen:
+            raise ValueError(
+                "CDXML layout reference notes must be distinct note indices"
+            )
+        seen.add(index)
+    return tuple(notes)
+
+
+def parse_cdxml_text_layout_reference(
+    payload: Any,
+    *,
+    consumer_xml: bytes,
+    source_sha256: str,
+    reference_sha256: str,
+    export_options: dict[str, Any],
+    label_bindings_sha256: str | None,
+) -> CdxmlTextLayoutReference:
+    if not isinstance(payload, dict) or payload.keys() not in (
+        _REFERENCE_FIELDS,
+        _REFERENCE_FIELDS_WITH_SIZES,
+    ):
         raise ValueError(
             "CDXML layout reference has invalid fields; version 2 is required"
         )
@@ -154,14 +178,7 @@ def parse_cdxml_text_layout_reference(
         raise ValueError("CDXML layout reference does not match export options")
     if payload["label_bindings_sha256"] != label_bindings_sha256:
         raise ValueError("CDXML layout reference does not match label bindings")
-    notes = payload["notes"]
-    if (
-        not isinstance(notes, list)
-        or not notes
-        or any(type(n) is not int or n < 0 for n in notes)
-        or len(set(notes)) != len(notes)
-    ):
-        raise ValueError("CDXML layout reference notes must be distinct note indices")
+    notes = _note_indices(payload["notes"])
     if len(consumer_xml) > MAX_CDXML_CONSUMER_BYTES:
         raise ValueError("CDXML consumer reference exceeds the byte limit")
     if hashlib.sha256(consumer_xml).hexdigest() != payload["consumer_sha256"]:
@@ -179,14 +196,14 @@ def parse_cdxml_text_layout_reference(
     environment = payload["consumer_environment"]
     if (
         not isinstance(environment, dict)
-        or set(environment) != {"creation_program", "platform", "executable_sha256"}
+        or environment.keys() != {"creation_program", "platform", "executable_sha256"}
         or any(not isinstance(v, str) or not v for v in environment.values())
         or not _digest(environment["executable_sha256"])
     ):
         raise ValueError("CDXML layout reference consumer environment is invalid")
     return CdxmlTextLayoutReference(
         consumer_xml,
-        tuple(notes),
+        notes,
         source_sha256,
         payload["consumer_sha256"],
         reference_sha256,
@@ -202,6 +219,8 @@ def parse_cdxml_text_layout_reference(
 
 
 def _union(rects: list[Rect]) -> Rect:
+    if len(rects) == 1:
+        return rects[0]
     return (
         min(r[0] for r in rects),
         min(r[1] for r in rects),
@@ -211,6 +230,8 @@ def _union(rects: list[Rect]) -> Rect:
 
 
 def _translated(rect: Rect, dx: float, dy: float) -> Rect:
+    if dx == 0 and dy == 0:
+        return rect
     return rect[0] + dx, rect[1] + dy, rect[2] + dx, rect[3] + dy
 
 
@@ -218,47 +239,15 @@ def _overlap(a: Rect, b: Rect) -> bool:
     return a[0] < b[2] and b[0] < a[2] and a[1] < b[3] and b[1] < a[3]
 
 
-def _anchor_pad(text: ET.Element) -> float:
-    """Side bearings can leave the pen just outside tight glyph ink."""
-    sizes = [
-        numbers(run.get("size", ""), 1)[0] for run in text.findall("s") if run.text
-    ]
-    return max(_ROUNDING, max(sizes, default=0.0))
-
-
-def _anchor_meets_ink(x: float, y: float, ink: Rect, text: ET.Element) -> bool:
-    pad = _anchor_pad(text) + 1e-9
-    return ink[0] - pad <= x <= ink[2] + pad and ink[1] - pad <= y <= ink[3] + pad
-
-
-def _require_measured_anchors(
-    captions: list[CaptionGeometry], inks: dict[int, list[Rect]]
-) -> None:
-    """Reject ink that does not belong to the producer baseline.
-
-    Fitting a distant box onto the page would drag that baseline with it.
-    """
-    for caption in captions:
-        for source, ink in zip(caption.texts, inks[caption.note_index], strict=True):
-            x, y = numbers(source.get("p", ""), 2)
-            if not _anchor_meets_ink(x, y, ink, source):
-                raise ValueError(
-                    "CDXML consumer reference has a displaced caption bounding box"
-                )
-
-
 def _commit_caption_positions(
     captions: list[CaptionGeometry],
     offsets: dict[int, list[float]],
-    selected: set[int],
     width: float,
     height: float,
 ) -> None:
     """Check all final anchors inside both frames before changing any XML."""
     planned: list[tuple[ET.Element, str]] = []
     for caption in captions:
-        if caption.note_index not in selected:
-            continue
         dx, dy = offsets[caption.note_index]
         for element in caption.texts:
             x, y = numbers(element.get("p", ""), 2)
@@ -271,28 +260,34 @@ def _commit_caption_positions(
         element.set("p", position)
 
 
-def _styles(text: ET.Element) -> list[tuple[float, str]]:
-    styles: list[tuple[float, str]] = []
-    for run in text.findall("s"):
+type _CaptionStyle = tuple[float, str]
+
+
+def _style_spans(runs: list[ET.Element]) -> list[tuple[int, _CaptionStyle]]:
+    styles: list[tuple[int, _CaptionStyle]] = []
+    end = 0
+    for run in runs:
         size = numbers(run.get("size", ""), 1)[0]
         if size <= 0:
             raise ValueError("CDXML consumer font size must be positive")
-        styles.extend([(size, run.get("face", "0"))] * len(run.text or ""))
+        if run.text:
+            end += len(run.text)
+            styles.append((end, (size, run.get("face", "0"))))
     return styles
 
 
-def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
-    def shown(t: ET.Element) -> str:
-        return "".join(s.text or "" for s in t.findall("s"))
-
-    if shown(source) != shown(measured):
+def _validate_text(source: ET.Element, measured: ET.Element) -> tuple[Rect, bool]:
+    """Return the translated ink box and whether it meets the source anchor."""
+    before, left = text_runs(source)
+    after, right = text_runs(measured)
+    if before != after:
         raise ValueError("CDXML consumer reference changed caption text")
     if "LineStarts" in measured.attrib:
         raise ValueError("CDXML consumer reference rewrapped a caption line")
-    a, b = _styles(source), _styles(measured)
-    if len(a) != len(b) or any(
+    source_styles, measured_styles = _style_spans(left), _style_spans(right)
+    if any(
         abs(sa - sb) > 0.051 or fa != fb
-        for (sa, fa), (sb, fb) in zip(a, b, strict=True)
+        for _, (sa, fa), (sb, fb) in paired_spans(source_styles, measured_styles)
     ):
         raise ValueError("CDXML consumer reference changed caption size or face")
     original = numbers(source.get("p", ""), 2)
@@ -308,11 +303,43 @@ def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
     if a_angle != b_angle:
         raise ValueError("CDXML consumer reference changed caption rotation")
     # Relate the measured box to the unrounded producer baseline.
-    return _translated(
-        TextGeometry.measure(measured).box,
+    ink = _translated(
+        measured_text_box(measured),
         original[0] - baseline[0],
         original[1] - baseline[1],
     )
+    # Side bearings can leave the pen just outside tight glyph ink.
+    largest = max((size for _, (size, _) in source_styles), default=0.0)
+    pad = max(_ROUNDING, largest) + 1e-9
+    x, y = original
+    anchored = ink[0] - pad <= x <= ink[2] + pad and ink[1] - pad <= y <= ink[3] + pad
+    return ink, anchored
+
+
+def _new_caption_collisions(
+    ordered: list[CaptionGeometry], selected: set[int], bounds: dict[int, Rect]
+) -> Iterator[tuple[CaptionGeometry, CaptionGeometry]]:
+    """Read live bounds in source order so each move affects subsequent pairs."""
+    remaining = deque(
+        i for i, item in enumerate(ordered) if item.note_index in selected
+    )
+    for i, left in enumerate(ordered):
+        if not remaining:
+            break
+        # Selected left captions compare with every later caption. Others
+        # need only the selected positions still ahead of them.
+        candidates: Iterable[int]
+        if remaining[0] == i:
+            remaining.popleft()
+            candidates = range(i + 1, len(ordered))
+        else:
+            candidates = remaining
+        for j in candidates:
+            right = ordered[j]
+            if _overlap(
+                bounds[left.note_index], bounds[right.note_index]
+            ) and not _overlap(left.source_bounds, right.source_bounds):
+                yield left, right
 
 
 def reflow_cdxml_captions(
@@ -352,30 +379,38 @@ def reflow_cdxml_captions(
         != reference.consumer_environment["creation_program"]
     ):
         raise ValueError("CDXML layout reference changed consumer environment")
-    validate_consumer_objects(
+    scene = validated_consumer_scene(
         producer, native, reference.font_mapping, reference.unrotated_text_sizes
     )
-    by_id: dict[str, ET.Element] = {}
-    for element in native.iter("t"):
-        identity = element.get("id")
-        if identity is not None:
-            if identity in by_id:
-                raise ValueError("CDXML consumer reference has duplicate IDs")
-            by_id[identity] = element
+    inventory = scene.texts()
+    caption_ids = (text.get("id", "") for caption in captions for text in caption.texts)
+    by_id = {key: inventory.get(("caption", key)) for key in caption_ids}
+    # Nested text is keyed by owner path. Fall back to matching IDs only
+    # when a requested caption was not indexed directly under the page.
+    if None in by_id.values():
+        for element in inventory.values():
+            identity = element.get("id")
+            if identity is not None and identity in by_id:
+                by_id[identity] = element
     selected = set(reference.note_indices)
-    if not selected <= {c.note_index for c in captions}:
+    # Keep source order for clearance checks and final XML updates.
+    moving = [c for c in captions if c.note_index in selected]
+    if not selected <= {c.note_index for c in moving}:
         raise ValueError("CDXML layout reference selects a missing or hidden note")
     bounds: dict[int, Rect] = {}
     inks: dict[int, list[Rect]] = {}
-    offsets = {c.note_index: [0.0, 0.0] for c in captions}
+    all_anchored = True
     for caption in captions:
         rects = []
         for source in caption.texts:
-            measured = by_id.get(source.get("id", ""))
-            if measured is None or measured.tag != "t":
+            measured = by_id[source.get("id", "")]
+            if measured is None:
                 raise ValueError("CDXML consumer reference is missing a caption")
-            rects.append(_validate_text(source, measured))
-        inks[caption.note_index] = rects
+            ink, anchored = _validate_text(source, measured)
+            rects.append(ink)
+            all_anchored = all_anchored and anchored
+        if caption.note_index in selected:
+            inks[caption.note_index] = rects
         bounds[caption.note_index] = _union(rects)
     layout_width = min(page_width, actual_frame[2])
     layout_height = min(page_height, actual_frame[3])
@@ -389,8 +424,12 @@ def reflow_cdxml_captions(
         ):
             raise ValueError("CDXML consumer caption cannot fit the fixed page")
     # Over-wide boxes keep the fit error above. A merely distant box is not ink.
-    _require_measured_anchors(captions, inks)
-    for index in selected:
+    if not all_anchored:
+        raise ValueError(
+            "CDXML consumer reference has a displaced caption bounding box"
+        )
+    offsets: dict[int, list[float]] = {}
+    for index in inks:
         box = bounds[index]
         dx = max(
             _PLACEMENT_MARGIN - box[0],
@@ -403,29 +442,16 @@ def reflow_cdxml_captions(
         offsets[index] = [dx, dy]
         bounds[index] = _translated(box, dx, dy)
     ordered = sorted(captions, key=lambda c: (c.source_bounds[0], c.note_index))
-    for i, left in enumerate(ordered):
-        for right in ordered[i + 1 :]:
-            a, b = left.note_index, right.note_index
-            if not ({a, b} & selected) or not _overlap(bounds[a], bounds[b]):
-                continue
-            if _overlap(left.source_bounds, right.source_bounds):
-                continue  # An existing source overlap is not a substitution defect.
-            gap = right.source_bounds[0] - left.source_bounds[2]
-            if gap < 0 or b not in selected:
-                raise ValueError(
-                    "CDXML caption collision needs a different note selection"
-                )
-            dx = bounds[a][2] + max(gap, _ROUNDING) - bounds[b][0]
-            offsets[b][0] += dx
-            bounds[b] = _translated(bounds[b], dx, 0)
-    for i, left in enumerate(ordered):
-        for right in ordered[i + 1 :]:
-            if (
-                {left.note_index, right.note_index} & selected
-                and not _overlap(left.source_bounds, right.source_bounds)
-                and _overlap(bounds[left.note_index], bounds[right.note_index])
-            ):
-                raise ValueError("CDXML caption reflow leaves a new collision")
+    for left, right in _new_caption_collisions(ordered, selected, bounds):
+        a, b = left.note_index, right.note_index
+        gap = right.source_bounds[0] - left.source_bounds[2]
+        if gap < 0 or b not in selected:
+            raise ValueError("CDXML caption collision needs a different note selection")
+        dx = bounds[a][2] + max(gap, _ROUNDING) - bounds[b][0]
+        offsets[b][0] += dx
+        bounds[b] = _translated(bounds[b], dx, 0)
+    if next(_new_caption_collisions(ordered, selected, bounds), None) is not None:
+        raise ValueError("CDXML caption reflow leaves a new collision")
     for index in selected:
         box = bounds[index]
         if (
@@ -435,5 +461,5 @@ def reflow_cdxml_captions(
             or box[3] > layout_height - _PLACEMENT_MARGIN + 1e-9
         ):
             raise ValueError("CDXML caption reflow cannot fit the fixed page")
-    require_clear_translation(native, inks, offsets)
-    _commit_caption_positions(captions, offsets, selected, layout_width, layout_height)
+    require_clear_translation(scene, inks, offsets)
+    _commit_caption_positions(moving, offsets, layout_width, layout_height)

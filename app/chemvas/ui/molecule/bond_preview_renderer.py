@@ -38,16 +38,26 @@ def _set_line_segments(items: Sequence, segments: Sequence[LineSegment]) -> bool
     return True
 
 
+def _uses_geometry_plan(style: str, order: int) -> bool:
+    return (
+        style in BOLD_BOND_STYLES
+        or is_plain_double_bond_style(style, order)
+        or is_dotted_double_bond_style(style, order)
+        or style in {"double_either", "wavy"}
+        or (style == "single" and order == 1)
+    )
+
+
 def _planned_preview(start, end, style, order, a_id, b_id, bond_renderer):
     # A preview uses the same geometry owner as a committed bond. Temporary
     # endpoint identities cannot accidentally acquire an existing atom's label.
-    temporary = min(bond_renderer.context.model.atoms, default=0) - 1
-    bond = Bond(
-        a_id if a_id is not None else temporary,
-        b_id if b_id is not None else temporary - 1,
-        order,
-        style,
-    )
+    if a_id is None or b_id is None:
+        temporary = min(bond_renderer.context.model.atoms, default=0) - 1
+        if a_id is None:
+            a_id = temporary
+        if b_id is None:
+            b_id = temporary - 1
+    bond = Bond(a_id, b_id, order, style)
     return bond_renderer.geometry_planner.primitives_for_bond(
         bond, Atom("C", start.x(), start.y()), Atom("C", end.x(), end.y())
     )
@@ -76,19 +86,11 @@ def build_bond_preview_items(
         return bond_renderer.draw_dotted_bond(
             start.x(), start.y(), end.x(), end.y(), a_id, b_id
         )
-    if (
-        style in BOLD_BOND_STYLES
-        or is_plain_double_bond_style(style, order)
-        or is_dotted_double_bond_style(style, order)
-        or style in {"double_either", "wavy"}
-        or (style == "single" and order == 1)
-    ):
+    if _uses_geometry_plan(style, order):
         primitives = _planned_preview(
             start, end, style, order, a_id, b_id, bond_renderer
         )
-        return [
-            bond_renderer.graphics_builder._item_for_primitive(p) for p in primitives
-        ]
+        return bond_renderer.graphics_builder.items_for_primitives(primitives)
     if order >= 2:
         return bond_renderer.draw_parallel_bonds(
             start.x(), start.y(), end.x(), end.y(), order, a_id, b_id
@@ -142,24 +144,11 @@ def update_bond_preview_items(
             )
         )
         return True
-    if (
-        style in BOLD_BOND_STYLES
-        or is_plain_double_bond_style(style, order)
-        or is_dotted_double_bond_style(style, order)
-        or style in {"double_either", "wavy"}
-        or (style == "single" and order == 1)
-    ):
+    if _uses_geometry_plan(style, order):
         primitives = _planned_preview(
             start, end, style, order, a_id, b_id, bond_renderer
         )
-        updater = bond_renderer.geometry_updater
-        try:
-            updater._validate_topology(items, primitives)
-        except (ValueError, TypeError):
-            return False
-        for item, primitive in zip(items, primitives, strict=True):
-            updater._apply_primitive(item, primitive)
-        return True
+        return bond_renderer.geometry_updater.update_preview(items, primitives)
     if order >= 2:
         segments = tuple(
             bond_renderer.parallel_bond_segments(

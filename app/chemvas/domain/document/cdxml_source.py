@@ -11,13 +11,21 @@ from __future__ import annotations
 
 import xml.etree.ElementTree as ET
 from copy import deepcopy
-from typing import TYPE_CHECKING, Any, TypedDict, cast
+from itertools import islice
+from typing import TYPE_CHECKING, Any, NamedTuple, TypedDict, cast
 from xml.parsers import expat
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, MutableMapping, Sequence
+    from collections.abc import (
+        Container,
+        Iterable,
+        Iterator,
+        Mapping,
+        MutableMapping,
+        Sequence,
+    )
 
-from .state_values import _is_number
+from .state_values import _is_number, bond_pair_key
 
 MAX_CDXML_SOURCE_BYTES = 16 * 1024 * 1024
 COLLECTIONS = frozenset(
@@ -35,6 +43,20 @@ class CdxmlSource(TypedDict):
     items: dict[str, list[str | None]]
     baseline: dict[str, Any]
     baseline_items: dict[str, list[str | None]]
+
+
+def native_objects_with_ids(root: ET.Element) -> Iterator[tuple[str, ET.Element]]:
+    """Yield object bindings in XML order, leaving duplicate handling to callers."""
+    for element in root.iter():
+        identity = element.get("id")
+        if identity is not None and element.tag not in {"font", "objecttag"}:
+            yield identity, element
+
+
+def native_bond_key(a: int, b: int) -> str:
+    """Key a native bond binding by its unordered model endpoints."""
+    first, second = bond_pair_key(a, b)
+    return f"{first}:{second}"
 
 
 def requires_native_source(
@@ -125,14 +147,27 @@ def parse_native_xml(xml: str) -> ET.Element:
         raise ValueError("Invalid native CDXML source.") from exc
     if root.tag != "CDXML" or len(root.findall("page")) != 1:
         raise ValueError("Native CDXML editing requires one page.")
-    objects = list(root.iter())
-    if len(objects) > 100_000:
+    if next(islice(root.iter(), 100_000, None), None) is not None:
         raise ValueError("Too many native CDXML objects.")
     return root
 
 
+class ValidatedNativeTree(NamedTuple):
+    """A freshly parsed source tree and its unique object IDs for one operation."""
+
+    root: ET.Element
+    by_id: dict[str, ET.Element]
+
+
 def validate_cdxml_source(source: object, state: Mapping[str, object]) -> ET.Element:
-    """Validate retained provenance and return its freshly parsed native tree.
+    """Validate retained provenance and return its freshly parsed native tree."""
+    return validated_native_tree(source, state).root
+
+
+def validated_native_tree(
+    source: object, state: Mapping[str, object]
+) -> ValidatedNativeTree:
+    """Validate retained provenance and keep the object index for the caller.
 
     Bindings are checked against what the native writer relies on, not only
     that their IDs exist: atom and bond keys name baseline records, an atom
@@ -150,14 +185,12 @@ def validate_cdxml_source(source: object, state: Mapping[str, object]) -> ET.Ele
     }:
         raise ValueError("Invalid CDXML source fields.")
     root = parse_native_xml(source["xml"])
-    object_ids = [
-        e.attrib["id"]
-        for e in root.iter()
-        if e.tag not in {"font", "objecttag"} and e.get("id") is not None
-    ]
-    ids = set(object_ids)
-    if len(ids) != len(object_ids):
-        raise ValueError("Duplicate native CDXML object IDs.")
+    by_id: dict[str, ET.Element] = {}
+    for identity, element in native_objects_with_ids(root):
+        if identity in by_id:
+            raise ValueError("Duplicate native CDXML object IDs.")
+        by_id[identity] = element
+    ids = by_id.keys()
     offset = source["offset"]
     if (
         not isinstance(offset, (list, tuple))
@@ -184,29 +217,27 @@ def validate_cdxml_source(source: object, state: Mapping[str, object]) -> ET.Ele
 
     _validate_canvas_state(baseline)
     _validate_item_bindings(source["baseline_items"], baseline, ids)
-    _validate_structure_bindings(source, baseline, root)
-    return root
+    _validate_structure_bindings(source, baseline, root, by_id)
+    return ValidatedNativeTree(root, by_id)
 
 
 def _validate_structure_bindings(
-    source: Mapping[str, Any], baseline: Mapping[str, Any], root: ET.Element
+    source: Mapping[str, Any],
+    baseline: Mapping[str, Any],
+    root: ET.Element,
+    by_id: Mapping[str, ET.Element],
 ) -> None:
     """Tie atom and bond bindings to baseline records and their native roles.
 
     Bindings are keyed by the baseline model, which survives later deletions
     in the live model, so deleted atoms and bonds stay valid here.
     """
-    by_id = {
-        e.attrib["id"]: e
-        for e in root.iter()
-        if e.tag not in {"font", "objecttag"} and e.get("id") is not None
-    }
-    inside_atom = {
-        descendant
-        for node in root.iter("n")
-        for child in node
-        for descendant in child.iter()
-    }
+    inside_atom: set[ET.Element] = set()
+    for node in root.iter("n"):
+        # An outer contracted atom already covered all nested definitions.
+        if node not in inside_atom:
+            for child in node:
+                inside_atom.update(child.iter())
     model = baseline["model"]
     baseline_atoms = {str(atom_id) for atom_id in model["atoms"]}
     atoms: Mapping[str, str] = source["atoms"]
@@ -216,7 +247,7 @@ def _validate_structure_bindings(
             raise ValueError("Invalid CDXML atoms bindings.")
     native_atoms = {str(key): native_id for key, native_id in atoms.items()}
     baseline_bonds = {
-        f"{min(bond['a'], bond['b'])}:{max(bond['a'], bond['b'])}"
+        native_bond_key(bond["a"], bond["b"])
         for bond in model["bonds"]
         if bond is not None
     }
@@ -483,7 +514,7 @@ def _validate_staged_group_indexes(
 
 
 def _validate_item_bindings(
-    items: object, state: Mapping[str, object], ids: set[str]
+    items: object, state: Mapping[str, object], ids: Container[str]
 ) -> None:
     if not isinstance(items, dict) or not set(items) <= COLLECTIONS:
         raise ValueError("Invalid CDXML item bindings.")

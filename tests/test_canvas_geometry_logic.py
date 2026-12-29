@@ -5,6 +5,7 @@ import unittest
 from pathlib import Path
 
 from chemvas.ui.canvas.canvas_geometry_logic import (
+    farthest_corner_distance,
     glyph_contour_clip_t,
     glyph_convex_hull,
     line_rect_clip_t,
@@ -16,6 +17,14 @@ from tests.subprocess_support import CHILD_TIMEOUT
 
 
 class CanvasGeometryLogicTest(unittest.TestCase):
+    def test_farthest_corner_combines_horizontal_and_vertical_extremes(self):
+        for point in ((0, 1), (3, -7), (-10, 8), (0, 0)):
+            corners = [(x, y) for x in (-4, 4) for y in (-2, 2)]
+            self.assertEqual(
+                farthest_corner_distance(point, (-4, -2, 4, 2)),
+                max(math.dist(point, corner) for corner in corners),
+            )
+
     def test_crowded_marks_keep_the_preferred_point_unless_occupied(self) -> None:
         def place(obstacles, **options):
             return shortcut_mark_offset(

@@ -40,8 +40,7 @@ from chemvas.features.export import (
     suffix_for_format,
 )
 from chemvas.features.insertion import (
-    annotation_mark_direction,
-    annotation_mark_kinds,
+    AnnotationMarkPlacement,
     normalized_atom_annotation,
 )
 from chemvas.features.session import request_snapshot
@@ -52,6 +51,7 @@ from chemvas.ui.canvas.canvas_document_metadata_state import (
 )
 from chemvas.ui.canvas.canvas_document_state import (
     require_preserved_calculation_plan_for,
+    snapshot_canvas_settings,
 )
 from chemvas.ui.canvas.canvas_view import CanvasView
 from chemvas.ui.dialogs.action_prompt import confirm_action, wait_cursor
@@ -171,15 +171,15 @@ def _annotation_mark_states(model: MoleculeModel) -> list[dict[str, object]]:
     data on the next export.
     """
     marks: list[dict[str, object]] = []
+    placement = AnnotationMarkPlacement(model)
     for atom_id in sorted(model.atom_annotations):
         atom = model.atoms.get(atom_id)
         if atom is None:
             continue
         annotation = normalized_atom_annotation(model.atom_annotations[atom_id])
-        for index, kind in enumerate(annotation_mark_kinds(annotation)):
-            direction_x, direction_y = annotation_mark_direction(
-                index, model=model, atom_id=atom_id
-            )
+        for kind, (direction_x, direction_y) in placement.marks_for_atom(
+            atom_id, annotation
+        ):
             marks.append(
                 {
                     "kind": kind,
@@ -977,10 +977,7 @@ class MainWindowDocumentActionService:
         document would.
         """
         model = read_molfile(path)
-        template_state = active_canvas_for_window(
-            window
-        ).services.canvas_document_session_service.snapshot_state()
-        settings = dict(template_state["settings"])
+        settings = snapshot_canvas_settings(active_canvas_for_window(window))
         bond_length = float(settings["bond_length_px"])
         fit_molfile_model(model, bond_length=bond_length)
         # MOL has no explicit-label setting. An isolated carbon needs its

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import math
+from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QEvent, QPointF, QRectF, Qt
@@ -12,10 +13,11 @@ from chemvas.features.selection import (
     ARROW_PICK_SCREEN_PX,
     AtomHitCandidate,
     BondHitCandidate,
+    BondPickCache,
     StructureHit,
-    bond_grid_candidates,
-    build_bond_grid,
+    build_cached_bond_grid,
     distance_point_to_segment,
+    grid_candidates,
     mark_precedes_atom,
     nearest_atom_id,
     nearest_bond_id,
@@ -38,6 +40,9 @@ from chemvas.ui.canvas.spatial_index_state import (
 
 if TYPE_CHECKING:
     from chemvas.ui.canvas.canvas_view import CanvasView
+
+
+_STROKE_PICK_KINDS = VALID_ARROW_KINDS | {"ts_bracket"}
 
 
 def arrow_label_side_at(item, pos: QPointF) -> str | None:
@@ -101,10 +106,26 @@ def _mark_hit_distance(item, pos: QPointF) -> float:
     rect = item.export_scene_bounding_rect()
     if rect.isEmpty():
         return math.inf
+    x, y = pos.x(), pos.y()
     return math.hypot(
-        max(rect.left() - pos.x(), pos.x() - rect.right(), 0.0),
-        max(rect.top() - pos.y(), pos.y() - rect.bottom(), 0.0),
+        max(rect.left() - x, x - rect.right(), 0.0),
+        max(rect.top() - y, y - rect.bottom(), 0.0),
     )
+
+
+def _nearest_mark(marks: list, pos: QPointF):
+    """Keep the frontmost mark on ties and skip measuring a lone mark."""
+    if len(marks) == 1:
+        return marks[0]
+    nearest = marks[0]
+    best = math.inf
+    for mark in marks:
+        distance = _mark_hit_distance(mark, pos)
+        if distance == 0:
+            return mark
+        if distance < best:
+            nearest, best = mark, distance
+    return nearest
 
 
 class CanvasHitTestingService:
@@ -127,7 +148,7 @@ class CanvasHitTestingService:
     ):
         handle_items = []
         atom_item = None
-        mark_item = None
+        mark_items = []
         bond_item = None
         ring_item = None
         other_item = None
@@ -166,12 +187,7 @@ class CanvasHitTestingService:
                 atom_item = item
                 continue
             if kind == "mark":
-                # Pick the nearest symbol before comparing it to the atom.
-                # Descending scene order still resolves ties on visible ink.
-                if mark_item is None or _mark_hit_distance(
-                    item, pos
-                ) < _mark_hit_distance(mark_item, pos):
-                    mark_item = item
+                mark_items.append(item)
                 continue
             if kind == "bond" and bond_item is None:
                 bond_item = item
@@ -181,10 +197,9 @@ class CanvasHitTestingService:
                 continue
             if (
                 is_caption
-                and all(
-                    candidate is None
-                    for candidate in (mark_item, bond_item, other_item)
-                )
+                and not mark_items
+                and bond_item is None
+                and other_item is None
                 and (
                     atom_item is None
                     or (
@@ -208,7 +223,8 @@ class CanvasHitTestingService:
             # at the pointer. Invisible carbon hit targets and nearby-bond
             # margins must not let an edit reach through the visible caption.
             return foreground_caption
-        if mark_item is not None:
+        if mark_items:
+            mark_item = _nearest_mark(mark_items, pos)
             # Explicit mark actions must still reach a glyph placed exactly
             # on an atom. Ordinary selection keeps its distance-based choice.
             if atom_item is None or prefer_marks:
@@ -307,26 +323,21 @@ class CanvasHitTestingService:
             # margin, but picking must not reach through a covering shape.
             if item is stop_at:
                 break
-            if not isinstance(item, QGraphicsPathItem) or item.data(0) not in {
-                *VALID_ARROW_KINDS,
-                "ts_bracket",
-            }:
+            if (
+                not isinstance(item, QGraphicsPathItem)
+                or item.data(0) not in _STROKE_PICK_KINDS
+            ):
                 continue
             # Flatten in view coordinates, so the same reach works for zoom,
             # perspective scaling and translated or rotated scene items.
             path = view_transform.map(item.mapToScene(item.path()))
-            distance = min(
-                (
-                    self.distance_point_to_segment(
-                        point, polygon[index - 1], polygon[index]
-                    )
-                    for polygon in path.toSubpathPolygons()
-                    for index in range(1, len(polygon))
-                ),
-                default=math.inf,
-            )
-            if distance < best_distance:
-                nearest, best_distance = item, distance
+            for polygon in path.toSubpathPolygons():
+                for start, end in pairwise(polygon):
+                    distance = self.distance_point_to_segment(point, start, end)
+                    if distance == 0:
+                        return item
+                    if distance < best_distance:
+                        nearest, best_distance = item, distance
         return nearest
 
     def item_at_event(self, event, *, prefer_marks: bool = False):
@@ -363,12 +374,14 @@ class CanvasHitTestingService:
         self.rebuild_spatial_index(cell_size)
 
     def rebuild_spatial_index(self, cell_size: float) -> None:
+        atom_cells = {}
         atom_grid: dict[tuple[int, int], set[int]] = {}
         for atom_id, atom in self.canvas.model.atoms.items():
             key = self.cell_coords(atom.x, atom.y, cell_size)
+            atom_cells[atom_id] = key
             atom_grid.setdefault(key, set()).add(atom_id)
 
-        bond_grid = build_bond_grid(self.canvas.model, cell_size)
+        bond_grid = build_cached_bond_grid(self.canvas.model.bonds, atom_cells)
 
         set_spatial_index_for(
             self.canvas,
@@ -389,15 +402,12 @@ class CanvasHitTestingService:
         cell_size = spatial_cell_size_or_for(self.canvas, self.grid_cell_size())
         if cell_size <= 0:
             return None
-        cell_radius = math.ceil(max_dist / cell_size)
-        ix, iy = self.cell_coords(x, y, cell_size)
-        candidates = (
-            atom_id
-            for cx in range(ix - cell_radius, ix + cell_radius + 1)
-            for cy in range(iy - cell_radius, iy + cell_radius + 1)
-            for atom_id in self.canvas.runtime_state.spatial_index_state.atom_grid.get(
-                (cx, cy), ()
-            )
+        candidates = grid_candidates(
+            self.canvas.runtime_state.spatial_index_state.atom_grid,
+            x,
+            y,
+            max_dist,
+            cell_size,
         )
         return nearest_atom_id(
             self.canvas.model.atoms, candidates, x=x, y=y, max_dist=max_dist
@@ -410,16 +420,14 @@ class CanvasHitTestingService:
         cell_size = spatial_cell_size_or_for(self.canvas, self.grid_cell_size())
         if cell_size <= 0:
             return None
-        candidates = bond_grid_candidates(
-            self.canvas.runtime_state.spatial_index_state.bond_grid,
-            pos.x(),
-            pos.y(),
-            max_dist,
-            cell_size,
-        )
-        return nearest_bond_id(
-            self.canvas.model, candidates, pos, max_dist, point_factory=QPointF
-        )
+        grid = self.canvas.runtime_state.spatial_index_state.bond_grid
+        if isinstance(grid, BondPickCache):
+            candidates = grid.candidates(
+                self.canvas.model.bonds, pos.x(), pos.y(), max_dist, cell_size
+            )
+        else:
+            candidates = grid_candidates(grid, pos.x(), pos.y(), max_dist, cell_size)
+        return nearest_bond_id(self.canvas.model, candidates, pos, max_dist)
 
     distance_point_to_segment = staticmethod(distance_point_to_segment)
 

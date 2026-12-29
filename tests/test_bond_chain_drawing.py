@@ -451,3 +451,20 @@ def test_shift_click_and_non_single_styles_keep_the_bond_behaviour(
 
     patched_tool.add_chain.assert_not_called()
     assert patched_tool.add_one.call_count == 2
+
+
+def test_chain_reuses_scene_items_until_snapped_geometry_changes(patched_tool):
+    tool, scene = _tool()
+    tool.on_mouse_press(_Event(0.0, 0.0, shift=True))
+    tool.on_mouse_move(_Event(100.0, 0.0, shift=True))
+    original = scene.items()
+    guide = tool.angle_guide
+    assert original and guide is not None
+    tool.on_mouse_move(_Event(101.0, 0.0, shift=True))
+    assert scene.items() == original
+    assert tool.angle_guide == guide
+    tool.on_mouse_move(_Event(0.0, 100.0, shift=True))
+    assert scene.items() != original
+    assert tool.angle_guide != guide
+    tool.deactivate()
+    assert not scene.items()

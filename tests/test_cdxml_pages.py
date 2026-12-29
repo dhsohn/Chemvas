@@ -6,6 +6,7 @@ from copy import deepcopy
 
 import pytest
 
+from chemvas.domain.document import cdxml_source
 from chemvas.domain.document.cdxml_source import (
     UnsafeCdxmlDeclarationsError,
     reject_unsafe_cdxml_declarations,
@@ -627,6 +628,14 @@ def _fonts(count):
         root.insert(0, table)
 
     return add
+
+
+def test_replacement_validates_the_last_page_even_when_editing_the_first(monkeypatch):
+    raw = b"<CDXML><page/><page/><page><t>" + b"x" * 1000 + b"</t></page></CDXML>"
+    first = split_pages(raw)[0]
+    monkeypatch.setattr(cdxml_source, "MAX_CDXML_SOURCE_BYTES", 500)
+    with pytest.raises(ValueError, match="page 3 cannot become a standalone document"):
+        replace_page(raw, 0, first)
 
 
 def test_merged_document_that_cannot_be_split_again_is_refused(monkeypatch):

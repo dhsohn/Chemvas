@@ -34,6 +34,28 @@ def _validate(a, b):
     validate_consumer_objects(a, b, fonts)
 
 
+@pytest.mark.parametrize("other_id", ["20", "100", "500"])
+def test_duplicate_atom_id_conflicts_with_any_object_type(other_id):
+    source, _ = _scene()
+    native = deepcopy(source)
+    native.find(".//n").set("id", other_id)
+    with pytest.raises(ValueError, match="duplicate object IDs"):
+        _validate(source, native)
+
+
+@pytest.mark.parametrize("missing", [None, ""])
+def test_atom_still_requires_a_nonempty_id(missing):
+    source, _ = _scene()
+    native = deepcopy(source)
+    atom = native.find(".//n")
+    if missing is None:
+        del atom.attrib["id"]
+    else:
+        atom.set("id", missing)
+    with pytest.raises(ValueError, match="duplicate or missing IDs"):
+        _validate(source, native)
+
+
 @pytest.mark.parametrize("reverse", [False, True])
 @pytest.mark.parametrize(
     "element,charge,degree,label,count",
@@ -229,6 +251,15 @@ def test_effective_bond_spacing_changes_fail_closed(owner, value):
         _validate(a, b)
 
 
+@pytest.mark.parametrize("key", ["BondSpacing", "BondSpacingAbs"])
+@pytest.mark.parametrize("value", ["nan", "1 2", "-1", "bad"])
+def test_identical_invalid_inherited_spacing_is_rejected(key, value):
+    source, _ = _scene(label=None)
+    source.find("page").set(key, value)
+    with pytest.raises(ValueError, match="bond spacing"):
+        _validate(source, deepcopy(source))
+
+
 def test_explicit_bond_spacing_can_use_identical_inherited_value():
     a, _ = _scene(label=None)
     a.set("BondSpacing", "31.625")
@@ -284,3 +315,19 @@ def test_artwork_inventory_requires_matching_geometry_and_payload(tag, field, va
     b.find(".//" + tag).set(field, value[:-1] + "9")
     with pytest.raises(ValueError, match=tag):
         _validate(a, b)
+
+
+@pytest.mark.parametrize(
+    "points, error",
+    [
+        ("", "invalid curve points"),
+        ("bad 0 1", "invalid curve points"),
+        ("bad 1", "numeric"),
+        ("nan 0", "finite"),
+    ],
+)
+def test_matching_curve_coordinates_still_require_valid_pairs(points, error):
+    source, _ = _scene()
+    ET.SubElement(source.find("page"), "curve", id="600", CurvePoints=points)
+    with pytest.raises(ValueError, match=error):
+        _validate(source, deepcopy(source))

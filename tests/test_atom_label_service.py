@@ -339,6 +339,19 @@ class AtomLabelServiceTest(unittest.TestCase):
             [merged_label, merged_dot, deleted_self_loop_item, deleted_duplicate_item],
         )
 
+    def test_multiple_merged_atoms_preserve_loop_then_duplicate_history_order(self):
+        canvas = _FakeCanvas()
+        canvas.model = MoleculeModel(
+            atoms={i: Atom("C", float(i), 0.0) for i in range(4)},
+            bonds=[Bond(0, 3), None, Bond(2, 1), Bond(1, 3, 2), Bond(0, 2), Bond(3, 2)],
+        )
+        merged, info = _atom_label_service(canvas).merge_overlapping_atoms(0, [2, 1])
+        self.assertEqual(merged, [2, 1])
+        self.assertEqual(info["deleted_bond_ids"], [2, 4, 0, 5])
+        self.assertEqual(
+            canvas.model.bonds, [None, None, None, Bond(0, 3, 2), None, None]
+        )
+
     def test_merge_overlapping_atoms_cleans_3d_coords_and_history_round_trip_matches(
         self,
     ) -> None:

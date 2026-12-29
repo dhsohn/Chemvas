@@ -1,4 +1,16 @@
 from chemvas.domain.document import connected_atom_components
+from chemvas.domain.document.graph import AtomComponents
+
+
+def test_streaming_components_keep_distinct_string_keys_and_follow_late_joins():
+    components = AtomComponents(iter(["2", "02", "7", "3"]))
+    components.join("7", "3")
+    components.join("3", "2")
+    assert components.root("7") == "2"
+    assert components.root("02") == "02"
+    components.join("02", "7")
+    assert components.atom_ids == {"2", "02", "7", "3"}
+    assert {components.root(key) for key in components.atom_ids} == {"02"}
 
 
 def test_shared_components_preserve_sparse_ids_and_ignore_nonlive_edges():

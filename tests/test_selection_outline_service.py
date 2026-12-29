@@ -199,12 +199,38 @@ class SelectionOutlineServiceTest(unittest.TestCase):
 
         service.update_selection_outline()
 
+        service.selection_center_for_atoms.assert_not_called()
         connected_components.assert_called_once_with({1, 2})
         service.add_selection_component_overlay.assert_called_once()
         self.assertEqual(
             service.add_selection_component_overlay.call_args.args[0], {1, 2}
         )
         self.assertEqual(service.add_selection_component_overlay.call_args.args[1], {0})
+
+    def test_outline_uses_one_scene_selection_for_atoms_and_objects(self) -> None:
+        scene = _FakeScene()
+        arrow = _FakeItem("arrow")
+        scene.selectedItems = mock.Mock(
+            side_effect=[
+                [_FakeItem("atom", data1=1), arrow],
+                [_FakeItem("atom", data1=2)],
+            ]
+        )
+        canvas = _make_canvas(
+            scene=scene,
+            graph_connected_components=lambda ids: [ids],
+            model=MoleculeModel(atoms={1: Atom("C", 0, 0), 2: Atom("O", 10, 0)}),
+        )
+        service = _outline_service(canvas)
+        service.add_selection_component_overlay = mock.Mock()
+        service.add_selection_object_overlay = mock.Mock()
+        service.current_selection_frame_rect = mock.Mock(return_value=None)
+        service.update_selection_outline()
+        scene.selectedItems.assert_called_once_with()
+        service.add_selection_component_overlay.assert_called_once_with(
+            {1}, set(), mock.ANY
+        )
+        service.add_selection_object_overlay.assert_called_once_with(arrow, mock.ANY)
 
     def test_disconnected_selection_routes_bonds_once_in_component_order(self) -> None:
         components = [{i, i + 1, i + 2} for i in range(0, 96, 3)]
@@ -249,6 +275,55 @@ class SelectionOutlineServiceTest(unittest.TestCase):
         )
         # One pass to identify overlay bonds and at most one to distribute them.
         self.assertLessEqual(lookup.call_count, 2 * len(bonds))
+
+    def test_rotation_frame_keeps_bond_endpoints_and_arrow_from_one_selection(
+        self,
+    ) -> None:
+        scene = _FakeScene()
+        arrow = _FakeItem("arrow")
+        scene.selectedItems = mock.Mock(
+            side_effect=[
+                [_FakeItem("bond", data1=0), arrow],
+                [_FakeItem("atom", data1=3)],
+            ]
+        )
+        canvas = _make_canvas(
+            scene=scene,
+            model=MoleculeModel(
+                atoms={i: Atom("C", i, 0) for i in (1, 2, 3)},
+                bonds=[Bond(1, 2)],
+            ),
+        )
+        service = _outline_service(canvas)
+        service.selection_frame_rect = mock.Mock(return_value=None)
+        service.current_selection_frame_rect()
+        scene.selectedItems.assert_called_once_with()
+        service.selection_frame_rect.assert_called_once_with({1, 2}, [arrow])
+
+    def test_non_ring_hatches_are_stroked_once_each(self) -> None:
+        items = [QGraphicsLineItem(x, -1, x, 1) for x in range(0, 20, 4)]
+        canvas = _make_canvas(
+            model=MoleculeModel(
+                atoms={1: Atom("C", 0, 0), 2: Atom("C", 20, 0)},
+                bonds=[Bond(1, 2, 1, "hash")],
+            ),
+            bond_items={0: items},
+        )
+        canvas.renderer.style.bond_spacing_px = 4.0
+        service = _outline_service(canvas)
+        with (
+            mock.patch.object(
+                service,
+                "selection_line_stroke_path",
+                wraps=service.selection_line_stroke_path,
+            ) as stroke,
+            mock.patch.object(
+                canvas.model, "atom_for_id", wraps=canvas.model.atom_for_id
+            ) as lookup,
+        ):
+            self.assertFalse(service.selection_path_for_bond(0).isEmpty())
+            self.assertEqual(stroke.call_count, len(items))
+            lookup.assert_not_called()
 
     def test_overlay_adders_append_scene_outlines(self) -> None:
         scene = QGraphicsScene()

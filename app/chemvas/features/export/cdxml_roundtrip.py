@@ -6,11 +6,13 @@ import hashlib
 import re
 import xml.etree.ElementTree as ET
 from decimal import Decimal, InvalidOperation
+from functools import lru_cache
+from io import BytesIO
 from typing import Any
 from xml.parsers import expat
 
 from .cdxml_consumer_scene import _Scene
-from .cdxml_consumer_text import _text_content
+from .cdxml_consumer_text import paired_spans, text_runs
 from .cdxml_consumer_validation import (
     parse_consumer_xml,
     validate_consumer_paint_colors,
@@ -23,9 +25,11 @@ _SOURCE_LIMIT = Decimal("1e-15")
 _STABLE_CHANNELS = tuple(
     n for n in range(256) if int((Decimal(n) / 255).quantize(_FOUR_PLACES) * 255) == n
 )
-_COLOR_TAG = re.compile(rb"""<color\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.DOTALL)
+_TAG_END = re.compile(rb"\s*/?>")
 _ATTRIBUTE = re.compile(rb"""\s+([^\s=/>]+)\s*=\s*(["'])(.*?)\2""", re.DOTALL)
 RGB = tuple[int, int, int]
+_CHANNEL_INDEX = {b"r": 0, b"g": 1, b"b": 2}
+_CHANNEL_BYTES = tuple(format(n / 255, ".17g").encode("ascii") for n in range(256))
 
 
 def _root(raw: bytes) -> ET.Element:
@@ -56,7 +60,7 @@ def _palette_color_starts(raw: bytes) -> list[int]:
     starts: list[int] = []
 
     def start(name: str, _attributes: dict[str, str]) -> None:
-        if stack == ["CDXML", "colortable"] and name == "color":
+        if name == "color" and stack == ["CDXML", "colortable"]:
             starts.append(parser.CurrentByteIndex)
         stack.append(name)
 
@@ -66,25 +70,30 @@ def _palette_color_starts(raw: bytes) -> list[int]:
         parser.Parse(raw, True)
     except expat.ExpatError as exc:
         raise ValueError("Native CDXML byte parsing failed") from exc
+    finally:
+        # The start callback closes over the parser to read byte positions.
+        # Release the cycle and its offsets before processing the next document.
+        parser.StartElementHandler = None
     return starts
 
 
-def _component_spans(raw: bytes, start: int) -> list[tuple[str, int, int]]:
-    tag = _COLOR_TAG.match(raw, start)
-    if tag is None:
+def _component_spans(raw: bytes, start: int) -> list[tuple[int, int, int]]:
+    """Return RGB indices and byte ranges in the original attribute order."""
+    # Expat supplied the start of a real color element. Match consecutive
+    # attributes in place, so quoted delimiters remain inside their values.
+    if not raw.startswith(b"<color", start):
         raise ValueError("Native palette color tag cannot be located")
     cursor = start + len(b"<color")
     result = []
-    while raw[cursor : tag.end()].strip() not in (b">", b"/>"):
-        attribute = _ATTRIBUTE.match(raw, cursor, tag.end())
+    while _TAG_END.match(raw, cursor) is None:
+        attribute = _ATTRIBUTE.match(raw, cursor)
         if attribute is None:
             raise ValueError("Native color attributes cannot be located")
-        if attribute[1] in (b"r", b"g", b"b"):
-            result.append(
-                (attribute[1].decode("ascii"), attribute.start(3), attribute.end(3))
-            )
+        channel = _CHANNEL_INDEX.get(attribute[1])
+        if channel is not None:
+            result.append((channel, attribute.start(3), attribute.end(3)))
         cursor = attribute.end()
-    if sorted(key for key, _start, _end in result) != list("bgr"):
+    if sorted(channel for channel, _, _ in result) != [0, 1, 2]:
         raise ValueError("Native color components cannot be located unambiguously")
     return result
 
@@ -106,16 +115,19 @@ def _source_palette(root: ET.Element) -> list[RGB]:
     return result
 
 
+@lru_cache(maxsize=256)
+def _nearest_stable_channel(channel: int) -> int:
+    """Prefer the higher stable channel when two values are equally close."""
+    return min(_STABLE_CHANNELS, key=lambda value: (abs(value - channel), -value))
+
+
 def _palette_analysis(colors: list[RGB]) -> list[dict[str, Any]]:
     rows = []
     for index, rgb in enumerate(colors, 2):
         native = tuple(
             int((Decimal(n) / 255).quantize(_FOUR_PLACES) * 255) for n in rgb
         )
-        stable = tuple(
-            min(_STABLE_CHANNELS, key=lambda value: (abs(value - n), -value))
-            for n in rgb
-        )
+        stable = [_nearest_stable_channel(n) for n in rgb]
         rows.append(
             {
                 "index": index,
@@ -124,7 +136,7 @@ def _palette_analysis(colors: list[RGB]) -> list[dict[str, Any]]:
                 "modeled_native_delta": [
                     b - a for a, b in zip(rgb, native, strict=True)
                 ],
-                "nearest_stable_rgb8": list(stable),
+                "nearest_stable_rgb8": stable,
                 "nearest_stable_delta": [
                     b - a for a, b in zip(rgb, stable, strict=True)
                 ],
@@ -134,28 +146,39 @@ def _palette_analysis(colors: list[RGB]) -> list[dict[str, Any]]:
     return rows
 
 
-def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
-    source, target = _Scene(producer), _Scene(native)
+def _font_analysis(source: _Scene, target: _Scene) -> dict[str, Any]:
     left, right = source.texts(), target.texts()
     changes = []
     changed_text = []
     for key in sorted(left.keys() & right.keys()):
         a, b = left[key], right[key]
-        text = _text_content(a)
-        if text != _text_content(b):
+        text, runs = text_runs(a)
+        other, other_runs = text_runs(b)
+        if text != other:
             changed_text.append(list(key))
             continue
-        before, after = source.runs(a), target.runs(b)
+        # Validate both sets of runs before skipping identical typography.
+        original_spans = source.style_spans(runs)
+        measured_spans = target.style_spans(other_runs)
+        if original_spans == measured_spans:
+            continue
+        fields = ("font", "size", "face")
+        pairs: list[set[tuple[str | float, str | float]]] = [set() for _ in fields]
+        counts = [0] * len(fields)
+        for length, before, after in paired_spans(original_spans, measured_spans):
+            original: tuple[str | float, ...] = before[:3]
+            measured: tuple[str | float, ...] = after[:3]
+            for i, pair in enumerate(zip(original, measured, strict=True)):
+                pairs[i].add(pair)
+                if pair[0] != pair[1]:
+                    counts[i] += length
+        if not any(counts):
+            continue
         change: dict[str, Any] = {"path": list(key), "text": text}
-        changed = False
-        for index, field in enumerate(("font", "size", "face")):
-            pairs = [(x[index], y[index]) for x, y in zip(before, after, strict=True)]
-            change[f"{field}_pairs"] = [list(pair) for pair in sorted(set(pairs))]
-            count = sum(x != y for x, y in pairs)
+        for field, values, count in zip(fields, pairs, counts, strict=True):
+            change[f"{field}_pairs"] = [list(pair) for pair in sorted(values)]
             change[f"changed_{field}_characters"] = count
-            changed |= count > 0
-        if changed:
-            changes.append(change)
+        changes.append(change)
     return {
         "changed_text_objects": changes,
         "changed_text_content": changed_text,
@@ -166,26 +189,46 @@ def _font_analysis(producer: ET.Element, native: ET.Element) -> dict[str, Any]:
     }
 
 
-def inspect_cdxml_roundtrip(
-    producer: bytes, native: bytes | None = None
-) -> dict[str, Any]:
-    """Inspect the measured writer profile without changing RGB or font requests."""
+def _inspect_producer(producer: bytes) -> tuple[ET.Element, list[RGB], dict[str, Any]]:
     source = _root(producer)
+    colors = _source_palette(source)
     result: dict[str, Any] = {
         "version": 1,
         "scope": "font metadata and eight-bit palette only",
         "source_sha256": hashlib.sha256(producer).hexdigest(),
         "writer_profile": NATIVE_COLOR_PROFILE,
-        "palette": _palette_analysis(_source_palette(source)),
+        "palette": _palette_analysis(colors),
         "nearest_stable_colors_applied": False,
         "full_fidelity_accepted": False,
     }
+    return source, colors, result
+
+
+def _inspect_native(
+    source: ET.Element, native: bytes, report: dict[str, Any], *, recover: bool = False
+) -> ET.Element:
+    target = _root(native)
+    report["native_sha256"] = hashlib.sha256(native).hexdigest()
+    report["native_creation_program"] = target.get("CreationProgram", "")
+    producer_scene, native_scene = _Scene(source), _Scene(target)
+    report["fonts"] = _font_analysis(producer_scene, native_scene)
+    if recover:
+        if target.get("CreationProgram") != NATIVE_COLOR_PROFILE:
+            raise ValueError(
+                "Palette recovery requires the measured ChemDraw 25.0.2.14 profile"
+            )
+        validate_consumer_paint_colors(producer_scene, native_scene)
+    return target
+
+
+def inspect_cdxml_roundtrip(
+    producer: bytes, native: bytes | None = None
+) -> dict[str, Any]:
+    """Inspect the measured writer profile without changing RGB or font requests."""
+    source, _, report = _inspect_producer(producer)
     if native is not None:
-        target = _root(native)
-        result["native_sha256"] = hashlib.sha256(native).hexdigest()
-        result["native_creation_program"] = target.get("CreationProgram", "")
-        result["fonts"] = _font_analysis(source, target)
-    return result
+        _inspect_native(source, native, report)
+    return report
 
 
 def recover_native_cdxml_palette(
@@ -199,21 +242,20 @@ def recover_native_cdxml_palette(
     Matching measured writer values cannot reveal byte-identical intentional
     edits or prove save history; it only rejects nonmatching palette numbers.
     """
-    report = inspect_cdxml_roundtrip(producer, native)
-    source, target = _root(producer), _root(native)
-    if target.get("CreationProgram") != NATIVE_COLOR_PROFILE:
-        raise ValueError(
-            "Palette recovery requires the measured ChemDraw 25.0.2.14 profile"
-        )
-    validate_consumer_paint_colors(source, target)
-    authorized = set(_source_palette(source))
+    source, colors, report = _inspect_producer(producer)
+    target = _inspect_native(source, native, report, recover=True)
+    authorized = set(colors)
     if len(target.findall("colortable")) != 1:
         raise ValueError("Palette recovery requires one explicit native color table")
     rows = target.findall("./colortable/color")
     starts = _palette_color_starts(native)
     if len(rows) < 2 or len(rows) != len(starts):
         raise ValueError("Native palette structure cannot be recovered unambiguously")
-    replacements = []
+    # Both the parser and attribute scanner yield increasing byte offsets.
+    # Copy each untouched span once, retaining the original XML spelling.
+    raw = memoryview(native)
+    output = BytesIO()
+    cursor = 0
     recovered = []
     expected_colors = []
     for index, (row, start) in enumerate(zip(rows, starts, strict=True), 2):
@@ -228,18 +270,16 @@ def recover_native_cdxml_palette(
             raise ValueError(
                 "Native color is not the exact measured native serialization"
             )
-        components = {
-            key: format(n / 255, ".17g") for key, n in zip("rgb", rgb, strict=True)
-        }
-        for key, begin, end in _component_spans(native, start):
-            replacements.append((begin, end, components[key].encode("ascii")))
+        for channel, begin, end in _component_spans(native, start):
+            output.write(raw[cursor:begin])
+            output.write(_CHANNEL_BYTES[rgb[channel]])
+            cursor = end
         expected_colors.append(rgb)
         recovered.append(
             {"index": index, "rgb8": list(rgb), "authored_rgb_delta": [0, 0, 0]}
         )
-    content = native
-    for start, end, replacement in reversed(replacements):
-        content = content[:start] + replacement + content[end:]
+    output.write(raw[cursor:])
+    content = output.getvalue()
     output_root = _root(content)
     if _source_palette(output_root) != expected_colors:
         raise ValueError("Recovered XML palette does not match the reported RGB")

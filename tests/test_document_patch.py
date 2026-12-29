@@ -260,6 +260,43 @@ def test_terminal_angle_rejects_unrepresentable_large_coordinate_rotation() -> N
     assert state == before
 
 
+def test_patch_detaches_the_model_without_copying_serialized_atoms():
+    class ReadOnlyAtoms(dict):
+        def __deepcopy__(self, memo):
+            raise AssertionError("patch copied the serialized atom table")
+
+    state = _angle_state()
+    model = state["model"]
+    model["atoms"] = ReadOnlyAtoms(model["atoms"])
+    result = apply_document_patch(
+        state,
+        _patch({"op": "move_atom", "atom_id": 2, "x": 25.0, "y": 0.0}),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    moved = result.payload["state"]["model"]["atoms"][2]
+    assert moved["x"] == 25.0
+    moved["x"] = 99.0
+    assert model["atoms"][2]["x"] == 18.0
+
+
+def test_patch_counts_the_components_remaining_after_splitting_a_bond():
+    state = _state(
+        MoleculeModel(
+            atoms={0: Atom("O", 0.0, 0.0), 1: Atom("N", 10.0, 0.0)},
+            bonds=[Bond(0, 1)],
+        )
+    )
+    result = apply_document_patch(
+        state,
+        _patch({"op": "remove_bond", "a": 1, "b": 0}),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert result.before["components"] == 1
+    assert result.after == {"atoms": 2, "bonds": 0, "components": 2, "notes": 0}
+
+
 def test_inspection_deserializes_once_for_many_components(
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -498,6 +535,34 @@ def _remove(state, a, b):
     )
 
 
+def test_remove_bond_cleans_both_endpoints_and_preserves_group_order():
+    state = _state(
+        MoleculeModel(
+            atoms={i: Atom("C", i * 20, 0) for i in range(4)},
+            bonds=[Bond(1, 0), Bond(2, 3)],
+        )
+    )
+    state["perspective"] = {
+        "atom_coords_3d": {0: [0, 0, 0], "1": [20, 0, 0]},
+        "projection_center_3d": [10, 0, 0],
+        "projection_anchor_2d": [10, 0],
+    }
+    state["notes"] = [{"text": "kept", "x": 0, "y": 40}]
+    state["groups"] = [
+        {"atoms": [3, "0", 2], "items": []},
+        {"atoms": [1], "items": [["notes", 0]]},
+    ]
+    original = deepcopy(state)
+    result = _remove(state, 0, 1)
+    assert state == original
+    assert result.operations[0]["removed_atom_ids"] == [1, 0]
+    assert "perspective" not in result.payload["state"]
+    assert result.payload["state"]["groups"] == [
+        {"atoms": [3, 2], "items": []},
+        {"atoms": [], "items": [["notes", 0]]},
+    ]
+
+
 def test_remove_bond_removes_a_bare_implicit_carbon_with_its_dependents() -> None:
     state = _two_atom_state(Atom("C", 20, 0))
     state["perspective"] = {
@@ -566,6 +631,21 @@ def test_remove_bond_keeps_a_marked_endpoint() -> None:
     assert result.operations[0]["removed_atom_ids"] == []
     assert sorted(result.payload["state"]["model"]["atoms"]) == [0, 1, 2]
     assert result.payload["state"]["marks"] == state["marks"]
+
+    moved = apply_document_patch(
+        state,
+        _patch(
+            {"op": "move_atom", "atom_id": 2, "x": 45, "y": 10},
+            {"op": "remove_bond", "a": 1, "b": 2},
+            {"op": "move_atom", "atom_id": 2, "x": 50, "y": 12},
+        ),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert moved.operations[1]["removed_atom_ids"] == []
+    mark = moved.payload["state"]["marks"][0]
+    assert (mark["x"], mark["y"]) == (50, 6)
+    assert state["marks"][0]["x"] == 40
 
 
 def test_remove_bond_rejects_a_plan_that_still_references_the_removed_atom() -> None:
@@ -808,3 +888,56 @@ def test_patch_validates_final_geometry_and_allows_repairs(start):
         document_version=CANVAS_FILE_VERSION,
     )
     assert len(result.operations) == 2
+
+
+def test_patch_checks_retained_plan_against_the_same_inspection(monkeypatch):
+    from unittest.mock import Mock
+
+    from tests.calculation_plan_support import _document_state, _plan
+
+    state = _document_state()
+    state["calculation_plan"] = _plan()
+    deserialize = Mock(wraps=document_inspection.deserialize_model_state)
+    monkeypatch.setattr(document_inspection, "deserialize_model_state", deserialize)
+    result = apply_document_patch(
+        state,
+        _patch({"op": "move_atom", "atom_id": 0, "x": 1.0, "y": 2.0}),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert result.calculation_plan_present
+    deserialize.assert_called_once()
+
+
+def test_moving_shared_vertex_after_breaking_one_ring_only_updates_survivor():
+    coords = [(0, 0), (1, 0), (0, 1), (-1, 0)]
+    state = _state(
+        MoleculeModel(
+            atoms={i: Atom("C", *point) for i, point in enumerate(coords)},
+            bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 0), Bond(2, 3), Bond(3, 0)],
+        )
+    )
+    state["ring_fills"] = [
+        {
+            "points": [list(coords[i]) for i in ids],
+            "atom_ids": ids,
+            "color": None,
+            "alpha": 0.2,
+        }
+        for ids in ([0, 1, 2], [2, 3, 0])
+    ]
+    before = deepcopy(state)
+    result = apply_document_patch(
+        state,
+        _patch(
+            {"op": "move_atom", "atom_id": 0, "x": 0, "y": -1},
+            {"op": "remove_bond", "a": 0, "b": 1},
+            {"op": "move_atom", "atom_id": 0, "x": 0, "y": -2},
+        ),
+        source_sha256=SOURCE_HASH,
+        document_version=CANVAS_FILE_VERSION,
+    )
+    assert result.operations[1]["removed_ring_fill_count"] == 1
+    [remaining] = result.payload["state"]["ring_fills"]
+    assert remaining["points"] == [[0, 1], [-1, 0], [0, -2]]
+    assert state == before

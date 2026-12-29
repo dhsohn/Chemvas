@@ -43,8 +43,7 @@ class AtomLabelRenderer:
     def __init__(self, context: SceneRenderContext) -> None:
         self.context = context
         self._relayout_batch_active = False
-        self._pending_relayout_atom_ids: set[int] = set()
-        self._pending_relayout_bond_ids: set[int] = set()
+        self._changed_relayout_atom_ids: set[int] = set()
         self._processed_relayout_bond_ids: set[int] = set()
         self._resolving_collisions = False
         self._collision_defer_depth = 0
@@ -187,12 +186,13 @@ class AtomLabelRenderer:
             detach_graphics_item(self.context.scene, dot)
 
     def position_label(self, item, x: float, y: float) -> None:
-        native = self.context.state.atom_graphics_state.native_labels.get(item.data(1))
-        if isinstance(item, NativeAtomLabelItem) and native is not None:
-            item.position_native(native, x, y)
-            return
-        offset = self.context.renderer.style.atom_label_offset_px
         atom_id = item.data(1)
+        if isinstance(item, NativeAtomLabelItem):
+            native = self.context.state.atom_graphics_state.native_labels.get(atom_id)
+            if native is not None:
+                item.position_native(native, x, y)
+                return
+        offset = self.context.renderer.style.atom_label_offset_px
         dx, dy = (
             self.context.bonds.line_geometry.terminal_label_offset(atom_id)
             if isinstance(atom_id, int)
@@ -227,9 +227,10 @@ class AtomLabelRenderer:
             (position.x(), position.y()),
         )
 
-    def _isotope_bond_envelopes(self, atom_id: int, scale: float) -> list[QPainterPath]:
+    def _isotope_bond_envelopes(
+        self, model, atom_id: int, scale: float
+    ) -> list[QPainterPath]:
         """Untrimmed strokes relative to the element, in label coordinates."""
-        model = self._display_model()
         atom = model.atoms[atom_id]
         renderer = self.context.renderer
         radius = glyph_clearance_radius(renderer.bond_line_width())
@@ -256,9 +257,9 @@ class AtomLabelRenderer:
         return envelopes
 
     def _clear_isotope_mass(
-        self, atom_id: int, item: AtomLabelItem, scale: float
+        self, model, atom_id: int, item: AtomLabelItem, scale: float
     ) -> None:
-        vectors = connected_atom_unit_vectors(self._display_model(), atom_id)
+        vectors = connected_atom_unit_vectors(model, atom_id)
         northwest = any(dx < -0.45 and dy < -0.25 for dx, dy in vectors)
         top_occupied = any(dy < -0.89 for _, dy in vectors)
         centered = northwest and not top_occupied
@@ -278,7 +279,7 @@ class AtomLabelRenderer:
         # the full stereo band. Clearing only the axis can erase the stem.
         if len(vectors) > 1 or (bond is not None and bond.style in ("wedge", "hash")):
             item.clear_isotope_bonds(
-                self._isotope_bond_envelopes(atom_id, scale), centered=centered
+                self._isotope_bond_envelopes(model, atom_id, scale), centered=centered
             )
             return
         dx, dy = vectors[0]
@@ -410,8 +411,7 @@ class AtomLabelRenderer:
         finally:
             self._resolving_collisions = False
 
-    def _fit_isotope_label(self, atom_id: int, item: AtomLabelItem) -> None:
-        model = self._display_model()
+    def _fit_isotope_label(self, model, atom_id: int, item: AtomLabelItem) -> None:
         atom = model.atoms[atom_id]
         scale = 1.0
         if parse_isotope_label(atom.element) is not None:
@@ -426,7 +426,7 @@ class AtomLabelRenderer:
                     length = hypot(other.x - atom.x, other.y - atom.y)
                     if length > 0:
                         scale = min(scale, 2 * length / (3 * advance))
-            self._clear_isotope_mass(atom_id, item, scale)
+            self._clear_isotope_mass(model, atom_id, item, scale)
             # Both bond clipping and CDXML font sizing use the scene transform.
             item.setTransformOriginPoint(item.label_position_center())
         if item.scale() != scale:
@@ -451,17 +451,14 @@ class AtomLabelRenderer:
             self.draw_atom(atom_id)
             return True
         before = self._label_presentation_signature(item)
-        native = self.context.state.atom_graphics_state.native_labels.get(atom_id)
-        if (
-            isinstance(item, NativeAtomLabelItem)
-            and native is not None
-            and native.text == atom.element
-        ):
+        if isinstance(item, NativeAtomLabelItem):
+            assert native is not None
             item.apply_native(native, atom.color)
             item.position_native(native, atom.x, atom.y)
             return self._label_presentation_signature(item) != before
-        apply_label_presentation(item, self._display_model(), atom_id)
-        self._fit_isotope_label(atom_id, item)
+        model = self._display_model()
+        apply_label_presentation(item, model, atom_id)
+        self._fit_isotope_label(model, atom_id, item)
         x, y = self.display_atom_coords(atom_id)
         self.position_label(item, x, y)
         if not self._relayout_batch_active:
@@ -476,9 +473,9 @@ class AtomLabelRenderer:
     ) -> None:
         """Relayout a batch and refresh each affected incident bond once.
 
-        A bond refresh calls back into this method for its own endpoints. The
-        pending sets turn those callbacks into more work for the active batch,
-        while the processed set prevents recursion and duplicate refreshes.
+        A bond refresh calls back into this method for its own endpoints. Collect
+        changed endpoints across those callbacks before scanning the live bonds
+        again. The processed set prevents recursion and duplicate refreshes.
         ``skip_bond_ids`` names geometry the caller is already about to update.
         """
 
@@ -490,26 +487,16 @@ class AtomLabelRenderer:
             # callback returns. Relayout these endpoints synchronously so that
             # primitive sees both fresh ends, while deferring any newly
             # affected incident bonds to the owning outer batch.
-            changed_atom_ids = self._relayout_atom_ids(requested_atom_ids)
-            if changed_atom_ids:
-                self._pending_relayout_bond_ids.update(
-                    self._incident_bond_ids(changed_atom_ids)
-                )
+            self._relayout_atom_ids(requested_atom_ids)
             return
-        self._pending_relayout_atom_ids.update(requested_atom_ids)
         self._relayout_batch_active = True
         try:
-            while self._pending_relayout_atom_ids or self._pending_relayout_bond_ids:
-                pending_atom_ids = sorted(self._pending_relayout_atom_ids)
-                self._pending_relayout_atom_ids.clear()
-                changed_atom_ids = self._relayout_atom_ids(pending_atom_ids)
-                if changed_atom_ids:
-                    self._pending_relayout_bond_ids.update(
-                        self._incident_bond_ids(changed_atom_ids)
-                    )
-
-                pending_bond_ids = sorted(self._pending_relayout_bond_ids)
-                self._pending_relayout_bond_ids.clear()
+            self._relayout_atom_ids(requested_atom_ids)
+            while self._changed_relayout_atom_ids:
+                pending_bond_ids = self._incident_bond_ids(
+                    self._changed_relayout_atom_ids
+                )
+                self._changed_relayout_atom_ids.clear()
                 for bond_id in pending_bond_ids:
                     if bond_id in self._processed_relayout_bond_ids:
                         continue
@@ -520,25 +507,24 @@ class AtomLabelRenderer:
                         continue
                     self.context.bonds.update_bond_geometry(bond_id)
         finally:
-            self._pending_relayout_atom_ids.clear()
-            self._pending_relayout_bond_ids.clear()
+            self._changed_relayout_atom_ids.clear()
             self._processed_relayout_bond_ids.clear()
             self._relayout_batch_active = False
         self.resolve_terminal_label_collisions(skip_bond_ids=requested_skip_bond_ids)
 
-    def _relayout_atom_ids(self, atom_ids: Iterable[int]) -> set[int]:
-        return {
-            atom_id
-            for atom_id in sorted(set(atom_ids))
-            if self.relayout_atom_label(atom_id)
-        }
+    def _relayout_atom_ids(self, atom_ids: set[int]) -> None:
+        for atom_id in sorted(atom_ids):
+            if self.relayout_atom_label(atom_id):
+                self._changed_relayout_atom_ids.add(atom_id)
 
-    def _incident_bond_ids(self, atom_ids: set[int]) -> set[int]:
-        return {
+    def _incident_bond_ids(self, atom_ids: set[int]) -> list[int]:
+        # Model slot order is already the refresh order. Snapshot it before
+        # rendering, which can request another round of endpoint changes.
+        return [
             bond_id
             for bond_id, bond in enumerate(self.context.model.bonds)
             if bond is not None and (bond.a in atom_ids or bond.b in atom_ids)
-        }
+        ]
 
 
 __all__ = [

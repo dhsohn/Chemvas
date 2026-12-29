@@ -10,11 +10,13 @@ from __future__ import annotations
 import math
 import re
 from dataclasses import dataclass, replace
-from typing import TYPE_CHECKING, Any
+from typing import TYPE_CHECKING, Any, NamedTuple
 
 from chemvas.domain.atom_aliases import ATOM_ALIAS_DEFINITIONS
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
+from chemvas.domain.points import point_bounds
 from chemvas.features.annotations import (
     hydride_display_text,
     hydride_hydrogen_text,
@@ -100,6 +102,17 @@ class ParsedSmiles:
     molecule: Any
 
 
+def _smiles_parser_params() -> Chem.SmilesParserParams:
+    from rdkit import Chem
+
+    params = Chem.SmilesParserParams()
+    # The bundled stubs mistype these boolean attributes.
+    params.allowCXSMILES = False  # type: ignore[assignment]
+    params.parseName = False  # type: ignore[assignment]
+    params.sanitize = False  # type: ignore[assignment]
+    return params
+
+
 def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
     """Validate one SMILES string, raising ``ValueError`` with ``name``."""
     if not isinstance(smiles, str) or not smiles.strip():
@@ -117,11 +130,7 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
     from rdkit import Chem, rdBase
 
     with rdBase.BlockLogs():
-        params = Chem.SmilesParserParams()
-        # The bundled stubs mistype these boolean attributes.
-        params.allowCXSMILES = False  # type: ignore[assignment]
-        params.parseName = False  # type: ignore[assignment]
-        params.sanitize = False  # type: ignore[assignment]
+        params = _smiles_parser_params()
         raw = Chem.MolFromSmiles(smiles, params)
         if raw is None:
             raise ValueError(f"{name} smiles {smiles!r} could not be parsed")
@@ -130,7 +139,11 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
         if raw.GetNumAtoms() > MAX_MOLECULE_ATOMS:
             raise ValueError(f"{name} may contain at most {MAX_MOLECULE_ATOMS} atoms")
         _reject_unsupported_input(raw, name)
-        _reject_cumulene_stereo(smiles, name)
+        # Both stereo checks need the original marks before hydrogen removal.
+        written_params = _smiles_parser_params()
+        written_params.removeHs = False  # type: ignore[assignment]
+        written = Chem.MolFromSmiles(smiles, written_params)
+        _reject_cumulene_stereo(smiles, written, name)
         try:
             Chem.SanitizeMol(raw)
         except Exception as exc:  # RDKit raises several sanitization types.
@@ -145,7 +158,7 @@ def parse_smiles(smiles: object, *, name: str) -> ParsedSmiles:
         if molecule.GetNumAtoms() > MAX_MOLECULE_ATOMS:
             raise ValueError(f"{name} may contain at most {MAX_MOLECULE_ATOMS} atoms")
         _reject_unsupported_stereo(molecule, name)
-        _reject_axial_stereo(smiles, molecule, name)
+        _reject_axial_stereo(smiles, written, molecule, name)
         for atom in molecule.GetAtoms():
             if atom.GetSymbol() not in ATOMIC_NUMBERS:
                 raise ValueError(
@@ -189,6 +202,8 @@ def depiction_candidates(
     candidates: list[MoleculeDepiction] = []
     seen: set[tuple[tuple[float, float], ...]] = set()
     with rdBase.BlockLogs():
+        # Layout and orientation preserve atom indices and connectivity.
+        fragments = sorted(Chem.GetMolFrags(parsed.molecule), key=min)
         backends = ["rdkit", "rdkit-templates"]
         if rdDepictor.IsCoordGenSupportAvailable():
             backends.insert(0, "coordgen")
@@ -212,12 +227,17 @@ def depiction_candidates(
                     continue
                 if laid_out.GetNumBonds():
                     rdDepictor.StraightenDepiction(laid_out)
-                scale = bond_length / _reference_length(laid_out, backend)
+                positions = tuple(
+                    _xy(conformer, index) for index in range(laid_out.GetNumAtoms())
+                )
+                scale = bond_length / _reference_length(laid_out, positions, backend)
                 for suffix, sx, sy in (
                     _QUARTER_TURNS if quarter_turns else _ORIENTATIONS
                 ):
                     depiction = _depiction(
                         laid_out,
+                        positions,
+                        fragments=fragments,
                         name=f"{backend}-{suffix}" if suffix else backend,
                         sx=sx * scale,
                         sy=sy * scale,
@@ -267,6 +287,13 @@ def verify_depiction(
         )
 
 
+def _drawn_bond_types() -> tuple[Chem.BondType, ...]:
+    """RDKit types in drawing order after aromatic bonds have been Kekulized."""
+    from rdkit import Chem
+
+    return Chem.BondType.SINGLE, Chem.BondType.DOUBLE, Chem.BondType.TRIPLE
+
+
 def _reject_unsupported_input(raw: Chem.Mol, name: str) -> None:
     from rdkit import Chem
 
@@ -290,12 +317,7 @@ def _reject_unsupported_input(raw: Chem.Mol, name: str) -> None:
                 f"{name} atom {index} uses non-tetrahedral stereo, which is not "
                 "supported"
             )
-    allowed = (
-        Chem.BondType.SINGLE,
-        Chem.BondType.DOUBLE,
-        Chem.BondType.TRIPLE,
-        Chem.BondType.AROMATIC,
-    )
+    allowed = (*_drawn_bond_types(), Chem.BondType.AROMATIC)
     for bond in raw.GetBonds():
         if bond.HasQuery() or bond.GetBondType() not in allowed:
             raise ValueError(
@@ -304,18 +326,11 @@ def _reject_unsupported_input(raw: Chem.Mol, name: str) -> None:
             )
 
 
-def _reject_cumulene_stereo(smiles: str, name: str) -> None:
+def _reject_cumulene_stereo(smiles: str, written: Chem.Mol, name: str) -> None:
     """Refuse stereo on cumulated double bonds, which RDKit drops silently."""
     from rdkit import Chem
 
-    params = Chem.SmilesParserParams()
-    params.allowCXSMILES = False  # type: ignore[assignment]
-    params.parseName = False  # type: ignore[assignment]
-    params.sanitize = False  # type: ignore[assignment]
-    # Removing hydrogens also clears the marks looked for here.
-    params.removeHs = False  # type: ignore[assignment]
-    written = Chem.MolFromSmiles(smiles, params)
-    double: dict[int, list[int]] = {atom.GetIdx(): [] for atom in written.GetAtoms()}
+    double: list[list[int]] = [[] for _ in range(written.GetNumAtoms())]
     directed: set[int] = set()
     for bond in written.GetBonds():
         a, b = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
@@ -324,21 +339,21 @@ def _reject_cumulene_stereo(smiles: str, name: str) -> None:
             double[b].append(a)
         elif bond.GetBondDir() != Chem.BondDir.NONE:
             directed.update((a, b))
-    for atom in written.GetAtoms():
-        index = atom.GetIdx()
-        if (
-            atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED
-            and atom.GetDegree() == 2
-            and len(double[index]) == 2
-        ):
-            raise ValueError(
-                f"{name} smiles {smiles!r} uses allene stereo, which cannot be "
-                "drawn; remove '@' from the cumulated carbon"
-            )
-        if len(double[index]) != 1 or index not in directed:
+    for index, neighbors in enumerate(double):
+        if len(neighbors) == 2:
+            atom = written.GetAtomWithIdx(index)
+            if (
+                atom.GetChiralTag() != Chem.ChiralType.CHI_UNSPECIFIED
+                and atom.GetDegree() == 2
+            ):
+                raise ValueError(
+                    f"{name} smiles {smiles!r} uses allene stereo, which cannot be "
+                    "drawn; remove '@' from the cumulated carbon"
+                )
+        if len(neighbors) != 1 or index not in directed:
             continue
         # Walk from this end of the cumulated chain to the other.
-        previous, current, count = index, double[index][0], 1
+        previous, current, count = index, neighbors[0], 1
         while len(double[current]) == 2:
             following = next(near for near in double[current] if near != previous)
             previous, current, count = current, following, count + 1
@@ -349,7 +364,9 @@ def _reject_cumulene_stereo(smiles: str, name: str) -> None:
             )
 
 
-def _reject_axial_stereo(smiles: str, molecule: Chem.Mol, name: str) -> None:
+def _reject_axial_stereo(
+    smiles: str, written: Chem.Mol, molecule: Chem.Mol, name: str
+) -> None:
     """Refuse stereo across a ring and its exocyclic double bond.
 
     In ``C/C=C1\\CC[C@H](C)CC1`` the marks depend on each other. The SMILES
@@ -357,12 +374,6 @@ def _reject_axial_stereo(smiles: str, molecule: Chem.Mol, name: str) -> None:
     """
     from rdkit import Chem
 
-    params = Chem.SmilesParserParams()
-    params.allowCXSMILES = False  # type: ignore[assignment]
-    params.parseName = False  # type: ignore[assignment]
-    params.sanitize = False  # type: ignore[assignment]
-    params.removeHs = False  # type: ignore[assignment]
-    written = Chem.MolFromSmiles(smiles, params)
     Chem.SanitizeMol(written)
     Chem.SetBondStereoFromDirections(written)
     centres = sum(
@@ -434,12 +445,13 @@ def _canonical_smiles(molecule: Chem.Mol) -> str:
     return str(Chem.MolToSmiles(reparsed, isomericSmiles=True))
 
 
-def _reference_length(molecule: Chem.Mol, backend: str) -> float:
-    conformer = molecule.GetConformer()
+def _reference_length(
+    molecule: Chem.Mol, positions: Sequence[tuple[float, float]], backend: str
+) -> float:
     lengths = sorted(
         math.dist(
-            _xy(conformer, bond.GetBeginAtomIdx()),
-            _xy(conformer, bond.GetEndAtomIdx()),
+            positions[bond.GetBeginAtomIdx()],
+            positions[bond.GetEndAtomIdx()],
         )
         for bond in molecule.GetBonds()
     )
@@ -459,7 +471,9 @@ def _xy(conformer: Chem.Conformer, index: int) -> tuple[float, float]:
 
 def _depiction(
     laid_out: Chem.Mol,
+    positions: Sequence[tuple[float, float]],
     *,
+    fragments: Sequence[Sequence[int]],
     name: str,
     sx: float,
     sy: float,
@@ -478,27 +492,26 @@ def _depiction(
 
     molecule = Chem.Mol(laid_out)
     conformer = molecule.GetConformer()
-    for index in range(molecule.GetNumAtoms()):
-        x, y = _xy(conformer, index)
+    canvas_positions: list[tuple[float, float]] = []
+    for index, (x, y) in enumerate(positions):
         if quarter_turn:
             x, y = -y, x
-        conformer.SetAtomPosition(index, Point3D(x * sx, y * sy, 0.0))
+        x, y = x * sx, y * sy
+        conformer.SetAtomPosition(index, Point3D(x, y, 0.0))
+        canvas_positions.append((x, -y))
     Chem.Kekulize(molecule, clearAromaticFlags=True)
     Chem.WedgeMolBonds(molecule, conformer)
 
     valences = [0] * molecule.GetNumAtoms()
     bonds: list[DrawnBond] = []
+    orders = {kind: order for order, kind in enumerate(_drawn_bond_types(), start=1)}
     for bond in molecule.GetBonds():
-        order = {
-            Chem.BondType.SINGLE: 1,
-            Chem.BondType.DOUBLE: 2,
-            Chem.BondType.TRIPLE: 3,
-        }[bond.GetBondType()]
+        order = orders[bond.GetBondType()]
         begin, end = bond.GetBeginAtomIdx(), bond.GetEndAtomIdx()
         valences[begin] += order
         valences[end] += order
         direction = bond.GetBondDir()
-        style = {1: "single", 2: "double", 3: "triple"}[order]
+        style = DEFAULT_BOND_STYLE_BY_ORDER[order]
         if order == 1 and direction == Chem.BondDir.BEGINWEDGE:
             style = "wedge"
         elif order == 1 and direction == Chem.BondDir.BEGINDASH:
@@ -507,18 +520,18 @@ def _depiction(
         bonds.append(DrawnBond(a=begin, b=end, order=order, style=style))
     atoms = []
     for atom in molecule.GetAtoms():
-        x, y = _xy(conformer, atom.GetIdx())
-        atoms.append(
-            _drawn_atom(atom, x=x, y=-y, valence=valences[atom.GetIdx()], entry=entry)
-        )
+        index = atom.GetIdx()
+        x, y = canvas_positions[index]
+        atoms.append(_drawn_atom(atom, x=x, y=y, valence=valences[index], entry=entry))
     atoms = _fragments_in_row(
         atoms,
         bonds,
-        Chem.GetMolFrags(molecule),
+        fragments,
         bond_length=bond_length,
     )
-    center_x = (min(atom.x for atom in atoms) + max(atom.x for atom in atoms)) / 2.0
-    center_y = (min(atom.y for atom in atoms) + max(atom.y for atom in atoms)) / 2.0
+    left, top, right, bottom = drawn_atom_bounds(atoms)
+    center_x = (left + right) / 2.0
+    center_y = (top + bottom) / 2.0
     return MoleculeDepiction(
         name=name,
         atoms=tuple(
@@ -545,7 +558,7 @@ def _fragments_in_row(
     spans = _atom_spans(atoms, bonds, bond_length=bond_length)
     placed = list(atoms)
     cursor = 0.0
-    for fragment in sorted(fragments, key=min):
+    for fragment in fragments:
         left = min(spans[index][0] for index in fragment)
         right = max(spans[index][1] for index in fragment)
         ys = [atoms[index].y for index in fragment]
@@ -555,6 +568,15 @@ def _fragments_in_row(
             placed[index] = replace(atom, x=atom.x - left + cursor, y=atom.y - middle)
         cursor += right - left + FRAGMENT_GAP_BOND_LENGTHS * bond_length
     return placed
+
+
+def drawn_atom_bounds(
+    atoms: Sequence[DrawnAtom],
+) -> tuple[float, float, float, float]:
+    """Return the coordinate bounds of a nonempty drawing, excluding labels."""
+    bounds = point_bounds((atom.x, atom.y) for atom in atoms)
+    assert bounds is not None
+    return bounds
 
 
 def drawn_span(
@@ -702,6 +724,12 @@ def _drawn_label(atom: DrawnAtom, index: int) -> tuple[str, int, int | None]:
     return symbol, 0, hydrogens
 
 
+class _StereoEnd(NamedTuple):
+    atom: int
+    substituent: int
+    position: tuple[float, float]
+
+
 def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
     """Check each written cis/trans against the drawn coordinates and set it.
 
@@ -714,24 +742,27 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
 
     conformer = drawn.GetConformer()
 
-    def side(end: int, far: int, substituent: int) -> int:
+    def side(end: _StereoEnd, far: _StereoEnd, limit: float) -> int:
         """Return the substituent's side of end-far, or 0 when it is unclear."""
-        ax, ay = _xy(conformer, end)
-        bx, by = _xy(conformer, far)
-        sides: dict[int, int] = {}
-        for near in drawn.GetAtomWithIdx(end).GetNeighbors():
+        ax, ay = end.position
+        dx, dy = far.position[0] - ax, far.position[1] - ay
+        occupied: set[int] = set()
+        result = 0
+        for near in drawn.GetAtomWithIdx(end.atom).GetNeighbors():
             index = near.GetIdx()
-            if index == far:
+            if index == far.atom:
                 continue
-            x, y = _xy(conformer, index)
-            cross = (bx - ax) * (y - ay) - (by - ay) * (x - ax)
-            limit = _AXIS_SINE * math.dist((ax, ay), (bx, by))
-            if abs(cross) <= limit * math.dist((ax, ay), (x, y)):
+            point = _xy(conformer, index)
+            cross = dx * (point[1] - ay) - dy * (point[0] - ax)
+            if abs(cross) <= limit * math.dist(end.position, point):
                 return 0
-            sides[index] = 1 if cross > 0 else -1
-        if len(set(sides.values())) != len(sides):
-            return 0
-        return sides.get(substituent, 0)
+            direction = 1 if cross > 0 else -1
+            if direction in occupied:
+                return 0
+            occupied.add(direction)
+            if index == end.substituent:
+                result = direction
+        return result
 
     trans = (Chem.BondStereo.STEREOE, Chem.BondStereo.STEREOTRANS)
     for bond in expected.GetBonds():
@@ -742,8 +773,11 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
         if shown is None or shown.GetBondType() != Chem.BondType.DOUBLE:
             continue
         first, second = bond.GetStereoAtoms()
+        start = _StereoEnd(a, first, _xy(conformer, a))
+        finish = _StereoEnd(b, second, _xy(conformer, b))
+        limit = _AXIS_SINE * math.dist(start.position, finish.position)
         # The two ends view the axis from opposite directions.
-        geometry = side(a, b, first) * side(b, a, second)
+        geometry = side(start, finish, limit) * side(finish, start, limit)
         if not geometry:
             raise ValueError(f"double bond {a}-{b} is drawn without clear geometry")
         if (geometry > 0) != (bond.GetStereo() in trans):
@@ -755,6 +789,41 @@ def _read_drawn_double_bond_stereo(expected: Chem.Mol, drawn: Chem.Mol) -> None:
         shown.SetStereo(
             Chem.BondStereo.STEREOTRANS if geometry > 0 else Chem.BondStereo.STEREOCIS
         )
+
+
+def _add_drawn_bonds(molecule: Chem.RWMol, bonds: Sequence[DrawnBond]) -> list[int]:
+    """Validate and add drawn bonds, returning bond-order sums for hydrogen counts."""
+    from rdkit import Chem
+
+    atom_count = molecule.GetNumAtoms()
+    valences = [0] * atom_count
+    bond_types = _drawn_bond_types()
+    for drawn_bond in bonds:
+        a, b = drawn_bond.a, drawn_bond.b
+        if not (0 <= a < atom_count and 0 <= b < atom_count) or a == b:
+            raise ValueError("drawn bond endpoints are outside the molecule")
+        if drawn_bond.order not in (1, 2, 3):
+            raise ValueError(f"drawn bond order {drawn_bond.order} is not 1, 2 or 3")
+        if drawn_bond.style in _STEREO_BOND_STYLES and drawn_bond.order != 1:
+            raise ValueError("drawn wedge or hash bond is not a single bond")
+        if (
+            drawn_bond.style not in _PLAIN_BOND_STYLES
+            and drawn_bond.style not in _STEREO_BOND_STYLES
+        ):
+            raise ValueError(
+                f"drawn bond style {drawn_bond.style!r} has no SMILES form"
+            )
+        if molecule.GetBondBetweenAtoms(a, b) is not None:
+            raise ValueError("drawn structure repeats a bond")
+        bond_type = bond_types[drawn_bond.order - 1]
+        count = molecule.AddBond(a, b, bond_type)
+        if drawn_bond.style == "wedge":
+            molecule.GetBondWithIdx(count - 1).SetBondDir(Chem.BondDir.BEGINWEDGE)
+        elif drawn_bond.style == "hash":
+            molecule.GetBondWithIdx(count - 1).SetBondDir(Chem.BondDir.BEGINDASH)
+        valences[a] += drawn_bond.order
+        valences[b] += drawn_bond.order
+    return valences
 
 
 def _rebuilt_canonical_smiles(
@@ -784,37 +853,7 @@ def _rebuilt_canonical_smiles(
         else:
             atom.SetNumExplicitHs(hydrogens)
         molecule.AddAtom(atom)
-    valences = [0] * len(atoms)
-    for drawn_bond in bonds:
-        a, b = drawn_bond.a, drawn_bond.b
-        if not (0 <= a < len(atoms) and 0 <= b < len(atoms)) or a == b:
-            raise ValueError("drawn bond endpoints are outside the molecule")
-        if drawn_bond.order not in (1, 2, 3):
-            raise ValueError(f"drawn bond order {drawn_bond.order} is not 1, 2 or 3")
-        if drawn_bond.style in _STEREO_BOND_STYLES and drawn_bond.order != 1:
-            raise ValueError("drawn wedge or hash bond is not a single bond")
-        if (
-            drawn_bond.style not in _PLAIN_BOND_STYLES
-            and drawn_bond.style not in _STEREO_BOND_STYLES
-        ):
-            raise ValueError(
-                f"drawn bond style {drawn_bond.style!r} has no SMILES form"
-            )
-        if molecule.GetBondBetweenAtoms(a, b) is not None:
-            raise ValueError("drawn structure repeats a bond")
-        bond_type = (
-            Chem.BondType.SINGLE,
-            Chem.BondType.DOUBLE,
-            Chem.BondType.TRIPLE,
-        )[drawn_bond.order - 1]
-        count = molecule.AddBond(a, b, bond_type)
-        bond = molecule.GetBondWithIdx(count - 1)
-        if drawn_bond.style == "wedge":
-            bond.SetBondDir(Chem.BondDir.BEGINWEDGE)
-        elif drawn_bond.style == "hash":
-            bond.SetBondDir(Chem.BondDir.BEGINDASH)
-        valences[a] += drawn_bond.order
-        valences[b] += drawn_bond.order
+    valences = _add_drawn_bonds(molecule, bonds)
     for index in implied:
         drawn = atoms[index]
         molecule.GetAtomWithIdx(index).SetNumExplicitHs(
@@ -852,6 +891,7 @@ __all__ = [
     "MoleculeDepiction",
     "ParsedSmiles",
     "depiction_candidates",
+    "drawn_atom_bounds",
     "drawn_span",
     "parse_smiles",
     "verify_depiction",

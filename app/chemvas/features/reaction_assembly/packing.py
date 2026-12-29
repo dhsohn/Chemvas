@@ -28,28 +28,23 @@ if TYPE_CHECKING:
 
 @dataclass(frozen=True, slots=True)
 class _BodyGroup:
-    anchor: ET.Element
+    origin: float
+    members: tuple[ET.Element, ...]
     local_bands: tuple[ContourBand, ...]
 
 
-def _placement_index(placements: list[Placement]) -> dict[ET.Element, Placement]:
-    return {placement.element: placement for placement in placements}
-
-
 def _local_bands_for(
-    element: ET.Element,
-    *,
-    half_bond_width: float,
-    arrow_width: float,
+    placement: Placement, *, half_bond_width: float
 ) -> list[ContourBand]:
+    element = placement.element
     if element.tag == "fragment":
         return fragment_contour_bands_in_placement_coords(
             element, half_bond_width=half_bond_width
         )
     if element.tag == "t":
-        return text_contour_bands_in_placement_coords(element)
+        return text_contour_bands_in_placement_coords(placement.size)
     if element.tag == "arrow":
-        return arrow_contour_bands_in_placement_coords(width=arrow_width)
+        return arrow_contour_bands_in_placement_coords(width=placement.size.width)
     raise ValueError(f"unsupported reaction component {element.tag}")
 
 
@@ -59,10 +54,8 @@ def _body_groups(
 ) -> list[_BodyGroup]:
     layout = reaction_layout_context(reaction)
     body = layout.body
-    by_element = _placement_index(placements)
+    by_element = {p.element: p for p in placements}
     half_bond = line_width_half(reaction.root)
-    arrow_placement = by_element[layout.arrow]
-    arrow_width = arrow_placement.size.width
     groups: list[_BodyGroup] = []
     for element in body:
         attached: list[ET.Element] = []
@@ -73,19 +66,17 @@ def _body_groups(
             attached.extend(layout.below_arrow)
         local: list[ContourBand] = []
         anchor_placement = by_element[element]
-        for item in (element, *attached):
+        members = (element, *attached)
+        for item in members:
             item_placement = by_element[item]
             dx = item_placement.x - anchor_placement.x
             dy = item_placement.y
-            for band in _local_bands_for(
-                item,
-                half_bond_width=half_bond,
-                arrow_width=arrow_width,
-            ):
+            for band in _local_bands_for(item_placement, half_bond_width=half_bond):
                 local.append(band.shifted(dx=dx, dy=dy))
         groups.append(
             _BodyGroup(
-                anchor=element,
+                origin=anchor_placement.x,
+                members=members,
                 local_bands=tuple(local),
             )
         )
@@ -99,31 +90,24 @@ def _minimum_origin(
     clearance: float,
 ) -> float:
     required = -math.inf
-    for old in prior_world_bands:
-        for new in local_bands:
+    by_left = sorted(local_bands, key=lambda band: band.left)
+    clearance_squared = clearance**2
+    # Later groups are usually farther right, giving a tighter bound sooner.
+    for old in reversed(prior_world_bands):
+        limit = old.right + clearance
+        for new in by_left:
+            # Even full horizontal clearance cannot move this or later bands farther.
+            if limit - new.left <= required:
+                break
             vertical = max(0.0, new.y_bottom - old.y_top, old.y_bottom - new.y_top)
             if vertical < clearance:
                 required = max(
                     required,
-                    old.right + math.sqrt(clearance**2 - vertical**2) - new.left,
+                    old.right + math.sqrt(clearance_squared - vertical**2) - new.left,
                 )
     if not math.isfinite(required):
         return 0.0
     return required
-
-
-def _world_bands_for_origins(
-    groups: list[_BodyGroup], origins: list[float]
-) -> list[ContourBand]:
-    world: list[ContourBand] = []
-    for group, origin in zip(groups, origins, strict=True):
-        world.extend(band.shifted(dx=origin) for band in group.local_bands)
-    return world
-
-
-def _painted_width_for_origins(groups: list[_BodyGroup], origins: list[float]) -> float:
-    left, right = painted_horizontal_extent(_world_bands_for_origins(groups, origins))
-    return right - left
 
 
 def _minimum_origins(
@@ -144,24 +128,39 @@ def _minimum_origins(
     return origins
 
 
-def packed_body_origins(
+def _packed_body(
     reaction: NormalizedReaction,
     placements: list[Placement],
     *,
     max_width_pt: float,
-) -> tuple[list[float], float]:
+) -> tuple[list[_BodyGroup], list[float], float]:
     if not math.isfinite(max_width_pt) or max_width_pt <= 0:
         raise ValueError("max_width_pt must be a positive finite number")
     # Leave space for the publication renderer's crop and stroke margins.
     ink_budget = max_width_pt - 6.0
     groups = _body_groups(reaction, placements)
-    by_element = _placement_index(placements)
-    default_origins = [by_element[group.anchor].x for group in groups]
-    default_width = _painted_width_for_origins(groups, default_origins)
+    default_origins = [group.origin for group in groups]
+
+    # Horizontal translation preserves each group's local extremes. Empty
+    # groups have no ink and must not extend the row to their anchor.
+    extents = [
+        (index, *painted_horizontal_extent(group.local_bands))
+        for index, group in enumerate(groups)
+        if group.local_bands
+    ]
+
+    def painted_width_at(origins: list[float]) -> float:
+        if not extents:
+            return 0.0
+        left = min(x + origins[i] for i, x, _ in extents)
+        right = max(x + origins[i] for i, _, x in extents)
+        return right - left
+
+    default_width = painted_width_at(default_origins)
     if default_width <= ink_budget + 1e-6:
-        return default_origins, default_width
+        return groups, default_origins, default_width
     minimum_origins = _minimum_origins(groups, default_origins)
-    minimum_width = _painted_width_for_origins(groups, minimum_origins)
+    minimum_width = painted_width_at(minimum_origins)
     if minimum_width > ink_budget + 1e-6:
         raise ValueError(
             f"reaction row needs an estimated {minimum_width + 6:.3f} pt with export margins, exceeding "
@@ -175,7 +174,7 @@ def packed_body_origins(
             default + mid * (minimum - default)
             for default, minimum in zip(default_origins, minimum_origins, strict=True)
         ]
-        if _painted_width_for_origins(groups, trial) <= ink_budget + 1e-6:
+        if painted_width_at(trial) <= ink_budget + 1e-6:
             high = mid
         else:
             low = mid
@@ -183,38 +182,18 @@ def packed_body_origins(
         default + high * (minimum - default)
         for default, minimum in zip(default_origins, minimum_origins, strict=True)
     ]
-    painted_width = _painted_width_for_origins(groups, origins)
-    return origins, painted_width
+    painted_width = painted_width_at(origins)
+    return groups, origins, painted_width
 
 
-def apply_packed_origins(
+def packed_body_origins(
     reaction: NormalizedReaction,
     placements: list[Placement],
     *,
-    origins: list[float],
-) -> list[Placement]:
-    layout = reaction_layout_context(reaction)
-    by_element = _placement_index(placements)
-    shifts = {
-        anchor: x - by_element[anchor].x
-        for anchor, x in zip(layout.body, origins, strict=True)
-    }
-    for condition in layout.above_arrow + layout.below_arrow:
-        shifts[condition] = shifts[layout.arrow]
-    if layout.counterion is not None:
-        shifts[layout.counterion] = shifts[layout.first_reactant]
-    adjusted: list[Placement] = []
-    for placement in placements:
-        dx = shifts[placement.element]
-        adjusted.append(
-            Placement(
-                placement.element,
-                placement.x + dx,
-                placement.y,
-                placement.size,
-            )
-        )
-    return adjusted
+    max_width_pt: float,
+) -> tuple[list[float], float]:
+    _, origins, width = _packed_body(reaction, placements, max_width_pt=max_width_pt)
+    return origins, width
 
 
 def pack_placements(
@@ -223,11 +202,18 @@ def pack_placements(
     *,
     max_width_pt: float,
 ) -> tuple[list[Placement], float]:
-    origins, painted_width = packed_body_origins(
+    groups, origins, width = _packed_body(
         reaction, placements, max_width_pt=max_width_pt
     )
-    packed = apply_packed_origins(reaction, placements, origins=origins)
-    return packed, painted_width
+    shifts = {
+        member: x - group.origin
+        for group, x in zip(groups, origins, strict=True)
+        for member in group.members
+    }
+    adjusted = [
+        Placement(p.element, p.x + shifts[p.element], p.y, p.size) for p in placements
+    ]
+    return adjusted, width
 
 
 __all__ = ("pack_placements", "packed_body_origins")

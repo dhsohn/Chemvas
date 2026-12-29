@@ -7,9 +7,11 @@ from decimal import Decimal
 from typing import TYPE_CHECKING, Any, TypeGuard, cast
 
 if TYPE_CHECKING:
-    from collections.abc import Collection, Mapping
+    from collections.abc import Collection, Mapping, Sequence
 
     from .model import MoleculeModel
+
+AtomPosition = tuple[int | float | Decimal, int | float | Decimal]
 
 POINT_COORDINATE_TOLERANCE = Decimal("0.000001")
 
@@ -35,15 +37,19 @@ def model_bond_pairs(model: MoleculeModel) -> set[tuple[int, int]]:
 
 def ring_atom_ids_form_cycle(
     ring_atom_ids: Collection[int],
-    atom_ids: set[int],
-    bond_pairs: set[tuple[int, int]],
+    atom_ids: Collection[int],
+    bond_pairs: Collection[tuple[int, int]],
 ) -> bool:
     """Public wrapper of the ring-cycle rule used by document validation.
 
     Snapshot code uses this to drop ring fills that no longer describe a real
     bonded cycle, so a stale ring can never make saving fail validation.
     """
-    return _is_atom_id_cycle(list(ring_atom_ids), atom_ids, bond_pairs)
+    try:
+        parsed_ids = [_validated_id(atom_id) for atom_id in ring_atom_ids]
+    except ValueError:
+        return False
+    return _is_atom_id_cycle(parsed_ids, atom_ids, bond_pairs)
 
 
 def _validated_id(value: object) -> int:
@@ -99,31 +105,30 @@ def _is_number(value: object) -> bool:
 
 
 def normalize_json_numbers(value: object) -> object:
+    """Convert decimals, copying each container only on its first changed child."""
     if type(value) is Decimal:
         return float(value)
-    if isinstance(value, list):
-        normalized_list = [normalize_json_numbers(item) for item in value]
-        if all(
-            normalized is original
-            for normalized, original in zip(normalized_list, value, strict=True)
-        ):
+    if isinstance(value, (list, tuple)):
+        items = None
+        for index, original in enumerate(value):
+            normalized = normalize_json_numbers(original)
+            if normalized is not original:
+                if items is None:
+                    items = list(value)
+                items[index] = normalized
+        if items is None:
             return value
-        return normalized_list
-    if isinstance(value, tuple):
-        normalized_tuple = tuple(normalize_json_numbers(item) for item in value)
-        if all(
-            normalized is original
-            for normalized, original in zip(normalized_tuple, value, strict=True)
-        ):
-            return value
-        return normalized_tuple
+        return tuple(items) if isinstance(value, tuple) else items
     if isinstance(value, dict):
-        normalized_dict = {
-            key: normalize_json_numbers(item) for key, item in value.items()
-        }
-        if all(normalized_dict[key] is item for key, item in value.items()):
-            return value
-        return normalized_dict
+        fields = None
+        for key, original in value.items():
+            normalized = normalize_json_numbers(original)
+            if normalized is not original:
+                if fields is None:
+                    fields = dict(value)
+                fields[key] = normalized
+        if fields is not None:
+            return fields
     return value
 
 
@@ -142,19 +147,11 @@ def _is_point_3d(value: object) -> bool:
 
 
 def _is_atom_id_cycle(
-    value: object,
-    atom_ids: set[int],
-    bond_pairs: set[tuple[int, int]],
-    *,
-    clipboard: bool = False,
+    parsed_ids: Sequence[int],
+    atom_ids: Collection[int],
+    bond_pairs: Collection[tuple[int, int]],
 ) -> bool:
-    if not isinstance(value, (list, tuple)):
-        return False
-    try:
-        validate_id = _validated_clipboard_id if clipboard else _validated_id
-        parsed_ids = [validate_id(atom_id) for atom_id in value]
-    except ValueError:
-        return False
+    """Check connectivity after the caller has validated the IDs."""
     if len(parsed_ids) < 3 or len(set(parsed_ids)) != len(parsed_ids):
         return False
     if any(atom_id not in atom_ids for atom_id in parsed_ids):
@@ -166,26 +163,12 @@ def _is_atom_id_cycle(
 
 
 def _ring_points_match_atom_positions(
-    points: object,
-    ring_atom_ids: object,
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
-    *,
-    clipboard: bool = False,
+    points: Sequence[Sequence[int | float | Decimal]],
+    ring_atom_ids: Sequence[int],
+    atom_positions: Mapping[int, AtomPosition],
 ) -> bool:
-    if not isinstance(points, (list, tuple)) or not isinstance(
-        ring_atom_ids, (list, tuple)
-    ):
-        return False
-    validate_id = _validated_clipboard_id if clipboard else _validated_id
-    try:
-        parsed_ids = [validate_id(atom_id) for atom_id in ring_atom_ids]
-    except ValueError:
-        return False
-    if len(points) != len(parsed_ids):
-        return False
-    for point, atom_id in zip(points, parsed_ids, strict=True):
-        if not _is_point(point):
-            return False
+    """Compare already validated points and IDs without parsing them again."""
+    for point, atom_id in zip(points, ring_atom_ids, strict=True):
         expected = atom_positions.get(atom_id)
         if expected is None:
             return False
@@ -197,9 +180,9 @@ def _ring_points_match_atom_positions(
     return True
 
 
-def _coordinate_matches(value: object, expected: int | float | Decimal) -> bool:
-    if not _is_number(value):
-        return False
+def _coordinate_matches(
+    value: int | float | Decimal, expected: int | float | Decimal
+) -> bool:
     return (
         abs(Decimal(str(value)) - Decimal(str(expected))) <= POINT_COORDINATE_TOLERANCE
     )

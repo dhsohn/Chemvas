@@ -12,11 +12,15 @@ from PyQt6.QtWidgets import (
     QGraphicsTextItem,
 )
 
-from chemvas.domain.document import VALID_ARROW_KINDS
+from chemvas.domain.document import VALID_ARROW_KINDS, VALID_MARK_KINDS, arrow_to_state
 from chemvas.domain.document.marks import mark_center_coordinates
 from chemvas.features.annotations import normalized_bracket_kind, sanitize_note_html
 from chemvas.ui.annotations.items import ImageItem, NoteItem, OrbitalItem, RingFillItem
 from chemvas.ui.annotations.marks import MarkItem
+from chemvas.ui.annotations.records import (
+    shape_state_from_record_for,
+    ts_bracket_state_from_record_for,
+)
 from chemvas.ui.annotations.shape_geometry import (
     normalized_shape_kind,
     normalized_stroke_style,
@@ -30,14 +34,6 @@ MarkCenterGetter = Callable[[Any], QPointF]
 
 # The document schema owns the arrow kinds; the scene layer reads the same set.
 ARROW_KINDS = VALID_ARROW_KINDS
-
-
-def _typed_state_dict_for(
-    item, item_type: type, converter: Callable[[Any], dict]
-) -> dict:
-    if isinstance(item, item_type):
-        return converter(item)
-    return {}
 
 
 def bond_state_dict(bond) -> dict:
@@ -100,9 +96,7 @@ def note_state_dict(item: QGraphicsTextItem) -> dict:
 
 def note_state_dict_for(canvas, item) -> dict:
     del canvas
-    if isinstance(item, NoteItem):
-        return item.note_state()
-    return _typed_state_dict_for(item, QGraphicsTextItem, note_state_dict)
+    return note_state_dict(item) if isinstance(item, QGraphicsTextItem) else {}
 
 
 def mark_state_dict(item, *, mark_center_getter: MarkCenterGetter) -> dict:
@@ -111,7 +105,7 @@ def mark_state_dict(item, *, mark_center_getter: MarkCenterGetter) -> dict:
     data = item.data(1) or {}
     center = mark_center_getter(item)
     mark_kind = data.get("kind")
-    if mark_kind not in {"plus", "minus", "circled_plus", "circled_minus", "radical"}:
+    if mark_kind not in VALID_MARK_KINDS:
         mark_kind = "plus"
     return {
         "kind": "mark",
@@ -132,46 +126,26 @@ def mark_state_dict_for(canvas, item) -> dict:
 
     return mark_state_dict(
         item,
-        mark_center_getter=lambda mark_item: (
-            canvas.services.scene_decoration_build_service.mark_center(mark_item)
-        ),
+        mark_center_getter=canvas.services.scene_decoration_build_service.mark_center,
     )
 
 
 def arrow_state_dict_for(canvas, item) -> dict:
-    from chemvas.domain.document import arrow_to_state
-
-    return _typed_state_dict_for(
-        item,
-        QGraphicsPathItem,
-        lambda arrow: arrow_to_state(canvas.render_context.arrows.record(arrow)),
-    )
+    if not isinstance(item, QGraphicsPathItem):
+        return {}
+    return arrow_to_state(canvas.render_context.arrows.record(item))
 
 
 def ts_bracket_state_dict_for(canvas, item) -> dict:
-    # The record says what the bracket is; the item is not asked.
-    from chemvas.ui.annotations.records import (
-        ts_bracket_state_from_record_for,
-    )
-
-    return _typed_state_dict_for(
-        item,
-        QGraphicsPathItem,
-        lambda ts_bracket_item: ts_bracket_state_from_record_for(
-            canvas, ts_bracket_item
-        ),
-    )
+    if not isinstance(item, QGraphicsPathItem):
+        return {}
+    return ts_bracket_state_from_record_for(canvas, item)
 
 
 def shape_state_dict_for(canvas, item) -> dict:
-    # The record says what the shape is; the item is not asked.
-    from chemvas.ui.annotations.records import shape_state_from_record_for
-
-    return _typed_state_dict_for(
-        item,
-        QGraphicsPathItem,
-        lambda shape_item: shape_state_from_record_for(canvas, shape_item),
-    )
+    if not isinstance(item, QGraphicsPathItem):
+        return {}
+    return shape_state_from_record_for(canvas, item)
 
 
 def orbital_state_dict(item: OrbitalItem) -> dict:
@@ -180,24 +154,23 @@ def orbital_state_dict(item: OrbitalItem) -> dict:
 
 def orbital_state_dict_for(canvas, item) -> dict:
     del canvas
-    return _typed_state_dict_for(item, OrbitalItem, orbital_state_dict)
+    return orbital_state_dict(item) if isinstance(item, OrbitalItem) else {}
 
 
 def scene_item_state(item, *, mark_center_getter: MarkCenterGetter) -> dict:
-    if item is None:
-        return {}
-    data_method = getattr(item, "data", None)
-    if not callable(data_method):
-        return {}
-    kind = item.data(0)
+    kind = _item_kind(item)
+    if kind == "mark":
+        return mark_state_dict(item, mark_center_getter=mark_center_getter)
+    return _local_item_state(item, kind)
+
+
+def _local_item_state(item, kind: object) -> dict:
     if kind == "image" and isinstance(item, ImageItem):
         return item.image_state()
     if kind == "ring" and isinstance(item, RingFillItem):
         return ring_state_dict(item)
     if kind == "note" and isinstance(item, QGraphicsTextItem):
         return note_state_dict(item)
-    if kind == "mark":
-        return mark_state_dict(item, mark_center_getter=mark_center_getter)
     if kind == "orbital" and isinstance(item, OrbitalItem):
         return orbital_state_dict(item)
     return {}
@@ -209,22 +182,16 @@ def _item_kind(item) -> object:
 
 
 def scene_item_state_for(canvas, item) -> dict:
-    if item is not None:
-        if _item_kind(item) in ARROW_KINDS and isinstance(item, QGraphicsPathItem):
-            return arrow_state_dict_for(canvas, item)
-        if _item_kind(item) == "shape" and isinstance(item, QGraphicsPathItem):
-            return shape_state_dict_for(canvas, item)
-        if _item_kind(item) == "ts_bracket" and isinstance(item, QGraphicsPathItem):
-            return ts_bracket_state_dict_for(canvas, item)
-        state = scene_item_state(
-            item,
-            mark_center_getter=lambda mark_item: (
-                canvas.services.scene_decoration_build_service.mark_center(mark_item)
-            ),
-        )
-        if state:
-            return state
-    return {}
+    kind = _item_kind(item)
+    if kind in ARROW_KINDS:
+        return arrow_state_dict_for(canvas, item)
+    if kind == "shape":
+        return shape_state_dict_for(canvas, item)
+    if kind == "ts_bracket":
+        return ts_bracket_state_dict_for(canvas, item)
+    if kind == "mark":
+        return mark_state_dict_for(canvas, item)
+    return _local_item_state(item, kind)
 
 
 MarkCenterSetter = Callable[[Any, QPointF], None]

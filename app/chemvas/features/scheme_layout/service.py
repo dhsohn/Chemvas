@@ -10,7 +10,6 @@ from typing import Literal, cast, override
 from chemvas.domain.document import (
     CANVAS_FILE_VERSION,
     build_document_payload,
-    deserialize_model_state,
     is_document_number,
     is_hex_color,
 )
@@ -92,7 +91,11 @@ def validate_layout_request(
             "adjust this document manually. No perspective or source data was removed."
         )
     build_document_payload(dict(state), CANVAS_FILE_VERSION)
-    model = deserialize_model_state(cast("Mapping[str, object]", state["model"]))
+    # The document check above validates compact bonds and decimal IDs.
+    # Keep endpoint order for diagnostics without rebuilding the editable model.
+    model = cast("Mapping[str, object]", state["model"])
+    atom_ids = {int(key) for key in cast("Mapping[str | int, object]", model["atoms"])}
+    bonds = cast("list[Mapping[str, str | int]]", model["bonds"])
     rows: list[LayoutRow] = []
     atom_owners: dict[int, int] = {}
     item_owners: set[tuple[str, int]] = set()
@@ -119,7 +122,7 @@ def validate_layout_request(
                 )
             block = _block(raw_block, f"{name} block {block_index}", state, mode)
             for atom_id in block.atoms:
-                if atom_id not in model.atoms:
+                if atom_id not in atom_ids:
                     raise ValueError(f"unknown atom reference {atom_id}")
                 if atom_id in atom_owners:
                     raise ValueError(f"duplicate atom reference {atom_id}")
@@ -143,22 +146,25 @@ def validate_layout_request(
         rows.append(
             LayoutRow(tuple(blocks), tuple(connectors), references, column_group)
         )
+    # Block ownership is checked first, so part indices are local to a block.
     part_owners = {
-        atom: (row_index, block_index, part_index)
-        for row_index, row in enumerate(rows)
-        for block_index, block in enumerate(row.blocks)
-        for part_index, part in enumerate(block.parts or (block.atoms,))
+        atom: part_index
+        for row in rows
+        for block in row.blocks
+        if len(block.parts) > 1
+        for part_index, part in enumerate(block.parts)
         for atom in part
     }
-    for bond in model.bonds:
-        if bond is not None and atom_owners.get(bond.a) != atom_owners.get(bond.b):
+    for bond in bonds:
+        a, b = int(bond["a"]), int(bond["b"])
+        if atom_owners.get(a) != atom_owners.get(b):
             raise ValueError(
-                f"blocks must contain whole connected structures; bond {bond.a}–{bond.b} "
+                f"blocks must contain whole connected structures; bond {a}–{b} "
                 "would cross a block boundary"
             )
-        if bond is not None and part_owners.get(bond.a) != part_owners.get(bond.b):
+        if part_owners and part_owners.get(a) != part_owners.get(b):
             raise ValueError(
-                f"parts must not cut bonds; bond {bond.a}–{bond.b} crosses a part boundary"
+                f"parts must not cut bonds; bond {a}–{b} crosses a part boundary"
             )
     caption_alignment, arrow_color = _arrangement_style(root, rows)
     result = LayoutRequest(
@@ -179,7 +185,7 @@ def validate_layout_request(
         caption_alignment=caption_alignment,
         arrow_color=arrow_color,
     )
-    merged_layout_groups(state, result)
+    _preserved_groups(state, result)
     return result
 
 
@@ -395,7 +401,9 @@ def wrap_layout_row(
             f"block 0 requires width {block_widths[0]:.6g}, exceeding max_row_width "
             f"{max_row_width:.6g}; increase the width or edit the source layout"
         )
-    # Check every indivisible unit before returning any layout plan.
+    slices: list[tuple[int, int]] = []
+    start = 0
+    width = block_widths[0]
     for index in range(1, len(block_widths)):
         incoming = arrow_widths[index - 1] + gap if arrow_widths else 0.0
         required = incoming + block_widths[index]
@@ -409,12 +417,6 @@ def wrap_layout_row(
                 f"{subject} require width {required:.6g}, exceeding max_row_width "
                 f"{max_row_width:.6g}; increase the width or edit the source layout"
             )
-    slices: list[tuple[int, int]] = []
-    start = 0
-    width = block_widths[0]
-    for index in range(1, len(block_widths)):
-        incoming = arrow_widths[index - 1] + gap if arrow_widths else 0.0
-        required = incoming + block_widths[index]
         if width + gap + required <= max_row_width:
             width += gap + required
         else:
@@ -422,6 +424,54 @@ def wrap_layout_row(
             start, width = index, required
     slices.append((start, len(block_widths)))
     return tuple(slices)
+
+
+def _preserved_groups(
+    state: Mapping[str, object], request: LayoutRequest
+) -> list[dict[str, object]]:
+    """Validate group boundaries and identify source records to keep without copying."""
+    existing = cast("list[dict[str, object]]", state.get("groups", []))
+    if not existing:
+        return []
+    blocks = [block for row in request.rows for block in row.blocks]
+    # Validated blocks are disjoint. An unassigned member has owner None.
+    block_by_member = {
+        member: index
+        for index, block in enumerate(blocks)
+        for member in _block_members(block)
+    }
+    moved_connectors = {
+        reference for row in request.rows for reference in row.connectors
+    }
+    groups: list[dict[str, object]] = []
+    for raw_group in existing:
+        members = {
+            ("atoms", atom_id) for atom_id in cast("list[int]", raw_group["atoms"])
+        } | {
+            (kind, index)
+            for kind, index in cast("list[tuple[str, int]]", raw_group["items"])
+        }
+        owners = {block_by_member.get(member) for member in members}
+        if len(owners) > 1:
+            raise ValueError(
+                "layout would split an existing group; include every group member "
+                "in one block or leave the group untouched"
+            )
+        if owners and None not in owners:
+            continue
+        connectors = members & moved_connectors
+        if connectors and len(members) != 1:
+            subject = (
+                "arrow"
+                if any(kind == "arrows" for kind, _ in connectors)
+                else "plus connector"
+            )
+            raise ValueError(
+                f"a row {subject} belongs to a mixed group; leave that group untouched "
+                "or ungroup it explicitly in the GUI first"
+            )
+        groups.append(raw_group)
+    return existing if request.mode == "align-y" else groups
 
 
 def merged_layout_groups(
@@ -432,47 +482,17 @@ def merged_layout_groups(
     Blocks replace only wholly contained groups. Row connectors remain separate and
     may retain an existing sole-member group. The source state is never mutated.
     """
-    blocks = [block for row in request.rows for block in row.blocks]
-    block_members = [_block_members(block) for block in blocks]
-    moved_connectors = {
-        reference for row in request.rows for reference in row.connectors
-    }
-    groups: list[dict[str, object]] = []
-    for raw_group in cast("list[dict[str, object]]", state.get("groups", [])):
-        members = {
-            ("atoms", atom_id) for atom_id in cast("list[int]", raw_group["atoms"])
-        } | {
-            (kind, index)
-            for kind, index in cast("list[tuple[str, int]]", raw_group["items"])
-        }
-        overlapping = [target for target in block_members if members & target]
-        if overlapping:
-            if len(overlapping) != 1 or not members <= overlapping[0]:
-                raise ValueError(
-                    "layout would split an existing group; include every group member "
-                    "in one block or leave the group untouched"
-                )
-            continue
-        if members & moved_connectors and len(members) != 1:
-            subject = (
-                "arrow"
-                if any(kind == "arrows" for kind, _ in members & moved_connectors)
-                else "plus connector"
-            )
-            raise ValueError(
-                f"a row {subject} belongs to a mixed group; leave that group untouched "
-                "or ungroup it explicitly in the GUI first"
-            )
-        groups.append(deepcopy(raw_group))
+    groups = deepcopy(_preserved_groups(state, request))
+    if request.mode == "align-y":
+        return groups
     groups.extend(
         {
             "atoms": list(block.atoms),
             "items": [list(reference) for reference in _block_item_refs(block)],
         }
-        for block in blocks
+        for row in request.rows
+        for block in row.blocks
     )
-    if request.mode == "align-y":
-        return deepcopy(cast("list[dict[str, object]]", state.get("groups", [])))
     return groups
 
 
@@ -517,17 +537,19 @@ def _parts(
         return ()
     if mode != "align-y":
         raise ValueError("parts requires align-y mode")
+    block_atoms = set(atoms)
     parts: list[tuple[int, ...]] = []
     seen: set[int] = set()
     for part in _array(raw["parts"], f"{name} parts", len(atoms), nonempty=True):
         ids = _indices(part, f"{name} part atoms", nonempty=True)
-        if len(ids) != len(set(ids)) or seen.intersection(ids):
+        part_atoms = set(ids)
+        if len(ids) != len(part_atoms) or not seen.isdisjoint(part_atoms):
             raise ValueError(f"{name} parts contain duplicate atom references")
-        if not set(ids).issubset(atoms):
+        if not part_atoms <= block_atoms:
             raise ValueError(f"{name} part atoms must belong to that block")
         seen.update(ids)
         parts.append(ids)
-    if seen != set(atoms):
+    if seen != block_atoms:
         raise ValueError(f"{name} parts must include every block atom exactly once")
     return tuple(parts)
 

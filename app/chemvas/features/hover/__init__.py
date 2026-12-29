@@ -53,21 +53,19 @@ def plan_structure_hover_update(
     atom_preview_key: str | None = None,
     bond_preview_key: str | None = None,
 ) -> HoverUpdatePlan:
-    if not has_atoms:
+    if (
+        not has_atoms
+        or preferred_hit is None
+        or preferred_hit.kind not in ("atom", "bond")
+        or not isinstance(preferred_hit.id, int)
+    ):
         if free_preview_key is None:
             return HoverUpdatePlan(action="clear")
         if free_preview_key == current_preview_key:
             return HoverUpdatePlan(action="noop")
         return HoverUpdatePlan(action="free_bond_preview", preview_key=free_preview_key)
 
-    if preferred_hit is None:
-        if free_preview_key is None:
-            return HoverUpdatePlan(action="clear")
-        if free_preview_key == current_preview_key:
-            return HoverUpdatePlan(action="noop")
-        return HoverUpdatePlan(action="free_bond_preview", preview_key=free_preview_key)
-
-    if preferred_hit.kind == "atom" and isinstance(preferred_hit.id, int):
+    if preferred_hit.kind == "atom":
         if atom_preview_signature is not None and atom_preview_key is None:
             return HoverUpdatePlan(action="clear")
         if (
@@ -80,13 +78,6 @@ def plan_structure_hover_update(
             hover_atom_id=preferred_hit.id,
             preview_key=atom_preview_key,
         )
-
-    if preferred_hit.kind != "bond" or not isinstance(preferred_hit.id, int):
-        if free_preview_key is None:
-            return HoverUpdatePlan(action="clear")
-        if free_preview_key == current_preview_key:
-            return HoverUpdatePlan(action="noop")
-        return HoverUpdatePlan(action="free_bond_preview", preview_key=free_preview_key)
 
     if (
         preferred_hit.id == current_hover_bond_id

@@ -130,3 +130,31 @@ def test_graphics_cleanup_tolerates_wrappers_deleted_by_qt_scene_clear(make_cont
     context.atom_labels.remove_carbon_dot(0)
     assert 0 not in context.state.atom_graphics_state.atom_dots
     assert detach_graphics_item(context.scene, old_bond_item) is False
+
+
+@pytest.mark.parametrize("kind", ["plus", "circled_plus", "radical"])
+def test_mark_search_measures_owner_only_when_needed_and_per_search(
+    make_context, monkeypatch, kind
+):
+    context = make_context(MoleculeModel(atoms={0: Atom("NH2", 0, 0)}))
+    render_molecule(context)
+    geometry = context.geometry
+    label = context.state.atom_graphics_state.atom_items[0]
+    measure = label.export_scene_glyph_path
+    calls = 0
+
+    def measured_path():
+        nonlocal calls
+        calls += 1
+        return measure()
+
+    monkeypatch.setattr(label, "export_scene_glyph_path", measured_path)
+    preferred = QPointF(35, 35)
+    assert geometry.free_mark_offset(0, preferred, kind=kind) == preferred
+    assert calls == 0
+
+    # Force all eight compass directions to be tried on each search.
+    context.scene.addRect(-100, -100, 200, 200).setData(0, "bond")
+    for attempt in (1, 2):
+        assert geometry.free_mark_offset(0, preferred, kind=kind) == preferred
+        assert calls == attempt

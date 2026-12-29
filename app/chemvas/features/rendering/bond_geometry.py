@@ -48,6 +48,10 @@ def meeting_cotangent(cosine: float) -> float:
     return max(cosine / sine, -_FURTHEST_MEETING * sine)
 
 
+def _bisector_cotangent(cosine: float) -> float:
+    return math.sqrt((1.0 + cosine) / (1.0 - cosine))
+
+
 def endpoint_cotangent(
     axis: Point2D,
     normal: Point2D,
@@ -60,11 +64,25 @@ def endpoint_cotangent(
     A stroke beside a full-length one stops at the bisector (the half-angle
     cotangent); one of a centered pair ends on the neighbor itself.
     """
-    dx, dy = axis
-    nx, ny = normal
-    length = math.hypot(dx, dy)
+    if not vectors:
+        return None
+    length = math.hypot(*axis)
     if length <= 1e-9:
         return None
+    return _endpoint_cotangent(axis, length, normal, vectors, meeting=meeting)
+
+
+def _endpoint_cotangent(
+    axis: Point2D,
+    length: float,
+    normal: Point2D,
+    vectors: tuple[Point2D, ...],
+    *,
+    meeting: bool,
+) -> float | None:
+    """Evaluate one endpoint with a known nondegenerate axis length."""
+    dx, dy = axis
+    nx, ny = normal
     # Both cotangents grow with the cosine, so the neighbor nearest the bond
     # decides. Choosing it first keeps the near-straight fallback of another
     # neighbor from overriding it.
@@ -80,7 +98,46 @@ def endpoint_cotangent(
         return None
     if meeting:
         return meeting_cotangent(nearest)
-    return math.sqrt((1.0 + nearest) / (1.0 - nearest))
+    return _bisector_cotangent(nearest)
+
+
+def miter_cotangent(
+    axis: Point2D, normal: Point2D, vectors: tuple[Point2D, ...]
+) -> float:
+    """Outer-perimeter miter cotangent at one stroke endpoint.
+
+    Multi-bond junctions with neighbors on both sides of the stroke have no
+    exposed reflex outer corner and end flat so acute pairs cannot shoot a
+    spike past the vertex. When all neighbors lie on one side, the outer
+    edge meets the furthest perimeter neighbor (smallest cotangent). A
+    centered double bond leaves the vertex to its neighbors, so it is not one.
+    """
+    vx, vy = axis
+    nx, ny = normal
+    length = math.hypot(vx, vy)
+    if length <= 1e-9:
+        return 0.0
+    furthest: float | None = None
+    sign = 0.0
+    for ux, uy in vectors:
+        dist = math.hypot(ux, uy)
+        if dist <= 1e-9:
+            continue
+        side = ux * nx + uy * ny
+        cosine = max(-1.0, min(1.0, (vx * ux + vy * uy) / (length * dist)))
+        if abs(side) <= 1e-9 * dist:
+            if cosine < 0.0:
+                return 0.0
+            continue
+        if cosine >= 1.0 - 1e-9:
+            continue
+        current = 1.0 if side > 0.0 else -1.0
+        if furthest is not None and current != sign:
+            return 0.0
+        sign = current
+        if furthest is None or cosine < furthest:
+            furthest = cosine
+    return sign * _bisector_cotangent(furthest) if furthest is not None else 0.0
 
 
 def inset_segment(
@@ -96,14 +153,17 @@ def inset_segment(
 
     It stops at their bisectors, or runs on to the bonds when ``meeting``.
     """
-    x1, y1, x2, y2 = offset_segment(segment, *normal, offset)
+    shifted = offset_segment(segment, *normal, offset)
+    if abs(offset) <= 1e-9 or not (begin or end):
+        return shifted
+    x1, y1, x2, y2 = shifted
     dx, dy = segment[2] - segment[0], segment[3] - segment[1]
     length = math.hypot(dx, dy)
-    if abs(offset) <= 1e-9 or length <= 1e-9:
-        return x1, y1, x2, y2
+    if length <= 1e-9:
+        return shifted
     side = normal if offset > 0 else (-normal[0], -normal[1])
-    left = endpoint_cotangent((dx, dy), side, begin, meeting=meeting) or 0.0
-    right = endpoint_cotangent((-dx, -dy), side, end, meeting=meeting) or 0.0
+    left = _endpoint_cotangent((dx, dy), length, side, begin, meeting=meeting) or 0.0
+    right = _endpoint_cotangent((-dx, -dy), length, side, end, meeting=meeting) or 0.0
     start = min(0.45, abs(offset) * left / length)
     stop = min(0.45, abs(offset) * right / length)
     return x1 + dx * start, y1 + dy * start, x2 - dx * stop, y2 - dy * stop

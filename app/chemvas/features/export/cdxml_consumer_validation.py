@@ -109,14 +109,17 @@ def _validate_objects(source: _Scene, measured: _Scene, *, layout: bool) -> None
         validate_order(source, measured, matched_arrows)
 
 
-def validate_consumer_paint_colors(producer: ET.Element, native: ET.Element) -> None:
+def validate_consumer_paint_colors(
+    producer: ET.Element | _Scene, native: ET.Element | _Scene
+) -> None:
     """Verify corresponding logical paint colors without accepting other fidelity.
 
     Native line aliases retain the existing strict arrow checks. Text content,
     object inventory and ownership are required so palette recovery cannot hide
     an intentional recoloring or assign a producer color to a different object.
     """
-    source, measured = _Scene(producer), _Scene(native)
+    source = producer if isinstance(producer, _Scene) else _Scene(producer)
+    measured = native if isinstance(native, _Scene) else _Scene(native)
 
     _validate_objects(source, measured, layout=False)
     validate_text_colors(source, measured)
@@ -129,6 +132,17 @@ def validate_consumer_objects(
     sizes: Sizes | None = None,
 ) -> None:
     """Reject changed graph, object geometry and every text, including no-ID labels."""
+    validated_consumer_scene(source, measured, font_map, sizes)
+
+
+def validated_consumer_scene(
+    source: ET.Element,
+    measured: ET.Element,
+    font_map: dict[str, str],
+    sizes: Sizes | None = None,
+) -> _Scene:
+    """Keep the read-only measured scene available for subsequent clearance checks."""
     a, b = _Scene(source), _Scene(measured)
     _validate_objects(a, b, layout=True)
     _validate_all_text(a, b, font_map, sizes)
+    return b

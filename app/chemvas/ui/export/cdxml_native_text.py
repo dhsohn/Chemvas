@@ -9,7 +9,7 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtGui import QFont, QTextCharFormat, QTextDocument
 
 from chemvas.features.cdxml_label_presentation import ensure_font_id
-from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_native_palette import NativeColorPalette
 
 if TYPE_CHECKING:
     from collections.abc import Mapping
@@ -30,6 +30,7 @@ def write_native_caption(
     toolkit's generic default instead of the font the caption shows.
     """
     defaults = text_defaults or {}
+    palette = NativeColorPalette(root)
     document = QTextDocument()
     document.setDefaultFont(_default_font(document.defaultFont(), text_defaults))
     document.setHtml(state.get("html", ""))
@@ -61,8 +62,7 @@ def write_native_caption(
             font=ensure_font_id(root, font.family()),
             size=f"{size:.12g}",
             face=str(face),
-            color=allocate_native_color_index(
-                root,
+            color=palette.index(
                 fmt.foreground().color().name()
                 if fmt.foreground().style() != Qt.BrushStyle.NoBrush
                 else defaults.get("text_color", "#000000"),

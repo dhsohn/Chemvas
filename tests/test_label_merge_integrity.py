@@ -193,6 +193,25 @@ def _ring_ids(canvas) -> tuple[list[tuple[int, ...]], list[tuple[int, ...]]]:
     return model_ids, scene_ids
 
 
+def test_merge_outside_ring_keeps_fill_through_undo_and_redo(canvas):
+    _ring(canvas)
+    atoms = canvas.services.canvas_atom_mutation_service
+    survivor = atoms.add_atom("C", 400, 400)
+    removed = atoms.add_atom("O", 400.1, 400)
+    before = _snapshot(canvas)
+    fills = _ring_ids(canvas)
+    canvas.services.atom_label_service.add_or_update_atom_label(survivor, "N")
+    assert removed not in canvas.model.atoms
+    assert _ring_ids(canvas) == fills
+    after = _snapshot(canvas)
+    history = canvas.services.history_service
+    history.undo()
+    assert _snapshot(canvas) == before
+    history.redo()
+    assert _snapshot(canvas) == after
+    assert _ring_ids(canvas) == fills
+
+
 def test_ring_merge_remaps_fill_and_round_trips_group_history(canvas):
     ids, fill = _ring(canvas)
     extra = canvas.services.canvas_atom_mutation_service.add_atom("C", 40.1, 0)

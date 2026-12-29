@@ -27,8 +27,8 @@ from chemvas.domain.document.graph import (
     UNEVEN_LONG_RATIO,
     UNEVEN_MIN_BONDS,
     UNEVEN_SHORT_RATIO,
+    bond_has_zero_length,
     uneven_bond_lengths,
-    zero_length_bonds,
 )
 from chemvas.features.rendering import overvalent_atom_ids
 from chemvas.ui.annotations.arrows import ARROW_LABEL_ROLE
@@ -40,12 +40,14 @@ from chemvas.ui.export.layout_spatial import (
     MAX_LAYOUT_WORK_UNITS,
     MAX_TOTAL_PATH_ELEMENTS,
     layout_limit,
-    overlapping_bounds,
+    overlapping_validated_bounds,
     validate_path,
 )
 from chemvas.ui.scene.scene_item_access import item_is_unavailable_for_scene_operation
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from chemvas.domain.document import MoleculeModel
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
@@ -93,23 +95,38 @@ def check_scene_layout(
     warnings.extend(_graph_warnings(model, paths))
     warnings.extend(_obscured_bond_warnings(context, paths))
     warnings.extend(_drawing_warnings(context))
+    warnings.extend(_collision_warnings(entries, model))
+    return _layout_report(warnings, sheet_only=False)
+
+
+@dataclass
+class _CollisionEntry:
+    ref: dict[str, object]
+    path: QPainterPath
+    element_count: int
+    bounds: QRectF
+
+
+def _collision_warnings(
+    entries: list[_CollisionEntry], model: MoleculeModel
+) -> Iterator[dict[str, object]]:
+    """Validate the full candidate budget before intersecting painted paths."""
     candidates = []
     elements = 0
     complexity = 0
-    for left, right in overlapping_bounds([entry.path for entry in entries]):
+    for left, right in overlapping_validated_bounds(
+        [entry.bounds for entry in entries]
+    ):
         rule = _collision_rule(entries[left], entries[right], model)
         if rule is None:
             continue
         candidates.append((left, right, rule))
         if len(candidates) > MAX_LAYOUT_WORK_UNITS:
             raise layout_limit(f"layout work limit of {MAX_LAYOUT_WORK_UNITS}")
-        elements += (
-            entries[left].path.elementCount() + entries[right].path.elementCount()
-        )
-        complexity += (
-            entries[left].path.elementCount() * entries[right].path.elementCount()
-        )
-    # Complete broad-phase validation before allocating intersections or warnings.
+        left_count = entries[left].element_count
+        right_count = entries[right].element_count
+        elements += left_count + right_count
+        complexity += left_count * right_count
     if elements > MAX_INTERSECTION_ELEMENTS:
         raise layout_limit(
             f"layout intersection limit of {MAX_INTERSECTION_ELEMENTS} path elements"
@@ -119,16 +136,9 @@ def check_scene_layout(
             f"layout intersection-complexity limit of {MAX_INTERSECTION_COMPLEXITY}"
         )
     for left, right, (code, refs, message) in candidates:
-        overlap = entries[left].path.intersected(entries[right].path)
-        if _positive_path(overlap):
-            warnings.append(_warning(code, refs, overlap.boundingRect(), message))
-    return _layout_report(warnings, sheet_only=False)
-
-
-@dataclass
-class _CollisionEntry:
-    ref: dict[str, object]
-    path: QPainterPath
+        bounds = entries[left].path.intersected(entries[right].path).boundingRect()
+        if bounds.width() > _GEOMETRY_EPSILON and bounds.height() > _GEOMETRY_EPSILON:
+            yield _warning(code, refs, bounds, message)
 
 
 def _collision_entries(
@@ -139,14 +149,14 @@ def _collision_entries(
 
     def add(ref: dict[str, object], path: QPainterPath) -> None:
         nonlocal total_elements
-        validate_path(path)
-        total_elements += path.elementCount()
+        count, bounds = validate_path(path)
+        total_elements += count
         if total_elements > MAX_TOTAL_PATH_ELEMENTS:
             raise layout_limit(
                 f"layout total-path limit of {MAX_TOTAL_PATH_ELEMENTS} elements"
             )
         if not path.isEmpty():
-            entries.append(_CollisionEntry(ref, path))
+            entries.append(_CollisionEntry(ref, path, count, bounds))
 
     for atom_id, item in sorted(context.state.atom_graphics_state.atom_items.items()):
         if item.isVisible() and item.effectiveOpacity() > 0.0:
@@ -239,7 +249,6 @@ def _graph_warnings(
             )
 
     painted = {(ids[0], ids[1]) for ids, _ in paths}
-    collapsed = zero_length_bonds(model)
     adjacent: dict[int, list[tuple[int, bool]]] = {}
     for bond in model.bonds:
         if bond is None:
@@ -248,7 +257,7 @@ def _graph_warnings(
         simple = bond.order == 1 and bond.style == "single"
         adjacent.setdefault(a, []).append((b, simple))
         adjacent.setdefault(b, []).append((a, simple))
-        if (a, b) in collapsed:
+        if bond_has_zero_length(model, a, b):
             code, message = (
                 "zero-length-bond",
                 "Bond endpoints have identical coordinates.",
@@ -299,12 +308,16 @@ def _obscured_bond_warnings(
     remaining ink along the axis shows what each label hides, whatever text
     it contains. Bonds without ink are left to ``invisible-bond``.
     """
+    if not paths:
+        return []
     model = context.model
     labelled = {
         atom_id
         for atom_id, item in context.state.atom_graphics_state.atom_items.items()
         if item.isVisible() and item.effectiveOpacity() > 0.0
     }
+    if not labelled:
+        return []
     shown = context.state.display_atom_positions
     dotted = {
         bond_pair_key(bond.a, bond.b)
@@ -328,13 +341,14 @@ def _obscured_bond_warnings(
         first = min(max(extent.left(), 0.0), length)
         last = max(min(extent.right(), length), first)
         visible = (last - first) / length
-        hidden = {a: first / length, b: (length - last) / length}
+        if visible >= _OBSCURED_VISIBLE_FRACTION:
+            continue
         culprits = [
             atom_id
-            for atom_id in (a, b)
-            if atom_id in labelled and hidden[atom_id] >= _OBSCURED_LABEL_SHARE
+            for atom_id, hidden in ((a, first), (b, length - last))
+            if atom_id in labelled and hidden / length >= _OBSCURED_LABEL_SHARE
         ]
-        if visible >= _OBSCURED_VISIBLE_FRACTION or not culprits:
+        if not culprits:
             continue
         warnings.append(
             _warning(
@@ -410,23 +424,24 @@ def _collision_rule(
     if a == b == "bond":
         left_ids = cast("list[int]", left.ref["atom_ids"])
         right_ids = cast("list[int]", right.ref["atom_ids"])
-        if set(left_ids).isdisjoint(right_ids):
-            return (
-                "bond-bond-overlap",
-                refs if left_ids < right_ids else refs[::-1],
-                "Molecular bonds overlap without a shared atom.",
-            )
-        shared = set(left_ids).intersection(right_ids)
-        if len(shared) == 1:
-            center = shared.pop()
-            first = left_ids[0] if left_ids[1] == center else left_ids[1]
+        start, end = left_ids
+        shares_start = start in right_ids
+        shares_end = end in right_ids
+        if shares_start and shares_end:
+            return None
+        if shares_start or shares_end:
+            center, first = (start, end) if shares_start else (end, start)
             second = right_ids[0] if right_ids[1] == center else right_ids[1]
-            if _direction(model, center, first, second) == 1:
-                return (
-                    "bond-bond-overlap",
-                    refs if left_ids < right_ids else refs[::-1],
-                    "Bonds overlap along the same ray from their shared atom.",
-                )
+            if _direction(model, center, first, second) != 1:
+                return None
+            message = "Bonds overlap along the same ray from their shared atom."
+        else:
+            message = "Molecular bonds overlap without a shared atom."
+        return (
+            "bond-bond-overlap",
+            refs if left_ids < right_ids else refs[::-1],
+            message,
+        )
     if a == "atom" and b == "mark":
         return (
             "charge-atom-overlap",
@@ -764,11 +779,6 @@ def _stroke_path(path: QPainterPath, pen: Any) -> QPainterPath:
     painted = stroker.createStroke(path)
     validate_path(painted)
     return painted
-
-
-def _positive_path(path: QPainterPath) -> bool:
-    bounds = path.boundingRect()
-    return bounds.width() > _GEOMETRY_EPSILON and bounds.height() > _GEOMETRY_EPSILON
 
 
 def _warning(

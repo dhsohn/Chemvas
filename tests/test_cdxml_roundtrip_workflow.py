@@ -311,3 +311,43 @@ def test_cli_pairs_curve_paint_before_palette_recovery(tmp_path, change):
         assert result.returncode == 2, result.stderr
         assert "paired_logical_paint_colors_match_producer" not in result.stdout
         assert not output.exists()
+
+
+def test_different_run_boundaries_count_overlapping_character_ranges():
+    source = document().replace(
+        b">Caption", b'>Ca</s><s font="0" size="16" color="4">ption'
+    )
+    target = document(native=True).replace(
+        b">Caption", b'>Capti</s><s font="0" size="16" color="4">on'
+    )
+    [change] = inspect_cdxml_roundtrip(source, target)["fonts"]["changed_text_objects"]
+    assert change["size_pairs"] == [[12, 12], [16, 12], [16, 16]]
+    assert change["changed_size_characters"] == 3
+
+
+def test_palette_recovery_preserves_byte_offsets_across_unusual_attribute_order():
+    source = document()
+    native = document(native=True)
+    original = b'<color r="0.1451" g="0.1608" b="0.1882"/>'
+    prefix = "<!-- 색상표 -->".encode()
+    row = b"""<color b='0.1882' note="a > b"  r = "0.1451" g='0.1608' />"""
+    native = native.replace(original, prefix + row + row)
+    expected = row
+    for value, channel in [(b"0.1882", 48), (b"0.1451", 37), (b"0.1608", 41)]:
+        expected = expected.replace(value, format(channel / 255, ".17g").encode())
+    output, _ = recover_native_cdxml_palette(source, native)
+    assert output == native.replace(row, expected)
+
+
+def test_recovery_preserves_explicit_end_tag_and_quoted_attribute_delimiters():
+    attributes = b'r="0.1451" g="0.1608" b="0.1882"'
+    original = b"<color " + attributes + b"/>"
+    prefix = b"""<!-- <color r='1' g='0' b='0'/> --><color note='/> " >' """
+    suffix = b"""  ><!-- unchanged --></color>"""
+    native = document(native=True).replace(original, prefix + attributes + suffix)
+    output, _ = recover_native_cdxml_palette(document(), native)
+    canonical = b" ".join(
+        f'{key}="{n / 255:.17g}"'.encode()
+        for key, n in zip("rgb", (37, 41, 48), strict=True)
+    )
+    assert output == native.replace(attributes, canonical)

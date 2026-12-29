@@ -2,10 +2,13 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, NoReturn
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.domain.document.clipboard_structure import validate_clipboard_structure
 from chemvas.domain.document.clipboard_validation import (
     validate_clipboard_selection_payload,
@@ -61,14 +64,12 @@ def preserve_native_clipboard_selection(
     try:
         root = parse_native_xml(source["xml"])
         model = document_model(state)
-        annotations = document_annotations(state, model)
+        by_id = dict(native_objects_with_ids(root))
+        annotations = document_annotations(
+            state, model, native_root=root, native_objects=by_id
+        )
     except ValueError as exc:
         _refuse_selection(str(exc))
-    by_id = {
-        element.attrib["id"]: element
-        for element in root.iter()
-        if "id" in element.attrib and element.tag not in {"font", "objecttag"}
-    }
     images = _images_by_native(source, state.get("images") or [])
     membership = current_live_native_membership(source, model)
     retain_structure(
@@ -86,17 +87,19 @@ def preserve_native_clipboard_selection(
     if replacements:
         bindings = metadata.cdxml_item_bindings.get("images", {})
         _remap_charge_items(
-            payload, replacements, [bindings.get(record) for record in image_records]
+            payload, replacements, (bindings.get(record) for record in image_records)
         )
     # Signed element labels become neutral symbols and separate charge marks first.
-    if "native_structure" in payload:
-        try:
-            validate_clipboard_structure(payload)
-        except ValueError as exc:
-            raise ValueError(
-                "Cannot copy this native structure safely. Select the complete single-port group and its attached bond."
-            ) from exc
     if not validate_clipboard_selection_payload(payload):
+        # The full validator includes native structure. Only diagnose it
+        # separately on failure to retain the more specific copy refusal.
+        if "native_structure" in payload:
+            try:
+                validate_clipboard_structure(payload)
+            except ValueError as exc:
+                raise ValueError(
+                    "Cannot copy this native structure safely. Select the complete single-port group and its attached bond."
+                ) from exc
         _refuse_selection(
             "the native charge could not be stored in a valid clipboard payload."
         )
@@ -151,12 +154,12 @@ def _images_by_native(
 
 
 def _remap_charge_items(
-    payload: dict, key_to_mark: dict[str, int], image_ids: list[str | None]
+    payload: dict, key_to_mark: dict[str, int], image_ids: Iterable[str | None]
 ) -> None:
-    scene_items = list(payload.get("scene_items") or [])
-    image_indices = [
+    scene_items = payload.get("scene_items") or ()
+    image_indices = (
         i for i, item in enumerate(scene_items) if item.get("kind") == "image"
-    ]
+    )
     drop_to_mark = {
         index: ("marks", key_to_mark[native])
         for index, native in zip(image_indices, image_ids, strict=True)
@@ -164,27 +167,28 @@ def _remap_charge_items(
     }
     if not drop_to_mark:
         return
+    groups = payload.get("groups")
     kept: dict[int, int] = {}
     rewritten_items: list[dict] = []
     for index, item in enumerate(scene_items):
         if index in drop_to_mark:
             continue
-        kept[index] = len(rewritten_items)
+        if groups:
+            kept[index] = len(rewritten_items)
         rewritten_items.append(item)
     payload["scene_items"] = rewritten_items
-    if not payload.get("groups"):
+    if not groups:
         return
-    payload["groups"] = _rewrite_groups(payload["groups"], drop_to_mark, kept)
+    payload["groups"] = _rewrite_groups(groups, drop_to_mark, kept)
     if not payload["groups"]:
         del payload["groups"]
 
 
 def _rewrite_groups(groups, drop_to_mark, kept) -> list[dict]:
     rewritten = []
-    seen: set[tuple[str, int]] = set()
-    for group in groups:
+    owners: dict[tuple[str, int], int] = {}
+    for group_index, group in enumerate(groups):
         items = []
-        local: set[tuple[str, int]] = set()
         for ref in group.get("items") or []:
             section, index = ref[0], ref[1]
             if section == "scene_items" and index in drop_to_mark:
@@ -197,12 +201,13 @@ def _rewrite_groups(groups, drop_to_mark, kept) -> list[dict]:
                 mapped = ("scene_items", kept[index])
             else:
                 mapped = (section, index)
-            if mapped in local:
+            # Multiple references may converge on one mark within a group.
+            owner = owners.get(mapped)
+            if owner == group_index:
                 continue
-            if mapped in seen:
+            if owner is not None:
                 _refuse_selection("a native charge glyph is grouped more than once.")
-            local.add(mapped)
-            seen.add(mapped)
+            owners[mapped] = group_index
             items.append(mapped)
         atoms = list(group.get("atoms") or [])
         if atoms or items:

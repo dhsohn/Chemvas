@@ -244,6 +244,40 @@ def test_requested_width_preserves_a_fitting_layout_and_refuses_impossible_outpu
     assert not tiny.exists()
 
 
+def test_partial_packing_uses_the_available_ink_width():
+    from chemvas.features.reaction_assembly.layout import compute_placements
+    from chemvas.features.reaction_assembly.packing import packed_body_origins
+    from chemvas.features.reaction_assembly.validate import validate_normalized_reaction
+
+    reaction = validate_normalized_reaction(ET.fromstring(_normalized_input()))
+    placements = compute_placements(reaction)
+    default, full_width = packed_body_origins(reaction, placements, max_width_pt=200)
+    packed, width = packed_body_origins(reaction, placements, max_width_pt=160)
+
+    assert width == pytest.approx(154, abs=2e-6)
+    assert width < full_width
+    assert packed[0] == default[0]
+    assert packed[-1] < default[-1]
+
+
+def test_contours_follow_outer_edges_across_overlaps_gaps_and_touching_bands():
+    from chemvas.features.reaction_assembly.contours import ContourBand, _union_bands
+
+    bands = [
+        ContourBand(2, 6, 1, 5),
+        ContourBand(0, 4, 0, 3),
+        ContourBand(0, 2, 0, 7),
+        ContourBand(4, 6, -1, 3),
+        ContourBand(8, 9, 0, 1),
+    ]
+    assert _union_bands(bands) == [
+        ContourBand(0, 2, 0, 7),
+        ContourBand(2, 4, 0, 5),
+        ContourBand(4, 6, -1, 5),
+        ContourBand(8, 9, 0, 1),
+    ]
+
+
 def test_packing_reserves_diagonal_clearance() -> None:
     from chemvas.features.reaction_assembly.contours import ContourBand
     from chemvas.features.reaction_assembly.packing import _minimum_origin
@@ -283,3 +317,95 @@ def test_native_incomplete_ring_curve_and_drawable_control() -> None:
         len(parse_cdxml_document(ET.tostring(root)).state["images"])
         == len(baseline) + 1
     )
+
+
+def test_fragment_bounds_fallback_includes_labels_but_skips_nested_atoms():
+    from chemvas.features.reaction_assembly.geometry import fragment_atom_bounds
+
+    fragment = ET.fromstring(
+        '<fragment BoundingBox="0 0 0 0">'
+        '<n p="1 2"><t BoundingBox="-10 -8 12 16"/>'
+        '<fragment><n p="100 200"/></fragment></n>'
+        '<n p="24 3"/></fragment>'
+    )
+    assert fragment_atom_bounds(fragment) == (-14, -12, 28, 20)
+    with pytest.raises(ValueError, match="fragment has no positioned atoms"):
+        fragment_atom_bounds(ET.Element("fragment"))
+
+
+def test_contracted_label_replaces_atom_ink_but_preserves_bond_anchor():
+    from chemvas.features.reaction_assembly.contours import (
+        ContourBand,
+        fragment_contour_bands,
+    )
+
+    fragment = ET.fromstring(
+        '<fragment><n id="1" NodeType="Nickname" p="0 0">'
+        '<t BoundingBox="4 4 12 8"/></n>'
+        '<n id="2" NodeType="Fragment" p="10 0"/>'
+        '<b B="1" E="2"/></fragment>'
+    )
+    assert fragment_contour_bands(fragment, half_bond_width=0.5) == [
+        ContourBand(-1, -0.5, 9, 11),
+        ContourBand(-0.5, 0.5, -0.5, 11),
+        ContourBand(0.5, 1, 9, 11),
+        ContourBand(4, 8, 4, 12),
+    ]
+
+
+def test_plus_condition_stays_below_arrow_and_out_of_product_separators():
+    raw = (
+        _normalized_input()
+        .replace(b"<scheme ", b'<t id="52"><s size="10">+</s></t><scheme ')
+        .replace(b"<step ", b'<step ReactionStepObjectsBelowArrow="52" ')
+    )
+    root = ET.fromstring(assemble_reaction_cdxml(raw, max_width_pt=200))
+    separator = root.find("./page/t[@id='50']")
+    condition = root.find("./page/t[@id='52']")
+    assert separator is not None and condition is not None
+    x, y = map(float, separator.attrib["p"].split())
+    cx, cy = map(float, condition.attrib["p"].split())
+    assert cx < x
+    assert cy > y
+
+
+def test_partial_packing_moves_conditions_and_counterion_with_their_anchors():
+    from chemvas.features.reaction_assembly.layout import compute_placements
+    from chemvas.features.reaction_assembly.packing import pack_placements
+    from chemvas.features.reaction_assembly.validate import validate_normalized_reaction
+
+    reaction = validate_normalized_reaction(ET.fromstring(_normalized_input()))
+    original = compute_placements(reaction)
+    packed, _ = pack_placements(reaction, original, max_width_pt=160)
+    assert [p.element for p in packed] == [p.element for p in original]
+    shifts = {
+        p.element.attrib["id"]: q.x - p.x for p, q in zip(original, packed, strict=True)
+    }
+    assert shifts["62"] < 0
+    assert shifts["51"] == pytest.approx(shifts["62"])
+    assert shifts["20"] == shifts["10"] == 0
+
+
+def test_packing_checks_earlier_protrusions_and_unsorted_local_bands():
+    from chemvas.features.reaction_assembly.contours import ContourBand
+    from chemvas.features.reaction_assembly.packing import _minimum_origin
+
+    assert (
+        _minimum_origin(
+            local_bands=(ContourBand(0, 2, 15, 19), ContourBand(3, 5, -2, 3)),
+            prior_world_bands=[ContourBand(3, 6, 0, 20), ContourBand(3, 5, 4, 10)],
+            clearance=5,
+        )
+        == 27
+    )
+
+
+def test_text_measurement_inherits_first_explicit_size_for_earlier_runs():
+    from chemvas.features.reaction_assembly.geometry import unattached_text_size
+
+    text = ET.fromstring('<t><s>AB</s><s size="16" face="1">C</s><s>D</s></t>')
+    size = unattached_text_size(text)
+    assert size.width == pytest.approx((3 * 0.55 + 0.62) * 16)
+    assert size.height == pytest.approx(1.2 * 16)
+    with pytest.raises(ValueError, match="invalid text size"):
+        unattached_text_size(ET.fromstring('<t><s size="">A</s></t>'))

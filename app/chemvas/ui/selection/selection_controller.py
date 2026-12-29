@@ -28,10 +28,11 @@ from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.graphics_items import NoSelectRectItem
 from chemvas.ui.scene.scene_group_operations import (
     _group_has_scene_members,
-    _is_groupable_standalone_item,
     _structure_items_for_atom_ids,
     group_selection_targets_for,
     notes_only_group_member_notes_for,
+    notes_only_members_for,
+    scene_group_selection_for,
 )
 from chemvas.ui.scene.scene_item_access import attached_canvas_scene_items
 from chemvas.ui.scene.scene_signal_blocking import blocked_scene_signals
@@ -43,14 +44,11 @@ from chemvas.ui.selection.selection_outline_service import (
     SelectionOutlineService,
 )
 from chemvas.ui.selection.selection_queries import (
-    TRANSFORM_SELECTION_EXCLUDED_KINDS,
     scene_selected_items_for,
-    selected_atom_ids_for_transform_for,
-    selected_mark_atom_ids_for,
-    selected_scene_items_for,
     selected_scene_notes_for,
     selection_scene_for,
     selection_snapshot_for,
+    selection_target_item,
 )
 from chemvas.ui.selection.selection_structure_targets import (
     STRUCTURE_OVERLAY_KINDS,
@@ -235,8 +233,7 @@ class SelectionController:
         members = [
             item
             for group_id in group_ids_for_members_for(self.canvas, set(), hits)
-            if not _group_has_scene_members(self.canvas, groups[group_id])
-            for item in group_projections(self.canvas, groups[group_id].item_ids)
+            for item in (notes_only_members_for(self.canvas, groups[group_id]) or ())
         ]
         if members:
             with batch_selection_updates(self.canvas):
@@ -331,10 +328,9 @@ class SelectionController:
 
     def preferred_structure_hit_at_scene_pos(self, pos: QPointF) -> StructureHit | None:
         item = self.item_at_scene_pos(pos)
-        item_hit, _, _ = self.structure_hit_from_item(item)
-        if item is not None and (
-            item.data(0) in {"mark", "note"} or item.data(0) in VALID_ARROW_KINDS
-        ):
+        item_hit, _, ring_atom_ids = self.structure_hit_from_item(item)
+        kind = item.data(0) if item is not None else None
+        if kind in {"mark", "note"} or kind in VALID_ARROW_KINDS:
             return item_hit
         if item_hit is not None and item_hit.kind == "atom":
             return item_hit
@@ -345,25 +341,21 @@ class SelectionController:
             preferred_item = self.structure_item_for_hit(preferred_hit)
             if preferred_item is not None:
                 return preferred_hit
-        if item is not None and item.data(0) == "ring":
-            ring_atom_ids = item.data(2)
-            if isinstance(ring_atom_ids, list):
-                nearest_atom_id = nearest_ring_atom_id(
-                    [
-                        (atom_id, math.hypot(atom.x - pos.x(), atom.y - pos.y()))
-                        for atom_id in ring_atom_ids
-                        for atom in [self.canvas.model.atom_for_id(atom_id)]
-                        if atom is not None
-                    ],
-                    max_distance=self.canvas.renderer.style.bond_length_px * 0.4,
-                )
-                if nearest_atom_id is not None:
-                    ring_atom_item = visible_atom_item_for(self.canvas, nearest_atom_id)
-                    if ring_atom_item is not None:
-                        return StructureHit(kind="atom", id=nearest_atom_id)
-            return StructureHit(kind="ring")
-        fallback_hit, _, _ = self.structure_hit_from_item(item)
-        return fallback_hit
+        if ring_atom_ids is not None:
+            x, y = pos.x(), pos.y()
+            nearest_atom_id = nearest_ring_atom_id(
+                (
+                    (atom_id, math.hypot(atom.x - x, atom.y - y))
+                    for atom_id in ring_atom_ids
+                    if (atom := self.canvas.model.atom_for_id(atom_id)) is not None
+                ),
+                max_distance=self.canvas.renderer.style.bond_length_px * 0.4,
+            )
+            if nearest_atom_id is not None:
+                ring_atom_item = visible_atom_item_for(self.canvas, nearest_atom_id)
+                if ring_atom_item is not None:
+                    return StructureHit(kind="atom", id=nearest_atom_id)
+        return item_hit
 
     def preferred_structure_item_at_scene_pos(self, pos: QPointF):
         hit = self.preferred_structure_hit_at_scene_pos(pos)
@@ -692,7 +684,7 @@ class SelectionController:
         return selected
 
     def expand_note_selection_to_groups(self, note) -> None:
-        """Expand an explicit explicit note selection to its complete group.
+        """Expand an explicit note selection to its complete group.
 
         Keeping this entry point separate from ``expand_selection_to_groups``
         is intentional: a Qt-selected note from a rubber band must not become a
@@ -702,35 +694,29 @@ class SelectionController:
         state = self.canvas.runtime_state.group_state
         if state.expanding or not state.groups:
             return
+        note_id = require_scene_record_id(note)
         target_group = next(
-            (
-                group
-                for group in state.groups.values()
-                if require_scene_record_id(note) in group.item_ids
-            ),
+            (group for group in state.groups.values() if note_id in group.item_ids),
             None,
         )
         if target_group is None:
             return
-        members = group_projections(self.canvas, target_group.item_ids)
-        member_notes = [member for member in members if member.data(0) == "note"]
-        selected_notes = selected_scene_notes_for(self.canvas)
-        missing = [
-            member
-            for member in member_notes
-            if not any(member is selected for selected in selected_notes)
-        ]
-        has_scene_members = _group_has_scene_members(self.canvas, target_group)
-        if not missing and not has_scene_members:
+        atom_ids = {a for a in target_group.atom_ids if a in self.canvas.model.atoms}
+        selected_ids = set(map(id, selected_scene_notes_for(self.canvas)))
+        missing = []
+        objects = []
+        for member in group_projections(self.canvas, target_group.item_ids):
+            if member.data(0) != "note":
+                objects.append(member)
+            elif id(member) not in selected_ids:
+                missing.append(member)
+        if not (missing or atom_ids or objects):
             return
         state.expanding = True
         try:
-            if has_scene_members:
-                atom_ids = target_group.atom_ids & set(self.canvas.model.atoms)
+            if atom_ids or objects:
                 scene_items = _structure_items_for_atom_ids(self.canvas, atom_ids)
-                scene_items.extend(
-                    member for member in members if member.data(0) != "note"
-                )
+                scene_items.extend(objects)
                 self.set_items_selected(scene_items, True)
             for member in missing:
                 self.select_note(member, additive=True)
@@ -748,10 +734,11 @@ class SelectionController:
         state = self.canvas.runtime_state.group_state
         if state.expanding or not state.groups:
             return
+        note_id = require_scene_record_id(note)
         target_groups = [
             group
             for group in state.groups.values()
-            if require_scene_record_id(note) in group.item_ids
+            if note_id in group.item_ids
             and _group_has_scene_members(self.canvas, group)
         ]
         if not target_groups:
@@ -759,7 +746,9 @@ class SelectionController:
         state.expanding = True
         try:
             for group in target_groups:
-                live_atom_ids = group.atom_ids & set(self.canvas.model.atoms)
+                live_atom_ids = {
+                    a for a in group.atom_ids if a in self.canvas.model.atoms
+                }
                 members = group_projections(self.canvas, group.item_ids)
                 scene_items = _structure_items_for_atom_ids(self.canvas, live_atom_ids)
                 # Notes are included: attach_scene_item makes them Qt-selectable,
@@ -767,11 +756,11 @@ class SelectionController:
                 # selection and keep triggering the group box.
                 scene_items.extend(members)
                 self.set_items_selected(scene_items, False)
-                selected_notes = selected_scene_notes_for(self.canvas)
+                selected_ids = set(map(id, selected_scene_notes_for(self.canvas)))
                 for member in members:
                     if member.data(0) != "note" or member is note:
                         continue
-                    if any(member is selected for selected in selected_notes):
+                    if id(member) in selected_ids:
                         self.canvas.runtime_state.selection_state.remove_selected_note(
                             member
                         )
@@ -779,7 +768,9 @@ class SelectionController:
         finally:
             state.expanding = False
 
-    def _stale_group_notes(self, state, active_group_ids: set[int]) -> list:
+    def _stale_group_notes(
+        self, state, active_group_ids: set[int], selected_notes: list
+    ) -> list:
         """Selected note members of groups that are no longer scene-selected.
 
         Qt's rubber band and clearSelection only touch scene selection, so once an
@@ -787,74 +778,50 @@ class SelectionController:
         still-selected note would keep re-triggering the group. These notes must be
         dropped so the group deselects as a unit.
         """
-        selected_notes = selected_scene_notes_for(self.canvas)
-        if not selected_notes:
+        if not selected_notes or len(active_group_ids) == len(state.groups):
             return []
+        positions: dict[int, list[int]] = {}
+        for index, note in enumerate(selected_notes):
+            positions.setdefault(require_scene_record_id(note), []).append(index)
         stale: list = []
         for group_id, group in state.groups.items():
             if group_id in active_group_ids:
                 continue
-            member_notes = [
-                note
-                for note in selected_notes
-                if require_scene_record_id(note) in group.item_ids
-            ]
-            if not member_notes:
-                continue
-            # A notes-only group is never scene-triggered; leave its manual
-            # note-tool selection alone.
-            if not _group_has_scene_members(self.canvas, group):
-                continue
-            stale.extend(member_notes)
+            indices = {
+                index
+                for record_id in group.item_ids
+                for index in positions.get(record_id, ())
+            }
+            # Preserve group order and the original note selection order.
+            # Notes-only groups keep their manual selection.
+            if indices and _group_has_scene_members(self.canvas, group):
+                stale.extend(selected_notes[index] for index in sorted(indices))
         return stale
 
     def expand_selection_to_groups(self) -> None:
         state = self.canvas.runtime_state.group_state
         if state.expanding or not state.groups:
             return
-        atom_ids = {
-            atom_id
-            for atom_id in selected_atom_ids_for_transform_for(self.canvas)
-            if atom_id in self.canvas.model.atoms
-        }
-        # Trigger only from Qt scene selection. Explicit note selection must not
-        # anchor a group: the rubber band never deselects notes, so a note trigger
-        # would make a once-touched group impossible to marquee-deselect.
-        trigger_items = [
-            item
-            for item in scene_selected_items_for(self.canvas)
-            if _is_groupable_standalone_item(self.canvas, item)
-        ]
-        # Selected atom-bound marks stand in for their atoms when matching groups,
-        # but stay out of `atom_ids` so the atoms still count as missing and get
-        # selected by the expansion below.
-        trigger_atom_ids = atom_ids | selected_mark_atom_ids_for(self.canvas)
-        group_ids = group_ids_for_members_for(
-            self.canvas, trigger_atom_ids, trigger_items
-        )
-        # Notes-only groups have no shrink path here (the stale-note reconciliation
-        # skips them), so a Qt-selected note must not scene-expand them or a
-        # marquee that once touched the note could never deselect the group; their
-        # unit behaviour lives entirely in the explicit note-selection paths.
-        group_ids = {
-            group_id
-            for group_id in group_ids
-            if _group_has_scene_members(self.canvas, state.groups[group_id])
-        }
+        # Explicit notes cannot anchor a group because a rubber band never
+        # deselects them. Include them only when finding missing members.
+        selected = scene_selected_items_for(self.canvas)
+        atom_ids, group_ids = scene_group_selection_for(self.canvas, selected)
         member_atom_ids: set[int] = set()
         member_items: list = []
         for group_id in group_ids:
             group = state.groups[group_id]
-            member_atom_ids.update(group.atom_ids)
+            member_atom_ids.update(
+                atom_id
+                for atom_id in group.atom_ids
+                if atom_id in self.canvas.model.atoms
+            )
             member_items.extend(group_projections(self.canvas, group.item_ids))
-        member_atom_ids &= set(self.canvas.model.atoms)
-        selected_items = selected_scene_items_for(
-            self.canvas, excluded_kinds=TRANSFORM_SELECTION_EXCLUDED_KINDS
-        )
-        selected_ids = set(map(id, selected_items))
+        selected_ids = {id(item) for item in selected if selection_target_item(item)}
+        selected_notes = selected_scene_notes_for(self.canvas)
+        selected_ids.update(map(id, selected_notes))
         missing_atoms = member_atom_ids - atom_ids
         missing_items = [item for item in member_items if id(item) not in selected_ids]
-        stale_notes = self._stale_group_notes(state, group_ids)
+        stale_notes = self._stale_group_notes(state, group_ids, selected_notes)
         if not missing_atoms and not missing_items and not stale_notes:
             return
         state.expanding = True

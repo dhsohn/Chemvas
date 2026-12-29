@@ -59,7 +59,12 @@ def embed_document(raw: bytes, state: dict[str, Any]) -> bytes:
 
 def bound_snapshot_state(raw: bytes) -> dict[str, Any] | None:
     """Read a validated snapshot from bounded, already checked single-page XML."""
-    match = _MARKER.search(raw)
+    return _decode_bound_snapshot(raw, _MARKER.search(raw))
+
+
+def _decode_bound_snapshot(
+    raw: bytes, match: re.Match[bytes] | None
+) -> dict[str, Any] | None:
     if (
         not match
         or hashlib.sha256(raw[: match.start()]).hexdigest().encode() != match[1]
@@ -102,7 +107,8 @@ def parse_cdxml_document(
 
     if root.tag != "CDXML" or len(root.findall("page")) != 1:
         raise ValueError("CDXML editing requires exactly one page")
-    state = bound_snapshot_state(raw)
+    marker = _MARKER.search(raw)
+    state = _decode_bound_snapshot(raw, marker)
     if state is not None:
         from chemvas.features.cdxml_editable_arrows import promote_snapshot_arrows
 
@@ -113,11 +119,14 @@ def parse_cdxml_document(
 
     # Standard graph-only files are editable once a 2D layout exists.
     # Never regenerate a partial drawing or replace supplied 3D coordinates.
-    graph_only = all(
-        not any(key in node.attrib for key in ("p", "xyz", "Position3D"))
-        for node in root.iter("n")
-    )
-    if (preprocess_for_render or graph_only) and not _MARKER.search(raw):
+    # Even a stale snapshot marker suppresses automatic depiction.
+    if marker is None and (
+        preprocess_for_render
+        or all(
+            not any(key in node.attrib for key in ("p", "xyz", "Position3D"))
+            for node in root.iter("n")
+        )
+    ):
         from chemvas.features.cdxml_render_preprocessing import (
             maybe_preprocess_external_cdxml,
         )

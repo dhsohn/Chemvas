@@ -14,35 +14,57 @@ from chemvas.domain.document.state_values import is_hex_color
 
 def allocate_native_color_index(root: ET.Element, color: str) -> str:
     """Return a CDXML color index for ``color``, allocating a table row if needed."""
-    if not is_hex_color(color):
-        raise ValueError(
-            f"native color must be #rgb or #rrggbb hexadecimal, got {color!r}"
+    return NativeColorPalette(root).index(color)
+
+
+class NativeColorPalette:
+    """Reuse the first matching row within one append-only CDXML write."""
+
+    def __init__(self, root: ET.Element) -> None:
+        self._root = root
+        self._indices: dict[tuple[int, ...], str] = {}
+        self._scanned = 0
+
+    def index(self, color: str) -> str:
+        if not is_hex_color(color):
+            raise ValueError(
+                f"native color must be #rgb or #rrggbb hexadecimal, got {color!r}"
+            )
+        value = color.lower()
+        if len(value) == 4:
+            value = "#" + "".join(digit * 2 for digit in value[1:])
+        if value == "#000000":
+            return "0"
+        if value == "#ffffff":
+            return "1"
+        target = tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))
+        if target in self._indices:
+            return self._indices[target]
+
+        table = self._root.find("colortable")
+        if table is None:
+            table = ET.SubElement(self._root, "colortable")
+            ET.SubElement(table, "color", r="1", g="1", b="1")
+            ET.SubElement(table, "color", r="0", g="0", b="0")
+        # Other writers (such as captions) can append rows between lookups.
+        # Stop at the first match, leaving later entries unread until needed.
+        while self._scanned < len(table):
+            entry = table[self._scanned]
+            rgb = tuple(round(float(entry.get(k, "0")) * 255) for k in ("r", "g", "b"))
+            index = self._indices.setdefault(rgb, str(self._scanned + 2))
+            self._scanned += 1
+            if rgb == target:
+                return index
+
+        ET.SubElement(
+            table,
+            "color",
+            {
+                k: f"{channel / 255:.12g}"
+                for k, channel in zip(("r", "g", "b"), target, strict=True)
+            },
         )
-    value = color.lower()
-    if len(value) == 4:
-        value = "#" + "".join(digit * 2 for digit in value[1:])
-    if value == "#000000":
-        return "0"
-    if value == "#ffffff":
-        return "1"
-    table = root.find("colortable")
-    if table is None:
-        table = ET.SubElement(root, "colortable")
-        ET.SubElement(table, "color", r="1", g="1", b="1")
-        ET.SubElement(table, "color", r="0", g="0", b="0")
-    target = tuple(int(value[i : i + 2], 16) for i in (1, 3, 5))
-    for i, entry in enumerate(table):
-        if (
-            tuple(round(float(entry.get(k, "0")) * 255) for k in ("r", "g", "b"))
-            == target
-        ):
-            return str(i + 2)
-    ET.SubElement(
-        table,
-        "color",
-        {
-            k: f"{channel / 255:.12g}"
-            for k, channel in zip(("r", "g", "b"), target, strict=True)
-        },
-    )
-    return str(len(table) + 1)
+        self._scanned += 1
+        index = str(self._scanned + 1)
+        self._indices[target] = index
+        return index

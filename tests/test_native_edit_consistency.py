@@ -127,6 +127,19 @@ def test_new_atom_fragments_do_not_depend_on_insertion_order():
         assert _topology(raw) == reference
 
 
+def test_new_atom_fragments_preserve_decimal_string_endpoints():
+    state = _with_new_atoms((4, 3, 2, 6, 5))
+    expected = _topology(_save(state))
+    model = state["model"]
+    model["atoms"]["02"] = model["atoms"].pop(2)
+    for bond in model["bonds"]:
+        for endpoint in ("a", "b"):
+            atom_id = bond[endpoint]
+            bond[endpoint] = "02" if atom_id == 2 else str(atom_id)
+
+    assert _topology(_save(state)) == expected
+
+
 def test_bridging_two_native_fragments_is_still_refused():
     source = CC.replace(
         b"</fragment>",

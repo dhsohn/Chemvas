@@ -283,18 +283,6 @@ def _ts_bracket_contact_rects(
     return to_scene(reach)
 
 
-def _ts_bracket_reach(
-    context: SceneRenderContext, export_items: list[QGraphicsItem]
-) -> dict[int, list[_Rect]]:
-    reach: dict[int, list[_Rect]] = {}
-    for item in export_items:
-        if item.data(0) == "ts_bracket" and item.isVisible():
-            rects = _ts_bracket_contact_rects(context, item)
-            if rects is not None:
-                reach[id(item)] = rects
-    return reach
-
-
 def _item_touches(
     item_bounds: QRectF, reach: list[_Rect] | None, frag_bounds: QRectF
 ) -> bool:

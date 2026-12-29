@@ -154,11 +154,10 @@ class MainWindowCanvasDocumentService:
         canvas = canvases[0]
         if canvas.runtime_state.document_metadata_state.file_path is not None:
             return None
-        state = canvas.services.canvas_document_session_service.snapshot_state()
-        if document_is_dirty_for(canvas, state):
+        # Even a clean, unbound MOL import cannot be replaced if it has atoms.
+        if canvas.model.atoms:
             return None
-        # Imported MOL documents can be clean but unbound. Only
-        # an actually empty canvas may be replaced without keeping its window.
+        state = canvas.services.canvas_document_session_service.snapshot_state()
         # Ignore settings and the allocation counter, not scene/model content.
         if any(
             value for key, value in state.items() if key not in {"model", "settings"}
@@ -166,7 +165,7 @@ class MainWindowCanvasDocumentService:
             return None
         if any(value for key, value in state["model"].items() if key != "next_atom_id"):
             return None
-        return canvas
+        return None if document_is_dirty_for(canvas, state) else canvas
 
     def remove_canvas(self, window: MainWindowLike, canvas: CanvasView) -> None:
         tab_refs = window.tab_references
@@ -187,7 +186,7 @@ class MainWindowCanvasDocumentService:
 
     def is_dirty(self, canvas: CanvasView) -> bool:
         return document_is_dirty_for(
-            canvas, canvas.services.canvas_document_session_service.snapshot_state()
+            canvas, canvas.services.canvas_document_session_service.snapshot_state
         )
 
     def mark_clean(self, canvas: CanvasView) -> None:

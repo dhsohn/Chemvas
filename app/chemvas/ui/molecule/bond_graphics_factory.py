@@ -36,6 +36,9 @@ class BondStrokeItem(NoSelectLineItem):
         super().__init__(x1, y1, x2, y2)
 
     def set_stroke_polygon(self, polygon: QPolygonF | None) -> None:
+        # Most hatch and parallel strokes use the line geometry alone.
+        if polygon is None and self._stroke_polygon is None:
+            return
         self.prepareGeometryChange()
         self._stroke_polygon = None if polygon is None else QPolygonF(polygon)
         self.update()

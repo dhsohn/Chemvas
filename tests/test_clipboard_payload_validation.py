@@ -279,6 +279,20 @@ class ClipboardPayloadValidationTest(unittest.TestCase):
                 ),
             ),
             (
+                "bad anchor",
+                lambda p: mutate_perspective(
+                    p,
+                    lambda state: state.__setitem__("projection_anchor_2d", [1, 2, 3]),
+                ),
+            ),
+            (
+                "document coordinates instead of clipboard entries",
+                lambda p: mutate_perspective(
+                    p,
+                    lambda state: state.__setitem__("atom_coords_3d", {"0": [1, 2, 3]}),
+                ),
+            ),
+            (
                 "extra key",
                 lambda p: mutate_perspective(
                     p, lambda state: state.__setitem__("extra", True)

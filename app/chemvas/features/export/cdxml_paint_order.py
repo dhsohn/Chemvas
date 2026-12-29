@@ -5,35 +5,43 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
+from chemvas.domain.points import point_bounds
+
 from .cdxml_consumer_scene import numbers
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
 
 
+_MIN_EDGE_LENGTH = 1e-12
+_OVERLAP_TOLERANCE = 1e-8
+
+
 def line_overlaps_filled_rectangle(
     arrow: ET.Element, rectangle: ET.Element, width: str
 ) -> bool:
     """Positive-area overlap of the flat-capped stroke and the rectangle fill."""
+    return polygon_overlaps_box(line_polygon(arrow, width), fill_bounds(rectangle))
+
+
+def fill_bounds(rectangle: ET.Element) -> tuple[float, ...]:
+    return numbers(rectangle.get("BoundingBox", ""), 4, context="paint")
+
+
+def line_polygon(arrow: ET.Element, width: str) -> list[tuple[float, float]]:
+    """Painted shaft, empty for a degenerate line."""
     tx, ty, _ = numbers(arrow.get("Tail3D", ""), 3, context="paint")
     hx, hy, _ = numbers(arrow.get("Head3D", ""), 3, context="paint")
     stroke = numbers(width, 1, context="paint")[0]
-    return stroke_overlaps_box(
-        tx,
-        ty,
-        hx,
-        hy,
-        stroke,
-        numbers(rectangle.get("BoundingBox", ""), 4, context="paint"),
-    )
+    return stroke_polygon(tx, ty, hx, hy, stroke) or []
 
 
-def _stroke_polygon(
+def stroke_polygon(
     tx: float, ty: float, hx: float, hy: float, stroke: float
 ) -> list[tuple[float, float]] | None:
     """Flat-capped shaft used for arrow lines and centered bond strokes."""
     length = math.hypot(hx - tx, hy - ty)
-    if stroke <= 0 or length <= 1e-12:
+    if stroke <= 0 or length <= _MIN_EDGE_LENGTH:
         return None
     nx = -(hy - ty) * stroke / (2 * length)
     ny = (hx - tx) * stroke / (2 * length)
@@ -48,40 +56,60 @@ def _stroke_polygon(
 def polygon_overlaps_box(
     polygon: tuple[tuple[float, float], ...] | list[tuple[float, float]],
     rect: tuple[float, ...],
+    *,
+    bounds: tuple[float, float, float, float] | None = None,
 ) -> bool:
     """Positive-area overlap of a convex polygon and an axis-aligned rectangle."""
     if len(polygon) < 3:
         return False
-    x1, y1, x2, y2 = rect
-    left, right = sorted((x1, x2))
-    top, bottom = sorted((y1, y2))
+    left, top, right, bottom = rect
+    if left > right:
+        left, right = right, left
+    if top > bottom:
+        top, bottom = bottom, top
     if right <= left or bottom <= top:
         return False
-    box = [(left, top), (right, top), (right, bottom), (left, bottom)]
-    # Separating-axis test avoids false overlap from a diagonal's bounding box.
-    for shape in (polygon, box):
-        for index, q in enumerate(shape):
-            p = shape[index - 1]
-            ax, ay = -(q[1] - p[1]), q[0] - p[0]
-            size = math.hypot(ax, ay)
-            if size <= 1e-12:
-                continue
-            ax, ay = ax / size, ay / size
-            a = [x * ax + y * ay for x, y in polygon]
-            b = [x * ax + y * ay for x, y in box]
-            if min(max(a), max(b)) - max(min(a), min(b)) <= 1e-8:
-                return False
+    # The box edge normals are the coordinate axes. Test each once before
+    # projecting onto polygon normals, preserving the short-edge cutoff.
+    if bounds is None:
+        bounds = point_bounds(polygon)
+        assert bounds is not None
+    x_min, y_min, x_max, y_max = bounds
+    if bottom - top > _MIN_EDGE_LENGTH:
+        if right <= x_min or x_max <= left:
+            return False
+        if min(right, x_max) - max(left, x_min) <= _OVERLAP_TOLERANCE:
+            return False
+    if right - left > _MIN_EDGE_LENGTH:
+        if bottom <= y_min or y_max <= top:
+            return False
+        if min(bottom, y_max) - max(top, y_min) <= _OVERLAP_TOLERANCE:
+            return False
+    for index, q in enumerate(polygon):
+        p = polygon[index - 1]
+        ax, ay = -(q[1] - p[1]), q[0] - p[0]
+        size = math.hypot(ax, ay)
+        if size <= _MIN_EDGE_LENGTH:
+            continue
+        ax, ay = ax / size, ay / size
+        # The signs of the normal select opposite corners at the two
+        # extremes of the box projection.
+        near_x, far_x = (left, right) if ax >= 0 else (right, left)
+        near_y, far_y = (top, bottom) if ay >= 0 else (bottom, top)
+        box_min = near_x * ax + near_y * ay
+        box_max = far_x * ax + far_y * ay
+        vertices = iter(polygon)
+        x, y = next(vertices)
+        poly_min = poly_max = x * ax + y * ay
+        for x, y in vertices:
+            projection = x * ax + y * ay
+            if projection < poly_min:
+                poly_min = projection
+            elif projection > poly_max:
+                poly_max = projection
+        if min(poly_max, box_max) - max(poly_min, box_min) <= _OVERLAP_TOLERANCE:
+            return False
     return True
-
-
-def stroke_overlaps_box(
-    tx: float, ty: float, hx: float, hy: float, stroke: float, rect: tuple[float, ...]
-) -> bool:
-    """A straight flat-capped stroke and an axis-aligned rectangle."""
-    polygon = _stroke_polygon(tx, ty, hx, hy, stroke)
-    if polygon is None:
-        return False
-    return polygon_overlaps_box(polygon, rect)
 
 
 def validate_relative_order(

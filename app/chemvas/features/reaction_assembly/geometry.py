@@ -4,8 +4,11 @@ import math
 from dataclasses import dataclass
 from typing import TYPE_CHECKING
 
+from chemvas.domain.points import point_bounds
+
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
+    from collections.abc import Iterator
 
 Point = tuple[float, float]
 Rect = tuple[float, float, float, float]
@@ -57,15 +60,21 @@ def fragment_atom_bounds(fragment: ET.Element) -> Rect:
         left, top, right, bottom = _numbers(value, count=4)
         if right > left and bottom > top:
             return left, top, right, bottom
-    points = [parse_point(n.attrib["p"]) for n in fragment.findall("n")]
-    for t in fragment.findall("./n/t"):
-        if value := t.get("BoundingBox"):
-            left, top, right, bottom = _numbers(value, count=4)
-            points.extend(((left, top), (right, bottom)))
-    if not points:
+    bounds = point_bounds(_fragment_points(fragment))
+    if bounds is None:
         raise ValueError("fragment has no positioned atoms")
-    xs, ys = zip(*points, strict=True)
-    return min(xs) - 4, min(ys) - 4, max(xs) + 4, max(ys) + 4
+    left, top, right, bottom = bounds
+    return left - 4, top - 4, right + 4, bottom + 4
+
+
+def _fragment_points(fragment: ET.Element) -> Iterator[Point]:
+    for atom in fragment.iterfind("n"):
+        yield parse_point(atom.attrib["p"])
+    for text in fragment.iterfind("./n/t"):
+        if value := text.get("BoundingBox"):
+            left, top, right, bottom = _numbers(value, count=4)
+            yield left, top
+            yield right, bottom
 
 
 def fragment_local_origin(fragment: ET.Element) -> Point:
@@ -78,17 +87,18 @@ def fragment_drawable_size(fragment: ET.Element) -> Size:
     return Size(right - left, bottom - top)
 
 
-def _default_size(text: ET.Element) -> float:
-    for run in text.findall("s"):
-        if run.get("size"):
-            return float(run.get("size", "10"))
+def _default_size(runs: list[ET.Element]) -> float:
+    for run in runs:
+        if size := run.get("size"):
+            return float(size)
     return 10.0
 
 
 def _run_extents(run: ET.Element, *, default_size: float) -> tuple[float, float]:
     text = run.text or ""
     try:
-        size = float(run.get("size", str(default_size)))
+        value = run.get("size")
+        size = default_size if value is None else float(value)
     except ValueError as exc:
         raise ValueError("invalid text size") from exc
     if not 0 < size <= 1000:
@@ -101,10 +111,10 @@ def _run_extents(run: ET.Element, *, default_size: float) -> tuple[float, float]
 
 
 def unattached_text_size(text: ET.Element) -> Size:
-    runs = list(text.findall("s"))
+    runs = text.findall("s")
     if not runs:
         return Size(width=12.0, height=12.0)
-    default = _default_size(text)
+    default = _default_size(runs)
     width = 0.0
     height = 0.0
     for run in runs:

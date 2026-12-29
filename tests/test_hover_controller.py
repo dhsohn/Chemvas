@@ -387,22 +387,7 @@ def test_atom_hit_adds_indicator_and_endpoint_preview() -> None:
     harness.selection_controller.preferred_structure_hit_at_scene_pos.assert_called_once_with(
         pos
     )
-    endpoint.assert_has_calls(
-        [
-            mock.call(
-                harness.canvas,
-                QPointF(10.0, 20.0),
-                pos,
-                atom_id,
-            ),
-            mock.call(
-                harness.canvas,
-                QPointF(10.0, 20.0),
-                pos,
-                atom_id,
-            ),
-        ]
-    )
+    endpoint.assert_called_once_with(harness.canvas, QPointF(10.0, 20.0), pos, atom_id)
     build_preview.assert_called_once_with(
         harness.canvas,
         QPointF(10.0, 20.0),

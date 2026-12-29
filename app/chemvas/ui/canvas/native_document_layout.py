@@ -13,7 +13,11 @@ from PyQt6.QtCore import QSignalBlocker, Qt
 from PyQt6.QtGui import QImage, QTextCharFormat, QTextCursor, QTextFormat, QTransform
 
 from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_bond_key,
+    native_objects_with_ids,
+    parse_native_xml,
+)
 from chemvas.features.cdxml_bond_metrics import (
     canvas_bond_metrics,
     resolve_bond_dimensions,
@@ -41,7 +45,7 @@ def native_object_projections(
             projections.setdefault(("atoms", str(aid)), []).append(item)
     for bid, bond in enumerate(context.model.bonds):
         if bond is not None:
-            key = f"{min(bond.a, bond.b)}:{max(bond.a, bond.b)}"
+            key = native_bond_key(bond.a, bond.b)
             projections["bonds", key] = list(
                 context.state.bond_graphics_state.bond_items.get(bid, ())
             )
@@ -63,11 +67,7 @@ def restore_native_paint_order(context: SceneRenderContext, state: dict) -> None
     if source is None:
         return
     root = parse_native_xml(source["xml"])
-    byid = {
-        e.get("id"): float(e.get("Z", "0"))
-        for e in root.iter()
-        if e.tag not in {"font", "objecttag"} and e.get("id") is not None
-    }
+    byid = {key: float(e.get("Z", "0")) for key, e in native_objects_with_ids(root)}
     bindings = {
         (kind, key): identity
         for kind in ("atoms", "bonds")

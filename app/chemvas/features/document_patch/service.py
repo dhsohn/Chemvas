@@ -1,9 +1,10 @@
 from __future__ import annotations
 
 import math
-from collections.abc import Mapping
+from collections.abc import Mapping, Sequence
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any, cast
 
 from chemvas.domain.document import (
@@ -14,31 +15,31 @@ from chemvas.domain.document import (
     MoleculeModel,
     atom_shows_itself,
     bond_pair_key,
-    broken_ring_fill_indices,
     build_normalized_document_payload,
-    connected_atom_components,
     deserialize_model_state,
     is_document_number,
     is_hex_color,
     model_bond_pairs,
     orphaned_atom_ids,
+    ring_fill_is_intact,
     serialize_model_state,
-    validate_calculation_plan,
 )
 from chemvas.domain.document.graph import (
+    model_atom_components,
     reject_new_zero_length_bonds,
     zero_length_bonds,
 )
 from chemvas.domain.document.inspection import (
     inspect_component_inventory,
-    inspect_components,
 )
 from chemvas.domain.document.perspective import translate_projected_point_3d
+from chemvas.domain.document.plan_validation import validate_inventory_plan
 from chemvas.domain.document.source_digest import validate_source_digest
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.cdxml_charge_geometry import translate_linked_charge_images
 from chemvas.features.cdxml_native_writer import native_label_conflicts
-from chemvas.features.document_composition import compose_document_state
+from chemvas.features.document_composition import compose_note_state
+from chemvas.features.graph import first_matching_bond_id
 from chemvas.features.rendering import incompatible_bond_style_reason
 
 DOCUMENT_PATCH_FORMAT = "chemvas-graph-patch"
@@ -178,8 +179,11 @@ def apply_document_patch(
 ) -> DocumentPatchResult:
     """Apply a strict graph patch to a private copy and validate all invariants."""
     operations = _validated_patch_operations(patch, source_sha256=source_sha256)
-    candidate = cast("dict[str, Any]", deepcopy(dict(state)))
-    model = _document_model(candidate)
+    model = _document_model(state)
+    # Edits target the detached model. Keep the original coordinates read-only
+    # for linked charge images until serialization replaces the model entry.
+    candidate: dict[str, Any] = deepcopy({**state, "model": None})
+    candidate["model"] = state["model"]
     # A structurally valid drawing may need this patch to repair an invalid
     # alias attachment. Count topology without interpreting source chemistry.
     before = _counts(model, candidate)
@@ -190,9 +194,10 @@ def apply_document_patch(
         if any(op["op"] == "update_atom" for op in operations)
         else {}
     )
+    context = _PatchContext(candidate, model, conflicts)
     for index, operation in enumerate(operations):
         try:
-            item = _apply_operation(candidate, model, operation, conflicts)
+            item = _apply_operation(context, operation)
         except (KeyError, TypeError, ValueError) as exc:
             raise ValueError(f"operation {index} failed: {exc}") from exc
         evidence.append({"index": index, **item})
@@ -204,15 +209,15 @@ def apply_document_patch(
         payload = build_normalized_document_payload(candidate, document_version)
         # Validate the complete result, including alias attachment contracts
         # and dual mark/model annotation consistency, even without a plan.
-        inspect_components(candidate)
+        inventory = inspect_component_inventory(candidate)
         if candidate.get("calculation_plan") is not None:
-            validate_calculation_plan(candidate, candidate["calculation_plan"])
+            validate_inventory_plan(inventory, candidate["calculation_plan"])
     except ValueError as exc:
         raise ValueError(
             "patched document would violate a document or Calculation Plan invariant: "
             f"{exc}"
         ) from exc
-    after = _counts(model, candidate)
+    after = _counts(model, candidate, component_count=len(inventory.components))
     return DocumentPatchResult(
         payload=payload,
         operations=tuple(evidence),
@@ -252,28 +257,78 @@ def _validated_patch_operations(
     return operations
 
 
+@dataclass
+class _PatchContext:
+    state: dict[str, Any]
+    model: MoleculeModel
+    conflicts: Mapping[int, str]
+
+    _ring_points: dict[int, list[tuple[list[object], int]]] | None = None
+
+    def move_ring_points(self, atom_id: int, x: float, y: float) -> None:
+        if self._ring_points is None:
+            self._ring_points = {}
+            for ring in self.state.get("ring_fills", []):
+                points = ring.get("points", [])
+                for index, raw_id in enumerate(ring.get("atom_ids", [])):
+                    member = _state_atom_id(raw_id)
+                    if member is not None:
+                        self._ring_points.setdefault(member, []).append((points, index))
+        for points, index in self._ring_points.get(atom_id, ()):
+            points[index] = [x, y]
+
+    def remove_broken_ring_fills(self) -> int:
+        ring_fills = cast(
+            "list[dict[str, Any]]", self.state.setdefault("ring_fills", [])
+        )
+        if not ring_fills:
+            return 0
+        atom_ids = self.model.atoms.keys()
+        bond_pairs = model_bond_pairs(self.model)
+        intact = [
+            ring
+            for ring in ring_fills
+            if ring_fill_is_intact(
+                ring.get("atom_ids"), atom_ids=atom_ids, bond_pairs=bond_pairs
+            )
+        ]
+        removed = len(ring_fills) - len(intact)
+        if removed:
+            self.state["ring_fills"] = intact
+            self._ring_points = None
+        return removed
+
+    @cached_property
+    def marks_by_atom(self) -> dict[int, list[dict[str, Any]]]:
+        # Patch operations move marks but never change their attachment IDs.
+        attached: dict[int, list[dict[str, Any]]] = {}
+        for mark in self.state.get("marks", []):
+            atom_id = _state_atom_id(mark.get("atom_id"))
+            if atom_id is not None:
+                attached.setdefault(atom_id, []).append(mark)
+        return attached
+
+
 def _apply_operation(
-    state: dict[str, Any],
-    model: MoleculeModel,
-    operation: Mapping[str, object],
-    conflicts: Mapping[int, str],
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    model = context.model
     op = cast("str", operation["op"])
     if op in {"add_note", "move_note", "update_note"}:
-        return _apply_note_operation(state, operation)
+        return _apply_note_operation(context.state, operation)
     if op == "add_atom":
         return _add_atom(model, operation)
     if op == "update_atom":
-        return _update_atom(model, operation, conflicts)
+        return _update_atom(model, operation, context.conflicts)
     if op == "move_atom":
-        return _move_atom(state, model, operation)
+        return _move_atom(context, operation)
     if op == "set_terminal_angle":
-        return _set_terminal_angle(state, model, operation)
+        return _set_terminal_angle(context, operation)
     if op == "add_bond":
         return _add_bond(model, operation)
     if op == "update_bond":
         return _update_bond(model, operation)
-    return _remove_bond(state, model, operation)
+    return _remove_bond(context, operation)
 
 
 def _apply_note_operation(
@@ -293,7 +348,7 @@ def _apply_note_operation(
             raise ValueError(f"note_index must equal next_note_index {len(notes)}")
         from chemvas.domain.document.cdxml_source import append_unbound_note
 
-        appended = append_unbound_note(state, _compose_note(operation["note"]))
+        appended = append_unbound_note(state, compose_note_state(operation["note"]))
         if appended != note_index:
             raise ValueError(f"note_index must equal next_note_index {appended}")
         return {"op": op, "note_index": note_index}
@@ -313,7 +368,7 @@ def _apply_note_operation(
         frozenset(("text", "runs", "style")),
         "update_note content",
     )
-    replacement = _compose_note(
+    replacement = compose_note_state(
         {
             **content,
             "x": note["x"],
@@ -325,21 +380,6 @@ def _apply_note_operation(
         raise ValueError("update_note must change note content or style")
     notes[note_index] = replacement
     return {"op": op, "note_index": note_index}
-
-
-def _compose_note(value: object) -> dict[str, object]:
-    # The composition owner validates text/runs/style and produces sanitized
-    # note HTML. Do not introduce a second rich-text serializer for patches.
-    composed = compose_document_state(
-        {
-            "format": "chemvas-document-composition",
-            "version": 2,
-            "atoms": [],
-            "bonds": [],
-            "notes": [value],
-        }
-    )
-    return cast("dict[str, object]", composed["notes"][0])
 
 
 def _add_atom(
@@ -411,26 +451,36 @@ def _update_atom(
 
 
 def _move_atom(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
     _require_exact_keys(operation, {"op", "atom_id", "x", "y"}, "move_atom")
     atom_id = _atom_id(operation.get("atom_id"), "atom_id")
-    atom = _existing_atom(model, atom_id)
+    atom = _existing_atom(context.model, atom_id)
     x = _number(operation.get("x"), "x")
     y = _number(operation.get("y"), "y")
+    _set_atom_position(context, atom_id, atom, x, y)
+    return {"op": "move_atom", "atom_id": atom_id, "x": x, "y": y}
+
+
+def _set_atom_position(
+    context: _PatchContext, atom_id: int, atom: Atom, x: float, y: float
+) -> None:
+    """Move an atom and all document records anchored to its position."""
     dx, dy = x - atom.x, y - atom.y
     if dx == 0.0 and dy == 0.0:
         raise ValueError("move_atom must change the atom position")
     atom.x, atom.y = x, y
-    _move_ring_points(state, atom_id, x, y)
-    _move_attached_marks(state, atom_id, dx, dy)
-    _move_perspective_coordinate(state, atom_id, dx, dy)
-    return {"op": "move_atom", "atom_id": atom_id, "x": x, "y": y}
+    context.move_ring_points(atom_id, x, y)
+    for mark in context.marks_by_atom.get(atom_id, ()):
+        mark["x"] = float(mark["x"]) + dx
+        mark["y"] = float(mark["y"]) + dy
+    _move_perspective_coordinate(context.state, atom_id, dx, dy)
 
 
 def _set_terminal_angle(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    state, model = context.state, context.model
     _require_exact_keys(
         operation,
         {"op", "pivot_id", "reference_id", "terminal_id", "angle_degrees"},
@@ -451,22 +501,23 @@ def _set_terminal_angle(
         raise ValueError(
             "angle_degrees must be nonzero and strictly between -180 and 180"
         )
-    incident = [
-        bond
-        for bond in model.bonds
-        if bond is not None and pivot_id in (bond.a, bond.b)
-    ]
-    terminal_bonds = [
-        bond
-        for bond in model.bonds
-        if bond is not None and terminal_id in (bond.a, bond.b)
-    ]
-    if len(incident) != 2 or len(terminal_bonds) != 1:
+    incident = []
+    terminal_degree = 0
+    for bond in model.bonds:
+        if bond is None:
+            continue
+        if pivot_id == bond.a or pivot_id == bond.b:
+            incident.append(bond)
+        if terminal_id == bond.a or terminal_id == bond.b:
+            terminal_degree += 1
+        if len(incident) > 2 or terminal_degree > 1:
+            break
+    if len(incident) != 2 or terminal_degree != 1:
         raise ValueError(
             "set_terminal_angle requires pivot degree 2 and terminal degree 1"
         )
     for other_id in (reference_id, terminal_id):
-        bond = _existing_bond(model, pivot_id, other_id)
+        _, bond = _existing_bond(incident, pivot_id, other_id)
         if bond.order != 1 or bond.style != "single":
             raise ValueError(
                 "set_terminal_angle requires two plain single bonds, without stereo or reaction styles"
@@ -506,9 +557,7 @@ def _set_terminal_angle(
         )
     if math.hypot(x - terminal.x, y - terminal.y) <= length * 1e-12:
         raise ValueError("set_terminal_angle must change the terminal position")
-    _move_atom(
-        state, model, {"op": "move_atom", "atom_id": terminal_id, "x": x, "y": y}
-    )
+    _set_atom_position(context, terminal_id, terminal, _number(x, "x"), _number(y, "y"))
     return {
         "op": "set_terminal_angle",
         "pivot_id": pivot_id,
@@ -547,7 +596,7 @@ def _update_bond(
     _require_exact_keys(operation, {"op", "a", "b", "changes"}, "update_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
-    bond = _existing_bond(model, a, b)
+    _, bond = _existing_bond(model.bonds, a, b)
     changes = _changes(operation.get("changes"), _BOND_UPDATE_FIELDS, "update_bond")
     order = changes.get("order", bond.order)
     style = changes.get("style", bond.style)
@@ -576,18 +625,18 @@ def _update_bond(
 
 
 def _remove_bond(
-    state: dict[str, Any], model: MoleculeModel, operation: Mapping[str, object]
+    context: _PatchContext, operation: Mapping[str, object]
 ) -> dict[str, object]:
+    state, model = context.state, context.model
     _require_exact_keys(operation, {"op", "a", "b"}, "remove_bond")
     a = _atom_id(operation.get("a"), "a")
     b = _atom_id(operation.get("b"), "b")
-    bond = _existing_bond(model, a, b)
-    model.bonds.remove(bond)
+    bond_id, bond = _existing_bond(model.bonds, a, b)
+    del model.bonds[bond_id]
     # The same rules the desktop editor applies: an endpoint left with no
     # bond, no label and no mark is removed with the bond, and a ring fill
     # that no longer describes a bonded cycle goes with it.
-    marks = cast("list[dict[str, Any]]", state.get("marks", []))
-    marked_atom_ids = {_state_atom_id(mark.get("atom_id")) for mark in marks}
+    marked_atom_ids = context.marks_by_atom.keys()
     removed_atom_ids = orphaned_atom_ids(
         model.bonds,
         candidate_atom_ids=(bond.a, bond.b),
@@ -595,31 +644,21 @@ def _remove_bond(
             atom_shows_itself(model.atoms[atom_id]) or atom_id in marked_atom_ids
         ),
     )
+    if removed_atom_ids:
+        _remove_atom_dependents(state, removed_atom_ids)
     for atom_id in removed_atom_ids:
-        _remove_atom_dependents(state, atom_id)
         del model.atoms[atom_id]
         model.atom_annotations.pop(atom_id, None)
-    ring_fills = cast("list[dict[str, Any]]", state.get("ring_fills", []))
-    broken = set(
-        broken_ring_fill_indices(
-            [ring.get("atom_ids") for ring in ring_fills],
-            atom_ids=set(model.atoms),
-            bond_pairs=model_bond_pairs(model),
-        )
-    )
-    state["ring_fills"] = [
-        ring for index, ring in enumerate(ring_fills) if index not in broken
-    ]
     return {
         "op": "remove_bond",
         "a": bond.a,
         "b": bond.b,
         "removed_atom_ids": list(removed_atom_ids),
-        "removed_ring_fill_count": len(broken),
+        "removed_ring_fill_count": context.remove_broken_ring_fills(),
     }
 
 
-def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
+def _remove_atom_dependents(state: dict[str, Any], atom_ids: tuple[int, ...]) -> None:
     """Drop what the desktop editor drops with a bare atom: its stored
     perspective coordinate and its group membership (an emptied group goes).
     Marks cannot be attached, since an attached mark keeps the atom."""
@@ -629,8 +668,9 @@ def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
     if isinstance(perspective, dict):
         coordinates = perspective.get("atom_coords_3d")
         if isinstance(coordinates, dict):
-            coordinates.pop(atom_id, None)
-            coordinates.pop(str(atom_id), None)
+            for atom_id in atom_ids:
+                coordinates.pop(atom_id, None)
+                coordinates.pop(str(atom_id), None)
             if not coordinates:
                 del state["perspective"]
     groups = state.get("groups")
@@ -640,7 +680,7 @@ def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
             atoms = [
                 member
                 for member in cast("list[object]", group.get("atoms", []))
-                if _state_atom_id(member) != atom_id
+                if _state_atom_id(member) not in atom_ids
             ]
             if atoms or group.get("items"):
                 remaining_groups.append({**group, "atoms": atoms})
@@ -648,24 +688,6 @@ def _remove_atom_dependents(state: dict[str, Any], atom_id: int) -> None:
             state["groups"] = remaining_groups
         else:
             del state["groups"]
-
-
-def _move_ring_points(state: dict[str, Any], atom_id: int, x: float, y: float) -> None:
-    for ring in cast("list[dict[str, Any]]", state.get("ring_fills", [])):
-        atom_ids = cast("list[object]", ring.get("atom_ids", []))
-        points = cast("list[object]", ring.get("points", []))
-        for index, raw_atom_id in enumerate(atom_ids):
-            if _state_atom_id(raw_atom_id) == atom_id:
-                points[index] = [x, y]
-
-
-def _move_attached_marks(
-    state: dict[str, Any], atom_id: int, dx: float, dy: float
-) -> None:
-    for mark in cast("list[dict[str, Any]]", state.get("marks", [])):
-        if _state_atom_id(mark.get("atom_id")) == atom_id:
-            mark["x"] = float(cast("Any", mark["x"])) + dx
-            mark["y"] = float(cast("Any", mark["y"])) + dy
 
 
 def _move_perspective_coordinate(
@@ -704,17 +726,20 @@ def _document_model(state: Mapping[str, object]) -> MoleculeModel:
     return deserialize_model_state(cast("Mapping[str, object]", model_state))
 
 
-def _counts(model: MoleculeModel, state: Mapping[str, object]) -> dict[str, int]:
+def _counts(
+    model: MoleculeModel,
+    state: Mapping[str, object],
+    *,
+    component_count: int | None = None,
+) -> dict[str, int]:
+    if component_count is None:
+        component_count = len(model_atom_components(model))
     return {
         "notes": len(cast("list[object]", state.get("notes", []))),
         "atoms": len(model.atoms),
-        "bonds": sum(item is not None for item in model.bonds),
-        "components": len(
-            connected_atom_components(
-                model.atoms,
-                ((bond.a, bond.b) for bond in model.bonds if bond is not None),
-            )
-        ),
+        # Patch models start compact and removals delete slots outright.
+        "bonds": len(model.bonds),
+        "components": component_count,
     }
 
 
@@ -725,13 +750,17 @@ def _existing_atom(model: MoleculeModel, atom_id: int) -> Atom:
         raise ValueError(f"atom {atom_id} does not exist") from exc
 
 
-def _existing_bond(model: MoleculeModel, a: int, b: int) -> Bond:
+def _existing_bond(bonds: Sequence[Bond | None], a: int, b: int) -> tuple[int, Bond]:
     if a == b:
         raise ValueError("bond endpoints must be distinct")
-    for bond in model.bonds:
-        if bond is not None and bond_pair_key(bond.a, bond.b) == bond_pair_key(a, b):
-            return bond
-    raise ValueError(f"bond between atoms {min(a, b)} and {max(a, b)} does not exist")
+    bond_id = first_matching_bond_id(bonds, a, b)
+    if bond_id is None:
+        raise ValueError(
+            f"bond between atoms {min(a, b)} and {max(a, b)} does not exist"
+        )
+    bond = bonds[bond_id]
+    assert bond is not None
+    return bond_id, bond
 
 
 def _changes(

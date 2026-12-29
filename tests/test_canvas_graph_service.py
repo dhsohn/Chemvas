@@ -190,6 +190,10 @@ class CanvasGraphServiceTest(unittest.TestCase):
         alt_service = graph_service_for(alt_canvas)
         alt_service.rebuild_bond_adjacency()
 
+        self.assertTrue(alt_service.bond_in_cycle(0))
+        self.assertTrue(alt_service.bond_in_cycle(1))
+        self.assertFalse(alt_service.bond_in_cycle(2))
+        self.assertEqual(alt_service.component_without_bond(1, 2), {1, 2})
         self.assertEqual(alt_service.component_without_bond(1, 0), {1, 2, 3})
         self.assertEqual(alt_service.component_without_bond(1, 99), {1, 2, 3})
 
@@ -488,6 +492,16 @@ class CanvasGraphServiceTest(unittest.TestCase):
         self.assertEqual(service.bond_id_between(1, 2), 0)
         self.assertEqual(service.graph.graph_version, 1)
         self.assertEqual(service.bond_id_between_with_repair(1, 2), 0)
+
+    def test_indexed_lookup_repairs_missing_reverse_neighbor_once(self):
+        service = graph_service_for(self._make_canvas([Bond(1, 2, 1)]))
+        service.graph.atom_bond_ids = {1: {0}, 2: {0}}
+        service.graph.atom_neighbors = {1: {2}, 2: set()}
+        self.assertEqual(service.bond_id_between(1, 2), 0)
+        self.assertEqual(service.graph.atom_neighbors, {1: {2}, 2: {1}})
+        self.assertEqual(service.graph.graph_version, 1)
+        self.assertEqual(service.bond_id_between(2, 1), 0)
+        self.assertEqual(service.graph.graph_version, 1)
 
     def test_bond_id_between_scans_present_empty_entries_with_skip_bond_id(
         self,

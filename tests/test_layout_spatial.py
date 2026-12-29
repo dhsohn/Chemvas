@@ -87,3 +87,21 @@ def test_nonfinite_bounds_fail_closed():
 
     with pytest.raises(ValueError, match="non-finite"):
         layout_spatial.validate_path(NonFinite())
+
+
+def test_spatial_search_measures_each_path_once():
+    class CountedPath(QPainterPath):
+        counts = 0
+        rectangles = 0
+
+        def elementCount(self):
+            self.counts += 1
+            return super().elementCount()
+
+        def boundingRect(self):
+            self.rectangles += 1
+            return super().boundingRect()
+
+    paths = [CountedPath(), CountedPath(_rect(0, 0)), CountedPath(_rect(1, 1))]
+    assert list(layout_spatial.overlapping_bounds(paths)) == [(1, 2)]
+    assert all(path.counts == path.rectangles == 1 for path in paths)

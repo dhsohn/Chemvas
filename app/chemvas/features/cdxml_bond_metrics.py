@@ -83,7 +83,10 @@ def inherited_bond_metric(
     parents: Mapping[ET.Element, ET.Element],
 ) -> float:
     """Inherited ``key``, or ``default``, in ``(0, 1000]``."""
-    raw = _inherited_text(element, key, parents)
+    return _parse_metric(_inherited_text(element, key, parents), key, default)
+
+
+def _parse_metric(raw: str | None, key: str, default: float) -> float:
     if raw is None:
         return _positive_metric(default, key)
     try:
@@ -115,21 +118,6 @@ def _endpoint_length(bond: ET.Element, nodes: Mapping[str, ET.Element]) -> float
     return math.hypot(x2 - x1, y2 - y1)
 
 
-def _spacing(
-    bond: ET.Element, parents: Mapping[ET.Element, ET.Element]
-) -> tuple[str, float]:
-    if (
-        "BondSpacing" not in bond.attrib
-        and _inherited_text(bond, "BondSpacingAbs", parents) is not None
-    ):
-        return "BondSpacingAbs", inherited_bond_metric(
-            bond, "BondSpacingAbs", 0, parents
-        )
-    return "BondSpacing", inherited_bond_metric(
-        bond, "BondSpacing", _DEFAULT_BOND_SPACING, parents
-    )
-
-
 def bond_line_separation(
     bond: ET.Element,
     parents: Mapping[ET.Element, ET.Element],
@@ -143,17 +131,33 @@ def resolve_bond_dimensions(
     parents: Mapping[ET.Element, ET.Element],
 ) -> BondDimensions:
     """Resolve document defaults and local overrides once for every consumer."""
+    line = hash_spacing = bold = absolute = percentage = None
+    current: ET.Element | None = bond
+    while current is not None:
+        if line is None:
+            line = current.get("LineWidth")
+        if hash_spacing is None:
+            hash_spacing = current.get("HashSpacing")
+        if bold is None:
+            bold = current.get("BoldWidth")
+        if percentage is None:
+            percentage = current.get("BondSpacing")
+        if absolute is None:
+            absolute = current.get("BondSpacingAbs")
+        current = parents.get(current)
+
+    # Only a percentage on the bond itself overrides inherited absolute spacing.
+    use_absolute = absolute is not None and "BondSpacing" not in bond.attrib
     return BondDimensions(
-        line_width=inherited_bond_metric(
-            bond, "LineWidth", _DEFAULT_LINE_WIDTH, parents
+        line_width=_parse_metric(line, "LineWidth", _DEFAULT_LINE_WIDTH),
+        hash_spacing=_parse_metric(hash_spacing, "HashSpacing", _DEFAULT_HASH_SPACING),
+        bold_width=_parse_metric(bold, "BoldWidth", _DEFAULT_BOLD_WIDTH),
+        spacing=("BondSpacingAbs", _parse_metric(absolute, "BondSpacingAbs", 0))
+        if use_absolute
+        else (
+            "BondSpacing",
+            _parse_metric(percentage, "BondSpacing", _DEFAULT_BOND_SPACING),
         ),
-        hash_spacing=inherited_bond_metric(
-            bond, "HashSpacing", _DEFAULT_HASH_SPACING, parents
-        ),
-        bold_width=inherited_bond_metric(
-            bond, "BoldWidth", _DEFAULT_BOLD_WIDTH, parents
-        ),
-        spacing=_spacing(bond, parents),
     )
 
 

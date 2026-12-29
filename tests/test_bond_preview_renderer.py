@@ -50,6 +50,26 @@ class BondPreviewRendererTest(unittest.TestCase):
         self.assertIsInstance(items[0], NoSelectLineItem)
         self.assertEqual(items[0].pen().color(), QColor("#224466"))
 
+    def test_existing_endpoints_need_no_temporary_atom_ids(self) -> None:
+        renderer = mock.Mock()
+        renderer.geometry_planner.primitives_for_bond.return_value = ()
+        renderer.graphics_builder.items_for_primitives.return_value = []
+        atoms = mock.MagicMock()
+        renderer.context.model.atoms = atoms
+        build_bond_preview_items(
+            QPointF(0, 0),
+            QPointF(12, 4),
+            style="single",
+            order=1,
+            a_id=0,
+            b_id=7,
+            canvas_renderer=_renderer(),
+            bond_renderer=renderer,
+        )
+        atoms.__iter__.assert_not_called()
+        bond = renderer.geometry_planner.primitives_for_bond.call_args.args[0]
+        self.assertEqual((bond.a, bond.b), (0, 7))
+
     def test_build_dotted_preview_returns_dotted_path_item(self) -> None:
         items = build_bond_preview_items(
             QPointF(0.0, 0.0),
@@ -342,6 +362,25 @@ class BondPreviewRendererTest(unittest.TestCase):
 
         self.assertTrue(updated)
         self.assertFalse(item.path().isEmpty())
+
+    def test_incompatible_double_preview_leaves_first_stroke_untouched(self) -> None:
+        first = BondStrokeItem(1, 2, 3, 4)
+        first.setPos(7, 8)
+        original = first.line()
+        updated = update_bond_preview_items(
+            [first, QGraphicsPolygonItem()],
+            QPointF(0, 0),
+            QPointF(30, 0),
+            style="double",
+            order=2,
+            a_id=None,
+            b_id=None,
+            canvas_renderer=_renderer(),
+            bond_renderer=_bond_renderer(),
+        )
+        self.assertFalse(updated)
+        self.assertEqual(first.line(), original)
+        self.assertEqual(first.pos(), QPointF(7, 8))
 
     def test_update_single_preview_returns_false_for_wrong_item_shape(self) -> None:
         updated = update_bond_preview_items(

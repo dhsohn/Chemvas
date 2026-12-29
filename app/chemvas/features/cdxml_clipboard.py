@@ -3,9 +3,16 @@
 from __future__ import annotations
 
 import xml.etree.ElementTree as ET
+from dataclasses import dataclass
+from functools import cached_property
 from typing import TYPE_CHECKING, Any
 
-from chemvas.domain.document.cdxml_source import validate_cdxml_source
+from chemvas.domain.document.cdxml_labels import (
+    NEUTRAL_HYDROGEN_LABELS,
+    native_generic_nickname,
+    native_hydrogen_count,
+)
+from chemvas.domain.document.cdxml_source import native_bond_key, validate_cdxml_source
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATOM_STEREO_DESCRIPTORS,
     ATTACHMENT_ENDPOINTS,
@@ -44,23 +51,16 @@ from chemvas.features.cdxml_native_transfer_policy import (
     transferable_label,
 )
 from chemvas.features.cdxml_native_writer import (
-    NEUTRAL_HYDROGEN_LABELS,
+    HydrogenLabelBonds,
     _NativeWriter,
     explicit_ambiguous_number,
-    incompatible_hydrogen_sites,
     native_element_identity,
-    native_generic_nickname,
-    native_hydrogen_count,
     validate_native_label,
 )
 from chemvas.features.cdxml_preservation import SPECIAL_BOND_STYLES, PreservingImporter
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
-
-
-def _pair(a: int, b: int) -> str:
-    return f"{min(a, b)}:{max(a, b)}"
 
 
 def _validated_atom_query(node: ET.Element) -> dict[str, str]:
@@ -191,18 +191,35 @@ def _definition(node: ET.Element, intact: bool) -> dict[str, Any]:
     return result
 
 
-def _affected_atoms(changed: set[int], bonds: list[dict[str, Any]]) -> set[int]:
-    neighbors: dict[int, set[int]] = {}
-    for bond in bonds:
-        a, b = bond["a"], bond["b"]
-        neighbors.setdefault(a, set()).add(b)
-        neighbors.setdefault(b, set()).add(a)
-    pending = list(changed)
-    while pending:
-        for other in neighbors.get(pending.pop(), set()) - changed:
-            changed.add(other)
-            pending.append(other)
-    return changed
+@dataclass
+class _BondConnectivity:
+    """Index one fixed bond list only when an atom needs expanding."""
+
+    bonds: list[dict[str, Any]]
+
+    @cached_property
+    def neighbors(self) -> dict[int, set[int]]:
+        neighbors: dict[int, set[int]] = {}
+        for bond in self.bonds:
+            a, b = bond["a"], bond["b"]
+            neighbors.setdefault(a, set()).add(b)
+            neighbors.setdefault(b, set()).add(a)
+        return neighbors
+
+    def expand(self, seeds: set[int]) -> set[int]:
+        """Grow the supplied set in place to include all connected atoms."""
+        if not seeds:
+            return seeds
+        neighbors = self.neighbors
+        pending = list(seeds)
+        while pending:
+            adjacent = neighbors.get(pending.pop())
+            if adjacent:
+                # Preserve the traversal used when reporting selection errors.
+                for other in adjacent - seeds:
+                    seeds.add(other)
+                    pending.append(other)
+        return seeds
 
 
 def discard_partial_attributes(
@@ -240,7 +257,8 @@ def discard_partial_attributes(
         raise ValueError(
             "Select the complete hydrogen label attachment. " + _CUT_SUFFIX
         )
-    affected = _affected_atoms(boundary.copy(), payload["bonds"])
+    connectivity = _BondConnectivity(payload["bonds"])
+    affected = connectivity.expand(boundary.copy())
     atoms = data.get("atom_attributes", {})
     for key in affected:
         if key in boundary:
@@ -271,7 +289,7 @@ def discard_partial_attributes(
     for bond in payload["bonds"]:
         if bond["a"] in affected:
             records = data.get("bond_attributes", {})
-            pair = _pair(bond["a"], bond["b"])
+            pair = native_bond_key(bond["a"], bond["b"])
             attrs = records.get(pair, {})
             for name in BOND_STEREO_DESCRIPTORS:
                 attrs.pop(name, None)
@@ -280,10 +298,12 @@ def discard_partial_attributes(
     for field in ("atom_attributes", "bond_attributes", "coordination"):
         if not data.get(field):
             data.pop(field, None)
-    _scope_native_components(payload)
+    _scope_native_components(payload, connectivity)
 
 
-def _scope_native_components(payload: dict[str, Any]) -> None:
+def _scope_native_components(
+    payload: dict[str, Any], connectivity: _BondConnectivity
+) -> None:
     """Keep whole connected components only where native records survive."""
     data = payload["native_structure"]
     seeds = set(data.get("native_labels", []))
@@ -295,15 +315,48 @@ def _scope_native_components(payload: dict[str, Any]) -> None:
     # of its own. Both bonds need IDs from the native writer.
     for record in data.get("bond_attributes", {}).values():
         seeds.update(int(ref.split(":")[0]) for ref in record.get("CrossingBonds", []))
-    owned = _affected_atoms(seeds, payload["bonds"])
+    owned = connectivity.expand(seeds)
     if not owned:
         del payload["native_structure"]
     elif len(owned) < len(payload["atoms"]):
         data["native_atoms"] = sorted(owned)
 
 
+@dataclass(frozen=True, slots=True)
+class _TransferBonds:
+    """Index each endpoint pair once for stereo checks and ordered transfer."""
+
+    baseline: dict[str, dict[str, Any]]
+    selected: dict[str, dict[str, Any]]
+    ordered: list[tuple[str, dict[str, Any]]]
+    pairs_by_id: dict[str, str]
+    hydrogen_sites: tuple[int, ...]
+
+    @classmethod
+    def from_selection(
+        cls, payload: dict[str, Any], source: dict[str, Any]
+    ) -> _TransferBonds:
+        # Keep every record in source order, even before duplicate validation.
+        ordered = [(native_bond_key(b["a"], b["b"]), b) for b in payload["bonds"]]
+        return cls(
+            baseline={
+                native_bond_key(b["a"], b["b"]): b
+                for b in source["baseline"]["model"]["bonds"]
+            },
+            selected=dict(ordered),
+            ordered=ordered,
+            pairs_by_id={identity: pair for pair, identity in source["bonds"].items()},
+            hydrogen_sites=tuple(
+                atom["id"]
+                for atom in payload["atoms"]
+                if atom["element"] in NEUTRAL_HYDROGEN_LABELS
+            ),
+        )
+
+
 def _changed_atoms(
     payload: dict[str, Any],
+    bonds: _TransferBonds,
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     membership: LiveNativeMembership,
@@ -340,8 +393,7 @@ def _changed_atoms(
     coordination = local.copy()
     # Charge edits and unselected live bonds cannot be treated as detachments.
     blocked = local.copy()
-    old = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
-    new = {_pair(b["a"], b["b"]): b for b in payload["bonds"]}
+    old, new = bonds.baseline, bonds.selected
     for pair in old.keys() | new.keys():
         if (
             pair not in old
@@ -361,7 +413,7 @@ def _changed_atoms(
                 if pair not in new and identity in membership.live_bonds:
                     blocked.update(map(int, endpoints))
     return (
-        _affected_atoms(changed | local, model["bonds"]),
+        _BondConnectivity(model["bonds"]).expand(changed | local),
         local,
         coordination,
         blocked,
@@ -371,19 +423,18 @@ def _changed_atoms(
 def _transfer_bonds(
     root: ET.Element,
     neighbors: Mapping[int, set[int]],
-    payload: dict[str, Any],
+    bonds: _TransferBonds,
     source: dict[str, Any],
     by_id: dict[str, ET.Element],
     changed: set[int],
-    pairs: dict[str, str],
     membership: LiveNativeMembership,
     parents: dict[ET.Element, ET.Element],
 ) -> tuple[dict[str, list[Any]], dict[str, dict[str, Any]], set[int]]:
     """Use the same effective order for transfer and hydrogen validation."""
-    model = source["baseline"]["model"]
     bond_attrs = {}
-    old_bonds = {_pair(b["a"], b["b"]): b for b in model["bonds"]}
-    selected = {_pair(b["a"], b["b"]) for b in payload["bonds"]}
+    pairs = bonds.pairs_by_id
+    old_bonds = bonds.baseline
+    selected = bonds.selected.keys()
     retyped = set(membership.retyped_atoms)
     # A crossing owned outside the selection would dangle after Cut.
     # A deleted owner is only still named by the baseline XML.
@@ -397,9 +448,8 @@ def _transfer_bonds(
             raise ValueError("Select all bonds linked by CrossingBonds.")
     orders = {}
     bound: set[int | None] = set(map(int, source["atoms"]))
-    chemical_bonds: list[tuple[int, int, float]] = []
-    for bond in payload["bonds"]:
-        key = _pair(bond["a"], bond["b"])
+    hydrogen_bonds = HydrogenLabelBonds[int](bonds.hydrogen_sites)
+    for key, bond in bonds.ordered:
         chemical_order = bond["order"]
         identity = source["bonds"].get(key)
         attrs: dict[str, Any] = {}
@@ -408,7 +458,7 @@ def _transfer_bonds(
         else:
             anchor = native_anchor(bond["a"], bond["b"], bound, neighbors)
             if anchor is None and root.get("ChemvasClipboard") == "yes":
-                chemical_bonds.append((bond["a"], bond["b"], chemical_order))
+                hydrogen_bonds.add(bond["a"], bond["b"], chemical_order)
                 continue
             node = ET.Element("b")
             parent = (
@@ -480,9 +530,8 @@ def _transfer_bonds(
                 ]
         if attrs:
             bond_attrs[key] = attrs
-        chemical_bonds.append((bond["a"], bond["b"], chemical_order))
-    incompatible = incompatible_hydrogen_sites(chemical_bonds)
-    return orders, bond_attrs, incompatible
+        hydrogen_bonds.add(bond["a"], bond["b"], chemical_order)
+    return orders, bond_attrs, hydrogen_bonds.incompatible_sites()
 
 
 def _check_enhanced_selection(
@@ -528,6 +577,7 @@ def _check_enhanced_selection(
 
 def _keep_unresolved_text_editable(
     unresolved: set[int],
+    connectivity: _BondConnectivity,
     payload: dict[str, Any],
     bond_attrs: dict[str, dict[str, Any]],
     atom_attrs: dict[str, dict[str, Any]],
@@ -539,7 +589,7 @@ def _keep_unresolved_text_editable(
     """
     if not unresolved:
         return
-    working = _affected_atoms(unresolved, payload["bonds"])
+    working = connectivity.expand(unresolved)
     # Plain labels and an anchor at the atom itself need no separate record
     # in a working component. Never discard explicit chemistry or custom
     # offsets and typography merely to make a selection copyable.
@@ -576,13 +626,13 @@ def retain_structure(
 ) -> None:
     """A native binding can outlive a retype or bond edit. Transfer only live data."""
     parents = {child: parent for parent in root.iter() for child in parent}
+    bonds = _TransferBonds.from_selection(payload, source)
     changed, local, stale_coordination, blocked = _changed_atoms(
-        payload, source, by_id, membership
+        payload, bonds, source, by_id, membership
     )
-    pairs = {identity: pair for pair, identity in source["bonds"].items()}
     coordination: dict[str, dict[str, Any]] = {}
     orders, bond_attrs, incompatible = _transfer_bonds(
-        root, neighbors, payload, source, by_id, changed, pairs, membership, parents
+        root, neighbors, bonds, source, by_id, changed, membership, parents
     )
     atom_attrs: dict[str, dict[str, Any]] = {}
     definitions = {}
@@ -663,7 +713,7 @@ def retain_structure(
             if "BondOrdering" in node.attrib:
                 try:
                     record["BondOrdering"] = [
-                        0 if ref == "0" else pairs[ref]
+                        0 if ref == "0" else bonds.pairs_by_id[ref]
                         for ref in node.attrib["BondOrdering"].split(None, 16)
                     ]
                 except KeyError as exc:
@@ -694,7 +744,10 @@ def retain_structure(
         if query and key not in definitions:
             atom_attrs.setdefault(key, {}).update(query)
     _check_enhanced_selection(selected, by_id, membership)
-    _keep_unresolved_text_editable(unresolved, payload, bond_attrs, atom_attrs, labels)
+    connectivity = _BondConnectivity(payload["bonds"])
+    _keep_unresolved_text_editable(
+        unresolved, connectivity, payload, bond_attrs, atom_attrs, labels
+    )
     if any(
         (orders, definitions, atom_attrs, bond_attrs, coordination, labels, numbers)
     ):
@@ -713,7 +766,7 @@ def retain_structure(
             data["atom_attributes"] = atom_attrs
         if bond_attrs:
             data["bond_attributes"] = bond_attrs
-        _scope_native_components(payload)
+        _scope_native_components(payload, connectivity)
 
 
 def _restore_definition(
@@ -777,7 +830,6 @@ def extend_native_source(
     result = dict(source)
     baseline = result["baseline"] = dict(source["baseline"])
     model = baseline["model"] = dict(baseline["model"])
-    model["bonds"] = list(model["bonds"])
     current = state["model"]
     data = payload["native_structure"]
     new_ids = {id_map[i] for i in data.get("native_atoms", id_map)}
@@ -785,27 +837,25 @@ def extend_native_source(
     additions = {
         int(k): dict(v) for k, v in current["atoms"].items() if int(k) in new_ids
     }
-    if new_ids.intersection(map(int, model["atoms"])):
-        raise ValueError("Cannot reuse existing native atom identities.")
-    bonds = [
-        dict(b) for b in current["bonds"] if b["a"] in new_ids and b["b"] in new_ids
-    ]
-    # Reuse native allocation, color tables, bond displays and component logic.
-    # Contracted nodes are populated only after the writer has wired their ports.
     model["atoms"] = {int(k): v for k, v in model["atoms"].items()}
-    staged = {**model, "atoms": dict(model["atoms"]), "bonds": list(model["bonds"])}
+    if not new_ids.isdisjoint(model["atoms"]):
+        raise ValueError("Cannot reuse existing native atom identities.")
+    model["bonds"] = [
+        *model["bonds"],
+        *(dict(b) for b in current["bonds"] if b["a"] in new_ids and b["b"] in new_ids),
+    ]
+    # Stage contracted nodes as carbon until the writer wires their ports.
+    # The writer compares this private model with the untouched source baseline.
     for key, atom in additions.items():
-        staged["atoms"][key] = (
+        model["atoms"][key] = (
             dict(atom, element="C", explicit_label=False)
             if key in definitions
             else atom
         )
-    staged["bonds"].extend(bonds)
-    staged["next_atom_id"] = max(current["next_atom_id"], model["next_atom_id"])
+    model["next_atom_id"] = max(current["next_atom_id"], model["next_atom_id"])
     writer = _NativeWriter(
         {
             **baseline,
-            "model": staged,
             "cdxml_source": {**source, "items": source["baseline_items"]},
         },
         None,
@@ -825,7 +875,6 @@ def extend_native_source(
         node = writer.byid[writer.atom_native[str(key)]]
         attrs = data.get("atom_attributes", {}).get(str(old_id), {})
         _apply_label_layout(writer.root, node, attrs)
-    by_id = {e.get("id"): e for e in writer.root.iter("b")}
     used: set[int] = set()
     available = (i for i in range(1, MAX_STEREO_GROUP + 1) if i not in used)
     assigned: dict[tuple[str, int], int] = {}
@@ -849,7 +898,7 @@ def extend_native_source(
 
     def native_bond(pair: str) -> str:
         a, b = map(int, pair.split(":"))
-        identity: str = writer.bond_native[_pair(id_map[a], id_map[b])]
+        identity: str = writer.bond_native[native_bond_key(id_map[a], id_map[b])]
         return identity
 
     for key, record in data.get("coordination", {}).items():
@@ -864,9 +913,9 @@ def extend_native_source(
                 else:
                     refs.append(native_bond(pair))
             node.set("BondOrdering", " ".join(refs))
-    payload_bonds = {_pair(b["a"], b["b"]): b for b in payload["bonds"]}
+    payload_bonds = {native_bond_key(b["a"], b["b"]): b for b in payload["bonds"]}
     for pair, attrs in data.get("bond_attributes", {}).items():
-        bond = by_id[native_bond(pair)]
+        bond = writer.byid[native_bond(pair)]
         for name, value in attrs.items():
             if name in ("BeginAttach", "EndAttach"):
                 side = "a" if name == "BeginAttach" else "b"
@@ -878,7 +927,7 @@ def extend_native_source(
             # and BondSpacing is a percentage of the actual bond length.
             bond.set(name, str(value) if name in BOND_METRICS else value)
     for pair, (order, solid) in data["orders"].items():
-        bond = by_id[native_bond(pair)]
+        bond = writer.byid[native_bond(pair)]
         bond.set("Order", order)
         if solid and bond.get("Display") == "Dash":
             bond.set("Display", "Solid")
@@ -903,9 +952,8 @@ def extend_native_source(
                 *([None] * len(charges)),
             ],
         }
-    model["atoms"].update(additions)
-    model["bonds"].extend(bonds)
-    model["next_atom_id"] = max(current["next_atom_id"], model["next_atom_id"])
+    for key in definitions:
+        model["atoms"][key] = additions[key]
     result.update(
         xml=ET.tostring(writer.root, encoding="unicode"),
         atoms=writer.atom_native,

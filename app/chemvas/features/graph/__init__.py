@@ -143,13 +143,14 @@ def ring_atom_ids_for_bond(
     topology: Mapping[tuple[int, int], list[int]],
 ) -> list[int] | None:
     """Prefer the first live document ring; fall back to cached graph topology."""
+    a, b = bond.a, bond.b
     for atom_ids in preferred_rings:
-        if any(
-            {atom_ids[index], atom_ids[(index + 1) % len(atom_ids)]} == {bond.a, bond.b}
-            for index in range(len(atom_ids))
-        ):
-            return list(atom_ids)
-    return topology.get((min(bond.a, bond.b), max(bond.a, bond.b)))
+        for index, atom_id in enumerate(atom_ids):
+            if atom_id == a and (
+                atom_ids[index - 1] == b or atom_ids[(index + 1) % len(atom_ids)] == b
+            ):
+                return list(atom_ids)
+    return topology.get((min(a, b), max(a, b)))
 
 
 def ensure_neighbor_entry(
@@ -250,32 +251,21 @@ def bond_id_between_indexed_atoms(
     if a_id == b_id:
         return None
 
-    def scan_model() -> int | None:
-        return first_matching_bond_id(
-            bonds,
-            a_id,
-            b_id,
-            skip_bond_id=skip_bond_id,
-        )
-
     bonds_a = atom_bond_ids.get(a_id)
     bonds_b = atom_bond_ids.get(b_id)
-    if not bonds_a or not bonds_b:
-        # Missing/empty endpoint entries cannot distinguish "isolated atom"
-        # from "index never learned this atom". Without a model versioned
-        # negative cache, the only correct negative lookup is a model scan.
-        return scan_model()
+    if bonds_a and bonds_b:
+        shared = bonds_a & bonds_b
+        if skip_bond_id is not None:
+            shared.discard(skip_bond_id)
+        if not shared and not scan_index_misses:
+            return None
+        # Parallel bonds must resolve to the lowest valid ID.
+        for bond_id in sorted(shared) if len(shared) > 1 else shared:
+            if bond_matches_atoms(bond_for_id(bond_id), a_id, b_id):
+                return bond_id
 
-    shared = bonds_a & bonds_b
-    if skip_bond_id is not None and skip_bond_id in shared:
-        shared = set(shared)
-        shared.discard(skip_bond_id)
-    for bond_id in sorted(shared):
-        if bond_matches_atoms(bond_for_id(bond_id), a_id, b_id):
-            return bond_id
-    if shared or scan_index_misses:
-        return scan_model()
-    return None
+    # Missing, empty or stale entries cannot prove absence. Check the model.
+    return first_matching_bond_id(bonds, a_id, b_id, skip_bond_id=skip_bond_id)
 
 
 def build_bond_adjacency_index(
@@ -283,28 +273,24 @@ def build_bond_adjacency_index(
     bonds: Iterable[BondLike | None],
 ) -> tuple[dict[int, set[int]], dict[int, set[int]]]:
     atom_neighbors: dict[int, set[int]] = {atom_id: set() for atom_id in atom_ids}
-    atom_bond_ids: dict[int, set[int]] = {atom_id: set() for atom_id in atom_ids}
+    atom_bond_ids: dict[int, set[int]] = {atom_id: set() for atom_id in atom_neighbors}
     for bond_id, bond in enumerate(bonds):
         if bond is None:
             continue
-        atom_neighbors.setdefault(bond.a, set()).add(bond.b)
-        atom_neighbors.setdefault(bond.b, set()).add(bond.a)
-        atom_bond_ids.setdefault(bond.a, set()).add(bond_id)
-        atom_bond_ids.setdefault(bond.b, set()).add(bond_id)
+        for endpoint, other in ((bond.a, bond.b), (bond.b, bond.a)):
+            if endpoint not in atom_neighbors:
+                atom_neighbors[endpoint] = set()
+                atom_bond_ids[endpoint] = set()
+            atom_neighbors[endpoint].add(other)
+            atom_bond_ids[endpoint].add(bond_id)
     return atom_neighbors, atom_bond_ids
 
 
-def bond_sets_for_atom_ids(
+def _candidate_bond_ids(
     atom_ids: set[int],
-    atom_bond_ids: MutableMapping[int, set[int]],
+    atom_bond_ids: Mapping[int, set[int]],
     bonds: Sequence[BondLike | None],
-    *,
-    bond_for_id: Callable[[int], BondLike | None],
-) -> tuple[set[int], set[int]]:
-    internal: set[int] = set()
-    boundary: set[int] = set()
-    if not atom_ids:
-        return internal, boundary
+) -> set[int]:
     bond_ids: set[int] = set()
     # Atoms with missing or empty index entries get a scan fallback, mirroring
     # bond_id_between_indexed_atoms: those entries cannot prove that no model
@@ -322,6 +308,18 @@ def bond_sets_for_atom_ids(
                 continue
             if bond.a in scan_atom_ids or bond.b in scan_atom_ids:
                 bond_ids.add(bond_id)
+    return bond_ids
+
+
+def _classify_bonds(
+    atom_ids: set[int],
+    bond_ids: set[int],
+    bond_for_id: Callable[[int], BondLike | None],
+    *,
+    junctions: set[int] | None = None,
+) -> tuple[set[int], set[int]]:
+    internal: set[int] = set()
+    boundary: set[int] = set()
     for bond_id in bond_ids:
         bond = bond_for_id(bond_id)
         if bond is None:
@@ -332,7 +330,20 @@ def bond_sets_for_atom_ids(
             internal.add(bond_id)
         elif a_in or b_in:
             boundary.add(bond_id)
+            if junctions is not None:
+                junctions.update((bond.a, bond.b))
     return internal, boundary
+
+
+def bond_sets_for_atom_ids(
+    atom_ids: set[int],
+    atom_bond_ids: MutableMapping[int, set[int]],
+    bonds: Sequence[BondLike | None],
+    *,
+    bond_for_id: Callable[[int], BondLike | None],
+) -> tuple[set[int], set[int]]:
+    candidates = _candidate_bond_ids(atom_ids, atom_bond_ids, bonds)
+    return _classify_bonds(atom_ids, candidates, bond_for_id)
 
 
 def geometry_bond_sets_for_atom_ids(
@@ -343,19 +354,40 @@ def geometry_bond_sets_for_atom_ids(
     bond_for_id: Callable[[int], BondLike | None],
 ) -> tuple[set[int], set[int]]:
     """Separate rigid edges from joins affected at either boundary endpoint."""
-    internal, boundary = bond_sets_for_atom_ids(
-        atom_ids, atom_bond_ids, bonds, bond_for_id=bond_for_id
+    junctions: set[int] = set()
+    internal, dependent = _classify_bonds(
+        atom_ids,
+        _candidate_bond_ids(atom_ids, atom_bond_ids, bonds),
+        bond_for_id,
+        junctions=junctions,
     )
-    junction_atoms: set[int] = set()
-    for bond_id in boundary:
+    if not junctions:
+        return internal, dependent
+
+    adjacent = _candidate_bond_ids(junctions, atom_bond_ids, bonds)
+    adjacent.difference_update(dependent)
+    for bond_id in adjacent:
         bond = bond_for_id(bond_id)
-        if bond is not None:
-            junction_atoms.update((bond.a, bond.b))
-    adjacent_internal, adjacent_boundary = bond_sets_for_atom_ids(
-        junction_atoms, atom_bond_ids, bonds, bond_for_id=bond_for_id
-    )
-    dependent = boundary | adjacent_internal | adjacent_boundary
-    return internal - dependent, dependent
+        if bond is not None and (bond.a in junctions or bond.b in junctions):
+            dependent.add(bond_id)
+            internal.discard(bond_id)
+    return internal, dependent
+
+
+def has_indexed_parallel_bond(
+    atom_bond_ids: Mapping[int, set[int]], bond: BondLike, bond_id: int
+) -> bool:
+    """A parallel bond keeps the endpoints connected when this bond is skipped."""
+    first = atom_bond_ids.get(bond.a)
+    second = atom_bond_ids.get(bond.b)
+    if not first or not second:
+        return False
+    if len(first) > len(second):
+        first, second = second, first
+    for other_id in first:
+        if other_id != bond_id and other_id in second:
+            return True
+    return False
 
 
 def cached_bond_in_cycle(
@@ -377,12 +409,7 @@ def cached_bond_in_cycle(
     if bond is None:
         graph.bond_cycle_cache[bond_id] = (graph.graph_version, False)
         return False
-    shared = graph.atom_bond_ids.get(bond.a, set()) & graph.atom_bond_ids.get(
-        bond.b, set()
-    )
-    # A second bond between the same two atoms is itself the alternative path,
-    # so the direct edge only has to be blocked when this bond is the only one.
-    has_alt_between = any(other_id != bond_id for other_id in shared)
+    has_alt_between = has_indexed_parallel_bond(graph.atom_bond_ids, bond, bond_id)
     if not has_alt_between and (
         len(graph.atom_neighbors.get(bond.a, ())) < 2
         or len(graph.atom_neighbors.get(bond.b, ())) < 2
@@ -419,6 +446,7 @@ __all__ = [
     "find_rings",
     "first_matching_bond_id",
     "geometry_bond_sets_for_atom_ids",
+    "has_indexed_parallel_bond",
     "preferred_rotation_side_for_bond_policy",
     "reachable_component_without_edge",
     "reachable_from",

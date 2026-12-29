@@ -78,13 +78,10 @@ def reaction_layout_context(reaction: NormalizedReaction) -> ReactionLayoutConte
         if len(single) == 1:
             counterion = single[0]
             reactants.remove(counterion)
-    pluses = [
-        e
-        for e in reaction.page
-        if is_plus_text(e)
-        and e
-        not in [reaction.by_id[i] for i in reaction.above_arrow + reaction.below_arrow]
-    ]
+    above = [reaction.by_id[i] for i in reaction.above_arrow]
+    below = [reaction.by_id[i] for i in reaction.below_arrow]
+    conditions = set(above).union(below)
+    pluses = [e for e in reaction.page if is_plus_text(e) and e not in conditions]
     if len(pluses) != len(reactants) + len(products) - 2:
         raise ValueError("reaction requires one plus note between adjacent molecules")
     named = set(reaction.reactant_ids + reaction.product_ids)
@@ -120,8 +117,8 @@ def reaction_layout_context(reaction: NormalizedReaction) -> ReactionLayoutConte
         counterion=counterion,
         first_reactant=reactants[0],
         arrow=arrow,
-        above_arrow=[reaction.by_id[i] for i in reaction.above_arrow],
-        below_arrow=[reaction.by_id[i] for i in reaction.below_arrow],
+        above_arrow=above,
+        below_arrow=below,
     )
 
 
@@ -132,21 +129,22 @@ def compute_placements(reaction: NormalizedReaction) -> list[Placement]:
     layout = reaction_layout_context(reaction)
     body = layout.body
     counterion = layout.counterion
-    above = layout.above_arrow
-    below = layout.below_arrow
+    above = [(item, _size(item)) for item in layout.above_arrow]
+    below = [(item, _size(item)) for item in layout.below_arrow]
     arrow = layout.arrow
     gap = 0.58 * unit
-    width = max([3 * unit] + [_size(e).width + 0.35 * unit for e in above + below])
+    width = 3 * unit
+    for _, box in above + below:
+        width = max(width, box.width + 0.35 * unit)
     placements = []
     x = 2 * unit
     for e in body:
         size = Size(width, 0) if e is arrow else _size(e)
         placements.append(Placement(e, x, -size.height / 2, size))
         if e is arrow:
-            for sign, items in ((-1, list(reversed(above))), (1, below)):
+            for sign, items in ((-1, reversed(above)), (1, below)):
                 distance = 0.62 * unit
-                for item in items:
-                    box = _size(item)
+                for item, box in items:
                     y = distance if sign == 1 else -distance - box.height
                     placements.append(
                         Placement(item, x + (width - box.width) / 2, y, box)

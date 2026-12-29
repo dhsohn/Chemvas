@@ -19,7 +19,6 @@ from chemvas.bootstrap.document_cli_shared import (
 )
 from chemvas.core.document_io import atomic_create_bytes, validate_output_path_text
 from chemvas.domain.document import (
-    Atom,
     Bond,
     MoleculeModel,
     build_normalized_document_payload,
@@ -150,7 +149,8 @@ def insert_template(
     plan = plan_template_commit(request)
     if plan is None:
         raise ValueError("native template planner rejected the request")
-    original = deserialize_model_state(state["model"])
+    expected_model = deserialize_model_state(state["model"])
+    first_added_id = expected_model.next_atom_id
     with offscreen_canvas(state, command="insert-template", pin_locale=True) as (
         canvas,
         session,
@@ -165,8 +165,8 @@ def insert_template(
         resolution = TemplateGeometryResolverService(canvas).resolve_insert(
             request, plan
         )
-        expected_model, expected_ring = _planned_template(
-            canvas, original, request, plan, resolution
+        expected_ring = _apply_planned_template(
+            canvas, expected_model, request, plan, resolution
         )
         if not apply_template_commit_resolution(
             canvas,
@@ -188,7 +188,7 @@ def insert_template(
             raise ValueError(
                 "inserted chemical records differ from the native template plan"
             )
-        added_atoms = sorted(set(model.atoms) - set(original.atoms))
+        added_atoms = list(range(first_added_id, expected_model.next_atom_id))
         for atom_id in added_atoms:
             atom = model.atoms[atom_id]
             if not all(
@@ -205,24 +205,23 @@ def insert_template(
             raise ValueError(
                 "inserted ring metadata differs from the native template plan"
             )
-        candidate = deepcopy(state)
+        # The new model is serialized independently. Copy only retained document data.
+        candidate: dict[str, Any] = deepcopy({**state, "model": None})
         candidate["model"] = serialize_model_state(model)
-        candidate["ring_fills"] = deepcopy(state.get("ring_fills", [])) + [
-            snapshot["ring_fills"][-1]
-        ]
+        candidate.setdefault("ring_fills", []).append(snapshot["ring_fills"][-1])
         candidate["last_smiles_input"] = None
     inspect_components(candidate)
     return candidate, added_atoms
 
 
-def _planned_template(
+def _apply_planned_template(
     canvas: Any,
-    original: MoleculeModel,
+    expected: MoleculeModel,
     request: TemplateInsertRequest,
     plan: TemplateInsertPlan,
     resolution: TemplateInsertResolution | None,
-) -> tuple[MoleculeModel, dict[str, Any]]:
-    """Pin native resolved geometry and bond policy before the recorded mutation."""
+) -> dict[str, Any]:
+    """Append the planned ring to the independent model used to check the canvas commit."""
     from PyQt6.QtCore import QPointF
 
     from chemvas.ui.annotations.state import ring_state_dict_for
@@ -244,16 +243,15 @@ def _planned_template(
         raise ValueError("native template plan did not resolve the requested ring")
     anchor_ids = {request.atom_id} if request.atom_id is not None else set()
     if request.bond_id is not None:
-        anchor = original.bonds[request.bond_id]
+        anchor = expected.bonds[request.bond_id]
         assert anchor is not None
         anchor_ids = {anchor.a, anchor.b}
-    expected = deepcopy(original)
     ring_ids: list[int] = []
     for x, y in points:
         matches = [
             atom_id
             for atom_id in anchor_ids
-            if math.dist((x, y), (original.atoms[atom_id].x, original.atoms[atom_id].y))
+            if math.dist((x, y), (expected.atoms[atom_id].x, expected.atoms[atom_id].y))
             <= 1e-7
         ]
         if len(matches) > 1:
@@ -261,11 +259,9 @@ def _planned_template(
         if matches:
             ring_ids.append(matches[0])
         else:
-            atom_id = expected.next_atom_id
-            expected.atoms[atom_id] = Atom("C", x, y)
-            expected.next_atom_id += 1
-            ring_ids.append(atom_id)
-    if len(set(ring_ids)) != request.ring_size or not anchor_ids <= set(ring_ids):
+            ring_ids.append(expected.add_atom("C", x, y))
+    ring_atoms = set(ring_ids)
+    if len(ring_atoms) != request.ring_size or not anchor_ids <= ring_atoms:
         raise ValueError("native template plan does not preserve the explicit anchor")
     orders = (
         [order for _, _, order in alternating_ring_bond_specs(ring_ids)]
@@ -275,12 +271,10 @@ def _planned_template(
     resolved_orders = StructureBuildCommitter.for_canvas(
         canvas
     ).resolved_ring_bond_orders(ring_ids, orders)
-    original_pairs = {
-        frozenset((bond.a, bond.b)) for bond in original.bonds if bond is not None
-    }
+    # Only the two endpoints of a bond anchor can share a pre-existing edge.
     for index, a in enumerate(ring_ids):
         b = ring_ids[(index + 1) % len(ring_ids)]
-        if frozenset((a, b)) not in original_pairs:
+        if a not in anchor_ids or b not in anchor_ids:
             expected.bonds.append(Bond(a, b, order=resolved_orders[index]))
     ring_item = canvas.services.canvas_ring_fill_scene_service.create_ring_fill_item(
         [QPointF(x, y) for x, y in points], ring_ids
@@ -292,7 +286,7 @@ def _planned_template(
     ring_state["points"] = [
         (expected.atoms[atom_id].x, expected.atoms[atom_id].y) for atom_id in ring_ids
     ]
-    return expected, ring_state
+    return ring_state
 
 
 __all__ = ["insert_template", "run", "validate_template_request"]

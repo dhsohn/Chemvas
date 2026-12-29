@@ -23,7 +23,7 @@ from __future__ import annotations
 import hashlib
 import re
 import xml.etree.ElementTree as ET
-from copy import deepcopy
+from itertools import chain
 from typing import TYPE_CHECKING, Any, cast
 
 from chemvas.domain.document import MAX_DOCUMENT_BYTES
@@ -85,6 +85,11 @@ _PAGE_SOURCE = re.compile(r"([0-9a-f]{64}):([1-9][0-9]{0,3})")
 
 def split_pages(raw: bytes) -> list[bytes]:
     """Return one standalone single-page native CDXML document per page."""
+    return list(_iter_split_pages(raw))
+
+
+def _iter_split_pages(raw: bytes) -> Iterator[bytes]:
+    """Validate and serialize each standalone page in document order."""
     root = _parse_document(raw, "CDXML document")
     _reject_page_source(root, "CDXML document")
     pages = root.findall("page")
@@ -96,17 +101,23 @@ def split_pages(raw: bytes) -> list[bytes]:
     # before building anything.
     budget = 2 * MAX_DOCUMENT_BYTES
     shared = ET.Element(root.tag, _page_attributes(root, digest, len(pages)))
-    shared.extend(child for child in root if child.tag != "page")
+    # Keep each page at its original position among shared resources, even
+    # when tables or other shared objects appear between pages.
+    positions = []
+    for child in root:
+        if child.tag == "page":
+            positions.append(len(shared))
+        else:
+            shared.append(child)
     if len(_serialize(shared)) * len(pages) + len(raw) > budget:
         raise ValueError("Splitting this CDXML document exceeds the size limit.")
-    documents: list[bytes] = []
     total = 0
     for number, page in enumerate(pages, start=1):
         document = ET.Element(root.tag, _page_attributes(root, digest, number))
         document.text = root.text
-        document.extend(
-            deepcopy(child) for child in root if child.tag != "page" or child is page
-        )
+        # Serialization only reads the subtrees. Each output owns its bytes.
+        document.extend(shared)
+        document.insert(positions[number - 1], page)
         data = _serialize(document)
         total += len(data)
         if total > budget:
@@ -117,8 +128,7 @@ def split_pages(raw: bytes) -> list[bytes]:
             raise ValueError(
                 f"CDXML page {number} cannot become a standalone document: {exc}"
             ) from exc
-        documents.append(data)
-    return documents
+        yield data
 
 
 def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
@@ -162,6 +172,8 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
         )
     _require_same_shared_objects(root, edited_root)
     siblings = [child for child in root if child is not original]
+    # Both trees are private to this merge. Validated resources can be
+    # attached directly, just like the replacement page itself.
     _merge_fonts(root, edited_root, siblings)
     _merge_colors(root, edited_root, siblings)
     _renumber_added_ids(
@@ -183,7 +195,9 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
     # Resources the edit added are copied into every page on the next split,
     # so a merged document within the byte limit can still be unsplittable.
     try:
-        split_pages(result)
+        # Fully validate the split without retaining every standalone file.
+        for _ in _iter_split_pages(result):
+            pass
     except ValueError as exc:
         raise ValueError(
             f"The merged CDXML document could not be split into pages again: {exc} "
@@ -440,42 +454,40 @@ def _merge_fonts(
         if current is not None:
             raise ValueError("Edited CDXML page removed the shared font table.")
         return
-    edited_fonts: dict[str, ET.Element] = {}
+    pending_fonts: dict[str, ET.Element] = {}
     for font in edited:
         identity = font.get("id")
-        if font.tag != "font" or not identity or identity in edited_fonts:
+        if font.tag != "font" or not identity or identity in pending_fonts:
             raise ValueError("Edited CDXML page has an invalid font table.")
-        edited_fonts[identity] = font
+        pending_fonts[identity] = font
     existing: dict[str | None, ET.Element] = (
         {} if current is None else {font.get("id"): font for font in current}
     )
     if current is not None and current.attrib != edited.attrib:
         raise ValueError("Edited CDXML page changed the shared font table.")
     for identity, font in existing.items():
-        match = edited_fonts.get(identity) if identity else None
+        match = pending_fonts.pop(identity, None) if identity else None
         if match is None or not _same_tree(font, match):
             raise ValueError(
                 f"Edited CDXML page changed or removed shared font {identity!r}."
             )
-    added = [font for key, font in edited_fonts.items() if key not in existing]
-    if not added:
+    if not pending_fonts:
         return
     # A sibling naming a font ID the original table lacked would silently
     # change appearance once the edit's font with that ID is shared.
-    referenced = {
-        e.get(name)
+    if any(
+        e.get(name) in pending_fonts
         for sibling in siblings
         for e in sibling.iter()
         for name in _FONT_REFERENCES
-    }
-    if any(font.get("id") in referenced for font in added):
+    ):
         raise ValueError(
             "Edited CDXML page added a font whose ID another page already uses."
         )
     if current is None:
-        _insert_before_pages(root, deepcopy(edited))
+        _insert_before_pages(root, edited)
     else:
-        current.extend(deepcopy(font) for font in added)
+        current.extend(pending_fonts.values())
 
 
 def _rgb(color: ET.Element) -> tuple[float, ...] | None:
@@ -495,34 +507,32 @@ def _merge_colors(
         if current is not None:
             raise ValueError("Edited CDXML page removed the shared color table.")
         return
-    colors = list(edited)
-    if any(color.tag != "color" for color in colors):
+    if any(color.tag != "color" for color in edited):
         raise ValueError("Edited CDXML page has an invalid color table.")
     if current is None:
         # A new table must begin with the implicit white/black defaults that
         # other pages' indices 2 and 3 resolve to without a table.
         if (
-            len(colors) < 2
-            or _rgb(colors[0]) != (1.0, 1.0, 1.0)
-            or _rgb(colors[1]) != (0.0, 0.0, 0.0)
+            len(edited) < 2
+            or _rgb(edited[0]) != (1.0, 1.0, 1.0)
+            or _rgb(edited[1]) != (0.0, 0.0, 0.0)
         ):
             raise ValueError(
                 "Edited CDXML page added a color table that changes other pages' default colors."
             )
-        _require_unused_color_indices(siblings, 3, len(colors) + 1)
-        _insert_before_pages(root, deepcopy(edited))
+        _require_unused_color_indices(siblings, 3, len(edited) + 1)
+        _insert_before_pages(root, edited)
         return
-    existing = list(current)
     if (
         current.attrib != edited.attrib
-        or len(colors) < len(existing)
-        or not all(_same_tree(a, b) for a, b in zip(existing, colors, strict=False))
+        or len(edited) < len(current)
+        or not all(_same_tree(a, b) for a, b in zip(current, edited, strict=False))
     ):
         raise ValueError(
             "Edited CDXML page changed or reordered shared colors; existing color indices must not change."
         )
-    _require_unused_color_indices(siblings, len(existing) + 1, len(colors) + 1)
-    current.extend(deepcopy(color) for color in colors[len(existing) :])
+    _require_unused_color_indices(siblings, len(current) + 1, len(edited) + 1)
+    current.extend(edited[len(current) :])
 
 
 def _require_unused_color_indices(
@@ -562,8 +572,7 @@ def _renumber_added_ids(
     edited_ids = list(_object_ids(page))
     if len(set(edited_ids)) != len(edited_ids):
         raise ValueError("Duplicate native CDXML object IDs in the edited page.")
-    page_ids = {key for key, owner in owners.items() if owner == index}
-    collisions = [key for key in edited_ids if key not in page_ids and key in owners]
+    collisions = [key for key in edited_ids if key in owners and owners[key] != index]
     if not collisions:
         return
     # Provenance already names this page, so a complete redraw may legitimately
@@ -571,15 +580,19 @@ def _renumber_added_ids(
     # none of its objects and is a copy of another page's content is refused.
     if (
         not identified
-        and page_ids
-        and page_ids.isdisjoint(edited_ids)
+        and not any(owners.get(key) == index for key in edited_ids)
+        and index in owners.values()
         and any(_same_content(page, other) for other in other_pages)
     ):
         raise ValueError(
             f"Edited CDXML page does not derive from page {index + 1}. The document was not changed."
         )
     allocated = max(
-        (int(key) for key in (*owners, *edited_ids) if key.isascii() and key.isdigit()),
+        (
+            int(key)
+            for key in chain(owners, edited_ids)
+            if key.isascii() and key.isdigit()
+        ),
         default=0,
     )
     mapping: dict[str, str] = {}

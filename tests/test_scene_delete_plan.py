@@ -21,6 +21,7 @@ from chemvas.ui.history.history_commands import (
 from chemvas.ui.scene.scene_delete_plan import (
     build_delete_selection_plan,
     classify_delete_selection,
+    hover_delete_target,
 )
 from tests.scene_operation_support import (
     _FakeCanvas,
@@ -44,6 +45,27 @@ class SceneDeletePlanTest(unittest.TestCase):
     def tearDown(self) -> None:
         clipboard = QApplication.clipboard()
         clipboard.clear(mode=clipboard.Mode.Clipboard)
+
+    def test_annotation_delete_and_unlabelled_hover_skip_bond_scan(self):
+        class UnusedBonds(list):
+            def __iter__(self):
+                raise AssertionError("unnecessary bond scan")
+
+        bonds = UnusedBonds([Bond(0, 1)])
+        note = _make_note_item("Keep order", 12.0, 18.0)
+        plan = build_delete_selection_plan(
+            classify_delete_selection([note]),
+            bonds=bonds,
+            marks_by_atom={},
+            atom_has_visible_label=lambda _: False,
+        )
+        self.assertEqual(plan.scene_items, [note])
+        self.assertEqual(
+            hover_delete_target(
+                0, None, bonds=bonds, atom_has_visible_label=lambda _: False
+            ),
+            ("atom", 0),
+        )
 
     def test_classify_delete_selection_groups_supported_items_and_ignores_ui_only_items(
         self,

@@ -12,7 +12,10 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, Any
 
-from chemvas.domain.document.cdxml_source import parse_native_xml
+from chemvas.domain.document.cdxml_source import (
+    native_objects_with_ids,
+    parse_native_xml,
+)
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -61,19 +64,6 @@ def _has_ancestor(
     return False
 
 
-def _is_under(
-    element: ET.Element,
-    ancestor: ET.Element,
-    parents: Mapping[ET.Element, ET.Element],
-) -> bool:
-    current = parents.get(element)
-    while current is not None:
-        if current is ancestor:
-            return True
-        current = parents.get(current)
-    return False
-
-
 def _inherited(
     element: ET.Element,
     key: str,
@@ -104,51 +94,37 @@ def _mapped_members(
     group: ET.Element,
     *,
     parents: Mapping[ET.Element, ET.Element],
-    node_ids: Mapping[str, int],
-    bindings: Mapping[str, list[str | None]],
-    by_id: Mapping[str | None, ET.Element],
+    atom_refs: Mapping[ET.Element, list[int]],
+    item_refs: Mapping[ET.Element, list[tuple[int, int]]],
 ) -> dict[str, Any] | None:
     """Editor group record for ``group``, or None when it must stay XML-only."""
-    if any(child is not group for child in group.iter("group")):
-        return None
-
     atoms: list[int] = []
-    claimed: set[ET.Element] = set()
-    for atom_native_id, atom_index in node_ids.items():
-        element = by_id.get(atom_native_id)
-        if element is None or not _is_under(element, group, parents):
-            continue
-        atoms.append(atom_index)
-        claimed.add(element)
-    atoms.sort()
-
-    items: list[list[str | int]] = []
-    for collection in _ITEM_COLLECTIONS:
-        for index, item_native_id in enumerate(bindings.get(collection, [])):
-            if item_native_id is None:
-                continue
-            element = by_id.get(item_native_id)
-            if element is None or not _is_under(element, group, parents):
-                continue
-            items.append([collection, index])
-            claimed.add(element)
-
+    items: list[tuple[int, int]] = []
     for element in group.iter():
-        if element is group or element.tag in _STRUCTURAL_TAGS:
+        if element is group:
             continue
+        atoms.extend(atom_refs.get(element, ()))
+        items.extend(item_refs.get(element, ()))
+        if element.tag in _STRUCTURAL_TAGS:
+            continue
+        claimed = element in atom_refs or element in item_refs
         if element.tag == "n":
-            if not _has_ancestor(element, "n", parents) and element not in claimed:
+            if not _has_ancestor(element, "n", parents) and not claimed:
                 return None
             continue
         if element.tag in _PROJECTED_ITEM_TAGS:
-            if _visible_item_element(element, parents) and element not in claimed:
+            if _visible_item_element(element, parents) and not claimed:
                 return None
             continue
         return None
 
     if len(atoms) + len(items) < 2:
         return None
-    return {"atoms": atoms, "items": items}
+    # Editor order follows the binding collections, independent of XML order.
+    return {
+        "atoms": sorted(atoms),
+        "items": [[_ITEM_COLLECTIONS[kind], index] for kind, index in sorted(items)],
+    }
 
 
 def native_group_records(
@@ -160,6 +136,21 @@ def native_group_records(
     by_id: Mapping[str | None, ET.Element],
 ) -> list[tuple[str, dict[str, Any]]]:
     """Native ID and disjoint editor group of each qualifying page-level group."""
+    if not any(group.get("id") for group in page.findall("group")):
+        return []
+
+    # Resolve each binding once, including aliases for the same XML element.
+    atom_refs: dict[ET.Element, list[int]] = {}
+    for native, atom_index in node_ids.items():
+        element = by_id.get(native)
+        if element is not None:
+            atom_refs.setdefault(element, []).append(atom_index)
+    item_refs: dict[ET.Element, list[tuple[int, int]]] = {}
+    for kind, collection in enumerate(_ITEM_COLLECTIONS):
+        for index, binding in enumerate(bindings.get(collection, [])):
+            if binding is not None and (element := by_id.get(binding)) is not None:
+                item_refs.setdefault(element, []).append((kind, index))
+
     records: list[tuple[str, dict[str, Any]]] = []
     seen_atoms: set[int] = set()
     seen_items: set[tuple[str, int]] = set()
@@ -170,17 +161,16 @@ def native_group_records(
         mapped = _mapped_members(
             child,
             parents=parents,
-            node_ids=node_ids,
-            bindings=bindings,
-            by_id=by_id,
+            atom_refs=atom_refs,
+            item_refs=item_refs,
         )
         if mapped is None:
             continue
-        item_refs = {(str(kind), int(index)) for kind, index in mapped["items"]}
-        if seen_atoms.intersection(mapped["atoms"]) or seen_items & item_refs:
+        mapped_items = {(str(kind), int(index)) for kind, index in mapped["items"]}
+        if seen_atoms.intersection(mapped["atoms"]) or seen_items & mapped_items:
             continue
         seen_atoms.update(mapped["atoms"])
-        seen_items.update(item_refs)
+        seen_items.update(mapped_items)
         records.append((native_id, mapped))
     return records
 
@@ -206,6 +196,14 @@ def editor_groups_from_native(
     ]
 
 
+def _first_member(record: Mapping[str, Any]) -> int | tuple[str, int]:
+    """Validated groups are nonempty and disjoint, so one member identifies a candidate."""
+    if record["atoms"]:
+        return int(record["atoms"][0])
+    kind, index = record["items"][0]
+    return kind, index
+
+
 def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[str]]:
     """Native members of each group import mapped, from immutable provenance.
 
@@ -224,16 +222,15 @@ def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[st
     parents = {child: parent for parent in root.iter() for child in parent}
     nodes = [e for e in page.iter("n") if not _has_ancestor(e, "n", parents)]
     node_native = [e.get("id") for e in nodes]
-    by_id = {
-        e.get("id"): e
-        for e in root.iter()
-        if e.get("id") and e.tag not in {"font", "objecttag"}
+    by_id: dict[str | None, ET.Element] = {
+        key: element for key, element in native_objects_with_ids(root) if key
     }
     baseline_items = source["baseline_items"]
     bindings = {
         collection: list(baseline_items.get(collection, []))
         for collection in _ITEM_COLLECTIONS
     }
+    baseline_by_member = {_first_member(group): group for group in baseline_groups}
     imported: dict[str, frozenset[str]] = {}
     for native_id, record in native_group_records(
         page,
@@ -242,7 +239,7 @@ def _imported_native_groups(source: Mapping[str, Any]) -> dict[str, frozenset[st
         bindings=bindings,
         by_id=by_id,
     ):
-        if record not in baseline_groups:
+        if baseline_by_member.get(_first_member(record)) != record:
             continue
         members = {str(node_native[index]) for index in record["atoms"]}
         members.update(
@@ -282,7 +279,7 @@ def _refuse_unwrap(group: ET.Element, detail: str) -> None:
 def _unwrap_group(
     group: ET.Element,
     parents: dict[ET.Element, ET.Element],
-    by_id: dict[str | None, ET.Element],
+    by_id: dict[str, ET.Element],
 ) -> None:
     unsupported = sorted(
         key
@@ -308,14 +305,14 @@ def _unwrap_group(
         children[-1].tail = group.tail
     parent.remove(group)
     del parents[group]
-    by_id.pop(group.get("id"), None)
+    by_id.pop(group.attrib["id"], None)
 
 
 def sync_native_groups_on_save(
     page: ET.Element,
     *,
     parents: dict[ET.Element, ET.Element],
-    by_id: dict[str | None, ET.Element],
+    by_id: dict[str, ET.Element],
     state: Mapping[str, Any],
     source: Mapping[str, Any],
 ) -> set[str]:
@@ -337,20 +334,21 @@ def sync_native_groups_on_save(
     }
     for bindings in items.values():
         live.update(native for native in bindings if native is not None)
-    editor_sets = [
-        _native_ids(group, atom_native=atom_native, items=items)
-        for group in state.get("groups") or []
-    ]
+    # A covering group must contain any chosen remaining member. Keep all
+    # candidates because multiple editor references can share a native ID.
+    groups_by_member: dict[str, list[frozenset[str]]] = {}
+    for editor_group in state.get("groups") or []:
+        native_ids = _native_ids(editor_group, atom_native=atom_native, items=items)
+        for member in native_ids:
+            groups_by_member.setdefault(member, []).append(native_ids)
     unwrapped: set[str] = set()
     for native_id, members in imported.items():
         remaining = members & live
         group = by_id.get(native_id)
-        if (
-            len(remaining) < 2
-            or group is None
-            or parents.get(group) is not page
-            or any(remaining <= editor_set for editor_set in editor_sets)
-        ):
+        if len(remaining) < 2 or group is None or parents.get(group) is not page:
+            continue
+        candidates = groups_by_member.get(next(iter(remaining)), ())
+        if any(remaining <= candidate for candidate in candidates):
             continue
         _unwrap_group(group, parents, by_id)
         unwrapped.add(native_id)

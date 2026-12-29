@@ -12,11 +12,11 @@ import math
 from collections import deque
 from typing import TYPE_CHECKING, Protocol
 
-from chemvas.domain.document import connected_atom_components
+from chemvas.domain.document import bond_pair_key, connected_atom_components
 from chemvas.domain.points import PointLike
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Iterator, Mapping, Sequence
 
 
 class BondLike(Protocol):
@@ -72,13 +72,15 @@ def _walk_reachable(
 
     visited = set(seed_atom_ids)
     stack = list(visited)
-    blocked = None if blocked_edge is None else set(blocked_edge)
+    blocked: dict[int, int] = {}
+    if blocked_edge is not None:
+        a, b = blocked_edge
+        blocked = {a: b, b: a}
     while stack:
         current = stack.pop()
+        excluded = blocked.get(current)
         for neighbor in adjacency.get(current, ()):
-            if blocked is not None and {current, neighbor} == blocked:
-                continue
-            if neighbor in visited:
+            if neighbor == excluded or neighbor in visited:
                 continue
             if neighbor == stop_at_atom_id:
                 return visited, True
@@ -117,13 +119,21 @@ def edge_has_reachable_alternative_path(
     return found
 
 
+def _connect(adjacency: dict[int, set[int]], a: int, b: int) -> None:
+    if a not in adjacency:
+        adjacency[a] = set()
+    if b not in adjacency:
+        adjacency[b] = set()
+    adjacency[a].add(b)
+    adjacency[b].add(a)
+
+
 def adjacency_for_bonds(bonds: Iterable[BondLike | None]) -> dict[int, set[int]]:
     adjacency: dict[int, set[int]] = {}
     for bond in bonds:
         if bond is None:
             continue
-        adjacency.setdefault(bond.a, set()).add(bond.b)
-        adjacency.setdefault(bond.b, set()).add(bond.a)
+        _connect(adjacency, bond.a, bond.b)
     return adjacency
 
 
@@ -141,7 +151,7 @@ def _shortest_cycle_through_edge(
     u: int,
     v: int,
 ) -> list[int] | None:
-    """Shortest path from ``v`` back to ``u`` that does not use the ``u``-``v``
+    """Shortest path from ``u`` to ``v`` that does not use the ``u``-``v``
     edge, returned as an ordered atom list ``[u, ..., v]``. ``None`` when the
     edge is a bridge (no cycle contains it)."""
     prev: dict[int, int | None] = {u: None}
@@ -149,9 +159,8 @@ def _shortest_cycle_through_edge(
     while queue:
         current = queue.popleft()
         for neighbor in adjacency.get(current, ()):
-            if {current, neighbor} == {u, v}:
-                continue
-            if neighbor in prev:
+            # The search stops when it reaches v, so only u -> v can occur.
+            if (current == u and neighbor == v) or neighbor in prev:
                 continue
             prev[neighbor] = current
             if neighbor == v:
@@ -169,8 +178,8 @@ def _shortest_cycle_through_edge(
 def _fundamental_cycle_candidates(
     adjacency: Mapping[int, Iterable[int]],
     edge_list: Sequence[tuple[int, int]],
-) -> list[list[int]]:
-    """Return a guaranteed cycle-basis candidate for every non-tree edge.
+) -> Iterator[list[int]]:
+    """Yield a guaranteed cycle-basis candidate for every non-tree edge.
 
     The shortest-cycle pass below deliberately chooses only one shortest path
     per edge.  Ties can therefore leave those candidates linearly dependent.
@@ -180,7 +189,6 @@ def _fundamental_cycle_candidates(
     """
     parent: dict[int, int | None] = {}
     depth: dict[int, int] = {}
-    tree_edges: set[frozenset[int]] = set()
     for root in sorted(adjacency):
         if root in parent:
             continue
@@ -194,12 +202,10 @@ def _fundamental_cycle_candidates(
                     continue
                 parent[neighbor] = current
                 depth[neighbor] = depth[current] + 1
-                tree_edges.add(frozenset((current, neighbor)))
                 stack.append(neighbor)
 
-    cycles: list[list[int]] = []
     for u, v in edge_list:
-        if frozenset((u, v)) in tree_edges:
+        if parent[u] == v or parent[v] == u:
             continue
         path_u = [u]
         path_v = [v]
@@ -227,8 +233,19 @@ def _fundamental_cycle_candidates(
             path_u.append(left)
             path_v.append(right)
         if left == right:
-            cycles.append(path_u + list(reversed(path_v[:-1])))
-    return cycles
+            yield path_u + list(reversed(path_v[:-1]))
+
+
+def _cycle_candidates(
+    adjacency: Mapping[int, Iterable[int]],
+    edge_list: Sequence[tuple[int, int]],
+) -> Iterator[list[int]]:
+    # Let the caller discard duplicate paths before constructing the next one.
+    for u, v in edge_list:
+        ring = _shortest_cycle_through_edge(adjacency, u, v)
+        if ring is not None:
+            yield ring
+    yield from _fundamental_cycle_candidates(adjacency, edge_list)
 
 
 def selected_ring_cycles(
@@ -260,60 +277,69 @@ def find_rings(bonds: Iterable[BondLike | None]) -> list[list[int]]:
     textbook minimum SSSR. Common fused systems (6-6, 6-5, steroids) are
     unaffected.
     """
-    bond_list = list(bonds)
-    adjacency = adjacency_for_bonds(bond_list)
-    if not adjacency:
-        return []
-    edge_list: list[tuple[int, int]] = []
-    seen_edges: set[frozenset[int]] = set()
-    for bond in bond_list:
+    adjacency: dict[int, set[int]] = {}
+    edges: dict[tuple[int, int], tuple[int, int]] = {}
+    for bond in bonds:
         if bond is None:
             continue
-        key = frozenset((bond.a, bond.b))
-        if len(key) != 2 or key in seen_edges:
+        a, b = bond.a, bond.b
+        _connect(adjacency, a, b)
+        # Keep the first orientation for the shortest-path tie break.
+        if a != b:
+            edges.setdefault(bond_pair_key(a, b), (a, b))
+    if not edges:
+        return []
+
+    components = connected_atom_components(adjacency, edges)
+    if len(components) == 1:
+        return _component_rings(adjacency, list(edges.values()))
+
+    component_of = {
+        atom_id: index
+        for index, component in enumerate(components)
+        for atom_id in component
+    }
+    grouped: list[list[tuple[int, int]]] = [[] for _ in components]
+    for edge in edges.values():
+        grouped[component_of[edge[0]]].append(edge)
+
+    rings = []
+    for component, pairs in zip(components, grouped, strict=True):
+        if len(pairs) < len(component):
             continue
-        seen_edges.add(key)
-        edge_list.append((bond.a, bond.b))
-    nodes = set(adjacency)
-    num_components = len(connected_components_for_nodes(nodes, adjacency))
-    cycle_rank = len(edge_list) - len(nodes) + num_components
+        neighbors = {atom: adjacency[atom] for atom in component}
+        rings.extend(_component_rings(neighbors, pairs))
+    return sorted(rings, key=lambda ring: (len(ring), ring))
+
+
+def _component_rings(
+    adjacency: Mapping[int, set[int]], edge_list: Sequence[tuple[int, int]]
+) -> list[list[int]]:
+    """Independent components share no edges, so their cycle bases are disjoint."""
+    cycle_rank = len(edge_list) - len(adjacency) + 1
     if cycle_rank <= 0:
         return []
-    edge_index = {frozenset(edge): index for index, edge in enumerate(edge_list)}
+    candidates = _cycle_candidates(adjacency, edge_list)
+    if cycle_rank == 1:
+        return [next(candidates)]
 
-    candidates: list[list[int]] = []
-    for u, v in edge_list:
-        ring = _shortest_cycle_through_edge(adjacency, u, v)
-        if ring is not None:
-            candidates.append(ring)
-    candidates.extend(_fundamental_cycle_candidates(adjacency, edge_list))
-
-    unique: dict[frozenset[frozenset[int]], list[int]] = {}
+    edge_index = {bond_pair_key(a, b): i for i, (a, b) in enumerate(edge_list)}
+    unique: dict[frozenset[int], list[int]] = {}
     for ring in candidates:
-        ring_key = frozenset(
-            frozenset((ring[index], ring[(index + 1) % len(ring)]))
-            for index in range(len(ring))
+        edge_ids = frozenset(
+            edge_index[bond_pair_key(ring[i - 1], atom_id)]
+            for i, atom_id in enumerate(ring)
         )
-        if ring_key not in unique or len(ring) < len(unique[ring_key]):
-            unique[ring_key] = ring
+        unique.setdefault(edge_ids, ring)
 
     chosen: list[list[int]] = []
     pivots: dict[int, int] = {}
-    for ring in sorted(
-        unique.values(), key=lambda candidate: (len(candidate), tuple(candidate))
+    for edge_ids, ring in sorted(
+        unique.items(), key=lambda item: (len(item[1]), item[1])
     ):
-        vector = 0
-        valid = True
-        for index in range(len(ring)):
-            edge_key = frozenset((ring[index], ring[(index + 1) % len(ring)]))
-            edge_id = edge_index.get(edge_key)
-            if edge_id is None:
-                valid = False
-                break
-            vector ^= 1 << edge_id
-        if not valid or vector == 0:
-            continue
-        reduced = vector
+        reduced = 0
+        for edge_id in edge_ids:
+            reduced ^= 1 << edge_id
         while reduced:
             high_bit = reduced.bit_length() - 1
             existing = pivots.get(high_bit)
@@ -339,14 +365,15 @@ def preferred_rotation_side_for_bond_policy(
     bond_length_px: float | None = None,
     allow_fallback: bool,
 ) -> set[int] | None:
-    component = comp_a | comp_b
-    selected_in_component = set(selected_atom_ids) & component
-    is_partial_selection = 0 < len(selected_in_component) < len(component)
-    effective_selected = selected_in_component - {bond.a, bond.b}
-    selected_in_a = effective_selected & comp_a
-    selected_in_b = effective_selected & comp_b
-    overlap_a = selected_in_component & comp_a
-    overlap_b = selected_in_component & comp_b
+    overlap_a = selected_atom_ids & comp_a
+    overlap_b = selected_atom_ids & comp_b
+    # The union is fully selected exactly when both sides are fully selected.
+    is_partial_selection = bool(overlap_a or overlap_b) and (
+        len(overlap_a) < len(comp_a) or len(overlap_b) < len(comp_b)
+    )
+    endpoints = {bond.a, bond.b}
+    selected_in_a = len(overlap_a) - len(overlap_a & endpoints)
+    selected_in_b = len(overlap_b) - len(overlap_b & endpoints)
     dist_a = None
     dist_b = None
     if is_partial_selection:
@@ -362,8 +389,8 @@ def preferred_rotation_side_for_bond_policy(
         coverage_b = len(overlap_b) / max(1, len(comp_b))
         if abs(coverage_a - coverage_b) > 1e-9:
             return comp_a if coverage_a > coverage_b else comp_b
-        if len(selected_in_a) != len(selected_in_b):
-            return comp_a if len(selected_in_a) > len(selected_in_b) else comp_b
+        if selected_in_a != selected_in_b:
+            return comp_a if selected_in_a > selected_in_b else comp_b
         if len(overlap_a) != len(overlap_b):
             return comp_a if len(overlap_a) > len(overlap_b) else comp_b
     elif not selected_in_a and not selected_in_b:

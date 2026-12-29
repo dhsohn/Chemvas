@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Callable, Collection, Mapping
+from collections.abc import Callable, Collection, Mapping, Sequence
 from decimal import Decimal
 from typing import cast
 
@@ -34,6 +34,7 @@ from chemvas.domain.document.schema import (
     StateDict,
 )
 from chemvas.domain.document.state_values import (
+    AtomPosition,
     _is_atom_id_cycle,
     _is_hex_color,
     _is_int,
@@ -41,10 +42,12 @@ from chemvas.domain.document.state_values import (
     _is_point,
     _is_point_3d,
     _ring_points_match_atom_positions,
+    _validated_clipboard_id,
     _validated_id,
     bond_pair_key,
 )
 
+from .bond_compatibility import incompatible_bond_style_reason
 from .calculation_plan import calculation_plan_from_state
 from .images import validate_image_states
 
@@ -112,7 +115,8 @@ def _validate_canvas_state(state: Mapping[str, object]) -> None:
     model_state = state.get("model")
     if not isinstance(model_state, Mapping):
         raise ValueError("Invalid Chemvas file.")
-    atom_ids, bond_pairs, atom_positions = _validate_model_state(model_state)
+    bond_pairs, atom_positions = _validate_model_state(model_state)
+    atom_ids = atom_positions.keys()
     _validate_ring_fill_states(
         state.get("ring_fills"), atom_ids, bond_pairs, atom_positions
     )
@@ -151,9 +155,8 @@ def _validate_canvas_state(state: Mapping[str, object]) -> None:
 def _validate_model_state(
     model_state: Mapping[str, object],
 ) -> tuple[
-    set[int],
     set[tuple[int, int]],
-    dict[int, tuple[int | float | Decimal, int | float | Decimal]],
+    dict[int, AtomPosition],
 ]:
     atoms_state = model_state.get("atoms")
     bonds_state = model_state.get("bonds")
@@ -165,47 +168,36 @@ def _validate_model_state(
     if not isinstance(atoms_state, Mapping) or not isinstance(bonds_state, list):
         raise ValueError("Invalid Chemvas file.")
 
-    atom_ids: set[int] = set()
-    atom_positions: dict[int, tuple[int | float | Decimal, int | float | Decimal]] = {}
+    atom_positions: dict[int, AtomPosition] = {}
     for atom_id_value, atom_state in atoms_state.items():
         atom_id = _validated_id(atom_id_value)
-        if atom_id in atom_ids or not isinstance(atom_state, Mapping):
+        if atom_id in atom_positions or not isinstance(atom_state, Mapping):
             raise ValueError("Invalid Chemvas file.")
         try:
-            _validate_atom_state(atom_state)
+            atom_positions[atom_id] = _validate_atom_state(atom_state)
         except ValueError as exc:
             raise ValueError(f"state.model.atoms[{atom_id}]: {exc}") from exc
-        atom_ids.add(atom_id)
-        atom_positions[atom_id] = (
-            cast("int | float | Decimal", atom_state.get("x")),
-            cast("int | float | Decimal", atom_state.get("y")),
-        )
 
+    atom_ids = atom_positions.keys()
     next_atom_id = model_state.get("next_atom_id")
     if not _is_int(next_atom_id) or next_atom_id < max(atom_ids, default=-1) + 1:
         raise ValueError("Invalid Chemvas file.")
 
-    bond_pairs: set[tuple[int, int]] = set()
-    for bond_state in bonds_state:
-        if bond_state is None:
-            raise ValueError("Invalid Chemvas file.")
-        if not isinstance(bond_state, Mapping):
-            raise ValueError("Invalid Chemvas file.")
-        bond_pair = _validate_bond_state(bond_state, atom_ids)
-        if bond_pair in bond_pairs:
-            raise ValueError("Invalid Chemvas file.")
-        bond_pairs.add(bond_pair)
+    bond_pairs = _validated_bond_pairs(bonds_state, atom_ids, clipboard=False)
     _validate_atom_annotations_state(model_state.get("atom_annotations", {}), atom_ids)
-    return atom_ids, bond_pairs, atom_positions
+    return bond_pairs, atom_positions
 
 
-def _validate_atom_fields(atom_state: Mapping[str, object], *, error: str) -> None:
+def _validate_atom_fields(
+    atom_state: Mapping[str, object], *, error: str
+) -> AtomPosition:
     element = atom_state.get("element")
     if not isinstance(element, str) or not element.strip():
         raise ValueError(error)
     _validate_utf8(element, error=f"{error} element")
-    for coordinate in ("x", "y"):
-        if not _is_number(atom_state.get(coordinate)):
+    position = (atom_state.get("x"), atom_state.get("y"))
+    for coordinate, value in zip(("x", "y"), position, strict=True):
+        if not _is_number(value):
             raise ValueError(
                 f"{error} {coordinate} must be a finite, safely representable number."
             )
@@ -213,11 +205,38 @@ def _validate_atom_fields(atom_state: Mapping[str, object], *, error: str) -> No
         raise ValueError(error)
     if type(atom_state.get("explicit_label")) is not bool:
         raise ValueError(error)
+    return cast("AtomPosition", position)
+
+
+def _validated_bond_pairs(
+    bonds: object, atom_ids: Collection[int], *, clipboard: bool
+) -> set[tuple[int, int]]:
+    error = "Invalid clipboard payload." if clipboard else "Invalid Chemvas file."
+    id_validator = _validated_clipboard_id if clipboard else _validated_id
+    if not isinstance(bonds, list):
+        raise ValueError(error)
+    pairs: set[tuple[int, int]] = set()
+    for bond in bonds:
+        if not isinstance(bond, Mapping):
+            raise ValueError(error)
+        pair = _validate_bond_fields(
+            bond, atom_ids, id_validator=id_validator, error=error
+        )
+        if pair in pairs:
+            raise ValueError(error)
+        # Legacy files may contain combinations that new edits cannot preserve.
+        if (
+            clipboard
+            and incompatible_bond_style_reason(bond["style"], bond["order"]) is not None
+        ):
+            raise ValueError(error)
+        pairs.add(pair)
+    return pairs
 
 
 def _validate_bond_fields(
     bond_state: Mapping[str, object],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     *,
     id_validator: Callable[[object], int],
     error: str,
@@ -246,9 +265,12 @@ def _validate_bond_fields(
 def _validate_note_fields(
     note_state: Mapping[str, object],
     *,
-    required_keys: frozenset[str],
+    clipboard: bool,
     error: str,
 ) -> None:
+    required_keys = {"text", "x", "y"}
+    if clipboard:
+        required_keys.add("kind")
     keys = set(note_state)
     if not required_keys <= keys or not keys <= required_keys | {
         "html",
@@ -313,7 +335,7 @@ def _validate_mark_text(text: object, *, error: str) -> None:
 
 def _validate_mark_fields(
     mark_state: Mapping[str, object],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     *,
     kind_key: str,
     error: str,
@@ -431,10 +453,9 @@ def _validate_orbital_fields(
     orbital_state: Mapping[str, object],
     *,
     kind_key: str,
-    required_keys: frozenset[str],
     error: str,
 ) -> None:
-    if set(orbital_state) != required_keys:
+    if set(orbital_state) != {"kind", kind_key, "center", "scale", "rotation"}:
         raise ValueError(error)
     if not _is_valid_choice(orbital_state.get(kind_key), VALID_ORBITAL_KINDS):
         raise ValueError(error)
@@ -448,14 +469,16 @@ def _validate_orbital_fields(
 
 def _validate_ring_fields(
     ring_state: Mapping[str, object],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
+    atom_positions: Mapping[int, AtomPosition],
     *,
-    required_keys: frozenset[str],
     clipboard: bool,
     error: str,
 ) -> None:
+    required_keys = {"points", "atom_ids", "color", "alpha"}
+    if clipboard:
+        required_keys.add("kind")
     if set(ring_state) != required_keys:
         raise ValueError(error)
     points = ring_state.get("points")
@@ -472,11 +495,9 @@ def _validate_ring_fields(
         raise ValueError(error)
     if any(not _is_int(atom_id) or atom_id < 0 for atom_id in ring_atom_ids):
         raise ValueError(f"{error} atom_ids must contain non-negative integers.")
-    if not _is_atom_id_cycle(ring_atom_ids, atom_ids, bond_pairs, clipboard=clipboard):
+    if not _is_atom_id_cycle(ring_atom_ids, atom_ids, bond_pairs):
         raise ValueError(error)
-    if not _ring_points_match_atom_positions(
-        points, ring_atom_ids, atom_positions, clipboard=clipboard
-    ):
+    if not _ring_points_match_atom_positions(points, ring_atom_ids, atom_positions):
         raise ValueError(error)
     color = ring_state.get("color")
     if color is not None and not _is_hex_color(color):
@@ -486,21 +507,10 @@ def _validate_ring_fields(
         raise ValueError(error)
 
 
-def _validate_atom_state(atom_state: Mapping[str, object]) -> None:
+def _validate_atom_state(atom_state: Mapping[str, object]) -> AtomPosition:
     if set(atom_state) != {"element", "x", "y", "color", "explicit_label"}:
         raise ValueError("Invalid Chemvas file.")
-    _validate_atom_fields(atom_state, error="Invalid Chemvas file.")
-
-
-def _validate_bond_state(
-    bond_state: Mapping[str, object], atom_ids: set[int]
-) -> tuple[int, int]:
-    return _validate_bond_fields(
-        bond_state,
-        atom_ids,
-        id_validator=_validated_id,
-        error="Invalid Chemvas file.",
-    )
+    return _validate_atom_fields(atom_state, error="Invalid Chemvas file.")
 
 
 def _is_valid_choice(value: object, choices: Collection[str]) -> bool:
@@ -515,9 +525,9 @@ def _is_valid_choice(value: object, choices: Collection[str]) -> bool:
 
 def _validate_ring_fill_states(
     states: object,
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
-    atom_positions: Mapping[int, tuple[int | float | Decimal, int | float | Decimal]],
+    atom_positions: Mapping[int, AtomPosition],
 ) -> None:
     for index, ring_state in enumerate(_validated_scene_state_list(states)):
         _validate_ring_fields(
@@ -525,7 +535,6 @@ def _validate_ring_fill_states(
             atom_ids,
             bond_pairs,
             atom_positions,
-            required_keys=frozenset(("points", "atom_ids", "color", "alpha")),
             clipboard=False,
             error=f"Invalid Chemvas file. state.ring_fills[{index}]:",
         )
@@ -535,12 +544,12 @@ def _validate_note_states(states: object) -> None:
     for index, note_state in enumerate(_validated_scene_state_list(states)):
         _validate_note_fields(
             note_state,
-            required_keys=frozenset(("text", "x", "y")),
+            clipboard=False,
             error=f"Invalid Chemvas file. state.notes[{index}]:",
         )
 
 
-def _validate_mark_states(states: object, atom_ids: set[int]) -> None:
+def _validate_mark_states(states: object, atom_ids: Collection[int]) -> None:
     for index, mark_state in enumerate(_validated_scene_state_list(states)):
         _validate_mark_fields(
             mark_state,
@@ -574,32 +583,42 @@ def _validate_orbital_states(states: object) -> None:
         _validate_orbital_fields(
             orbital_state,
             kind_key="kind",
-            required_keys=frozenset(("kind", "center", "scale", "rotation")),
             error="Invalid Chemvas file.",
         )
 
 
-def _validate_perspective_state(state: object, atom_ids: set[int]) -> None:
+def _perspective_coordinates(state: object) -> object:
+    """Check the shared projection fields, leaving coordinate encoding to the caller."""
+    if not isinstance(state, Mapping) or set(state) != {
+        "atom_coords_3d",
+        "projection_center_3d",
+        "projection_anchor_2d",
+    }:
+        raise ValueError("Invalid Chemvas file.")
+    center = state["projection_center_3d"]
+    anchor = state["projection_anchor_2d"]
+    if center is not None and not _is_point_3d(center):
+        raise ValueError("Invalid Chemvas file.")
+    if anchor is not None and not _is_point(anchor):
+        raise ValueError("Invalid Chemvas file.")
+    return state["atom_coords_3d"]
+
+
+def _validate_perspective_state(state: object, atom_ids: Collection[int]) -> None:
     if state is None:
         return
-    if not isinstance(state, Mapping):
-        raise ValueError("Invalid Chemvas file.")
-    if set(state) != {"atom_coords_3d", "projection_center_3d", "projection_anchor_2d"}:
-        raise ValueError("Invalid Chemvas file.")
-    atom_coords_3d = state.get("atom_coords_3d")
+    atom_coords_3d = _perspective_coordinates(state)
     if not isinstance(atom_coords_3d, Mapping):
         raise ValueError("Invalid Chemvas file.")
     for atom_id_value, coords in atom_coords_3d.items():
         atom_id = _validated_id(atom_id_value)
         if atom_id not in atom_ids or not _is_point_3d(coords):
             raise ValueError("Invalid Chemvas file.")
-    _validate_optional_point_3d(state.get("projection_center_3d"))
-    _validate_optional_point_2d(state.get("projection_anchor_2d"))
 
 
 def _validate_group_states(
     state: Mapping[str, object],
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     *,
     item_keys: frozenset[str] = _GROUPABLE_STATE_ITEM_KEYS,
 ) -> None:
@@ -645,25 +664,13 @@ def _validate_group_states(
             seen_item_refs.add((kind, index))
 
 
-def _validate_optional_point_3d(value: object) -> None:
-    if value is not None and not _is_point_3d(value):
-        raise ValueError("Invalid Chemvas file.")
-
-
-def _validate_optional_point_2d(value: object) -> None:
-    if value is not None and not _is_point(value):
-        raise ValueError("Invalid Chemvas file.")
-
-
-def _validated_scene_state_list(states: object) -> list[Mapping[str, object]]:
+def _validated_scene_state_list(states: object) -> Sequence[Mapping[str, object]]:
     if not isinstance(states, list):
         raise ValueError("Invalid Chemvas file.")
-    validated: list[Mapping[str, object]] = []
     for state in states:
         if not isinstance(state, Mapping):
             raise ValueError("Invalid Chemvas file.")
-        validated.append(state)
-    return validated
+    return states
 
 
 def validate_settings_state(settings: Mapping[str, object]) -> None:
@@ -799,7 +806,7 @@ def validate_settings_state(settings: Mapping[str, object]) -> None:
 
 
 def _validate_atom_annotations_state(
-    annotations_state: object, atom_ids: set[int]
+    annotations_state: object, atom_ids: Collection[int]
 ) -> None:
     if not isinstance(annotations_state, Mapping):
         raise ValueError("Invalid Chemvas file.")

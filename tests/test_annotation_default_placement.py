@@ -22,7 +22,9 @@ from chemvas.bootstrap.document_composition import _clear_group_labels
 from chemvas.domain.document import MoleculeModel
 from chemvas.features.document_composition import compose_document_state
 from chemvas.features.insertion import (
+    AnnotationMarkPlacement,
     annotation_mark_direction,
+    annotation_marks,
 )
 from chemvas.ui.export.layout_qa_service import check_canvas_layout, check_scene_layout
 from tests.subprocess_support import CHILD_TIMEOUT, source_subprocess_env
@@ -203,6 +205,58 @@ def _hexagons(center_angles, turn=0.0):
     for a, b in sorted(map(sorted, bonds)):
         model.add_bond(a, b, 1)
     return model
+
+
+def test_terminal_mark_does_not_search_for_rings(monkeypatch):
+    model = _hexagons((30,))
+    terminal = model.add_atom("O", 100, 0)
+    model.add_bond(0, terminal)
+
+    def unexpected_search(bonds):
+        pytest.fail("terminal atoms cannot belong to rings")
+
+    monkeypatch.setattr(annotation_marks, "find_rings", unexpected_search)
+    placement = AnnotationMarkPlacement(model)
+    assert list(placement.marks_for_atom(terminal, {"formal_charge": -1})) == [
+        ("minus", (1.0, -1.0))
+    ]
+
+
+def test_batch_placement_reuses_rings_and_restarts_directions_per_atom(monkeypatch):
+    model = _hexagons((30, 150))
+    kinds = ["minus"] * 7 + ["radical"] * 3
+    expected = {
+        atom_id: [
+            (kind, annotation_mark_direction(index, model=model, atom_id=atom_id))
+            for index, kind in enumerate(kinds)
+        ]
+        for atom_id in model.atoms
+    }
+    searches = 0
+    scans = 0
+    adjacency = annotation_marks.adjacency_for_bonds
+    find_rings = annotation_marks.find_rings
+
+    def count_scans(bonds):
+        nonlocal scans
+        scans += 1
+        return adjacency(bonds)
+
+    def count_searches(bonds):
+        nonlocal searches
+        searches += 1
+        return find_rings(bonds)
+
+    monkeypatch.setattr(annotation_marks, "adjacency_for_bonds", count_scans)
+    monkeypatch.setattr(annotation_marks, "find_rings", count_searches)
+    placement = AnnotationMarkPlacement(model)
+    assert list(placement.marks_for_atom(0, {})) == []
+    assert searches == scans == 0
+    annotation = {"formal_charge": -7, "radical_electrons": 3}
+    for atom_id, marks in expected.items():
+        assert list(placement.marks_for_atom(atom_id, annotation)) == marks
+        assert marks[8][1] == marks[0][1]
+    assert searches == scans == 1
 
 
 @pytest.mark.parametrize(

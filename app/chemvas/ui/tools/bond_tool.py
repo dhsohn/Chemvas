@@ -53,16 +53,10 @@ class BondTool(Tool):
         self._start_atom_id: int | None = None
         self._press_scene_pos: QPointF | None = None
         self._preview_items: list = []
-        self._preview_signature: str | None = None
-        self._angle_guide: tuple[tuple[float, float], tuple[float, float]] | None = None
+        self._preview_signature: str | tuple[tuple[float, float], ...] | None = None
         self._chain_anchor: tuple[float, float] | None = None
         # Whether the last live preview was a chain (None: nothing moved yet).
         self._previewed_chain: bool | None = None
-
-    @property
-    @override
-    def angle_guide(self) -> tuple[tuple[float, float], tuple[float, float]] | None:
-        return self._angle_guide
 
     @property
     @override
@@ -86,9 +80,7 @@ class BondTool(Tool):
         self._previewed_chain = None
 
     def _clear_preview_items(self) -> None:
-        if self._angle_guide is not None:
-            self._angle_guide = None
-            self.canvas.viewport().update()
+        self._clear_angle_guide()
         if not self._preview_items:
             self._preview_signature = None
             return
@@ -145,13 +137,12 @@ class BondTool(Tool):
         )
 
     def _set_chain_preview(self, chain: ZigzagChain) -> None:
-        signature = f"chain:{chain.points}"
-        if self._preview_items and self._preview_signature == signature:
+        if self._preview_items and self._preview_signature == chain.points:
             return
         self._clear_preview_items()
-        points = [QPointF(x, y) for x, y in chain.points]
+        points = (QPointF(x, y) for x, y in chain.points)
         end_atom = self.context.find_atom_near(
-            points[-1].x(), points[-1].y(), bond_endpoint_tolerance(self.canvas)
+            *chain.points[-1], bond_endpoint_tolerance(self.canvas)
         )
         last = chain.bond_count - 1
         items: list = []
@@ -165,9 +156,9 @@ class BondTool(Tool):
             )
             if segment:
                 items.extend(segment)
-        added = list(add_bond_preview_items_for(self.canvas, items)) if items else []
+        added = add_bond_preview_items_for(self.canvas, items) if items else []
         self._preview_items = [*added, self._chain_count_label(chain)]
-        self._preview_signature = signature
+        self._preview_signature = chain.points
         self._angle_guide = (chain.points[0], chain.axis_end)
 
     def _chain_count_label(self, chain: ZigzagChain) -> QGraphicsPathItem:

@@ -14,7 +14,7 @@ from chemvas.features.cdxml_standard_depiction import (
     hydroxyl_label,
 )
 from chemvas.features.document_composition import MAX_ELECTRONIC_MARKS_PER_ATOM
-from chemvas.features.insertion import annotation_mark_direction, annotation_mark_kinds
+from chemvas.features.insertion import AnnotationMarkPlacement
 
 if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
@@ -78,7 +78,10 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
                 continue
         inspection_marks.append(mark)
 
-    annotations = document_annotations({**state, "marks": inspection_marks}, model)
+    annotations = document_annotations(
+        {**state, "marks": inspection_marks}, model, native_root=root
+    )
+    placement = AnnotationMarkPlacement(model)
     extra = []
     labels = {}
     stored = state["model"]["atoms"]
@@ -90,6 +93,7 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
             continue
         node = nodes[native]
         annotation = annotations.get(atom_id, {})
+        native_radical = has_native_radical(node)
         # A saved native snapshot bypasses graph preprocessing. Respect only
         # explicit hydrogen counts or the author's literal OH, and never revive
         # isotope data discarded by an atom retype.
@@ -98,7 +102,7 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
             and node.get("NodeType", "Element") == "Element"
             and node.find("fragment") is None
             and not annotation.get("formal_charge")
-            and not has_native_radical(node)
+            and not native_radical
             and (node.get("NumHydrogens") == "1" or atom.element == "OH")
             and baseline[atom_id if atom_id in baseline else key]["element"]
             == atom.element
@@ -111,11 +115,14 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
                     "element": label,
                     "explicit_label": True,
                 }
+        charge = annotation.get("formal_charge", 0)
+        electrons = annotation.get("radical_electrons", 0)
+        if not (charge or electrons or native_radical):
+            continue
         # Inline charge and electron runs are already part of the visible
         # label. Check both independently for radical ions.
         missing = {}
         signs, dots = _terminal_ink(atom.element)
-        charge = annotation.get("formal_charge", 0)
         if charge and any(sign * charge < 0 for sign in signs):
             raise ValueError(
                 f"Inline sign conflicts with native charge on atom {native}."
@@ -123,21 +130,14 @@ def native_annotation_render_state(state: dict[str, Any]) -> dict[str, Any]:
         if (native, "Charge") not in represented and not signs:
             missing["formal_charge"] = charge
         if (native, "Radical") not in represented:
-            if (
-                not dots
-                and has_native_radical(node)
-                and "radical_electrons" not in annotation
-            ):
+            if not dots and native_radical and "radical_electrons" not in annotation:
                 raise ValueError(
                     f"Cannot depict native radical {node.get('Radical')!r} on atom {native}."
                 )
-            missing["radical_electrons"] = max(
-                0, annotation.get("radical_electrons", 0) - dots
-            )
+            missing["radical_electrons"] = max(0, electrons - dots)
         if sum(map(abs, missing.values())) > MAX_ELECTRONIC_MARKS_PER_ATOM:
             raise ValueError(f"Too many native electronic marks on atom {native}.")
-        for index, kind in enumerate(annotation_mark_kinds(missing)):
-            dx, dy = annotation_mark_direction(index, model=model, atom_id=atom_id)
+        for kind, (dx, dy) in placement.marks_for_atom(atom_id, missing):
             extra.append(
                 {
                     "atom_id": atom_id,
@@ -161,17 +161,21 @@ def maybe_preprocess_external_cdxml(text: str, root: ET.Element) -> str:
     if page is None or len(page) != 1 or page[0].tag != "fragment":
         return text
     fragment = page[0]
-    if any(child.tag not in {"n", "b"} for child in fragment):
-        return text
-    nodes = fragment.findall("n")
-    if not nodes or any(node.find("fragment") is not None for node in nodes):
-        return text
-    if any(node.get("p") is not None for node in nodes):
-        if not all(node.get("p") is not None for node in nodes):
+    positioned = None
+    unlabeled_oxygen = False
+    for node in fragment:
+        if node.tag == "b":
+            continue
+        if node.tag != "n" or node.find("fragment") is not None:
             return text
-        if not any(
-            node.get("Element") == "8" and node.find("t") is None for node in nodes
-        ):
+        has_position = node.get("p") is not None
+        if positioned is not None and positioned != has_position:
             return text
+        positioned = has_position
+        if has_position and node.get("Element") == "8" and node.find("t") is None:
+            unlabeled_oxygen = True
+    # A complete drawing only needs depiction for an implicit hydroxyl.
+    if positioned is None or (positioned and not unlabeled_oxygen):
+        return text
     depicted, _ = depict_standard_cdxml(text)
     return depicted

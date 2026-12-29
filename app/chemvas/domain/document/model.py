@@ -3,6 +3,10 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from chemvas.domain.points import point_bounds
+
+from .state_values import bond_pair_key, model_bond_pairs
+
 ATOM_ANNOTATION_KEYS = frozenset({"formal_charge", "radical_electrons"})
 
 
@@ -44,7 +48,9 @@ class MoleculeModel:
     def add_bond(self, a: int, b: int, order: int = 1) -> int:
         self._validate_bond(a, b, order)
         for bond in self.bonds:
-            if bond is not None and {bond.a, bond.b} == {a, b}:
+            if bond is not None and (
+                (bond.a == a and bond.b == b) or (bond.a == b and bond.b == a)
+            ):
                 raise ValueError("Bond endpoints are already bonded.")
         bond_id = len(self.bonds)
         self.bonds.append(Bond(a=a, b=b, order=order))
@@ -52,11 +58,11 @@ class MoleculeModel:
 
     def add_bonds(self, bonds: list[Bond]) -> range:
         """Validate the entire batch before allocating any bond slots."""
-        pairs = {(min(b.a, b.b), max(b.a, b.b)) for b in self.bonds if b is not None}
+        pairs = model_bond_pairs(self)
         for bond in bonds:
             a, b = bond.a, bond.b
             self._validate_bond(a, b, bond.order)
-            key = (min(a, b), max(a, b))
+            key = bond_pair_key(a, b)
             if key in pairs:
                 raise ValueError("Bond endpoints are already bonded.")
             pairs.add(key)
@@ -168,8 +174,5 @@ class MoleculeModel:
             atom.y = center_y + (atom.y - center_y) * scale
 
     def bounds(self) -> tuple[float, float, float, float]:
-        if not self.atoms:
-            return 0.0, 0.0, 0.0, 0.0
-        xs = [atom.x for atom in self.atoms.values()]
-        ys = [atom.y for atom in self.atoms.values()]
-        return min(xs), min(ys), max(xs), max(ys)
+        bounds = point_bounds((atom.x, atom.y) for atom in self.atoms.values())
+        return bounds if bounds is not None else (0.0, 0.0, 0.0, 0.0)

@@ -114,6 +114,8 @@ def test_same_valence_unwitnessed_double_bonds_rejected(kind, reverse):
                 "port_kind",
                 "port_order_missing",
                 "outer_order_missing",
+                "port_order_duplicate",
+                "outer_order_duplicate",
                 "outer_display",
                 "outer_direction",
                 "outer_double",
@@ -149,6 +151,10 @@ def test_unwitnessed_display_and_definition_context_rejected(kind, mutation, rev
         inner.attrib.pop("ConnectionOrder")
     elif mutation == "outer_order_missing":
         owner.attrib.pop("BondOrdering")
+    elif mutation == "port_order_duplicate":
+        inner.set("ConnectionOrder", inner.get("ConnectionOrder") + " 150")
+    elif mutation == "outer_order_duplicate":
+        owner.set("BondOrdering", owner.get("BondOrdering") + " 200")
     elif mutation == "outer_display":
         outer.find("b").set("Display", "Bold")
     elif mutation == "outer_direction":

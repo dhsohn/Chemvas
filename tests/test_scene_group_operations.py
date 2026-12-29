@@ -22,6 +22,7 @@ from PyQt6.QtWidgets import (
 
 from chemvas.adapters.qt.renderer import Renderer
 from chemvas.domain.document import Arrow, MoleculeModel
+from chemvas.ui.annotations.projections import group_projections
 from chemvas.ui.canvas.canvas_atom_graphics_state import CanvasAtomGraphicsState
 from chemvas.ui.canvas.canvas_bond_graphics_state import CanvasBondGraphicsState
 from chemvas.ui.canvas.canvas_callback_state import CanvasCallbackState
@@ -40,9 +41,11 @@ from chemvas.ui.history.history_operations import CanvasHistoryOperations
 from chemvas.ui.scene.scene_group_operations import (
     group_selection_for,
     group_selection_targets_for,
+    notes_only_group_member_notes_for,
     selected_group_rects_for,
     ungroup_selection_for,
 )
+from chemvas.ui.scene.scene_record_ids import new_scene_record_id
 
 
 class _History:
@@ -111,7 +114,7 @@ def _add_bond(canvas, a: int, b: int, *, selected: bool = False):
 
 def _add_arrow(canvas, *, selected: bool = False):
     item = canvas.add_scene_item("arrow", selected=selected)
-    record_id = len(canvas.runtime_state.arrow_state.records) + 1
+    record_id = new_scene_record_id()
     item.setData(3, record_id)
     canvas.runtime_state.arrow_state.records[record_id] = Arrow(
         kind="arrow", start=(0.0, 0.0), end=(5.0, 5.0)
@@ -387,6 +390,25 @@ class SceneGroupOperationsTest(unittest.TestCase):
             canvas.selection_controller.update_selection_outline.call_count, 2
         )
 
+    def test_stale_notes_follow_group_then_selection_order(self) -> None:
+        canvas = _Canvas()
+        notes = [_add_note(canvas, selected=True) for _ in range(6)]
+        for pair in ((4, 2), (5, 0), (3, 1)):
+            atom_id, _ = _add_atom(canvas)
+            register_group_for(
+                canvas, {atom_id}, [require_scene_record_id(notes[i]) for i in pair]
+            )
+        with mock.patch(
+            "chemvas.ui.selection.selection_controller.require_scene_record_id",
+            wraps=require_scene_record_id,
+        ) as lookup:
+            canvas.services.selection.expand_selection_to_groups()
+        self.assertEqual(lookup.call_count, len(notes))
+        self.assertEqual(
+            canvas.selection_controller.toggle_note_selection.call_args_list,
+            [mock.call(notes[i]) for i in (2, 4, 0, 5, 1, 3)],
+        )
+
     def test_expand_selection_keeps_notes_only_group_selection(self) -> None:
         canvas = _Canvas()
         note_a = _add_note(canvas, selected=True)
@@ -470,6 +492,21 @@ class SceneGroupOperationsTest(unittest.TestCase):
             canvas.selection_controller.update_selection_outline.call_count, 2
         )
 
+    def test_group_bounds_only_read_member_atoms(self) -> None:
+        class IndexedAtoms(dict):
+            def __iter__(self):
+                raise AssertionError("group bounds scanned the entire document")
+
+        canvas = _Canvas()
+        atom_id, _ = _add_atom(canvas, selected=True)
+        _add_atom(canvas, 1000.0, 0.0)
+        register_group_for(canvas, {atom_id, 999}, [])
+        canvas.model.atoms = IndexedAtoms(canvas.model.atoms)
+
+        (rect,) = selected_group_rects_for(canvas)
+        self.assertTrue(rect.contains(0.0, 0.0))
+        self.assertFalse(rect.contains(1000.0, 0.0))
+
     def test_selected_group_rects_cover_all_group_members(self) -> None:
         canvas = _Canvas()
         atom_a, item_a = _add_atom(canvas, 0.0, 0.0, selected=True)
@@ -479,7 +516,12 @@ class SceneGroupOperationsTest(unittest.TestCase):
             canvas, {atom_a}, [require_scene_record_id(item) for item in [arrow]]
         )
 
-        rects = selected_group_rects_for(canvas)
+        scene = canvas.scene()
+        with mock.patch.object(
+            scene, "selectedItems", wraps=scene.selectedItems
+        ) as read:
+            rects = selected_group_rects_for(canvas)
+            read.assert_called_once_with()
 
         self.assertEqual(len(rects), 1)
         rect = rects[0]
@@ -518,6 +560,17 @@ class SceneGroupOperationsTest(unittest.TestCase):
         self.assertEqual(
             canvas.selection_controller.update_selection_outline.call_count, 3
         )
+
+    def test_notes_only_lookup_resolves_attached_members_once(self) -> None:
+        canvas = _Canvas()
+        notes = [_add_note(canvas), _add_note(canvas)]
+        register_group_for(canvas, set(), [require_scene_record_id(n) for n in notes])
+        with mock.patch(
+            "chemvas.ui.scene.scene_group_operations.group_projections",
+            wraps=group_projections,
+        ) as resolve:
+            self.assertEqual(notes_only_group_member_notes_for(canvas, notes[0]), notes)
+            resolve.assert_called_once()
 
     def test_selected_group_rects_for_notes_only_group(self) -> None:
         canvas = _Canvas()
@@ -627,6 +680,24 @@ class SceneGroupOperationsTest(unittest.TestCase):
             note_b, additive=True
         )
         self.assertFalse(canvas.runtime_state.group_state.expanding)
+
+    def test_annotation_group_toggle_skips_unrelated_structure_graphics(self) -> None:
+        class UnrelatedBonds(list):
+            def __iter__(self):
+                raise AssertionError("annotation group scanned unrelated bonds")
+
+        canvas = _Canvas()
+        arrow = _add_arrow(canvas)
+        note = _add_note(canvas, selected=True)
+        register_group_for(
+            canvas, set(), [require_scene_record_id(item) for item in (arrow, note)]
+        )
+        canvas.model.bonds = UnrelatedBonds()
+        service = canvas.selection_controller
+        service.expand_note_selection_to_groups(note)
+        self.assertTrue(arrow.isSelected())
+        service.deselect_groups_for_note(note)
+        self.assertFalse(arrow.isSelected())
 
     def test_expand_note_selection_selects_mixed_group_and_skips_reentry(self) -> None:
         canvas = _Canvas()

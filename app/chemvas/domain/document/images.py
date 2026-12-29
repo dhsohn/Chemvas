@@ -173,6 +173,10 @@ def inserted_image_box(
 def image_bytes_from_state(state: Mapping[str, object]) -> bytes:
     """Validate every field and decode the exact embedded source bytes."""
     _validate_fields(state)
+    return _decode_image_source(state)
+
+
+def _decode_image_source(state: Mapping[str, object]) -> bytes:
     encoded = cast("str", state["data_base64"])
     try:
         data = base64.b64decode(encoded, validate=True)
@@ -197,23 +201,28 @@ _VERIFIED_SOURCES: dict[int, tuple[str, object, object, object]] = {}
 
 
 def validate_image_state(state: Mapping[str, object]) -> None:
-    encoded = state.get("data_base64")
-    key = (state.get("mime_type"), state.get("pixel_width"), state.get("pixel_height"))
+    _validate_fields(state)
+    _verify_image_source(state)
+
+
+def _verify_image_source(state: Mapping[str, object]) -> None:
+    """Check raster bytes after the caller has validated the image fields."""
+    encoded = cast("str", state["data_base64"])
+    key = (state["mime_type"], state["pixel_width"], state["pixel_height"])
     verified = _VERIFIED_SOURCES.get(id(encoded))
     if verified is not None and verified[0] is encoded and verified[1:] == key:
-        _validate_fields(state)
         return
-    image_bytes_from_state(state)
+    _decode_image_source(state)
     if len(_VERIFIED_SOURCES) >= 256:
         _VERIFIED_SOURCES.clear()
-    _VERIFIED_SOURCES[id(encoded)] = (cast("str", encoded), *key)
+    _VERIFIED_SOURCES[id(encoded)] = (encoded, *key)
 
 
 def validate_image_states(states: object) -> None:
     """Bound totals before allocating or decoding any complete raster."""
     validate_image_collection_budget(states)
     for state in cast("list[Mapping[str, object]]", states):
-        validate_image_state(state)
+        _verify_image_source(state)
 
 
 def validate_image_collection_budget(states: object) -> None:

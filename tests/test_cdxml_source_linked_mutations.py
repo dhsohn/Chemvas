@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import xml.etree.ElementTree as ET
 from copy import deepcopy
 
 import pytest
@@ -9,6 +10,7 @@ import pytest
 from chemvas.domain.document import CANVAS_FILE_VERSION
 from chemvas.domain.document.cdxml_source import (
     append_unbound_note,
+    native_objects_with_ids,
     promote_linked_images_to_arrows,
 )
 from chemvas.features.cdxml_document import parse_cdxml_document
@@ -19,6 +21,18 @@ from chemvas.features.document_composition import compose_document_state
 from chemvas.features.document_patch import apply_document_patch
 
 SOURCE_HASH = "a" * 64
+
+
+def test_native_objects_preserve_duplicate_and_empty_ids_but_skip_metadata():
+    root = ET.fromstring(
+        '<CDXML><font id="8"/><n id="8"><objecttag id="8"/></n>'
+        '<page/><t id=""/><b id="8"/></CDXML>'
+    )
+    assert list(native_objects_with_ids(root)) == [
+        ("8", root[1]),
+        ("", root[3]),
+        ("8", root[4]),
+    ]
 
 
 def _note(text: str = "caption", *, x: float = 1, y: float = 2) -> dict:

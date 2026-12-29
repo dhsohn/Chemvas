@@ -265,6 +265,22 @@ def test_molecule_atoms_and_bonds_follow_explicit_ones_in_smiles_order() -> None
     assert atoms[3]["explicit_label"] is False
 
 
+def test_marks_follow_atom_order_across_explicit_and_depicted_structures() -> None:
+    composition = _composition(
+        {"smiles": "[NH4+]"},
+        {"smiles": "[Cl-]"},
+        atoms=[
+            {"id": 0, "element": "O", "x": -300, "y": 0, "formal_charge": -1},
+            {"id": 1, "element": "C", "x": -280, "y": 0},
+        ],
+        bonds=[{"a": 0, "b": 1, "order": 1}],
+    )
+
+    state = compose_document_state(composition)
+
+    assert [mark["atom_id"] for mark in state["marks"]] == [0, 2, 3]
+
+
 def test_explicit_bonds_cannot_reach_molecule_atoms() -> None:
     composition = _composition(
         {"smiles": "CC"},
@@ -426,7 +442,14 @@ def test_the_gate_reads_painted_positions() -> None:
         verify_composed_molecules(result.state, result.molecules, shown_positions=shown)
 
 
-def test_repeated_smiles_share_one_layout_search() -> None:
+def test_repeated_smiles_share_parsing_and_layout_search(monkeypatch) -> None:
+    parsed = []
+
+    def counted_parse(smiles, *, name):
+        parsed.append(smiles)
+        return parse_smiles(smiles, name=name)
+
+    monkeypatch.setattr(service, "parse_smiles", counted_parse)
     scored = []
 
     def scorer(state) -> int:
@@ -438,7 +461,11 @@ def test_repeated_smiles_share_one_layout_search() -> None:
     )
 
     assert len(scored) == 2
+    assert parsed == ["CCO"]
     assert [item.first_atom_id for item in result.molecules] == [0, 3, 6, 9, 12]
+    first, second = result.molecules[:2]
+    first.parsed.molecule.GetAtomWithIdx(0).SetFormalCharge(1)
+    assert second.parsed.molecule.GetAtomWithIdx(0).GetFormalCharge() == 0
 
 
 @pytest.mark.parametrize("smiles", ["CC=[C@]=CC", "CC=[C@@]=CC", "[2H]C(C)=[C@]=CCl"])
@@ -888,14 +915,13 @@ def test_cli_gate_rejects_a_mirrored_drawing_and_writes_nothing(
     tmp_path, monkeypatch, capsys, qt_application
 ) -> None:
     original = service._drawn_atom_record
-    monkeypatch.setattr(
-        service,
-        "_drawn_atom_record",
-        lambda atom_id, atom, dx=0.0, dy=0.0: {
-            **original(atom_id, atom, dx=dx, dy=dy),
-            "y": -(atom.y + dy),
-        },
-    )
+
+    def mirrored_record(atom_id, atom, **kwargs):
+        record = original(atom_id, atom, **kwargs)
+        record["y"] = -record["y"]
+        return record
+
+    monkeypatch.setattr(service, "_drawn_atom_record", mirrored_record)
 
     with pytest.raises(SystemExit) as raised:
         _run_in_process(tmp_path, _composition({"smiles": SITAGLIPTIN}))
@@ -1075,3 +1101,15 @@ def test_documented_version_3_example_composes(tmp_path) -> None:
     atoms = read_document(output).state["model"]["atoms"]
     assert atoms["0"]["element"] == "NH2"
     assert atoms["0"]["explicit_label"] is False
+
+
+@pytest.mark.parametrize("a,b", [(1, 2), (2, 1)])
+def test_verification_rejects_bonds_crossing_molecule_boundaries(a, b):
+    result = compose_document(
+        _composition({"smiles": "CC"}, {"smiles": "CO"}, {"smiles": "C"})
+    )
+    result.state["model"]["bonds"].append(
+        {"a": a, "b": b, "order": 1, "style": "single", "color": "#000000"}
+    )
+    with pytest.raises(ValueError, match="molecule 0 failed verification.*outside"):
+        verify_composed_molecules(result.state, result.molecules)

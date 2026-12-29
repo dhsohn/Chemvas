@@ -14,6 +14,13 @@ if TYPE_CHECKING:
     from chemvas.ui.scene.scene_render_context import SceneRenderContext
 
 
+_EXPECTED_ITEM_TYPES = {
+    BondLinePrimitive: QGraphicsLineItem,
+    BondPathPrimitive: QGraphicsPathItem,
+    BondPolygonPrimitive: QGraphicsPolygonItem,
+}
+
+
 class BondGeometryUpdateService:
     def __init__(self, context: SceneRenderContext, *, planner) -> None:
         self.context = context
@@ -45,13 +52,8 @@ class BondGeometryUpdateService:
     def _validate_topology(items, primitives) -> None:
         if len(items) != len(primitives):
             raise ValueError("bond graphics topology does not match geometry plan")
-        expected_item_types = {
-            BondLinePrimitive: QGraphicsLineItem,
-            BondPathPrimitive: QGraphicsPathItem,
-            BondPolygonPrimitive: QGraphicsPolygonItem,
-        }
         for item, primitive in zip(items, primitives, strict=True):
-            expected_type = expected_item_types.get(type(primitive))
+            expected_type = _EXPECTED_ITEM_TYPES.get(type(primitive))
             if expected_type is None or not isinstance(item, expected_type):
                 raise TypeError("bond graphics topology does not match geometry plan")
             if (
@@ -61,12 +63,25 @@ class BondGeometryUpdateService:
             ):
                 raise TypeError("bond stroke item cannot retain its paint outline")
 
-    def topology_is_stale(self, bond_id: int) -> bool:
-        """True when a fresh build would not reproduce the current item count.
+    @classmethod
+    def update_preview(cls, items, primitives) -> bool:
+        """Keep preview positions intact and reject incompatible items before painting."""
+        try:
+            cls._validate_topology(items, primitives)
+        except (ValueError, TypeError):
+            return False
+        for item, primitive in zip(items, primitives, strict=True):
+            cls._apply_primitive(item, primitive)
+        return True
 
-        Hash-mark counts derive from bond length; the in-place update reuses
-        the existing items, so a length change during a gesture freezes the
-        count until something rebuilds the bond.
+    def update_or_request_redraw(
+        self, bond_id: int, *, allow_topology_rebuild: bool
+    ) -> bool:
+        """Apply one plan, returning True only when the renderer must rebuild.
+
+        During a gesture the transaction tracks the live items, so preserve
+        their count. At commit, plan with a fresh count and reuse that plan
+        whenever it still fits the existing items.
         """
         bond = self.context.model.bond_for_id(bond_id)
         if bond is None:
@@ -78,31 +93,20 @@ class BondGeometryUpdateService:
         b = self.context.model.atoms.get(bond.b)
         if a is None or b is None:
             return False
-        fresh = self.planner.primitives_for_bond(bond, a, b, topology_count=None)
-        return len(fresh) != len(items)
-
-    def update_bond_geometry(self, bond_id: int) -> None:
-        bond = self.context.model.bond_for_id(bond_id)
-        if bond is None:
-            return
-        items = self.context.state.bond_graphics_state.bond_items.get(bond_id)
-        if not items:
-            return
-        a = self.context.model.atoms.get(bond.a)
-        b = self.context.model.atoms.get(bond.b)
-        if a is None or b is None:
-            return
 
         primitives = self.planner.primitives_for_bond(
             bond,
             a,
             b,
-            topology_count=len(items),
+            topology_count=None if allow_topology_rebuild else len(items),
         )
+        if allow_topology_rebuild and len(primitives) != len(items):
+            return True
         self._validate_topology(items, primitives)
         for item, primitive in zip(items, primitives, strict=True):
             self._reset_item_origin(item)
             self._apply_primitive(item, primitive)
+        return False
 
 
 __all__ = ["BondGeometryUpdateService"]

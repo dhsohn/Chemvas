@@ -6,7 +6,11 @@ that legacy documents keep opening.
 
 from __future__ import annotations
 
-_ANY_ORDER = frozenset((1, 2, 3))
+from types import MappingProxyType
+
+DEFAULT_BOND_STYLE_BY_ORDER = MappingProxyType({1: "single", 2: "double", 3: "triple"})
+
+_ANY_ORDER = frozenset(DEFAULT_BOND_STYLE_BY_ORDER)
 _ORDERS_BY_STYLE = {
     **dict.fromkeys(("single", "bold_in", "bold_center", "bold_out"), _ANY_ORDER),
     **dict.fromkeys(("wavy", "hash_plain", "wedge", "hash", "dotted"), frozenset((1,))),
@@ -44,4 +48,4 @@ def incompatible_bond_style_reason(style: object, order: object) -> str | None:
     return "style and order are not a supported bond combination"
 
 
-__all__ = ["incompatible_bond_style_reason"]
+__all__ = ["DEFAULT_BOND_STYLE_BY_ORDER", "incompatible_bond_style_reason"]

@@ -4,6 +4,8 @@ from typing import TYPE_CHECKING
 
 from PyQt6.QtCore import QPointF
 
+from chemvas.features.selection import selection_transform_center
+
 if TYPE_CHECKING:
     from collections.abc import Collection, Mapping
 
@@ -15,17 +17,12 @@ def bounding_box_center_for_atoms(
     *,
     atoms: Mapping[int, Atom],
 ) -> QPointF | None:
-    xs: list[float] = []
-    ys: list[float] = []
-    for atom_id in atom_ids:
-        atom = atoms.get(atom_id)
-        if atom is None:
-            continue
-        xs.append(atom.x)
-        ys.append(atom.y)
-    if not xs:
-        return None
-    return QPointF((min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0)
+    center = selection_transform_center(
+        (atom.x, atom.y)
+        for atom_id in atom_ids
+        if (atom := atoms.get(atom_id)) is not None
+    )
+    return None if center is None else QPointF(*center)
 
 
 __all__ = ["bounding_box_center_for_atoms"]

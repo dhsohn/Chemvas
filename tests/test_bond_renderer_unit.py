@@ -482,7 +482,13 @@ class BondRendererUnitTest(unittest.TestCase):
         # An unchanged length keeps the in-place path: same items, no churn.
         items = canvas.bond_items[0]
         item_ids = tuple(id(item) for item in items)
-        renderer.update_bond_geometry(0, allow_topology_rebuild=True)
+        planner = renderer.geometry_planner
+        with mock.patch.object(
+            planner, "primitives_for_bond", wraps=planner.primitives_for_bond
+        ) as plan:
+            renderer.update_bond_geometry(0, allow_topology_rebuild=True)
+            plan.assert_called_once()
+            self.assertIsNone(plan.call_args.kwargs["topology_count"])
         self.assertIs(canvas.bond_items[0], items)
         self.assertEqual(tuple(id(item) for item in items), item_ids)
 
@@ -525,9 +531,12 @@ class BondRendererUnitTest(unittest.TestCase):
             self.canvas.render_context.geometry,
             "trim_line_for_labels",
             side_effect=trim,
-        ):
+        ) as clip:
             self.renderer.add_bond_graphics(0)
+            clip.assert_called_once()
+            clip.reset_mock()
             drawn = self.renderer.draw_hash_bond(0.0, 0.0, 40.0, 0.0, 0, 1)
+            clip.assert_called_once()
 
         # The actual 18-unit stem calls for four strokes at spacing 4,
         # not eight strokes selected from the 32-unit centerline-only span.
@@ -651,6 +660,22 @@ class BondRendererUnitTest(unittest.TestCase):
             )
         self.assertEqual(bold_strip.call_args.args[-2:], (None, None))
 
+    def test_plain_strokes_skip_redundant_outline_invalidation(self) -> None:
+        item = BondStrokeItem(0, 0, 10, 0)
+        plain = item.shape()
+        polygon = QPolygonF([QPointF(0, 0), QPointF(10, 1), QPointF(10, -1)])
+        with mock.patch.object(
+            item, "prepareGeometryChange", wraps=item.prepareGeometryChange
+        ) as invalidate:
+            item.set_stroke_polygon(None)
+            invalidate.assert_not_called()
+            item.set_stroke_polygon(polygon)
+            self.assertEqual(item.stroke_polygon(), polygon)
+            item.set_stroke_polygon(None)
+            self.assertEqual(item.shape(), plain)
+            item.set_stroke_polygon(None)
+            self.assertEqual(invalidate.call_count, 2)
+
     def test_reset_item_origin_moves_item_back_to_origin(self) -> None:
         line = NoSelectLineItem(0.0, 0.0, 1.0, 0.0)
         line.setPos(3.0, -2.0)
@@ -693,6 +718,18 @@ class BondRendererUnitTest(unittest.TestCase):
         self.assertEqual(segments[0], (2.0, -2.0, 8.0, -2.0))
         self.assertEqual(segments[1], (2.0, 2.0, 8.0, 2.0))
 
+    def test_stereo_shapes_measure_the_pen_once_per_stem(self) -> None:
+        renderer = self.canvas.renderer
+        geometry = self.renderer.line_geometry
+        with mock.patch.object(
+            renderer, "bold_bond_pen", wraps=renderer.bold_bond_pen
+        ) as pen:
+            geometry.wedge_triangle(0.0, 0.0, 10.0, 0.0, 0, 1)
+            pen.assert_called_once_with()
+            pen.reset_mock()
+            geometry.hash_segments(0.0, 0.0, 10.0, 0.0, 4, 0, 1)
+            pen.assert_called_once_with()
+
     def test_hash_segments_and_strip_polygon_cover_single_and_multiple_counts(
         self,
     ) -> None:
@@ -717,8 +754,7 @@ class BondRendererUnitTest(unittest.TestCase):
         self.canvas.model.bonds = [Bond(0, 1, 1), Bond(2, 1, 1)]
         del self.canvas.model.atoms[2]
 
-        trim = self.renderer.line_geometry._junction_trim_for_atom(0, 1)
-        self.assertGreater(trim, 0.0)
+        self.assertTrue(self.renderer.line_geometry._has_dotted_junction(0, 1))
         self.assertEqual(
             trim_segment((0.0, 0.0, 10.0, 0.0), 0.0), (0.0, 0.0, 10.0, 0.0)
         )
@@ -732,7 +768,9 @@ class BondRendererUnitTest(unittest.TestCase):
             self.renderer.line_geometry._double_neighbor_target(0, 1, 0.0, 0.0)
         )
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(0.0, 0.0, 10.0, 0.0, 0, 1),
+            self.renderer.line_geometry._automatic_double_normal(
+                0.0, 0.0, 10.0, 0.0, 0, 1
+            ),
             (0.0, 1.0),
         )
 
@@ -1012,37 +1050,34 @@ class BondRendererUnitTest(unittest.TestCase):
     def test_junction_trim_and_dotted_bond_path_cover_guard_scaling_and_midpoint_cases(
         self,
     ) -> None:
-        self.assertEqual(
-            self.renderer.line_geometry._junction_trim_for_atom(None, 1), 0.0
-        )
-
+        geometry = self.renderer.line_geometry
+        self.assertFalse(geometry._has_dotted_junction(None, 1))
         self.canvas.graph_state.atom_bond_ids = {0: {0, 1, 2}}
         self.canvas.model.bonds = [Bond(0, 1, 1), None, Bond(0, 2, 1)]
-        self.assertGreater(
-            self.renderer.line_geometry._junction_trim_for_atom(0, 1), 0.0
-        )
+        self.assertTrue(geometry._has_dotted_junction(0, 1))
+        trimmed, _ = geometry.dotted_bond_dots(0, 0, 20, 0, 0, 1)
 
-        self.canvas.graph_state.atom_bond_ids = {0: {0}}
-        self.canvas.model.bonds = [Bond(0, 1, 1)]
-        self.assertEqual(self.renderer.line_geometry._junction_trim_for_atom(0, 1), 0.0)
-        self.assertGreater(
-            self.renderer.line_geometry._junction_trim_for_atom(0, None), 0.0
-        )
+        self.canvas.graph_state.atom_bond_ids = {0: {0, 1}}
+        self.canvas.model.bonds = [Bond(0, 1, 1), Bond(1, 0, 1)]
+        self.assertFalse(geometry._has_dotted_junction(0, 1))
+        self.assertTrue(geometry._has_dotted_junction(0, None))
+        full, _ = geometry.dotted_bond_dots(0, 0, 20, 0, 0, 1)
+        self.assertGreater(next(trimmed)[0], next(full)[0])
 
         zero_length_path = self.renderer.dotted_bond_path(1.0, 2.0, 1.0, 2.0)
         self.assertFalse(zero_length_path.isEmpty())
 
         with mock.patch.object(
             self.renderer.line_geometry,
-            "_junction_trim_for_atom",
-            side_effect=[5.0, 5.0],
+            "_has_dotted_junction",
+            return_value=True,
         ):
             midpoint_path = self.renderer.dotted_bond_path(
                 0.0, 0.0, 0.000002, 0.0, 0, 1
             )
         self.assertFalse(midpoint_path.isEmpty())
 
-    def test_double_neighbor_target_and_plain_double_normal_cover_invalid_and_offset_fallbacks(
+    def test_double_neighbor_target_and_automatic_double_normal_cover_invalid_and_offset_fallbacks(
         self,
     ) -> None:
         self.assertIsNone(
@@ -1070,11 +1105,13 @@ class BondRendererUnitTest(unittest.TestCase):
         self.canvas.graph_state.atom_bond_ids = {}
         self.canvas.model.atoms[1] = Atom("C", 8.0, -6.0)
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(0.0, 0.0, 10.0, 0.0, 0, 1),
+            self.renderer.line_geometry._automatic_double_normal(
+                0.0, 0.0, 10.0, 0.0, 0, 1
+            ),
             (0.6, 0.8),
         )
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(
+            self.renderer.line_geometry._automatic_double_normal(
                 0.0, 0.0, 10.0, 0.0, None, 1
             ),
             (0.0, 1.0),
@@ -1086,7 +1123,9 @@ class BondRendererUnitTest(unittest.TestCase):
 
         self.canvas.model.atoms[1] = Atom("C", 10.0, 0.0)
         self.assertEqual(
-            self.renderer.line_geometry._plain_double_normal(0.0, 0.0, 10.0, 0.0, 0, 1),
+            self.renderer.line_geometry._automatic_double_normal(
+                0.0, 0.0, 10.0, 0.0, 0, 1
+            ),
             self.canvas._normal,
         )
 

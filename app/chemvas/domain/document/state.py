@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 import re
-from collections.abc import Collection, Mapping
+from collections import Counter
+from collections.abc import Collection, Mapping, Set
 from typing import Any, cast
 
 from chemvas.domain.document.clipboard_validation import (
@@ -31,6 +32,7 @@ from chemvas.domain.document.state_values import (
     normalize_json_numbers,
 )
 
+from .marks import normalized_atom_annotation
 from .model import Atom, Bond, MoleculeModel
 
 
@@ -45,8 +47,10 @@ def atom_to_state(atom: Atom, explicit_label: bool) -> StateDict:
 
 
 def bond_to_state(bond: Bond | None) -> StateDict | None:
-    if bond is None:
-        return None
+    return None if bond is None else _live_bond_to_state(bond)
+
+
+def _live_bond_to_state(bond: Bond) -> StateDict:
     return {
         "a": bond.a,
         "b": bond.b,
@@ -80,197 +84,153 @@ def serialize_model_state_with_warnings(
     model: MoleculeModel,
     explicit_label_atom_ids: Collection[int] = (),
 ) -> tuple[StateDict, list[str]]:
-    explicit_ids = set(explicit_label_atom_ids)
-    warning_counts: dict[str, int] = {}
+    explicit_ids = (
+        explicit_label_atom_ids
+        if isinstance(explicit_label_atom_ids, Set)
+        else set(explicit_label_atom_ids)
+    )
+    warning_counts: Counter[str] = Counter()
     atoms: dict[int, StateDict] = {}
     for atom_id, atom in model.atoms.items():
         element = atom.element if isinstance(atom.element, str) else ""
-        raw_atom_state = atom_to_state(
+        atom_state = atom_to_state(
             atom,
-            explicit_label=(element.upper() == "C" and atom_id in explicit_ids),
+            explicit_label=(atom_id in explicit_ids and element.upper() == "C"),
         )
-        normalized_atom_state = _normalized_atom_state(raw_atom_state.copy())
-        _record_atom_serialization_repairs(
-            warning_counts, raw_atom_state, normalized_atom_state
-        )
-        atoms[atom_id] = normalized_atom_state
+        _normalize_atom_state(atom_state, warning_counts)
+        atoms[atom_id] = atom_state
     bonds: list[StateDict] = []
     seen_bond_pairs: set[tuple[int, int]] = set()
     for bond in model.bonds:
-        bond_state = bond_to_state(bond)
-        if bond_state is None:
+        if bond is None:
             continue
-        a = cast("int", bond_state["a"])
-        b = cast("int", bond_state["b"])
+        a, b = bond.a, bond.b
         if a == b or a not in atoms or b not in atoms:
-            warning_counts["dropped_bonds"] = warning_counts.get("dropped_bonds", 0) + 1
+            warning_counts["dropped_bonds"] += 1
             continue
-        if bond_pair_key(a, b) in seen_bond_pairs:
-            warning_counts["duplicate_bonds"] = (
-                warning_counts.get("duplicate_bonds", 0) + 1
-            )
+        pair = bond_pair_key(a, b)
+        if pair in seen_bond_pairs:
+            warning_counts["duplicate_bonds"] += 1
             continue
-        seen_bond_pairs.add(bond_pair_key(a, b))
-        normalized_bond_state = _normalized_bond_state(bond_state.copy())
-        _record_bond_serialization_repairs(
-            warning_counts, bond_state, normalized_bond_state
-        )
-        bonds.append(normalized_bond_state)
+        seen_bond_pairs.add(pair)
+        bond_state = _live_bond_to_state(bond)
+        _normalize_bond_state(bond_state, warning_counts)
+        bonds.append(bond_state)
     state = {
         "atoms": atoms,
         "bonds": bonds,
         "next_atom_id": max(int(model.next_atom_id), max(atoms, default=-1) + 1),
     }
-    atom_annotations = _serialized_atom_annotations(
+    atom_annotations, stale_count = _serialized_atom_annotations(
         model.atom_annotations, atoms.keys()
     )
     if atom_annotations:
         state["atom_annotations"] = atom_annotations
-    _record_atom_annotation_serialization_repairs(
-        warning_counts,
-        model.atom_annotations,
-        atoms.keys(),
-    )
+    warning_counts["atom_annotations"] = stale_count
     return state, _model_serialization_warnings(warning_counts)
 
 
-def _record_atom_serialization_repairs(
-    warning_counts: dict[str, int],
-    raw_state: Mapping[str, object],
-    normalized_state: Mapping[str, object],
-) -> None:
-    if raw_state.get("element") != normalized_state.get("element"):
-        warning_counts["atom_labels"] = warning_counts.get("atom_labels", 0) + 1
-    if raw_state.get("x") != normalized_state.get("x") or raw_state.get(
-        "y"
-    ) != normalized_state.get("y"):
-        warning_counts["atom_coordinates"] = (
-            warning_counts.get("atom_coordinates", 0) + 1
-        )
-    if raw_state.get("color") != normalized_state.get("color"):
-        warning_counts["atom_colors"] = warning_counts.get("atom_colors", 0) + 1
-
-
-def _record_bond_serialization_repairs(
-    warning_counts: dict[str, int],
-    raw_state: Mapping[str, object],
-    normalized_state: Mapping[str, object],
-) -> None:
-    if raw_state.get("order") != normalized_state.get("order"):
-        warning_counts["bond_orders"] = warning_counts.get("bond_orders", 0) + 1
-    if raw_state.get("style") != normalized_state.get("style"):
-        warning_counts["bond_styles"] = warning_counts.get("bond_styles", 0) + 1
-    if raw_state.get("color") != normalized_state.get("color"):
-        warning_counts["bond_colors"] = warning_counts.get("bond_colors", 0) + 1
-
-
-def _record_atom_annotation_serialization_repairs(
-    warning_counts: dict[str, int],
-    raw_annotations: Mapping[int, Mapping[str, int]],
+def _serialized_atom_annotations(
+    atom_annotations: Mapping[int, Mapping[str, int]],
     live_atom_ids: Collection[int],
-) -> None:
-    live_atom_id_set = set(live_atom_ids)
-    for atom_id, annotation in raw_annotations.items():
-        if atom_id not in live_atom_id_set and _normalized_atom_annotation(annotation):
-            warning_counts["atom_annotations"] = (
-                warning_counts.get("atom_annotations", 0) + 1
-            )
+) -> tuple[dict[int, dict[str, int]], int]:
+    serialized: dict[int, dict[str, int]] = {}
+    stale_count = 0
+    for atom_id, annotation in atom_annotations.items():
+        if not isinstance(annotation, Mapping):
+            continue
+        normalized = normalized_atom_annotation(annotation)
+        if not normalized:
+            continue
+        if atom_id in live_atom_ids:
+            serialized[atom_id] = normalized
+        else:
+            stale_count += 1
+    return serialized, stale_count
+
+
+# Keep repair messages in display order, regardless of the order of the edits.
+_SERIALIZATION_WARNINGS = (
+    (
+        "atom_labels",
+        "1 atom label was replaced with carbon.",
+        "{} atom labels were replaced with carbon.",
+    ),
+    (
+        "atom_coordinates",
+        "1 atom position was reset to a finite coordinate.",
+        "{} atom positions were reset to finite coordinates.",
+    ),
+    (
+        "atom_colors",
+        "1 atom color was reset to black.",
+        "{} atom colors were reset to black.",
+    ),
+    ("dropped_bonds", "1 invalid bond was omitted.", "{} invalid bonds were omitted."),
+    (
+        "duplicate_bonds",
+        "1 duplicate bond was omitted.",
+        "{} duplicate bonds were omitted.",
+    ),
+    ("bond_orders", "1 bond order was reset.", "{} bond orders were reset."),
+    ("bond_styles", "1 bond style was reset.", "{} bond styles were reset."),
+    (
+        "bond_colors",
+        "1 bond color was reset to black.",
+        "{} bond colors were reset to black.",
+    ),
+    (
+        "atom_annotations",
+        "1 stale atom annotation was omitted.",
+        "{} stale atom annotations were omitted.",
+    ),
+)
 
 
 def _model_serialization_warnings(warning_counts: Mapping[str, int]) -> list[str]:
     warnings: list[str] = []
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_labels", 0),
-        "1 atom label was replaced with carbon.",
-        "{} atom labels were replaced with carbon.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_coordinates", 0),
-        "1 atom position was reset to a finite coordinate.",
-        "{} atom positions were reset to finite coordinates.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_colors", 0),
-        "1 atom color was reset to black.",
-        "{} atom colors were reset to black.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("dropped_bonds", 0),
-        "1 invalid bond was omitted.",
-        "{} invalid bonds were omitted.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("duplicate_bonds", 0),
-        "1 duplicate bond was omitted.",
-        "{} duplicate bonds were omitted.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("bond_orders", 0),
-        "1 bond order was reset.",
-        "{} bond orders were reset.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("bond_styles", 0),
-        "1 bond style was reset.",
-        "{} bond styles were reset.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("bond_colors", 0),
-        "1 bond color was reset to black.",
-        "{} bond colors were reset to black.",
-    )
-    _append_count_warning(
-        warnings,
-        warning_counts.get("atom_annotations", 0),
-        "1 stale atom annotation was omitted.",
-        "{} stale atom annotations were omitted.",
-    )
+    for key, singular, plural in _SERIALIZATION_WARNINGS:
+        count = warning_counts.get(key, 0)
+        if count == 1:
+            warnings.append(singular)
+        elif count > 1:
+            warnings.append(plural.format(count))
     return warnings
 
 
-def _append_count_warning(
-    warnings: list[str], count: int, singular: str, plural: str
-) -> None:
-    if count == 1:
-        warnings.append(singular)
-    elif count > 1:
-        warnings.append(plural.format(count))
-
-
-def _normalized_atom_state(atom_state: StateDict) -> StateDict:
+def _normalize_atom_state(atom_state: StateDict, warning_counts: Counter[str]) -> None:
     element = atom_state.get("element")
     if not isinstance(element, str) or not element.strip():
         atom_state["element"] = "C"
+        warning_counts["atom_labels"] += 1
+    x, y = atom_state["x"], atom_state["y"]
     for key in ("x", "y"):
         value = atom_state.get(key)
         atom_state[key] = float(cast("Any", value)) if _is_number(value) else 0.0
+    if x != atom_state["x"] or y != atom_state["y"]:
+        warning_counts["atom_coordinates"] += 1
     if not _is_hex_color(atom_state.get("color")):
         atom_state["color"] = "#000000"
+        warning_counts["atom_colors"] += 1
     atom_state["explicit_label"] = bool(atom_state.get("explicit_label"))
-    return atom_state
 
 
-def _normalized_bond_state(bond_state: StateDict) -> StateDict:
+def _normalize_bond_state(bond_state: StateDict, warning_counts: Counter[str]) -> None:
     order = bond_state.get("order")
     if not _is_int(order) or order not in VALID_BOND_ORDERS:
         bond_state["order"] = 1
     if not _is_valid_choice(bond_state.get("style"), VALID_BOND_STYLES):
         bond_state["style"] = "single"
+        warning_counts["bond_styles"] += 1
     if bond_state["style"] in {"wedge", "hash"} and bond_state["order"] != 1:
         bond_state["order"] = 1
     if bond_state["style"] == "double_either" and bond_state["order"] != 2:
         bond_state["order"] = 2
+    if order != bond_state["order"]:
+        warning_counts["bond_orders"] += 1
     if not _is_hex_color(bond_state.get("color")):
         bond_state["color"] = "#000000"
-    return bond_state
+        warning_counts["bond_colors"] += 1
 
 
 def deserialize_model_state(model_state: Mapping[str, object]) -> MoleculeModel:
@@ -410,15 +370,17 @@ def selection_payload_to_canvas_state(
             "color": atom_state["color"],
             "explicit_label": atom_state["explicit_label"],
         }
-        annotation = _normalized_atom_annotation(
-            cast("Mapping[str, object] | None", atom_state.get("annotation"))
-        )
+        raw_annotation = atom_state.get("annotation")
+        if not isinstance(raw_annotation, Mapping):
+            continue
+        annotation = normalized_atom_annotation(raw_annotation)
         if annotation:
             atom_annotations[atom_id] = annotation
 
     collections: dict[str, list[StateDict]] = {
         key: [] for key in _CLIPBOARD_DOCUMENT_COLLECTIONS
     }
+    groups = cast("list[StateDict]", selection_payload.get("groups", []))
     item_refs: dict[tuple[str, int], tuple[str, int]] = {}
     for section, states in (
         ("rings", rings),
@@ -427,16 +389,11 @@ def selection_payload_to_canvas_state(
     ):
         for index, item_state in enumerate(states):
             collection, record = clipboard_state_document_record(item_state)
-            item_refs[section, index] = (collection, len(collections[collection]))
-            collections[collection].append(record)
-    ring_fills = collections["ring_fills"]
-    note_states = collections["notes"]
-    mark_states = collections["marks"]
-    arrow_states = collections["arrows"]
-    ts_bracket_states = collections["ts_brackets"]
-    shape_states = collections["shapes"]
-    orbital_states = collections["orbitals"]
-    image_states = collections["images"]
+            records = collections[collection]
+            if groups and section != "rings":
+                item_refs[section, index] = (collection, len(records))
+            records.append(record)
+    image_states = collections.pop("images")
 
     model_state = {
         "atoms": atom_states,
@@ -448,13 +405,7 @@ def selection_payload_to_canvas_state(
 
     state = {
         "model": model_state,
-        "ring_fills": ring_fills,
-        "notes": note_states,
-        "marks": mark_states,
-        "arrows": arrow_states,
-        "ts_brackets": ts_bracket_states,
-        "shapes": shape_states,
-        "orbitals": orbital_states,
+        **collections,
         "settings": dict(template_settings),
         "last_smiles_input": None,
     }
@@ -465,7 +416,6 @@ def selection_payload_to_canvas_state(
         state["perspective"] = perspective_state
     if image_states:
         state["images"] = image_states
-    groups = cast("list[StateDict]", selection_payload.get("groups", []))
     if groups:
         # Clipboard scene_items become separate document collections. Keep the
         # already-selected groups, translating their selection-local references.
@@ -682,43 +632,3 @@ def _extract_wrapped_document_state(payload: Mapping[str, object]) -> StateDict:
             )
     _validate_document_state(state, version)
     return state
-
-
-# --- Shared field validators -------------------------------------------------
-# The document snapshot loader and the clipboard-paste loader enforce the same
-# structural rules. Each rule lives exactly once below, parameterized by the
-# per-boundary error message (and id validator, where the encodings differ),
-# so the two trust boundaries cannot silently drift apart.
-
-
-# --- document snapshot validation -------------------------------------------------
-
-
-def _serialized_atom_annotations(
-    atom_annotations: Mapping[int, Mapping[str, int]],
-    atom_ids: Collection[int],
-) -> dict[int, dict[str, int]]:
-    serialized: dict[int, dict[str, int]] = {}
-    atom_id_set = set(atom_ids)
-    for atom_id, annotation in atom_annotations.items():
-        if atom_id not in atom_id_set:
-            continue
-        normalized = _normalized_atom_annotation(annotation)
-        if normalized:
-            serialized[atom_id] = normalized
-    return serialized
-
-
-def _normalized_atom_annotation(
-    annotation: Mapping[str, object] | None,
-) -> dict[str, int]:
-    if not isinstance(annotation, Mapping):
-        return {}
-    normalized: dict[str, int] = {}
-    formal_charge = annotation.get("formal_charge")
-    if type(formal_charge) is int and formal_charge:
-        normalized["formal_charge"] = formal_charge
-    radical_electrons = annotation.get("radical_electrons")
-    if type(radical_electrons) is int and radical_electrons > 0:
-        normalized["radical_electrons"] = radical_electrons
-    return normalized

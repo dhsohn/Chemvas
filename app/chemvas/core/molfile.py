@@ -6,11 +6,13 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import AMBIGUOUS_ELEMENT_LABELS, ATOM_ALIAS_DEFINITIONS
-from chemvas.domain.document import Bond, MoleculeModel
+from chemvas.domain.document import Atom, Bond, MoleculeModel, bond_pair_key
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.elements import ELEMENT_SYMBOLS
+from chemvas.domain.points import point_bounds
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterable, Iterator, Mapping, Sequence
 
 _ELEMENTS = frozenset(ELEMENT_SYMBOLS)
 
@@ -32,11 +34,13 @@ _STEREO_BY_STYLE = {"wedge": 1, "hash": 6, "double_either": 3}
 # Import-side inverses. A plain bond takes the canvas style that matches its
 # order; stereo flags map back to the styles the writer encodes.
 _STYLE_BY_STEREO = {stereo: style for style, stereo in _STEREO_BY_STYLE.items()}
-_STYLE_BY_ORDER = {1: "single", 2: "double", 3: "triple"}
 
 # MDL radical codes -> unpaired electron counts. Code 1 is a singlet and cannot
 # be represented by the current annotation model without losing multiplicity.
 _RADICAL_ELECTRONS_BY_CODE = {2: 1, 3: 2}
+_RADICAL_CODE_BY_ELECTRONS = {
+    electrons: code for code, electrons in _RADICAL_ELECTRONS_BY_CODE.items()
+}
 
 # Target average bond length (in MDL coordinate units) used to normalise the
 # canvas's scene coordinates so emitted depictions look conventional.
@@ -128,22 +132,48 @@ def write_molfile(
     When there are no measurable bonds, pass the canvas bond length to
     invert the scaling in ``fit_molfile_model``. The default keeps MDL units.
     """
-    atom_ids = sorted(model.atoms)
+    bonds = _export_bonds(model)
     index_by_id = {
-        atom_id: position for position, atom_id in enumerate(atom_ids, start=1)
+        atom_id: position
+        for position, atom_id in enumerate(sorted(model.atoms), start=1)
     }
+    atoms = [model.atoms[atom_id] for atom_id in index_by_id]
+    _reject_non_element_labels(atoms)
+    scale = _coordinate_scale(model, bonds, fallback_bond_length)
+    center_x, center_y = _coordinate_center(atoms)
+    annotations = atom_annotations or {}
+
+    lines: list[str] = [title, "  Chemvas", ""]
+    lines.append(f"{len(atoms):>3}{len(bonds):>3}  0  0  0  0  0  0  0  0999 V2000")
+    for atom in atoms:
+        # Canvas y grows downward; MDL y grows upward, so negate it.
+        lines.append(
+            _atom_line(
+                (atom.x - center_x) * scale, -(atom.y - center_y) * scale, atom.element
+            )
+        )
+    for bond in bonds:
+        lines.append(_bond_line(index_by_id[bond.a], index_by_id[bond.b], bond))
+    lines.extend(_property_lines("CHG", _charges(annotations, index_by_id)))
+    lines.extend(_property_lines("RAD", _radicals(annotations, index_by_id)))
+    lines.append("M  END")
+    return "\n".join(lines) + "\n"
+
+
+def _export_bonds(model: MoleculeModel) -> list[Bond]:
+    """Check V2000 capacity and bond styles before allocating atom indexes."""
     bonds = [
         bond
         for bond in model.bonds
-        if bond is not None and bond.a in index_by_id and bond.b in index_by_id
+        if bond is not None and bond.a in model.atoms and bond.b in model.atoms
     ]
     # Capacity limits come before alias rejection: a too-large drawing reports
     # MolfileLimitError even when it also contains abbreviation labels.
-    if len(atom_ids) > _V2000_MAX_ATOMS or len(bonds) > _V2000_MAX_BONDS:
+    if len(model.atoms) > _V2000_MAX_ATOMS or len(bonds) > _V2000_MAX_BONDS:
         raise MolfileLimitError(
             "Cannot export to MOL: V2000 molfiles support at most "
             f"{_V2000_MAX_ATOMS} atoms and {_V2000_MAX_BONDS} bonds "
-            f"(this drawing has {len(atom_ids)} atoms and {len(bonds)} bonds). "
+            f"(this drawing has {len(model.atoms)} atoms and {len(bonds)} bonds). "
             "Export a smaller selection instead."
         )
     for bond in bonds:
@@ -167,31 +197,11 @@ def write_molfile(
                 "ordinary covalent bonds. Export a drawing of the covalent "
                 "structure without contacts instead."
             )
-    _reject_non_element_labels(model, atom_ids)
-    scale = _coordinate_scale(model, bonds, fallback_bond_length)
-    center_x, center_y = _coordinate_center(model, atom_ids)
-    annotations = atom_annotations or {}
-
-    lines: list[str] = [title, "  Chemvas", ""]
-    lines.append(f"{len(atom_ids):>3}{len(bonds):>3}  0  0  0  0  0  0  0  0999 V2000")
-    for atom_id in atom_ids:
-        atom = model.atoms[atom_id]
-        # Canvas y grows downward; MDL y grows upward, so negate it.
-        lines.append(
-            _atom_line(
-                (atom.x - center_x) * scale, -(atom.y - center_y) * scale, atom.element
-            )
-        )
-    for bond in bonds:
-        lines.append(_bond_line(index_by_id[bond.a], index_by_id[bond.b], bond))
-    lines.extend(_property_lines("CHG", _charges(annotations, index_by_id)))
-    lines.extend(_property_lines("RAD", _radicals(annotations, index_by_id)))
-    lines.append("M  END")
-    return "\n".join(lines) + "\n"
+    return bonds
 
 
-def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) -> None:
-    labels = {model.atoms[atom_id].element for atom_id in atom_ids}
+def _reject_non_element_labels(atoms: Iterable[Atom]) -> None:
+    labels = {atom.element for atom in atoms}
     # The canvas has no element binding to distinguish a generic aryl label
     # from argon. A V2000 atom block would always assign atomic number 18.
     if ambiguous := labels & AMBIGUOUS_ELEMENT_LABELS:
@@ -208,22 +218,36 @@ def _reject_non_element_labels(model: MoleculeModel, atom_ids: Sequence[int]) ->
         )
 
 
-def _coordinate_scale(
-    model: MoleculeModel, bonds: Sequence[Bond], fallback_bond_length: float
+def _average_bond_length(
+    model: MoleculeModel,
+    bonds: Sequence[Bond | None],
+    *,
+    fallback: float,
+    require_finite: bool,
 ) -> float:
     lengths = []
     for bond in bonds:
+        if bond is None:
+            continue
         a = model.atoms[bond.a]
         b = model.atoms[bond.b]
         distance = math.hypot(a.x - b.x, a.y - b.y)
-        if not math.isfinite(distance):
+        if require_finite and not math.isfinite(distance):
             raise MolfileLimitError(
                 "Cannot export to MOL: a bond length is outside the finite V2000 "
                 "coordinate scaling range."
             )
         if distance > 0.0:
             lengths.append(distance)
-    average = sum(lengths) / len(lengths) if lengths else fallback_bond_length
+    return sum(lengths) / len(lengths) if lengths else fallback
+
+
+def _coordinate_scale(
+    model: MoleculeModel, bonds: Sequence[Bond], fallback_bond_length: float
+) -> float:
+    average = _average_bond_length(
+        model, bonds, fallback=fallback_bond_length, require_finite=True
+    )
     if not math.isfinite(average) or average <= 0.0:
         raise MolfileLimitError(
             "Cannot export to MOL: bond lengths are outside the finite V2000 "
@@ -238,14 +262,12 @@ def _coordinate_scale(
     return scale
 
 
-def _coordinate_center(
-    model: MoleculeModel, atom_ids: Sequence[int]
-) -> tuple[float, float]:
-    if not atom_ids:
+def _coordinate_center(atoms: Iterable[Atom]) -> tuple[float, float]:
+    bounds = point_bounds((atom.x, atom.y) for atom in atoms)
+    if bounds is None:
         return (0.0, 0.0)
-    xs = [model.atoms[atom_id].x for atom_id in atom_ids]
-    ys = [model.atoms[atom_id].y for atom_id in atom_ids]
-    return (_safe_midpoint(min(xs), max(xs)), _safe_midpoint(min(ys), max(ys)))
+    left, top, right, bottom = bounds
+    return _safe_midpoint(left, right), _safe_midpoint(top, bottom)
 
 
 def _safe_midpoint(low: float, high: float) -> float:
@@ -295,15 +317,17 @@ def _charges(
     entries = []
     for atom_id, values in annotations.items():
         charge = int(values.get("formal_charge", 0))
-        if charge == 0 or atom_id not in index_by_id:
+        index = index_by_id.get(atom_id)
+        if charge == 0 or index is None:
             continue
         if not _MDL_MIN_CHARGE <= charge <= _MDL_MAX_CHARGE:
             raise MolfileLimitError(
                 f"Cannot export to MOL: formal charge {charge:+d} is outside "
                 f"the MDL range {_MDL_MIN_CHARGE}..{_MDL_MAX_CHARGE:+d}."
             )
-        entries.append((index_by_id[atom_id], charge))
-    return sorted(entries)
+        entries.append((index, charge))
+    entries.sort()
+    return entries
 
 
 def _radicals(
@@ -312,20 +336,22 @@ def _radicals(
 ) -> list[tuple[int, int]]:
     entries = []
     for atom_id, values in annotations.items():
-        if atom_id not in index_by_id:
+        index = index_by_id.get(atom_id)
+        if index is None:
             continue
         electrons = int(values.get("radical_electrons", 0))
         if electrons == 0:
             continue
-        if electrons not in (1, 2):
+        code = _RADICAL_CODE_BY_ELECTRONS.get(electrons)
+        if code is None:
             raise MolfileLimitError(
                 "Cannot export to MOL: radical electron count "
                 f"{electrons} cannot be represented without data loss; "
                 "Chemvas supports one- and two-electron radicals."
             )
-        # MDL radical codes: 2 doublet, 3 triplet.
-        entries.append((index_by_id[atom_id], 2 if electrons == 1 else 3))
-    return sorted(entries)
+        entries.append((index, code))
+    entries.sort()
+    return entries
 
 
 def _property_lines(tag: str, entries: Sequence[tuple[int, int]]) -> list[str]:
@@ -390,24 +416,29 @@ def parse_molfile(text: str) -> MoleculeModel:
         element, x, y = _parse_atom_line(line, line_number)
         # MDL y grows upward; canvas y grows downward, so negate it back.
         model.add_atom(element, x, -y)
+    # Check each row against earlier pairs so the first invalid line wins.
+    pairs: set[tuple[int, int]] = set()
     for line_number, line in enumerate(
         lines[atom_block_end:bond_block_end], start=atom_block_end + 1
     ):
         begin, end, order, style = _parse_bond_line(line, line_number, atom_count)
-        try:
-            bond_id = model.add_bond(begin, end, order)
-        except ValueError as exc:
+        if begin == end:
             raise MolfileParseError(
-                f"Cannot import MOL: bond line {line_number} is invalid ({exc})"
-            ) from exc
-        bond = model.bonds[bond_id]
-        if bond is not None:
-            bond.style = style
+                f"Cannot import MOL: bond line {line_number} is invalid "
+                "(Bond endpoints must be distinct.)"
+            )
+        pair = bond_pair_key(begin, end)
+        if pair in pairs:
+            raise MolfileParseError(
+                f"Cannot import MOL: bond line {line_number} is invalid "
+                "(Bond endpoints are already bonded.)"
+            )
+        pairs.add(pair)
+        model.bonds.append(Bond(a=begin, b=end, order=order, style=style))
     _parse_property_block(
         lines,
         bond_block_end,
         model,
-        atom_count,
         property_line_count=property_line_count,
     )
     return model
@@ -432,18 +463,13 @@ def fit_molfile_model(
     atom_ids = sorted(model.atoms)
     if not atom_ids:
         return
-    lengths = []
-    for bond in model.bonds:
-        if bond is None:
-            continue
-        a = model.atoms[bond.a]
-        b = model.atoms[bond.b]
-        distance = math.hypot(a.x - b.x, a.y - b.y)
-        if distance > 0.0:
-            lengths.append(distance)
-    average = sum(lengths) / len(lengths) if lengths else _TARGET_BOND_LENGTH
+    average = _average_bond_length(
+        model, model.bonds, fallback=_TARGET_BOND_LENGTH, require_finite=False
+    )
     scale = bond_length / average
-    center_x, center_y = _coordinate_center(model, atom_ids)
+    center_x, center_y = _coordinate_center(
+        model.atoms[atom_id] for atom_id in atom_ids
+    )
     for atom in model.atoms.values():
         atom.x = (atom.x - center_x) * scale + center[0]
         atom.y = (atom.y - center_y) * scale + center[1]
@@ -472,8 +498,17 @@ def _parse_counts_line(lines: Sequence[str]) -> tuple[int, int, int]:
     return atom_count, bond_count, property_line_count
 
 
-def _validate_counts_fields(line: str) -> int:
-    for start, end, name in _UNSUPPORTED_COUNTS_FIELDS:
+def _require_zero_fields(
+    line: str,
+    fields: Sequence[tuple[int, int, str]],
+    kind: str,
+    line_number: int | None = None,
+) -> None:
+    """Allow blank or zero fields only where the V2000 reader lacks support."""
+    location = (
+        f"{kind} line {line_number}" if line_number is not None else "the counts line"
+    )
+    for start, end, name in fields:
         field = line[start:end]
         if not field.strip():
             continue
@@ -481,15 +516,18 @@ def _validate_counts_fields(line: str) -> int:
             value = int(field)
         except ValueError:
             raise MolfileParseError(
-                "Cannot import MOL: the counts line has a malformed "
-                f"{name} ({field.strip()!r})."
+                f"Cannot import MOL: {location} has a malformed {name} ({field.strip()!r})."
             ) from None
         if value != 0:
             raise MolfileParseError(
-                "Cannot import MOL: the counts line has unsupported "
-                f"{name} {value}; Chemvas imports only the zero-valued counts "
+                f"Cannot import MOL: {location} has unsupported "
+                f"{name} {value}; Chemvas imports only the zero-valued {kind} "
                 "fields its V2000 writer emits."
             )
+
+
+def _validate_counts_fields(line: str) -> int:
+    _require_zero_fields(line, _UNSUPPORTED_COUNTS_FIELDS, "counts")
     if line[33:].strip() != "V2000":
         raise MolfileParseError(
             "Cannot import MOL: the counts line has unsupported data outside "
@@ -539,33 +577,13 @@ def _parse_atom_line(line: str, line_number: int) -> tuple[str, float, float]:
             f"Cannot import MOL: atom line {line_number} has an unsupported "
             f"element symbol {symbol!r}."
         )
-    _reject_unsupported_atom_fields(line, line_number)
-    return symbol, x, y
-
-
-def _reject_unsupported_atom_fields(line: str, line_number: int) -> None:
-    for start, end, name in _UNSUPPORTED_ATOM_FIELDS:
-        field = line[start:end]
-        if not field.strip():
-            continue
-        try:
-            value = int(field)
-        except ValueError:
-            raise MolfileParseError(
-                f"Cannot import MOL: atom line {line_number} has a malformed "
-                f"{name} ({field.strip()!r})."
-            ) from None
-        if value != 0:
-            raise MolfileParseError(
-                f"Cannot import MOL: atom line {line_number} has unsupported "
-                f"{name} {value}; Chemvas imports only the zero-valued atom "
-                "fields its V2000 writer emits."
-            )
+    _require_zero_fields(line, _UNSUPPORTED_ATOM_FIELDS, "atom", line_number)
     if line[69:].strip():
         raise MolfileParseError(
             f"Cannot import MOL: atom line {line_number} has unsupported data "
             "after the V2000 atom fields."
         )
+    return symbol, x, y
 
 
 def _parse_atom_coordinate(field: str, line_number: int, axis: str) -> float:
@@ -596,7 +614,7 @@ def _parse_bond_line(
     end = _parse_bond_atom_index(line[3:6], line_number, atom_count)
     order = _parse_bond_field(line[6:9], line_number, "order")
     stereo = _parse_bond_field(line[9:12], line_number, "stereo flag")
-    if order not in _STYLE_BY_ORDER:
+    if order not in DEFAULT_BOND_STYLE_BY_ORDER:
         raise MolfileParseError(
             f"Cannot import MOL: bond line {line_number} has unsupported bond "
             f"order {order}; Chemvas supports orders 1, 2, and 3."
@@ -618,34 +636,14 @@ def _parse_bond_line(
             "stereo flag on a bond of order "
             f"{order}; stereo bonds must be single."
         )
-    _reject_unsupported_bond_fields(line, line_number)
-    style = _STYLE_BY_STEREO.get(stereo, _STYLE_BY_ORDER[order])
-    return begin - 1, end - 1, order, style
-
-
-def _reject_unsupported_bond_fields(line: str, line_number: int) -> None:
-    for start, end, name in _UNSUPPORTED_BOND_FIELDS:
-        field = line[start:end]
-        if not field.strip():
-            continue
-        try:
-            value = int(field)
-        except ValueError:
-            raise MolfileParseError(
-                f"Cannot import MOL: bond line {line_number} has a malformed "
-                f"{name} ({field.strip()!r})."
-            ) from None
-        if value != 0:
-            raise MolfileParseError(
-                f"Cannot import MOL: bond line {line_number} has unsupported "
-                f"{name} {value}; Chemvas imports only the zero-valued bond "
-                "fields its V2000 writer emits."
-            )
+    _require_zero_fields(line, _UNSUPPORTED_BOND_FIELDS, "bond", line_number)
     if line[21:].strip():
         raise MolfileParseError(
             f"Cannot import MOL: bond line {line_number} has unsupported data "
             "after the V2000 bond fields."
         )
+    style = _STYLE_BY_STEREO.get(stereo, DEFAULT_BOND_STYLE_BY_ORDER[order])
+    return begin - 1, end - 1, order, style
 
 
 def _parse_bond_atom_index(field: str, line_number: int, atom_count: int) -> int:
@@ -672,7 +670,6 @@ def _parse_property_block(
     lines: Sequence[str],
     start_index: int,
     model: MoleculeModel,
-    atom_count: int,
     *,
     property_line_count: int,
 ) -> None:
@@ -684,9 +681,9 @@ def _parse_property_block(
             end_index = index
             break
         if line.startswith("M  CHG"):
-            _apply_charge_entries(line, line_number, model, atom_count)
+            _apply_charge_entries(line, line_number, model)
         elif line.startswith("M  RAD"):
-            _apply_radical_entries(line, line_number, model, atom_count)
+            _apply_radical_entries(line, line_number, model)
         else:
             raise MolfileParseError(
                 f"Cannot import MOL: unsupported line {line_number} "
@@ -712,11 +709,10 @@ def _parse_property_block(
             )
 
 
-def _apply_charge_entries(
-    line: str, line_number: int, model: MoleculeModel, atom_count: int
-) -> None:
-    for index, charge in _parse_property_entries(line, line_number, "CHG"):
-        _validate_property_atom_index(index, line_number, "CHG", atom_count)
+def _apply_charge_entries(line: str, line_number: int, model: MoleculeModel) -> None:
+    for index, charge in _parse_property_entries(
+        line, line_number, "CHG", len(model.atoms)
+    ):
         if not _MDL_MIN_CHARGE <= charge <= _MDL_MAX_CHARGE:
             raise MolfileParseError(
                 f"Cannot import MOL: line {line_number} has formal charge "
@@ -732,11 +728,10 @@ def _apply_charge_entries(
         annotation["formal_charge"] = charge
 
 
-def _apply_radical_entries(
-    line: str, line_number: int, model: MoleculeModel, atom_count: int
-) -> None:
-    for index, code in _parse_property_entries(line, line_number, "RAD"):
-        _validate_property_atom_index(index, line_number, "RAD", atom_count)
+def _apply_radical_entries(line: str, line_number: int, model: MoleculeModel) -> None:
+    for index, code in _parse_property_entries(
+        line, line_number, "RAD", len(model.atoms)
+    ):
         if code == 1:
             raise MolfileParseError(
                 f"Cannot import MOL: line {line_number} assigns singlet radical "
@@ -759,20 +754,9 @@ def _apply_radical_entries(
         annotation["radical_electrons"] = electrons
 
 
-def _validate_property_atom_index(
-    index: int, line_number: int, tag: str, atom_count: int
-) -> None:
-    if not 1 <= index <= atom_count:
-        raise MolfileParseError(
-            f"Cannot import MOL: line {line_number} has an 'M  {tag}' entry "
-            f"for atom {index}, outside this file's 1..{atom_count} atom "
-            "block."
-        )
-
-
 def _parse_property_entries(
-    line: str, line_number: int, tag: str
-) -> list[tuple[int, int]]:
+    line: str, line_number: int, tag: str, atom_count: int
+) -> Iterator[tuple[int, int]]:
     try:
         numbers = [int(token) for token in line.split()[2:]]
     except ValueError:
@@ -784,7 +768,15 @@ def _parse_property_entries(
             f"Cannot import MOL: line {line_number} does not carry the "
             f"index/value pairs its 'M  {tag}' count declares."
         )
-    return [(numbers[i], numbers[i + 1]) for i in range(1, len(numbers), 2)]
+    for offset in range(1, len(numbers), 2):
+        index = numbers[offset]
+        if not 1 <= index <= atom_count:
+            raise MolfileParseError(
+                f"Cannot import MOL: line {line_number} has an 'M  {tag}' entry "
+                f"for atom {index}, outside this file's 1..{atom_count} atom "
+                "block."
+            )
+        yield index, numbers[offset + 1]
 
 
 def export_molfile_block(

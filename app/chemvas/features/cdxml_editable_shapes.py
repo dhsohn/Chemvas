@@ -37,23 +37,7 @@ def editable_shape(reader: PreservingImporter, e: ET.Element) -> dict[str, Any] 
         return None
     # ChemDraw omits local LineWidth when resaving these fill-only graphics,
     # even if the document has a positive default width.
-    bounds = _shape_bounds(reader, e, kind)
-    if bounds is None:
-        return None
-    left, top, right, bottom = bounds
-    ox, oy = reader.offset
-    return {
-        "kind": "shape",
-        "left": left - ox,
-        "top": top - oy,
-        "right": right - ox,
-        "bottom": bottom - oy,
-        "shape_kind": kind,
-        "stroke_style": "none",
-        "fill": reader.color(e),
-        "fill_alpha": 1.0,
-        "z": native_image_z(reader, e, bounds=bounds),
-    }
+    return _shape_state(reader, e, kind, filled=True)
 
 
 def editable_outlined_rectangle(
@@ -73,21 +57,30 @@ def editable_outlined_rectangle(
     width = reader.number(reader.inherited(e, "LineWidth", "0.6"), e)
     if not 0 < width <= 100:
         return None
-    bounds = _shape_bounds(reader, e, "rect")
+    return _shape_state(reader, e, "rect", filled=False)
+
+
+def _shape_state(
+    reader: PreservingImporter, e: ET.Element, kind: str, *, filled: bool
+) -> dict[str, Any] | None:
+    bounds = _shape_bounds(reader, e, kind)
     if bounds is None:
         return None
     left, top, right, bottom = bounds
     ox, oy = reader.offset
-    return {
+    state: dict[str, Any] = {
         "kind": "shape",
         "left": left - ox,
         "top": top - oy,
         "right": right - ox,
         "bottom": bottom - oy,
-        "shape_kind": "rect",
-        "stroke_style": "solid",
-        "z": native_image_z(reader, e, bounds=bounds),
+        "shape_kind": kind,
+        "stroke_style": "none" if filled else "solid",
     }
+    if filled:
+        state.update(fill=reader.color(e), fill_alpha=1.0)
+    state["z"] = native_image_z(reader, e, bounds=bounds)
+    return state
 
 
 def _shape_bounds(

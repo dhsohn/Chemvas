@@ -2,6 +2,7 @@ from __future__ import annotations
 
 from typing import TYPE_CHECKING, cast
 
+from chemvas.domain.document import bond_pair_key
 from chemvas.features.rendering import STANDARD_BOND_STYLES
 from chemvas.ui.canvas.canvas_atom_graphics_state import (
     pop_atom_dot_for,
@@ -11,6 +12,8 @@ from chemvas.ui.canvas.canvas_bond_graphics_state import pop_bond_items_for
 from chemvas.ui.molecule.atom_coords_access import pop_atom_coords_3d_for
 
 if TYPE_CHECKING:
+    from collections.abc import KeysView
+
     from chemvas.domain.document import Bond
 
 _STEREO_BOND_STYLES = frozenset({"wedge", "hash"})
@@ -37,6 +40,7 @@ class AtomLabelMergeService:
         if not candidates:
             return [], {}
         merge_ids = candidates
+        removed = set(merge_ids)
         atom_states = {}
         if self.capture_history:
             from chemvas.ui.annotations.state import atom_state_dict_for
@@ -58,16 +62,13 @@ class AtomLabelMergeService:
         if atom_coords_3d:
             merge_info["atom_coords_3d"] = atom_coords_3d
         if self.capture_history:
-            self._capture_bond_states_touching_merged_atoms(merge_ids, merge_info)
+            self._capture_bond_states_touching_merged_atoms(removed, merge_info)
         self._remove_merged_atom_items(merge_ids)
-        self._retarget_bonds(merge_ids, atom_id)
-        self._delete_self_loop_bonds(merge_info)
-        self._delete_duplicate_bonds(merge_info)
-        # Ring removal looks bonds up in the graph. Refresh that index before
-        # the lookup, then again after the merged atoms are gone.
-        if self._has_ring_fills():
-            self.graph_service.rebuild_bond_adjacency()
-        self._reconcile_ring_fills(merge_ids, atom_id, merge_info)
+        for bond_id in self._retarget_bonds(removed, atom_id):
+            self._delete_bond(bond_id, merge_info)
+        bond_pairs = self._delete_duplicate_bonds(merge_info)
+        self._reconcile_ring_fills(removed, atom_id, merge_info, bond_pairs)
+        del bond_pairs  # Release the pair index before rebuilding graph adjacency.
         for other_id in merge_ids:
             self.canvas.model.pop_atom(other_id)
             pop_atom_coords_3d_for(self.canvas, other_id)
@@ -93,7 +94,7 @@ class AtomLabelMergeService:
             b = survivor if bond.b in merged else bond.b
             if a == b:
                 continue
-            key = (a, b) if a <= b else (b, a)
+            key = bond_pair_key(a, b)
             entry = (a, b, bond.style)
             if grouped.setdefault(key, entry) != entry:
                 return True
@@ -111,7 +112,7 @@ class AtomLabelMergeService:
         return near
 
     def _capture_bond_states_touching_merged_atoms(
-        self, merge_ids: list[int], merge_info: dict
+        self, merge_ids: set[int], merge_info: dict
     ) -> None:
         from chemvas.ui.annotations.state import bond_state_dict
 
@@ -138,29 +139,28 @@ class AtomLabelMergeService:
 
                 remove_item_from_canvas_scene(self.canvas, dot)
 
-    def _retarget_bonds(self, merge_ids: list[int], atom_id: int) -> None:
-        for bond in self.canvas.model.bonds:
+    def _retarget_bonds(self, merge_ids: set[int], atom_id: int) -> list[int]:
+        """Return loops in slot order so graphics removal follows all endpoint edits."""
+        loops = []
+        for bond_id, bond in enumerate(self.canvas.model.bonds):
             if bond is None:
                 continue
             if bond.a in merge_ids:
                 bond.a = atom_id
             if bond.b in merge_ids:
                 bond.b = atom_id
-
-    def _delete_self_loop_bonds(self, merge_info: dict) -> None:
-        for bond_id, bond in enumerate(self.canvas.model.bonds):
-            if bond is None:
-                continue
             if bond.a == bond.b:
-                self._delete_bond(bond_id, merge_info)
+                loops.append(bond_id)
+        return loops
 
-    def _delete_duplicate_bonds(self, merge_info: dict) -> None:
+    def _delete_duplicate_bonds(self, merge_info: dict) -> KeysView[tuple[int, int]]:
+        """Keep the highest-ranked bond per pair and expose the surviving edges."""
         pair_keep: dict[tuple[int, int], int] = {}
         duplicate_ids: set[int] = set()
         for bond_id, bond in enumerate(self.canvas.model.bonds):
             if bond is None:
                 continue
-            key = (bond.a, bond.b) if bond.a <= bond.b else (bond.b, bond.a)
+            key = bond_pair_key(bond.a, bond.b)
             keep_id = pair_keep.get(key)
             if keep_id is None:
                 pair_keep[key] = bond_id
@@ -173,6 +173,7 @@ class AtomLabelMergeService:
                 duplicate_ids.add(bond_id)
         for bond_id in sorted(duplicate_ids):
             self._delete_bond(bond_id, merge_info)
+        return pair_keep.keys()
 
     def _delete_bond(self, bond_id: int, merge_info: dict) -> None:
         bond = cast("Bond", self.canvas.model.bond_for_id(bond_id))
@@ -193,13 +194,12 @@ class AtomLabelMergeService:
         self.canvas.model.clear_bond(bond_id)
         merge_info["deleted_bond_ids"].append(bond_id)
 
-    def _has_ring_fills(self) -> bool:
-        runtime = getattr(self.canvas, "runtime_state", None)
-        document = getattr(runtime, "ring_state", None) if runtime is not None else None
-        return bool(document is not None and document.order)
-
     def _reconcile_ring_fills(
-        self, merge_ids: list[int], survivor_id: int, merge_info: dict
+        self,
+        removed: set[int],
+        survivor_id: int,
+        merge_info: dict,
+        bond_pairs: KeysView[tuple[int, int]],
     ) -> None:
         runtime = getattr(self.canvas, "runtime_state", None)
         if runtime is None:
@@ -207,18 +207,23 @@ class AtomLabelMergeService:
         document = getattr(runtime, "ring_state", None)
         if document is None or not document.order:
             return
-        from chemvas.domain.document import model_bond_pairs, ring_fill_is_intact
+        from chemvas.domain.document import ring_fill_is_intact
         from chemvas.domain.document.ring_fills import RingFill
 
-        removed = set(merge_ids)
+        affected = [
+            record_id
+            for record_id in document.order
+            if not removed.isdisjoint(document.records[record_id].atom_ids)
+        ]
+        if not affected:
+            return
+        # Ring removal looks up retargeted bonds before merged atoms are gone.
+        self.graph_service.rebuild_bond_adjacency()
         live = set(self.canvas.model.atoms) - removed
-        bond_pairs = model_bond_pairs(self.canvas.model)
         views = runtime.scene_items_state.ring_items
         broken: list = []
-        for record_id in list(document.order):
+        for record_id in affected:
             ring = document.records[record_id]
-            if not any(atom_id in removed for atom_id in ring.atom_ids):
-                continue
             remapped = tuple(
                 survivor_id if atom_id in removed else atom_id
                 for atom_id in ring.atom_ids

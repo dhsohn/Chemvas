@@ -69,6 +69,15 @@ def _canvas_with_items(scene_obj):
 
 
 class CanvasDocumentGroupsTest(unittest.TestCase):
+    def test_structure_only_groups_do_not_read_annotation_collections(self) -> None:
+        canvas = SimpleNamespace(
+            runtime_state=SimpleNamespace(group_state=CanvasGroupState()),
+            model=MoleculeModel(atoms={1: Atom("C", 0, 0), 2: Atom("O", 5, 0)}),
+        )
+        self.assertEqual(snapshot_groups(canvas), [])
+        register_group_for(canvas, {2, 1}, [])
+        self.assertEqual(snapshot_groups(canvas), [{"atoms": [1, 2], "items": []}])
+
     def test_snapshot_groups_maps_members_to_stable_references(self) -> None:
         scene_obj = object()
         canvas, note_item, arrow_item, _ = _canvas_with_items(scene_obj)
@@ -136,6 +145,24 @@ class CanvasDocumentGroupsTest(unittest.TestCase):
             set(group.item_ids),
             {require_scene_record_id(arrow_item), require_scene_record_id(note_item)},
         )
+
+    def test_restore_assigns_consecutive_ids_only_to_live_groups(self) -> None:
+        canvas, *_ = _canvas_with_items(object())
+        restore_document_groups(
+            canvas,
+            {
+                "groups": [
+                    {"atoms": [42], "items": [["notes", 99]]},
+                    {"atoms": [2], "items": []},
+                    {"atoms": [1], "items": []},
+                ]
+            },
+        )
+        groups = canvas.runtime_state.group_state.groups
+        self.assertEqual(
+            [(i, group.atom_ids) for i, group in groups.items()], [(1, {2}), (2, {1})]
+        )
+        self.assertEqual(canvas.runtime_state.group_state.next_group_id, 3)
 
     def test_snapshot_and_restore_group_with_standalone_mark(self) -> None:
         scene_obj = object()

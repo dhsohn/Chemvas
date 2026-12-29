@@ -16,6 +16,7 @@ from PyQt6.QtTest import QTest
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.domain.document import CANVAS_FILE_VERSION
+from chemvas.domain.document.cdxml_source import parse_native_xml
 from chemvas.domain.document.inspection import document_annotations, document_model
 from chemvas.features.cdxml_document import (
     embed_document,
@@ -334,6 +335,19 @@ def test_unchanged_native_charge_document_preserves_source_xml():
     assert ET.canonicalize(written) == ET.canonicalize(state["cdxml_source"]["xml"])
 
 
+def test_annotation_inspection_reuses_source_without_retaining_previous_edits():
+    state = imported(charge_document())
+    root = parse_native_xml(state["cdxml_source"]["xml"])
+    before = ET.tostring(root)
+    assert document_annotations(state, document_model(state), native_root=root) == {
+        0: {"formal_charge": 1}
+    }
+    remove_native_charge_graphic(state, "36")
+    clear_model_charge(state, 0)
+    assert document_annotations(state, document_model(state), native_root=root) == {}
+    assert ET.tostring(root) == before
+
+
 def test_delete_only_neutral_reflected_in_document_annotations_before_save():
     state = imported(charge_document())
     remove_native_charge_graphic(state, "36")
@@ -562,6 +576,21 @@ def test_model_only_electronic_annotation_is_rejected_on_save(source, annotation
     assert_update_native_rejects_unchanged(state)
 
 
+def test_radical_mark_preserves_native_charge_without_a_canvas_charge_mark():
+    state = imported(charge_document())
+    atom = state["model"]["atoms"][0]
+    append_mark(
+        state,
+        kind="radical",
+        atom_id=0,
+        x=atom["x"] - 4,
+        y=atom["y"] - 8,
+        dx=-4,
+        dy=-8,
+    )
+    assert annotations_for(state) == {0: {"formal_charge": 1, "radical_electrons": 1}}
+
+
 def test_neutral_native_plus_and_radical_marks_match_model_for_inspection():
     state = imported(neutral_n_document())
     atom = state["model"]["atoms"][0]
@@ -604,6 +633,15 @@ def test_two_plus_marks_matching_model_are_supported_for_inspection():
         )
     state["model"]["atom_annotations"] = {0: {"formal_charge": 2}}
     assert annotations_for(state) == {0: {"formal_charge": 2}}
+
+
+def test_cancelling_new_marks_are_neutral_but_cannot_be_saved_as_one_edit():
+    state = imported(neutral_n_document())
+    for offset, kind in enumerate(("plus", "minus")):
+        append_mark(state, kind=kind, atom_id=0, x=10 + offset, y=10, dx=offset, dy=0)
+    assert annotations_for(state) == {0: {"formal_charge": 0}}
+    with pytest.raises(ValueError, match="several new charge marks"):
+        update_native_document(state)
 
 
 def test_undeleted_native_plus_and_new_minus_remain_an_inspection_conflict():
@@ -1126,3 +1164,15 @@ def test_move_atom_translates_each_dual_charge_image_once():
         graphic = written.find(f'.//graphic[@id="{graphic_id}"]')
         assert graphic is not None
         assert len(graphic.findall('represent[@attribute="Charge"][@object="27"]')) == 1
+
+
+def test_charge_deletion_refuses_metadata_nested_inside_reference():
+    raw = charge_document().replace(
+        b'<represent attribute="Charge" object="27"/>',
+        b'<represent attribute="Charge" object="27"><annotation Keyword="Name" Content="keep"/></represent>',
+        1,
+    )
+    state = imported(raw)
+    remove_native_charge_graphic(state, "36")
+    clear_model_charge(state, 0)
+    assert_update_native_rejects_unchanged(state)

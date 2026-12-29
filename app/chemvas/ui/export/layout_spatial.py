@@ -20,6 +20,7 @@ MAX_TOTAL_PATH_ELEMENTS = 2_000_000
 MAX_INTERSECTION_ELEMENTS = 20_000_000
 MAX_INTERSECTION_COMPLEXITY = 100_000_000
 MAX_COLLISION_PATHS = 100_000
+_LEAF_SIZE = 8
 
 
 def layout_limit(reason: str, *, containment_only: bool = True) -> ValueError:
@@ -33,13 +34,17 @@ def layout_limit(reason: str, *, containment_only: bool = True) -> ValueError:
     )
 
 
-def validate_path(path: QPainterPath) -> None:
-    if path.elementCount() > MAX_PATH_ELEMENTS:
+def validate_path(path: QPainterPath) -> tuple[int, QRectF]:
+    """Return the element count and bounds used for validation."""
+    count = path.elementCount()
+    if count > MAX_PATH_ELEMENTS:
         raise layout_limit(
             f"layout path limit of {MAX_PATH_ELEMENTS} elements", containment_only=False
         )
-    if not all(math.isfinite(v) for v in path.boundingRect().getRect()):
+    rect = path.boundingRect()
+    if not all(math.isfinite(v) for v in rect.getRect()):
         raise ValueError("Cannot measure non-finite native content bounds.")
+    return count, rect
 
 
 @dataclass
@@ -57,39 +62,43 @@ def overlapping_bounds(paths: Sequence[QPainterPath]) -> Iterator[tuple[int, int
     Bounding boxes only cull impossible intersections; glyph holes and dashed
     gaps still go through the caller's exact painted-path intersection.
     """
-    if len(paths) > MAX_COLLISION_PATHS:
-        raise layout_limit(f"layout path-count limit of {MAX_COLLISION_PATHS}")
+    _check_path_count(len(paths))
     total = 0
     bounds = []
     for path in paths:
-        validate_path(path)
-        total += path.elementCount()
+        count, rect = validate_path(path)
+        total += count
         if total > MAX_TOTAL_PATH_ELEMENTS:
             raise layout_limit(
                 f"layout total-path limit of {MAX_TOTAL_PATH_ELEMENTS} elements"
             )
-        bounds.append(path.boundingRect())
-
-    def build(indices: list[int]) -> _Node:
-        box = QRectF(bounds[indices[0]])
-        for index in indices[1:]:
-            box = box.united(bounds[index])
-        if len(indices) <= 8:
-            return _Node(box, tuple(indices))
-        horizontal = box.width() >= box.height()
-        indices.sort(
-            key=lambda i: (
-                bounds[i].center().x() if horizontal else bounds[i].center().y(),
-                i,
-            )
-        )
-        middle = len(indices) // 2
-        return _Node(box, left=build(indices[:middle]), right=build(indices[middle:]))
+        bounds.append(rect)
 
     indices = [i for i, path in enumerate(paths) if not path.isEmpty()]
+    yield from _search(bounds, indices)
+
+
+def _check_path_count(count: int) -> None:
+    if count > MAX_COLLISION_PATHS:
+        raise layout_limit(f"layout path-count limit of {MAX_COLLISION_PATHS}")
+
+
+def overlapping_validated_bounds(bounds: Sequence[QRectF]) -> Iterator[tuple[int, int]]:
+    """Search prevalidated nonempty paths after enforcing the total element budget."""
+    _check_path_count(len(bounds))
+    yield from _search(bounds, list(range(len(bounds))))
+
+
+def _search(bounds: Sequence[QRectF], indices: list[int]) -> Iterator[tuple[int, int]]:
     if not indices:
         return
-    root = build(indices)
+    centers = []
+    if len(indices) > _LEAF_SIZE:
+        for rect in bounds:
+            center = rect.center()
+            centers.append((center.x(), center.y()))
+    root = _build(bounds, indices, centers)
+    del centers
     probes = 0
     for index in indices:
         stack = [root]
@@ -114,3 +123,21 @@ def overlapping_bounds(paths: Sequence[QPainterPath]) -> Iterator[tuple[int, int
                 stack.append(node.right)
             if node.left is not None:
                 stack.append(node.left)
+
+
+def _build(
+    bounds: Sequence[QRectF], indices: list[int], centers: list[tuple[float, float]]
+) -> _Node:
+    box = QRectF(bounds[indices[0]])
+    for index in indices[1:]:
+        box = box.united(bounds[index])
+    if len(indices) <= _LEAF_SIZE:
+        return _Node(box, tuple(indices))
+    axis = 0 if box.width() >= box.height() else 1
+    indices.sort(key=lambda i: (centers[i][axis], i))
+    middle = len(indices) // 2
+    return _Node(
+        box,
+        left=_build(bounds, indices[:middle], centers),
+        right=_build(bounds, indices[middle:], centers),
+    )

@@ -95,13 +95,8 @@ class BondGeometryPlanService:
             (-normal[0] * half, -normal[1] * half),
             (normal[0] * half, normal[1] * half),
         )
-        t0, t1 = self.renderer.trim_line_for_labels(a_id, b_id, *segment, offsets)
-        x1, y1, x2, y2 = segment
-        segment = (
-            x1 + (x2 - x1) * t0,
-            y1 + (y2 - y1) * t0,
-            x1 + (x2 - x1) * t1,
-            y1 + (y2 - y1) * t1,
+        segment = self.renderer.line_geometry.label_trimmed_segment(
+            a_id, b_id, *segment, offsets
         )
         return BondPolygonPrimitive(
             self.renderer.graphics_drawer.bold_strip_polygon(
@@ -151,11 +146,7 @@ class BondGeometryPlanService:
         *,
         topology_count: int | None,
     ) -> tuple[BondPrimitive, ...]:
-        if topology_count is None:
-            topology_count = self.renderer.hash_topology_count(
-                a.x, a.y, b.x, b.y, bond.a, bond.b
-            )
-        elif topology_count < 3:
+        if topology_count is not None and topology_count < 3:
             raise ValueError("hash bond graphics topology requires at least 3 items")
         segments = self.renderer.hash_segments(
             a.x,
@@ -169,16 +160,10 @@ class BondGeometryPlanService:
         return tuple(self._line(segment) for segment in segments)
 
     def _dotted_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
-        t0, t1 = self.renderer.trim_line_for_labels(bond.a, bond.b, a.x, a.y, b.x, b.y)
-        segment = (
-            a.x + (b.x - a.x) * t0,
-            a.y + (b.y - a.y) * t0,
-            a.x + (b.x - a.x) * t1,
-            a.y + (b.y - a.y) * t1,
+        path = self.renderer.label_trimmed_dotted_path(
+            a.x, a.y, b.x, b.y, bond.a, bond.b
         )
-        return (
-            BondPathPrimitive(self.renderer.dotted_bond_path(*segment, bond.a, bond.b)),
-        )
+        return (BondPathPrimitive(path),)
 
     def _dotted_double_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
         base_style = base_plain_double_style_for_dotted_variant(bond.style, bond.order)
@@ -199,7 +184,8 @@ class BondGeometryPlanService:
             ),
         )
 
-    def _bold_double_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
+    def bold_double_layout(self, bond, a, b):
+        """Resolve both strokes and the bold boundary used by adjacent miters."""
         variant = double_position_for_style(bond.style, bond.order)
         ring_center, (outer_segment, inner_segment, normal) = self._double_segments(
             bond, a, b, style=variant
@@ -215,6 +201,12 @@ class BondGeometryPlanService:
         )
         endpoint_ids = (
             (bond.a, bond.b) if ring_center is not None and bold_index == 0 else None
+        )
+        return bold_segment, other_segment, bold_normal, endpoint_ids
+
+    def _bold_double_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
+        bold_segment, other_segment, bold_normal, endpoint_ids = (
+            self.bold_double_layout(bond, a, b)
         )
         return (
             self._bold_strip(
@@ -288,20 +280,10 @@ class BondGeometryPlanService:
         )
 
     def _single_primitives(self, bond, a, b) -> tuple[BondPrimitive, ...]:
-        t0, t1 = self.renderer.trim_line_for_labels(bond.a, bond.b, a.x, a.y, b.x, b.y)
-        return (
-            self._native_line(
-                (
-                    a.x + (b.x - a.x) * t0,
-                    a.y + (b.y - a.y) * t0,
-                    a.x + (b.x - a.x) * t1,
-                    a.y + (b.y - a.y) * t1,
-                ),
-                bond,
-                a,
-                b,
-            ),
+        segment = self.renderer.line_geometry.label_trimmed_segment(
+            bond.a, bond.b, a.x, a.y, b.x, b.y
         )
+        return (self._native_line(segment, bond, a, b),)
 
     def _native_uncertain_primitives(
         self, bond, a, b, *, topology_count: int | None = None
@@ -330,35 +312,30 @@ class BondGeometryPlanService:
                 )
                 for t in (t0 + (t1 - t0) * i / count for i in range(count + 1))
             )
+        drawer = self.renderer.graphics_drawer
+        point = drawer.point_factory
         left, right = [], []
         half_width = self.context.renderer.bond_line_width() / 2
-        cycles = max(1, round(length * (t1 - t0) / 5))
+        span = t1 - t0
+        cycles = max(1, round(length * span / 5))
         steps = cycles * 20
+        slope_scale = amplitude * cycles * 2 * math.pi
+        axis_dx, axis_dy = dx * span, dy * span
         for i in range(steps + 1):
             fraction = i / steps
-            t = t0 + (t1 - t0) * fraction
-            displacement = amplitude * math.sin(fraction * cycles * 2 * math.pi)
+            t = t0 + span * fraction
+            phase = fraction * cycles * 2 * math.pi
+            displacement = amplitude * math.sin(phase)
             x, y = a.x + dx * t + nx * displacement, a.y + dy * t + ny * displacement
-            slope = (
-                amplitude
-                * cycles
-                * 2
-                * math.pi
-                * math.cos(fraction * cycles * 2 * math.pi)
-            )
-            tx, ty = dx * (t1 - t0) + nx * slope, dy * (t1 - t0) + ny * slope
+            slope = slope_scale * math.cos(phase)
+            tx, ty = axis_dx + nx * slope, axis_dy + ny * slope
             tangent_length = math.hypot(tx, ty)
             ox, oy = -ty / tangent_length * half_width, tx / tangent_length * half_width
-            left.append((x + ox, y + oy))
-            right.append((x - ox, y - oy))
-        drawer = self.renderer.graphics_drawer
-        return (
-            BondPolygonPrimitive(
-                drawer.polygon_factory(
-                    [drawer.point_factory(x, y) for x, y in left + right[::-1]]
-                )
-            ),
-        )
+            left.append(point(x + ox, y + oy))
+            right.append(point(x - ox, y - oy))
+        # Trace the opposite edge back to the start to close the ribbon.
+        left.extend(reversed(right))
+        return (BondPolygonPrimitive(drawer.polygon_factory(left)),)
 
     def _native_order_path(self, bond, a, b, order: str) -> BondPathPrimitive:
         """Draw a retained order along the trimmed bond, including on drag."""

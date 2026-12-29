@@ -13,7 +13,7 @@ from chemvas.ui.scene.mark_item_access import mark_selection_radius_for
 from chemvas.ui.scene.mark_ownership import (
     DISTANT_MARK_COLOR,
     MARK_OWNER_GUIDANCE,
-    mark_is_distant_for,
+    mark_is_distant_at,
 )
 from chemvas.ui.scene.scene_group_operations import selected_group_rects_for
 from chemvas.ui.scene.scene_item_access import (
@@ -48,7 +48,8 @@ from chemvas.ui.selection.selection_outline_paths import (
 from chemvas.ui.selection.selection_queries import (
     rotation_targets_for,
     scene_selected_items_for,
-    selected_ids_for,
+    selected_ids_from_items_for,
+    selection_target_item,
 )
 from chemvas.ui.selection.selection_state import (
     append_selection_outline_for,
@@ -101,20 +102,15 @@ class SelectionOutlineService:
         items = scene_selected_items_for(self.canvas)
         # Notes carry their own selection state, so a notes-only group has no
         # scene-selected items yet still needs its dashed group box.
-        group_rects = selected_group_rects_for(self.canvas)
+        group_rects = selected_group_rects_for(self.canvas, scene_items=items)
         if not items and not group_rects:
             self.clear_selection_outlines()
             emit_selection_info_for(self.canvas)
             return
-        items = [
-            item
-            for item in items
-            if item.data(0)
-            not in {"handle", "note_box", "note_select", "selection_outline"}
-        ]
+        items = [item for item in items if selection_target_item(item)]
         if not items and not group_rects:
             return
-        explicit_atom_ids, bond_ids = selected_ids_for(self.canvas)
+        explicit_atom_ids, bond_ids = selected_ids_from_items_for(self.canvas, items)
         object_items = [item for item in items if item.data(0) in OBJECT_OVERLAY_KINDS]
 
         self.clear_selection_outlines()
@@ -149,9 +145,10 @@ class SelectionOutlineService:
         ):
             self.add_selection_component_overlay(component, component_bond_ids, color)
 
-        center = self.selection_center_for_atoms(atom_ids)
-        if center is not None and self.selection_center_marker_enabled():
-            self.add_selection_center_marker(center)
+        if self.selection_center_marker_enabled():
+            center = self.selection_center_for_atoms(atom_ids)
+            if center is not None:
+                self.add_selection_center_marker(center)
 
         for item in object_items:
             self.add_selection_object_overlay(item, color)
@@ -198,7 +195,8 @@ class SelectionOutlineService:
                 outline.moveBy(dx, dy)
 
     def _update_mark_owner_overlay(self, outline, mark) -> None:
-        atom_id = (mark.data(1) or {}).get("atom_id")
+        data = mark.data(1) or {}
+        atom_id = data.get("atom_id")
         if not isinstance(atom_id, int):
             return
         atom = self.canvas.model.atom_for_id(atom_id)
@@ -207,14 +205,13 @@ class SelectionOutlineService:
         path = QPainterPath()
         path.addEllipse(selection_indicator_rect_for_atom_for(self.canvas, atom_id))
         path.moveTo(atom.x, atom.y)
-        path.lineTo(
-            self.canvas.services.scene_decoration_build_service.mark_center(mark)
-        )
+        center = self.canvas.services.scene_decoration_build_service.mark_center(mark)
+        path.lineTo(center)
         outline.setPath(path)
         outline.setPos(0, 0)
         color = (
             QColor(DISTANT_MARK_COLOR)
-            if mark_is_distant_for(self.canvas, mark)
+            if mark_is_distant_at(self.canvas, data, center)
             else self.canvas.runtime_state.selection_state.color
         )
         pen = selection_outline_pen(color)
@@ -269,33 +266,39 @@ class SelectionOutlineService:
         )
         if not items:
             return QPainterPath()
+        in_ring = (
+            bond.order == 2
+            and self.canvas.render_context.geometry.ring_center_for_bond(bond)
+            is not None
+        )
         parts: list[dict[str, Any]] = []
         for item in items:
-            path = self.selection_path_for_bond_item(item)
             if isinstance(item, QGraphicsLineItem):
                 line = item.line()
-                start = item.mapToScene(QPointF(line.x1(), line.y1()))
-                end = item.mapToScene(QPointF(line.x2(), line.y2()))
-                parts.append(
-                    {
-                        "line": (start.x(), start.y(), end.x(), end.y()),
-                        "width": self._selection_bond_overlay_width(item.pen()),
-                        "empty": path.isEmpty(),
-                    }
-                )
+                start = item.mapToScene(line.p1())
+                end = item.mapToScene(line.p2())
+                line_part = {
+                    "line": (start.x(), start.y(), end.x(), end.y()),
+                    "width": self._selection_bond_overlay_width(item.pen()),
+                }
+                # Only the first ring stroke needs a visibility check. Other
+                # lines are stroked after the selection band has been chosen.
+                if in_ring and not parts:
+                    line_part["empty"] = self.selection_path_for_bond_item(
+                        item
+                    ).isEmpty()
+                parts.append(line_part)
             else:
+                path = self.selection_path_for_bond_item(item)
                 parts.append({"shape": path, "empty": path.isEmpty()})
         parts = selection_bond_parts(
             parts,
             bond=bond,
-            atom_a=self.canvas.model.atom_for_id(bond.a),
-            atom_b=self.canvas.model.atom_for_id(bond.b),
+            atom_for_id=self.canvas.model.atom_for_id,
             trim_line=lambda *args: (
                 self.canvas.render_context.geometry.trim_line_for_labels(*args)
             ),
-            in_ring=bond.order == 2
-            and self.canvas.render_context.geometry.ring_center_for_bond(bond)
-            is not None,
+            in_ring=in_ring,
         )
         path = QPainterPath()
         path.setFillRule(Qt.FillRule.WindingFill)

@@ -17,6 +17,7 @@ from chemvas.domain.document.cdxml_source import validate_cdxml_source
 from chemvas.features.cdxml_document import embed_document, parse_cdxml_document
 from chemvas.features.cdxml_native_groups import (
     INHERITED_STYLE_KEYS,
+    native_group_records,
     sync_native_groups_on_save,
 )
 from chemvas.features.cdxml_native_writer import update_native_document
@@ -742,3 +743,27 @@ def test_save_sync_never_requalifies_groups_from_the_xml_being_written():
         source=source,
     ) == {"9"}
     assert [child.get("id") for child in page] == ["2", "10"]
+
+
+def test_group_records_preserve_binding_order_and_aliases():
+    page = ET.fromstring(
+        '<page><group id="a"><graphic id="1"/><t id="2"/><t id="3"/></group>'
+        '<group id="b"><n id="4"/><n id="5"/></group></page>'
+    )
+    records = native_group_records(
+        page,
+        parents={child: parent for parent in page.iter() for child in parent},
+        node_ids={"4": 1, "5": 0},
+        bindings={"shapes": ["1"], "notes": ["3", None, "2", "3"]},
+        by_id={element.get("id"): element for element in page.iter()},
+    )
+    assert records == [
+        (
+            "a",
+            {
+                "atoms": [],
+                "items": [["notes", 0], ["notes", 2], ["notes", 3], ["shapes", 0]],
+            },
+        ),
+        ("b", {"atoms": [0, 1], "items": []}),
+    ]

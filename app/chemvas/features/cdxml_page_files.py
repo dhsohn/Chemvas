@@ -59,7 +59,8 @@ def split_multipage(raw: bytes) -> list[bytes] | None:
     caller can fall back to its ordinary open path and let that report the
     problem.
     """
-    if len(_PAGE_START.findall(raw)) < 2:
+    starts = _PAGE_START.finditer(raw)
+    if next(starts, None) is None or next(starts, None) is None:
         return None
     try:
         pages = split_pages(raw)

@@ -401,6 +401,7 @@ class _Stroke:
 # indexed geometry so later branches see the actual displayed obstacles.
 _Key = tuple[str, int]
 _Obstacle = _Stroke | _LabelObstacle
+_Cells = list[tuple[int, int]] | None
 
 
 class _ObstacleGrid:
@@ -411,7 +412,7 @@ class _ObstacleGrid:
         self.entries: dict[_Key, _Obstacle] = {}
         self.large: set[_Key] = set()
 
-    def _cells(self, obj: _Obstacle):
+    def cells_for(self, obj: _Obstacle) -> _Cells:
         if isinstance(obj, _Stroke):
             rect = _segment_aabb(
                 obj.line, obj.half + max(self.width, 0.12 * obj.line.length())
@@ -426,20 +427,21 @@ class _ObstacleGrid:
 
     def update(self, entries: dict[_Key, _Obstacle]) -> None:
         for key, obj in entries.items():
-            if key in self.entries:
-                self.large.discard(key)
-                for cell in self._cells(self.entries[key]) or ():
-                    self.cells[cell].discard(key)
-            self.entries[key] = obj
-            cells = self._cells(obj)
-            if cells is None:
-                self.large.add(key)
-            else:
-                for cell in cells:
-                    self.cells.setdefault(cell, set()).add(key)
+            self.place(key, obj, self.cells_for(obj))
 
-    def nearby(self, obj: _Obstacle):
-        cells = self._cells(obj)
+    def place(self, key: _Key, obj: _Obstacle, cells: _Cells) -> None:
+        if key in self.entries:
+            self.large.discard(key)
+            for cell in self.cells_for(self.entries[key]) or ():
+                self.cells[cell].discard(key)
+        self.entries[key] = obj
+        if cells is None:
+            self.large.add(key)
+        else:
+            for cell in cells:
+                self.cells.setdefault(cell, set()).add(key)
+
+    def nearby(self, cells: _Cells):
         if cells is None:
             return self.entries.keys()
         keys = self.large.copy()
@@ -543,10 +545,13 @@ class _RingBranchDisplaySolver:
                 continue
             adj.setdefault(bond.a, []).append((bond.b, bond_id))
             adj.setdefault(bond.b, []).append((bond.a, bond_id))
-        if not adj:
+        # A movable pivot needs two ring edges and at least one bridge.
+        if not any(len(edges) >= 3 for edges in adj.values()):
             return
         self._full_adj = adj
         self._bridges = _find_bridge_bonds(adj)
+        if not self._bridges:
+            return
         ring_adj: dict[int, list[int]] = {}
         for u, edges in adj.items():
             r_nbs = [v for v, bid in edges if bid not in self._bridges]
@@ -741,7 +746,7 @@ class _RingBranchDisplaySolver:
     def _find_candidate_pivots(self) -> list[_CandidatePivot]:
         atoms = self.model.atoms
         candidates: list[_CandidatePivot] = []
-        adjacency = {u: [v for v, _ in edges] for u, edges in self._full_adj.items()}
+        adjacency: dict[int, list[int]] | None = None
         for pivot_id in sorted(self._ring_adj):
             bridge_edges = [
                 (nb, bid)
@@ -785,15 +790,28 @@ class _RingBranchDisplaySolver:
                 continue
 
             branches: list[_Branch] = []
-            for root_id, _bid, _, idx, rel in inward_specs:
-                group = frozenset(
-                    reachable_component_without_edge(
-                        root_id, adjacency, blocked_edge=(pivot_id, root_id)
+            for root_id, bid, _, idx, rel in inward_specs:
+                if len(self._full_adj[root_id]) == 1:
+                    if self._fixed_atom(root_id):
+                        break
+                    group = frozenset((root_id,))
+                    bonds = frozenset((bid,))
+                else:
+                    if adjacency is None:
+                        adjacency = {
+                            u: [v for v, _ in edges]
+                            for u, edges in self._full_adj.items()
+                        }
+                    group = frozenset(
+                        reachable_component_without_edge(
+                            root_id, adjacency, blocked_edge=(pivot_id, root_id)
+                        )
                     )
-                )
-                bonds = frozenset(edge for u in group for _, edge in self._full_adj[u])
-                if any(self._fixed_atom(aid) for aid in group):
-                    break
+                    if any(self._fixed_atom(aid) for aid in group):
+                        break
+                    bonds = frozenset(
+                        edge for u in group for _, edge in self._full_adj[u]
+                    )
                 branches.append(_Branch(root_id, group, bonds, idx, rel))
             if len(branches) != len(inward_specs):
                 continue
@@ -836,6 +854,7 @@ class _RingBranchDisplaySolver:
         self, candidate: _CandidatePivot, resolved: _Positions
     ) -> _Positions | None:
         px, py = self._atom_xy(candidate.pivot_id, resolved)
+        constraints = self._double_bond_constraints(candidate.pivot_id)
         for assignments in self._candidate_assignments(candidate):
             cand_positions: _Positions = {}
             for branch, target_angle in assignments:
@@ -858,22 +877,24 @@ class _RingBranchDisplaySolver:
                         px + dx * cos_d - dy * sin_d,
                         py + dx * sin_d + dy * cos_d,
                     )
-            if self._keeps_double_bond_geometry(
-                candidate.pivot_id, cand_positions, resolved
-            ) and self._placement_is_safe(candidate, cand_positions, resolved):
+            trial = ChainMap(cand_positions, resolved)
+            if any(
+                self._double_bond_side(candidate.pivot_id, other_id, trial) != stored
+                for other_id, stored in constraints
+            ):
+                continue
+            if self._placement_is_safe(candidate, cand_positions, trial):
                 return cand_positions
         return None
 
-    def _keeps_double_bond_geometry(
-        self, pivot_id: int, cand_positions: _Positions, resolved: _Positions
-    ) -> bool:
-        """Whether E/Z at the pivot's double bonds reads as in the stored drawing.
+    def _double_bond_constraints(self, pivot_id: int) -> list[tuple[int, int]]:
+        """Collect the stored E/Z constraints shared by all placements at this pivot.
 
         A branch turned about its pivot can cross the axis of a ring double
         bond, or carry an exocyclic double bond to the other side of the ring.
         Geometry that the stored drawing leaves open may change.
         """
-        shown = ChainMap(cand_positions, resolved)
+        constraints = []
         for other_id, bond_id in self._full_adj[pivot_id]:
             bond = self.model.bonds[bond_id]
             if (
@@ -884,9 +905,9 @@ class _RingBranchDisplaySolver:
             ):
                 continue
             stored = self._double_bond_side(pivot_id, other_id, {})
-            if stored and stored != self._double_bond_side(pivot_id, other_id, shown):
-                return False
-        return True
+            if stored:
+                constraints.append((other_id, stored))
+        return constraints
 
     def _has_equal_leaves(self, end_id: int, far_id: int) -> bool:
         """Whether a double-bond end holds two equal terminal atoms, as in C(CH3)2."""
@@ -1017,15 +1038,16 @@ class _RingBranchDisplaySolver:
         self,
         candidate: _CandidatePivot,
         cand_positions: _Positions,
-        resolved: _Positions,
+        trial: Mapping[int, _Point],
     ) -> bool:
-        trial = ChainMap(cand_positions, resolved)
         bonds = {bid for branch in candidate.inward_branches for bid in branch.bonds}
         moved = self._obstacles([*cand_positions, candidate.pivot_id], bonds, trial)
         local = _ObstacleGrid(self.grid.size, self.bond_line_width)
         for key, obj in moved.items():
+            # Both grids use the same cell size and stroke padding.
+            cells = self.grid.cells_for(obj)
             for grid in (self.grid, local):
-                for other_key in grid.nearby(obj):
+                for other_key in grid.nearby(cells):
                     if grid is self.grid and other_key in moved:
                         continue
                     other = grid.entries[other_key]
@@ -1037,7 +1059,7 @@ class _RingBranchDisplaySolver:
                         hit = obj.intersects_label(other)
                     if hit:
                         return False
-            local.update({key: obj})
+            local.place(key, obj, cells)
         self.grid.update(moved)
         return True
 

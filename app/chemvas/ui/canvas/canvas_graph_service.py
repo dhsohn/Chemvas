@@ -15,6 +15,7 @@ from chemvas.features.graph import (
     connected_components_for_nodes,
     ensure_bond_index_entry,
     ensure_neighbor_entry,
+    has_indexed_parallel_bond,
     preferred_rotation_side_for_bond_policy,
     reachable_component_without_edge,
     reachable_from,
@@ -74,27 +75,17 @@ class CanvasGraphService:
         remove_bond_from_atom_index(self.graph.atom_bond_ids, bond_id, a_id, b_id)
 
     def _ensure_indexed_bond(self, bond_id: int, a_id: int, b_id: int) -> None:
-        changed = False
-        bonds_a = self.graph.atom_bond_ids.setdefault(a_id, set())
-        if bond_id not in bonds_a:
-            bonds_a.add(bond_id)
-            changed = True
-        bonds_b = self.graph.atom_bond_ids.setdefault(b_id, set())
-        if bond_id not in bonds_b:
-            bonds_b.add(bond_id)
-            changed = True
-
-        neighbors_a = self.graph.atom_neighbors.setdefault(a_id, set())
-        if b_id not in neighbors_a:
-            neighbors_a.add(b_id)
-            changed = True
-        neighbors_b = self.graph.atom_neighbors.setdefault(b_id, set())
-        if a_id not in neighbors_b:
-            neighbors_b.add(a_id)
-            changed = True
-
-        if changed:
-            self.graph.bump_version()
+        incident = self.graph.atom_bond_ids
+        neighbors = self.graph.atom_neighbors
+        if (
+            bond_id in incident.get(a_id, ())
+            and bond_id in incident.get(b_id, ())
+            and b_id in neighbors.get(a_id, ())
+            and a_id in neighbors.get(b_id, ())
+        ):
+            return
+        self.add_bond_index(bond_id, a_id, b_id)
+        self.add_bond_neighbors(a_id, b_id)
 
     @staticmethod
     def bond_matches_atoms(bond: Bond | None, a_id: int, b_id: int) -> bool:
@@ -124,12 +115,13 @@ class CanvasGraphService:
         skip_bond_id: int | None = None,
         scan_index_misses: bool = False,
     ) -> int | None:
+        model = self._model()
         bond_id = bond_id_between_indexed_atoms(
             self.graph.atom_bond_ids,
-            self._model().bonds,
+            model.bonds,
             a_id,
             b_id,
-            bond_for_id=self._model().bond_for_id,
+            bond_for_id=model.bond_for_id,
             skip_bond_id=skip_bond_id,
             scan_index_misses=scan_index_misses,
         )
@@ -165,13 +157,10 @@ class CanvasGraphService:
     def component_without_bond(self, start_atom_id: int, skip_bond_id: int) -> set[int]:
         skip_bond = self._model().bond_for_id(skip_bond_id)
         blocked_edge = None
-        if skip_bond is not None:
-            shared = self.graph.atom_bond_ids.get(
-                skip_bond.a, set()
-            ) & self.graph.atom_bond_ids.get(skip_bond.b, set())
-            has_alt_between = any(bond_id != skip_bond_id for bond_id in shared)
-            if not has_alt_between:
-                blocked_edge = (skip_bond.a, skip_bond.b)
+        if skip_bond is not None and not has_indexed_parallel_bond(
+            self.graph.atom_bond_ids, skip_bond, skip_bond_id
+        ):
+            blocked_edge = (skip_bond.a, skip_bond.b)
         return reachable_component_without_edge(
             start_atom_id,
             self.graph.atom_neighbors,

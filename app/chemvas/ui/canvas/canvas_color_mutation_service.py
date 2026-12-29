@@ -16,6 +16,7 @@ from chemvas.core.model_commands import UpdateAtomColorCommand
 from chemvas.domain.document import is_hex_color
 from chemvas.features.graph import selected_ring_cycles
 from chemvas.shell.palette import RING_FILL_TINT, SHAPE_FILL_TINT, pastel_rgb
+from chemvas.ui.annotations.marks import mark_color_override
 from chemvas.ui.annotations.materialize import restore_ring_projections
 from chemvas.ui.annotations.records import (
     require_shape_record_for,
@@ -194,7 +195,7 @@ class CanvasColorMutationService:
                 ),
             )
         if kind == "mark":
-            if _same_rgb((item.data(1) or {}).get("color"), color):
+            if _same_rgb(mark_color_override(item), color):
                 return []
             return self._mutate_scene_item(
                 item,

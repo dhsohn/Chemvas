@@ -27,7 +27,6 @@ from chemvas.domain.document import (
 from chemvas.domain.document.images import image_to_state, inserted_image_box
 from chemvas.features.export import open_error_message
 from chemvas.ui.annotations.projections import resolve_projection
-from chemvas.ui.canvas.canvas_document_state import document_item_lists_for
 from chemvas.ui.canvas.canvas_scene_items_state import require_scene_record_id
 from chemvas.ui.canvas.sheet_setup_access import sheet_rect_for
 from chemvas.ui.dialogs.action_prompt import wait_cursor
@@ -54,6 +53,8 @@ from chemvas.ui.window.main_window_config import IMAGE_PROPERTIES_SPEC
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 
 if TYPE_CHECKING:
+    from collections.abc import Iterator
+
     from chemvas.ui.annotations.items import ImageItem
     from chemvas.ui.window.main_window_like import MainWindowLike
 
@@ -277,16 +278,18 @@ class ImagePropertiesDialog(QDialog):
         return state
 
 
+def _selected_images(canvas) -> Iterator[ImageItem]:
+    for item in canvas.runtime_state.scene_items("image_items"):
+        if item is not None and item.isSelected():
+            yield item
+
+
 def selected_images_for(canvas) -> list[ImageItem]:
-    return [
-        item
-        for item in document_item_lists_for(canvas)["images"]
-        if item is not None and item.isSelected()
-    ]
+    return list(_selected_images(canvas))
 
 
 def has_selected_image(canvas) -> bool:
-    return bool(selected_images_for(canvas))
+    return next(_selected_images(canvas), None) is not None
 
 
 def image_properties_for_window(window: MainWindowLike) -> None:

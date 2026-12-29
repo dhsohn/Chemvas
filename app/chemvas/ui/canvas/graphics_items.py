@@ -967,14 +967,17 @@ class AtomLabelItem(NoSelectTextItem):
         """Text layout without the pick halo, retained for annotation placement."""
         return self.mapRectToScene(self._base_rect())
 
-    def export_scene_bounding_rect(self) -> QRectF:
+    def export_scene_glyph_path(self) -> QPainterPath:
         if (
             not self.isVisible()
             or self.effectiveOpacity() <= 0.0
             or self.defaultTextColor().alphaF() <= 0.0
         ):
-            return QRectF()
-        return self.mapToScene(self.glyph_path()).boundingRect()
+            return QPainterPath()
+        return self.mapToScene(self.glyph_path())
+
+    def export_scene_bounding_rect(self) -> QRectF:
+        return self.export_scene_glyph_path().boundingRect()
 
     @override
     def shape(self) -> QPainterPath:

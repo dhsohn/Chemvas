@@ -11,9 +11,8 @@ from PyQt6.QtCore import Qt
 from PyQt6.QtWidgets import QGraphicsItem
 
 from chemvas.features.cdxml_render_preprocessing import native_annotation_render_state
-from chemvas.features.groups import restored_groups
 from chemvas.ui.canvas.canvas_document_state import (
-    GROUP_COLLECTION_STATES,
+    document_groups_for,
     snapshot_canvas_document_state,
 )
 from chemvas.ui.canvas.canvas_scene_items_state import SCENE_ITEM_COLLECTION_ATTRS
@@ -264,17 +263,10 @@ class ReviewedCdxmlSnapshot:
                 if self.selection_refs is not None
                 else None
             )
-            groups = restored_groups(
-                state.get("groups") or [],
-                context.model.atoms,
-                {
-                    key: context.state.document_collection(name).order
-                    for key, name in GROUP_COLLECTION_STATES.items()
-                },
+            groups = document_groups_for(
+                state, model=context.model, runtime=context.state
             )
-            return FigureExportService(
-                context, groups=dict(enumerate(groups, start=1))
-            ).export_figure(
+            return FigureExportService(context, groups=groups).export_figure(
                 path,
                 fmt="cdxml",
                 scope=self.scope,

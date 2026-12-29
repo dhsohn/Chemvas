@@ -3,6 +3,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
+from chemvas.domain.document import bond_pair_key
 from chemvas.features.graph import (
     first_matching_bond_id,
     geometry_bond_sets_for_atom_ids,
@@ -14,7 +15,7 @@ from chemvas.ui.molecule.structure_mutation_access import add_bond_for
 if TYPE_CHECKING:
     from collections.abc import Callable, MutableMapping, Sequence
 
-    from chemvas.domain.document import MoleculeModel
+    from chemvas.domain.document import Bond, MoleculeModel
     from chemvas.domain.points import PointLike
     from chemvas.ui.canvas.canvas_view import CanvasView
     from chemvas.ui.transactions.document import DocumentSavepoint
@@ -303,18 +304,21 @@ class StructureBuildCommitter:
                 )
 
     def add_atom_with_merge(self, point: PointLike, element: str, merge: list) -> int:
-        existing = self.match_ring_atom(point, merge)
+        x, y = point.x(), point.y()
+        existing = self._match_ring_coordinates(x, y, merge)
         if existing is not None:
             return existing
-        atom_id = self.add_atom(element, point.x(), point.y())
-        merge.append((atom_id, point.x(), point.y()))
+        atom_id = self.add_atom(element, x, y)
+        merge.append((atom_id, x, y))
         return atom_id
 
     def match_ring_atom(self, point: PointLike, merge: list) -> int | None:
+        return self._match_ring_coordinates(point.x(), point.y(), merge)
+
+    def _match_ring_coordinates(self, x: float, y: float, merge: list) -> int | None:
         tol = self.ports.bond_length() * 0.2
-        for entry in merge:
-            atom_id, x, y = entry
-            if abs(point.x() - x) < tol and abs(point.y() - y) < tol:
+        for atom_id, atom_x, atom_y in merge:
+            if abs(x - atom_x) < tol and abs(y - atom_y) < tol:
                 return atom_id
         return None
 
@@ -325,11 +329,12 @@ class StructureBuildCommitter:
         next_id = self.ports.model().next_atom_id
         atom_ids = []
         for point in points:
-            atom_id = self.match_ring_atom(point, candidates)
+            x, y = point.x(), point.y()
+            atom_id = self._match_ring_coordinates(x, y, candidates)
             if atom_id is None:
                 atom_id = next_id
                 next_id += 1
-                candidates.append((atom_id, point.x(), point.y()))
+                candidates.append((atom_id, x, y))
             atom_ids.append(atom_id)
         return atom_ids
 
@@ -342,23 +347,46 @@ class StructureBuildCommitter:
     ) -> list[int]:
         if merge is None:
             merge = []
+        first_new_id = self.ports.model().next_atom_id
         atom_ids = []
         for idx, point in enumerate(points):
             element = elements[idx] if elements else "C"
             atom_ids.append(self.add_atom_with_merge(point, element, merge))
         resolved_bond_orders = self.resolved_ring_bond_orders(atom_ids, bond_orders)
-        bonds_start = len(self.ports.model().bonds)
-        for index in range(len(atom_ids)):
-            order = resolved_bond_orders[index]
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            if self.bond_id_between(a_id, b_id) is not None:
-                continue
-            self.add_bond(a_id, b_id, order)
+        bonds_start = self.add_missing_ring_bonds(
+            atom_ids,
+            resolved_bond_orders,
+            first_new_id=first_new_id,
+            bond_exists=lambda a, b: self.bond_id_between(a, b) is not None,
+        )
         self.add_ring_fill(points, atom_ids)
         self.add_bond_graphics_range(bonds_start)
         self.label_non_carbon_atoms(atom_ids, elements or ["C"] * len(atom_ids))
         return atom_ids
+
+    def add_missing_ring_bonds(
+        self,
+        atom_ids: list[int],
+        orders: list[int],
+        *,
+        first_new_id: int,
+        bond_exists: Callable[[int, int], bool],
+    ) -> int:
+        """Append missing edges in ring order and return the graphics range start."""
+        start = len(self.ports.model().bonds)
+        seen: set[tuple[int, int]] = set()
+        for index, order in enumerate(orders):
+            a = atom_ids[index]
+            b = atom_ids[(index + 1) % len(atom_ids)]
+            # Merged vertices can make the same edge occur twice in one ring.
+            pair = bond_pair_key(a, b)
+            if pair in seen:
+                continue
+            seen.add(pair)
+            if a < first_new_id and b < first_new_id and bond_exists(a, b):
+                continue
+            self.add_bond(a, b, order)
+        return start
 
     def add_ring_fill(self, points, atom_ids: list[int]):
         if len(points) < 3:
@@ -368,44 +396,60 @@ class StructureBuildCommitter:
         return ring_item
 
     def resolved_ring_bond_orders(
-        self, atom_ids: list[int], bond_orders: list[int] | None
+        self,
+        atom_ids: list[int],
+        bond_orders: list[int] | None,
+        *,
+        retain_existing: bool = False,
     ) -> list[int]:
-        if not bond_orders:
+        """Choose a pattern, optionally including actual orders on shared edges."""
+        if not bond_orders and not retain_existing:
             return [1] * len(atom_ids)
+        orders = bond_orders or []
         resolved = [
-            bond_orders[index] if index < len(bond_orders) else 1
+            orders[index] if index < len(orders) else 1
             for index in range(len(atom_ids))
         ]
-        if not self._is_alternating_single_double_pattern(resolved):
+        alternating = self._is_alternating_single_double_pattern(resolved)
+        if not alternating and not retain_existing:
             return resolved
-        inverted = [1 if order == 2 else 2 for order in resolved]
-        valid_candidates = [
-            (
-                self._projected_ring_double_bond_count(atom_ids, candidate),
-                index,
-                candidate,
+        sums, existing = self._ring_bond_context(atom_ids)
+        if alternating:
+            resolved = self._preferred_ring_orientation(
+                atom_ids, resolved, sums, existing
             )
-            for index, candidate in enumerate((resolved, inverted))
-            if self._max_projected_bond_order_sum(atom_ids, candidate) <= 4
-        ]
-        exact_benzene_candidates = [
-            candidate for candidate in valid_candidates if candidate[0] == 3
-        ]
-        if exact_benzene_candidates:
-            return min(exact_benzene_candidates, key=lambda candidate: candidate[1])[2]
-        under_benzene_candidates = [
-            candidate for candidate in valid_candidates if candidate[0] < 3
-        ]
-        if under_benzene_candidates:
-            return max(
-                under_benzene_candidates,
-                key=lambda candidate: (candidate[0], -candidate[1]),
-            )[2]
-        if valid_candidates:
-            return min(
-                valid_candidates, key=lambda candidate: (candidate[0], candidate[1])
-            )[2]
+        if retain_existing:
+            for index, a in enumerate(atom_ids):
+                b = atom_ids[(index + 1) % len(atom_ids)]
+                bond = existing.get(bond_pair_key(a, b))
+                if bond is not None:
+                    resolved[index] = int(bond.order)
         return resolved
+
+    def _preferred_ring_orientation(
+        self,
+        atom_ids: list[int],
+        resolved: list[int],
+        sums: dict[int, int],
+        existing: dict[tuple[int, int], Bond],
+    ) -> list[int]:
+        inverted = [1 if order == 2 else 2 for order in resolved]
+        best = resolved
+        best_rank: tuple[bool, int] | None = None
+        for candidate in (resolved, inverted):
+            count = self._projected_ring_double_bond_count(
+                atom_ids, candidate, sums, existing
+            )
+            if count is None:
+                continue
+            if count == 3:
+                return candidate
+            # Prefer fewer than three double bonds to an excess, then the
+            # closest count. Keep the original orientation on ties.
+            rank = (count > 3, abs(count - 3))
+            if best_rank is None or rank < best_rank:
+                best, best_rank = candidate, rank
+        return best
 
     @staticmethod
     def _is_alternating_single_double_pattern(bond_orders: list[int]) -> bool:
@@ -414,42 +458,44 @@ class StructureBuildCommitter:
             for index in range(len(bond_orders))
         )
 
-    def _max_projected_bond_order_sum(
-        self, atom_ids: list[int], bond_orders: list[int]
-    ) -> int:
-        sums = {atom_id: 0 for atom_id in atom_ids}
+    def _ring_bond_context(
+        self, atom_ids: list[int]
+    ) -> tuple[dict[int, int], dict[tuple[int, int], Bond]]:
+        """Collect incident bond orders and the first bond per internal pair once."""
+        sums = dict.fromkeys(atom_ids, 0)
+        existing: dict[tuple[int, int], Bond] = {}
         for bond in self.ports.model().bonds:
             if bond is None:
                 continue
             if bond.a in sums:
                 sums[bond.a] += max(1, int(bond.order or 1))
+                if bond.b in sums:
+                    existing.setdefault(bond_pair_key(bond.a, bond.b), bond)
             if bond.b in sums:
                 sums[bond.b] += max(1, int(bond.order or 1))
-        for index, order in enumerate(bond_orders):
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            if self.bond_id_between(a_id, b_id) is not None:
-                continue
-            sums[a_id] += order
-            sums[b_id] += order
-        return max(sums.values(), default=0)
+        return sums, existing
 
+    @staticmethod
     def _projected_ring_double_bond_count(
-        self, atom_ids: list[int], bond_orders: list[int]
-    ) -> int:
+        atom_ids: list[int],
+        bond_orders: list[int],
+        current_sums: dict[int, int],
+        existing: dict[tuple[int, int], Bond],
+    ) -> int | None:
+        """Count ring double bonds, rejecting candidates that exceed valence four."""
+        sums = current_sums.copy()
         double_count = 0
         for index, order in enumerate(bond_orders):
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            existing_bond = self.ports.model().bond_for_id(
-                self.bond_id_between(a_id, b_id)
-            )
-            if existing_bond is not None:
-                if existing_bond.order >= 2:
-                    double_count += 1
-            elif order == 2:
-                double_count += 1
-        return double_count
+            a = atom_ids[index]
+            b = atom_ids[(index + 1) % len(atom_ids)]
+            bond = existing.get(bond_pair_key(a, b))
+            if bond is None:
+                sums[a] += order
+                sums[b] += order
+                double_count += order == 2
+            else:
+                double_count += bond.order >= 2
+        return double_count if max(sums.values(), default=0) <= 4 else None
 
     def render_model(self) -> None:
         from chemvas.ui.canvas.molecule_scene_renderer import (

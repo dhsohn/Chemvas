@@ -10,8 +10,10 @@ from chemvas.features.graph import (
     ensure_bond_index_entry,
     ensure_neighbor_entry,
     first_matching_bond_id,
+    geometry_bond_sets_for_atom_ids,
     remove_bond_from_atom_index,
     remove_neighbor_edge,
+    ring_atom_ids_for_bond,
 )
 
 
@@ -150,6 +152,35 @@ def test_bond_lookup_preserves_fast_indexed_path_for_valid_entries() -> None:
     )
 
 
+def test_skipping_only_shared_bond_preserves_indexes_and_repair_mode():
+    index = {1: {0}, 2: {0}}
+    bonds = [_bond(1, 2), _bond(2, 1)]
+    assert (
+        bond_id_between_indexed_atoms(
+            index,
+            _BondsThatMustNotBeScanned(),
+            1,
+            2,
+            bond_for_id=bonds.__getitem__,
+            skip_bond_id=0,
+        )
+        is None
+    )
+    assert (
+        bond_id_between_indexed_atoms(
+            index,
+            bonds,
+            1,
+            2,
+            bond_for_id=bonds.__getitem__,
+            skip_bond_id=0,
+            scan_index_misses=True,
+        )
+        == 1
+    )
+    assert index == {1: {0}, 2: {0}}
+
+
 def test_bond_lookup_scans_stale_disjoint_entries_only_in_repair_mode() -> None:
     bonds = [_bond(1, 3), _bond(2, 4), _bond(1, 2)]
     atom_bond_ids = {1: {0}, 2: {1}, 3: {0}, 4: {1}}
@@ -234,6 +265,14 @@ def test_build_bond_adjacency_index_and_bond_set_classification() -> None:
     ) == (set(), set())
 
 
+def test_adjacency_indexes_keep_isolated_atoms_from_single_pass_inputs():
+    neighbors, incident = build_bond_adjacency_index(
+        iter([1, 2, 3]), iter([None, _bond(1, 4), _bond(2, 2)])
+    )
+    assert neighbors == {1: {4}, 2: {2}, 3: set(), 4: {1}}
+    assert incident == {1: {1}, 2: {2}, 3: set(), 4: {1}}
+
+
 def test_bond_sets_scans_for_atoms_missing_an_index_entry() -> None:
     # Atom 2 has no index entry at all (never indexed), while atom 1 is
     # indexed: the lookup must scan for atom 2's bonds instead of silently
@@ -286,3 +325,32 @@ def test_ring_edge_index_keeps_aromatic_edges_out_of_dotted_pseudo_rings() -> No
         index = build_ring_edge_index(range(10), bonds)
         assert set(index[(0, 1)]) == {0, 1, 2, 3, 4, 5}
         assert set(index[(6, 7)]) == {0, 1, 6, 7, 8, 9}
+
+
+def test_preferred_rings_require_adjacent_endpoints_including_the_closing_edge():
+    diagonal = [1, 3, 2, 4]
+    closing = [1, 5, 6, 2]
+    fallback = [1, 2, 7]
+    topology = {(1, 2): fallback}
+    for bond in (_bond(1, 2), _bond(2, 1)):
+        assert (
+            ring_atom_ids_for_bond(bond, [[], diagonal, closing, fallback], topology)
+            == closing
+        )
+        assert ring_atom_ids_for_bond(bond, [diagonal], topology) == fallback
+
+
+def test_geometry_refresh_reads_crossing_bond_once_and_checks_both_joins():
+    bonds = [_bond(i, i + 1) for i in range(5)]
+    _, index = build_bond_adjacency_index(range(6), bonds)
+    index[3].add(4)  # Stale candidate unrelated to either junction.
+    reads = []
+
+    def lookup(bond_id):
+        reads.append(bond_id)
+        return bonds[bond_id]
+
+    assert geometry_bond_sets_for_atom_ids(
+        {0, 1, 2}, index, bonds, bond_for_id=lookup
+    ) == ({0}, {1, 2, 3})
+    assert reads.count(2) == 1

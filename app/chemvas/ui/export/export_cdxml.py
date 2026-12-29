@@ -15,8 +15,12 @@ from __future__ import annotations
 import math
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
+from collections.abc import Set as AbstractSet
 from copy import deepcopy
 from dataclasses import dataclass
+from functools import cache, cached_property
+from itertools import combinations, pairwise
+from types import MappingProxyType
 from typing import TYPE_CHECKING
 
 from chemvas.domain.atom_aliases import (
@@ -27,7 +31,7 @@ from chemvas.domain.atom_aliases import (
 )
 from chemvas.domain.document import Bond, MoleculeModel, connected_atom_components
 from chemvas.domain.document.cdxml_source import parse_native_xml
-from chemvas.domain.elements import ATOMIC_NUMBERS
+from chemvas.domain.elements import ATOMIC_NUMBERS, element_symbol
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.cdxml_native_transfer_policy import set_label_alignment
@@ -54,7 +58,7 @@ from chemvas.ui.export.cdxml_graphics import (
     _item_touches,
     _line_element,
     _serialize_ts_brackets,
-    _ts_bracket_reach,
+    _ts_bracket_contact_rects,
 )
 from chemvas.ui.export.cdxml_note_text import (
     _check_note_box,
@@ -88,7 +92,7 @@ from chemvas.ui.export.export_scope import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterator, Sequence
+    from collections.abc import Callable, Iterator, Sequence
 
     from PyQt6.QtCore import QRectF
     from PyQt6.QtGui import QPainterPath, QTransform
@@ -771,13 +775,30 @@ def _resolved_bond_encoding(
     context: SceneRenderContext,
     bond: Bond,
     bond_id: int,
-) -> tuple[str | None, str | None]:
+) -> tuple[str | None, str | None, float | None]:
+    """Resolve display, double position and any measured model-axis spacing."""
     display, position = _bond_encoding(bond, bond_id)
     if bond.style in _STEREO_DISPLAY:
         _check_rendered_stereo_direction(context, bond, bond_id)
+    spacing = None
     if position == _DOUBLE_SIDE:
-        position = _rendered_double_position(context, bond, bond_id)
-    return display, position
+        from PyQt6.QtWidgets import QGraphicsLineItem
+
+        items = context.state.bond_graphics_state.bond_items.get(bond_id) or []
+        if len(items) != 2 or not all(
+            isinstance(item, QGraphicsLineItem) for item in items
+        ):
+            raise CdxmlUnsupportedObjectError(
+                "bond", str(bond_id), "the drawn double bond lines could not be read"
+            )
+        positions = context.state.display_atom_positions
+        axis = _bond_axis(context.model, bond, bond_id, positions)
+        offsets = _double_offsets(items, axis)
+        position = _rendered_double_position(offsets, bond_id)
+        # Position follows the display axis, spacing follows the saved axis.
+        if not positions or (bond.a not in positions and bond.b not in positions):
+            spacing = abs(offsets[1] - offsets[0])
+    return display, position, spacing
 
 
 # ── Rendered bond geometry ────────────────────────────────────────────
@@ -822,28 +843,18 @@ def _scene_line(item: QGraphicsLineItem) -> tuple[float, float, float, float]:
     return p1.x(), p1.y(), p2.x(), p2.y()
 
 
-def _rendered_double_position(
-    context: SceneRenderContext,
-    bond: Bond,
-    bond_id: int,
-) -> str:
-    """Measure default double strokes against their displayed bond axis."""
-    from PyQt6.QtWidgets import QGraphicsLineItem
-
-    items = context.state.bond_graphics_state.bond_items.get(bond_id) or []
-    if len(items) != 2 or not all(
-        isinstance(item, QGraphicsLineItem) for item in items
-    ):
-        raise CdxmlUnsupportedObjectError(
-            "bond", str(bond_id), "the drawn double bond lines could not be read"
-        )
-    axis = _bond_axis(
-        context.model, bond, bond_id, context.state.display_atom_positions
-    )
+def _double_offsets(
+    items: Sequence[QGraphicsLineItem], axis: tuple[float, float, float, float]
+) -> list[float]:
+    """Measure the signed displacements of the two stroke midpoints."""
     offsets: list[float] = []
     for item in items:
         x1, y1, x2, y2 = _scene_line(item)
         offsets.append(_axis_coords(axis, (x1 + x2) / 2, (y1 + y2) / 2)[1])
+    return offsets
+
+
+def _rendered_double_position(offsets: list[float], bond_id: int) -> str:
     on_axis, beside = sorted(offsets, key=abs)
     if abs(beside) > 1e-6 and math.isclose(on_axis, -beside, abs_tol=1e-6):
         return "Center"
@@ -903,20 +914,43 @@ def _refuse_atom(atom_id: int | str, reason: str) -> CdxmlUnsupportedObjectError
     return CdxmlUnsupportedObjectError("atom", str(atom_id), reason)
 
 
+@dataclass(frozen=True)
+class _LabelGraph:
+    model: MoleculeModel
+
+    @cached_property
+    def attachments(self) -> dict[int, list[tuple[int, Bond]]]:
+        """Index only group labels, in model order, on first attachment check."""
+        by_atom: dict[int, list[tuple[int, Bond]]] = {
+            aid: []
+            for aid, atom in self.model.atoms.items()
+            if atom.element in AMBIGUOUS_ELEMENT_LABELS
+            or atom.element in _VERIFIED_FRAGMENTS
+        }
+        for bond_id, bond in enumerate(self.model.bonds):
+            if bond is None:
+                continue
+            if bond.a in by_atom:
+                by_atom[bond.a].append((bond_id, bond))
+            if bond.b != bond.a and bond.b in by_atom:
+                by_atom[bond.b].append((bond_id, bond))
+        return by_atom
+
+
 def _resolve_label_plan(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_id: int,
     label_bindings: LabelBindings | None,
 ) -> _LabelPlan:
     """Return the typed meaning of an atom label, or refuse."""
-    label = model.atoms[atom_id].element
+    label = graph.model.atoms[atom_id].element
     binding = label_bindings.get(atom_id) if label_bindings else None
     if binding is not None:
-        return _bound_label_plan(model, atom_id, label, binding, label_bindings)
+        return _bound_label_plan(graph, atom_id, label, binding, label_bindings)
     if label in _VERIFIED_FRAGMENTS:
         return _LabelPlan(
             fragment=label,
-            neighbor_id=_group_label_attachment(model, atom_id, label, label_bindings),
+            neighbor_id=_group_label_attachment(graph, atom_id, label, label_bindings),
         )
     if label in ATOM_ALIAS_DEFINITIONS:
         raise _refuse_atom(
@@ -949,12 +983,13 @@ def _resolve_label_plan(
 
 
 def _bound_label_plan(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_id: int,
     label: str,
     binding: object,
     label_bindings: LabelBindings | None = None,
 ) -> _LabelPlan:
+    model = graph.model
     if not isinstance(binding, CdxmlLabelBinding):
         raise _refuse_atom(atom_id, "label binding must be a CdxmlLabelBinding")
     _check_binding_fields(atom_id, binding)
@@ -985,7 +1020,7 @@ def _bound_label_plan(
                 f"an aryl binding applies only to the label 'Ar', not '{label}'",
             )
         if binding.meaning == "generic_aryl":
-            neighbor_id = _check_generic_aryl_connections(model, atom_id)
+            neighbor_id = _check_generic_aryl_connections(graph, atom_id)
             return _LabelPlan(generic_nickname="ARY", neighbor_id=neighbor_id)
         fragment = binding.fragment
         definition = _bound_aryl_definition(fragment) if type(fragment) is str else None
@@ -996,7 +1031,7 @@ def _bound_label_plan(
             )
         return _LabelPlan(
             fragment=fragment,
-            neighbor_id=_group_label_attachment(model, atom_id, label, label_bindings),
+            neighbor_id=_group_label_attachment(graph, atom_id, label, label_bindings),
         )
     if binding.meaning == "aryl_label":
         if label != "Ar":
@@ -1060,14 +1095,14 @@ def _check_binding_fields(atom_id: int, binding: CdxmlLabelBinding) -> None:
 
 
 def _require_supported_element_neighbor(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     neighbor_id: int,
     group_atom_id: int,
     group_label: str,
     label_bindings: LabelBindings | None,
 ) -> None:
     """Refuse unless ``neighbor_id`` is an unbound supported element export."""
-    neighbor = model.atoms.get(neighbor_id)
+    neighbor = graph.model.atoms.get(neighbor_id)
     if neighbor is None or neighbor_id == group_atom_id:
         raise _refuse_atom(
             group_atom_id,
@@ -1080,7 +1115,7 @@ def _require_supported_element_neighbor(
             f"atom {neighbor_id}, which carries a typed label binding; only an "
             "unbound supported element symbol at bond.a is accepted for this batch",
         )
-    plan = _resolve_label_plan(model, neighbor_id, None)
+    plan = _resolve_label_plan(graph, neighbor_id, None)
     if plan.atomic_number is None:
         raise _refuse_atom(
             group_atom_id,
@@ -1109,17 +1144,14 @@ def _is_bound_para_fluorophenyl_aryl(
     return definition is not None and definition.aryl
 
 
-def _check_generic_aryl_connections(model: MoleculeModel, atom_id: int) -> int | None:
+def _check_generic_aryl_connections(graph: _LabelGraph, atom_id: int) -> int | None:
     """Validate the explicit generic aryl binding and its shared attachment.
 
     The visible Ar nickname contains the documented ARY query, never argon.
     The source node remains the endpoint of each outer bond.
     """
-    attached = [
-        (bond_id, bond)
-        for bond_id, bond in enumerate(model.bonds)
-        if bond is not None and atom_id in (bond.a, bond.b)
-    ]
+    model = graph.model
+    attached = graph.attachments[atom_id]
     if len(attached) > 2:
         raise _refuse_atom(atom_id, "generic aryl supports at most two connections")
     annotation = model.atom_annotation_for(atom_id) or {}
@@ -1147,7 +1179,7 @@ def _check_generic_aryl_connections(model: MoleculeModel, atom_id: int) -> int |
 
 
 def _group_label_attachment(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_id: int,
     label: str,
     label_bindings: LabelBindings | None = None,
@@ -1168,11 +1200,8 @@ def _group_label_attachment(
     Generic aryl uses _check_generic_aryl_connections instead; it is a query,
     not a fixed fragment.
     """
-    attached = [
-        (bond_id, bond)
-        for bond_id, bond in enumerate(model.bonds)
-        if bond is not None and atom_id in (bond.a, bond.b)
-    ]
+    model = graph.model
+    attached = graph.attachments[atom_id]
     if len(attached) != 1:
         raise _refuse_atom(
             atom_id,
@@ -1229,13 +1258,13 @@ def _group_label_attachment(
         )
     if is_wide_stereo_group:
         _require_supported_element_neighbor(
-            model, neighbor_id, atom_id, label, label_bindings
+            graph, neighbor_id, atom_id, label, label_bindings
         )
     contract_error = alias_attachment_error(
         label,
         atom_id=atom_id,
         attachments=(attachment,),
-        annotation=model.atom_annotation_for(atom_id),
+        annotation=annotation,
     )
     if contract_error is not None:
         raise _refuse_atom(atom_id, contract_error)
@@ -1305,16 +1334,17 @@ def _native_label_bindings(
 
 def _export_label_plans(
     context: SceneRenderContext,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
 ) -> Iterator[tuple[int, _LabelPlan]]:
     """Validate direct bindings and resolve label plans for exported atoms."""
-    model = context.model
+    model = graph.model
     _check_label_bindings(model, label_bindings)
     label_bindings = _native_label_bindings(context, atom_ids_in_export, label_bindings)
     for atom_id in model.atoms:
         if atom_id in atom_ids_in_export:
-            yield atom_id, _resolve_label_plan(model, atom_id, label_bindings)
+            yield atom_id, _resolve_label_plan(graph, atom_id, label_bindings)
 
 
 def _check_atom_label_glyphs(
@@ -1347,13 +1377,14 @@ def _check_atom_annotation(
 
 def _check_atoms(
     context: SceneRenderContext,
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
 ) -> None:
     """Preflight every exported atom's label meaning, annotation and glyphs."""
+    model = graph.model
     for atom_id, label_plan in _export_label_plans(
-        context, atom_ids_in_export, label_bindings
+        context, graph, atom_ids_in_export, label_bindings
     ):
         annotation = model.atom_annotation_for(atom_id)
         _check_atom_annotation(atom_id, annotation)
@@ -1577,17 +1608,11 @@ def _preflight_roles(
 # ── Fragment interleaving check ─────────────────────────────────────
 
 
-def _atom_scene_rank_map(
-    context: SceneRenderContext, scene_rank: Mapping[int, int]
-) -> dict[int, int]:
-    atom_rank_map: dict[int, int] = {}
-    for item in context.scene.items():
-        if item.data(0) == "atom":
-            aid = item.data(1)
-            if isinstance(aid, int):
-                atom_rank_map[aid] = scene_rank.get(id(item), 0)
-
-    return atom_rank_map
+@dataclass(frozen=True)
+class _FragmentPaintOrder:
+    scene_rank: dict[int, int]
+    item_ranges: dict[tuple[str, int], tuple[int, int]]
+    anchor_ranks: dict[int, int]
 
 
 def _check_item_fragment_interleave(
@@ -1596,12 +1621,13 @@ def _check_item_fragment_interleave(
     frag_items: dict[int, list[QGraphicsItem]],
     scene_pos: dict[int, int],
     export_set: set[QGraphicsItem],
-    bracket_reach: Mapping[int, list[_Rect]],
+    context: SceneRenderContext,
     frag_anchor_ranks: Mapping[int, int],
     charge_ink: Mapping[QGraphicsItem, QPainterPath],
+    painted_bounds: Callable[[QGraphicsItem], QRectF],
     *,
     documentary_caption_aryl_ids: frozenset[int] = frozenset(),
-    documentary_bond_ids: frozenset[int] = frozenset(),
+    documentary_bond_ids: AbstractSet[int] = frozenset(),
 ) -> None:
     non_frag_roles = frozenset(
         {
@@ -1631,129 +1657,152 @@ def _check_item_fragment_interleave(
         else:
             role_key = str(role)
         item_rank = scene_pos.get(id(item), -1)
+        candidates = [idx for low, high, idx in frag_ranges if low < item_rank < high]
+        if not candidates:
+            continue
+        is_text = role in {"mark", "note", ARROW_LABEL_ROLE}
         mark_ink = charge_ink.get(item)
         if mark_ink is not None:
             item_bounds = mark_ink.boundingRect()
-        elif role in {"mark", "note", ARROW_LABEL_ROLE}:
+        elif is_text:
             item_bounds = _text_ink_bounds(item)
         else:
             item_bounds = item.sceneBoundingRect()
-        reach = bracket_reach.get(id(item))
-        for frag_min, frag_max, comp_idx in frag_ranges:
-            if frag_min < item_rank < frag_max:
-                for frag_item in frag_items.get(comp_idx, []):
-                    frag_bounds = (
-                        _painted_bounds(frag_item)
-                        if role in {"mark", "note", ARROW_LABEL_ROLE}
-                        or frag_item.data(0) == "mark"
-                        or reach is not None
-                        else frag_item.sceneBoundingRect()
+        reach = (
+            _ts_bracket_contact_rects(context, item) if role == "ts_bracket" else None
+        )
+        for comp_idx in candidates:
+            for frag_item in frag_items.get(comp_idx, []):
+                if frag_item is item or frag_item not in export_set:
+                    continue
+                frag_bounds = (
+                    painted_bounds(frag_item)
+                    if is_text or frag_item.data(0) == "mark" or reach is not None
+                    else frag_item.sceneBoundingRect()
+                )
+                if _item_touches(item_bounds, reach, frag_bounds) and (
+                    mark_ink is None or mark_ink.intersects(frag_bounds)
+                ):
+                    if reach is not None and (
+                        scene_pos.get(id(frag_item), -1) < item_rank
+                    ) == (frag_anchor_ranks[comp_idx] < item_rank):
+                        # The contacting ink retains its side of the bracket
+                        # when the fragment is placed at its top atom rank.
+                        continue
+                    raise CdxmlUnsupportedObjectError(
+                        role_key,
+                        str(item.data(3) or item.data(1) or "?"),
+                        "item interleaves with a fragment's z-order "
+                        "(between its bonds and atoms); CDXML cannot "
+                        "represent this stacking",
                     )
-                    if (
-                        frag_item is not item
-                        and frag_item in export_set
-                        and _item_touches(item_bounds, reach, frag_bounds)
-                        and (mark_ink is None or mark_ink.intersects(frag_bounds))
-                    ):
-                        if reach is not None and (
-                            scene_pos.get(id(frag_item), -1) < item_rank
-                        ) == (frag_anchor_ranks[comp_idx] < item_rank):
-                            # The contacting ink retains its side of the bracket
-                            # when the fragment is placed at its top atom rank.
-                            continue
-                        raise CdxmlUnsupportedObjectError(
-                            role_key,
-                            str(item.data(3) or item.data(1) or "?"),
-                            "item interleaves with a fragment's z-order "
-                            "(between its bonds and atoms); CDXML cannot "
-                            "represent this stacking",
-                        )
 
 
 def _check_fragment_pair_interleave(
     frag_ranges: list[tuple[int, int, int]],
     frag_items: dict[int, list[QGraphicsItem]],
+    painted_bounds: Callable[[QGraphicsItem], QRectF],
 ) -> None:
-    # Every pair compares the same items, and measuring label ink is slow.
-    measured: dict[int, list[QRectF]] = {}
+    # Disjoint rank intervals need no pair checks. Keep the original order
+    # below so overlapping fragments still report the same first error.
+    if all(a[1] <= b[0] for a, b in pairwise(sorted(frag_ranges))):
+        return
 
-    def bounds(component: int) -> list[QRectF]:
-        if component not in measured:
-            measured[component] = [
-                _painted_bounds(item) for item in frag_items.get(component, [])
-            ]
-        return measured[component]
+    @cache
+    def bounds(component: int) -> tuple[list[QRectF], _Rect]:
+        rects = [painted_bounds(item) for item in frag_items[component]]
+        # Use both endpoints for negative Qt extents. Keep the edges directly
+        # so a large span cannot round away a narrow overlap.
+        xs = [x for rect in rects for x in (rect.left(), rect.right())]
+        ys = [y for rect in rects for y in (rect.top(), rect.bottom())]
+        return rects, (min(xs), min(ys), max(xs), max(ys))
 
-    for i, (min_i, max_i, comp_i) in enumerate(frag_ranges):
-        for min_j, max_j, comp_j in frag_ranges[i + 1 :]:
-            if min_i < max_j and min_j < max_i:
-                for bi in bounds(comp_i):
-                    for bj in bounds(comp_j):
-                        if bi.intersects(bj):
-                            raise CdxmlUnsupportedObjectError(
-                                "fragment",
-                                str(comp_i),
-                                "two fragments interleave in z-order and "
-                                "overlap spatially; CDXML cannot represent "
-                                "this stacking",
-                            )
+    for (min_i, max_i, comp_i), (min_j, max_j, comp_j) in combinations(frag_ranges, 2):
+        if min_i >= max_j or min_j >= max_i:
+            continue
+        first, (left, top, right, bottom) = bounds(comp_i)
+        second, (x1, y1, x2, y2) = bounds(comp_j)
+        if right <= x1 or x2 <= left or bottom <= y1 or y2 <= top:
+            continue
+        if any(a.intersects(b) for a in first for b in second):
+            raise CdxmlUnsupportedObjectError(
+                "fragment",
+                str(comp_i),
+                "two fragments interleave in z-order and "
+                "overlap spatially; CDXML cannot represent "
+                "this stacking",
+            )
 
 
 def _check_fragment_interleaving(
     context: SceneRenderContext,
     export_items: list[QGraphicsItem],
-    atom_ids_in_export: set[int],
-    *,
-    documentary_bond_ids: frozenset[int] = frozenset(),
-    documentary_caption_aryl_ids: frozenset[int] = frozenset(),
-) -> None:
+    export_set: set[QGraphicsItem],
+    layout: _CdxmlCaptionExportLayout,
+) -> _FragmentPaintOrder:
     from PyQt6.QtCore import Qt as QtCore_Qt
 
     model = context.model
-    bond_pairs = _bond_pairs_for_export(model, atom_ids_in_export, documentary_bond_ids)
-    components = connected_atom_components(atom_ids_in_export, bond_pairs)
-    atom_to_comp: dict[int, int] = {}
-    for comp_idx, comp in enumerate(components):
-        for aid in comp:
-            atom_to_comp[aid] = comp_idx
+    documentary_bond_ids = layout.contact_by_bond.keys()
+    atom_to_comp = layout.atom_to_comp
 
+    scene_order = context.scene.items(QtCore_Qt.SortOrder.AscendingOrder)
+    scene_pos = {id(item): rank for rank, item in enumerate(scene_order)}
+    item_ranges: dict[tuple[str, int], tuple[int, int]] = {}
     frag_items: dict[int, list[QGraphicsItem]] = {}
-    for item in context.scene.items():
+    # Preserve topmost-first fragment checks and the lowest rank per atom.
+    for item in reversed(scene_order):
         role = item.data(0)
+        if role not in ("atom", "bond"):
+            continue
+        key = item.data(1)
+        if not isinstance(key, int):
+            continue
+        rank = scene_pos[id(item)]
+        # Topmost first, so only the lower end of each range changes.
+        item_key = (role, key)
+        previous = item_ranges.get(item_key)
+        item_ranges[item_key] = (rank, rank if previous is None else previous[1])
         if role == "atom":
-            aid = item.data(1)
-            if isinstance(aid, int) and aid in atom_to_comp:
-                frag_items.setdefault(atom_to_comp[aid], []).append(item)
-        elif role == "bond":
-            bid = item.data(1)
-            if isinstance(bid, int) and bid in documentary_bond_ids:
-                continue
-            if isinstance(bid, int) and 0 <= bid < len(model.bonds):
-                bond = model.bonds[bid]
-                if bond is not None and bond.a in atom_to_comp:
-                    frag_items.setdefault(atom_to_comp[bond.a], []).append(item)
+            if key in atom_to_comp:
+                frag_items.setdefault(atom_to_comp[key], []).append(item)
+        elif key not in documentary_bond_ids and 0 <= key < len(model.bonds):
+            bond = model.bonds[key]
+            if bond is not None and bond.a in atom_to_comp:
+                frag_items.setdefault(atom_to_comp[bond.a], []).append(item)
 
+    anchor_ranks = {
+        index: max(item_ranges.get(("atom", aid), (0, 0))[0] for aid in component)
+        for index, component in enumerate(layout.components)
+    }
+    order = _FragmentPaintOrder(scene_pos, item_ranges, anchor_ranks)
+
+    # Attach every mark before checking any of them against its siblings.
+    attached_marks: list[tuple[QGraphicsItem, int, int, int]] = []
     for item in export_items:
-        if item.data(0) == "mark" and item.isVisible():
-            owner = item.data(1).get("atom_id")
-            if owner in atom_to_comp:
-                frag_items.setdefault(atom_to_comp[owner], []).append(item)
+        if item.data(0) != "mark" or not item.isVisible():
+            continue
+        metadata = item.data(1)
+        owner = metadata.get("atom_id")
+        mark_comp_idx = atom_to_comp.get(owner)
+        if mark_comp_idx is not None:
+            frag_items.setdefault(mark_comp_idx, []).append(item)
+            sign = 1 if metadata["kind"] == "plus" else -1
+            attached_marks.append((item, owner, mark_comp_idx, sign))
 
+    if not frag_items:
+        return order
+
+    # Reuse painted bounds only within this read of the scene.
+    painted_bounds = cache(_painted_bounds)
     charge_ink: dict[QGraphicsItem, QPainterPath] = {}
     # A child objecttag paints with its node in the consumer. Its source rank
     # cannot be retained independently: refuse any overlapping fragment ink,
     # including when the source mark lies outside the fragment's rank range.
-    for item in export_items:
-        if item.data(0) != "mark" or not item.isVisible():
-            continue
-        owner = item.data(1).get("atom_id")
-        mark_comp_idx = atom_to_comp.get(owner)
-        if mark_comp_idx is None:
-            continue
+    for item, owner, mark_comp_idx, sign in attached_marks:
         # Only a matching formal charge has a defined charged atom wrapper.
         # Keep the conservative box guard for independent drawing marks.
         annotation = model.atom_annotation_for(owner)
-        sign = 1 if item.data(1)["kind"] == "plus" else -1
         ink: QRectF | QPainterPath
         if annotation and annotation.get("formal_charge") == sign:
             charge_ink[item] = _mark_ink(item)
@@ -1763,8 +1812,8 @@ def _check_fragment_interleaving(
         for fragment_item in frag_items.get(mark_comp_idx, []):
             if (
                 fragment_item is not item
-                and fragment_item in export_items
-                and ink.intersects(_painted_bounds(fragment_item))
+                and fragment_item in export_set
+                and ink.intersects(painted_bounds(fragment_item))
             ):
                 raise CdxmlUnsupportedObjectError(
                     "mark",
@@ -1772,37 +1821,27 @@ def _check_fragment_interleaving(
                     "mark ink interleaves with fragment paint; child objecttag has no independently proved paint order",
                 )
 
-    if not frag_items:
-        return
-
-    scene_order = list(context.scene.items(QtCore_Qt.SortOrder.AscendingOrder))
-    scene_pos = {id(it): i for i, it in enumerate(scene_order)}
-
     frag_ranges: list[tuple[int, int, int]] = []
     for comp_idx, items_list in frag_items.items():
         ranks = [scene_pos.get(id(it), 0) for it in items_list]
         if ranks:
             frag_ranges.append((min(ranks), max(ranks), comp_idx))
 
-    atom_ranks = _atom_scene_rank_map(context, scene_pos)
-    frag_anchor_ranks = {
-        index: max(atom_ranks.get(aid, 0) for aid in component)
-        for index, component in enumerate(components)
-    }
-    export_set = set(export_items)
     _check_item_fragment_interleave(
         export_items,
         frag_ranges,
         frag_items,
         scene_pos,
         export_set,
-        _ts_bracket_reach(context, export_items),
-        frag_anchor_ranks,
+        context,
+        anchor_ranks,
         charge_ink,
+        painted_bounds,
         documentary_bond_ids=documentary_bond_ids,
-        documentary_caption_aryl_ids=documentary_caption_aryl_ids,
+        documentary_caption_aryl_ids=layout.caption_aryl_ids,
     )
-    _check_fragment_pair_interleave(frag_ranges, frag_items)
+    _check_fragment_pair_interleave(frag_ranges, frag_items, painted_bounds)
+    return order
 
 
 def _chemvas_objecttag_name(suffix: str) -> str:
@@ -1849,116 +1888,66 @@ def _aryl_label_atom_ids(label_bindings: LabelBindings | None) -> set[int]:
     }
 
 
-def _documentary_caption_atom_ids(
-    label_bindings: LabelBindings | None,
-    atom_ids_in_export: set[int],
-) -> frozenset[int]:
-    if not label_bindings:
-        return frozenset()
-    return frozenset(
-        atom_id
-        for atom_id in _aryl_label_atom_ids(label_bindings)
-        if atom_id in atom_ids_in_export
-    )
-
-
-def _check_documentary_aryl_caption_chemical_degree(
-    model: MoleculeModel,
-    caption_aryl_ids: frozenset[int],
-    documentary_bond_ids: frozenset[int],
-) -> None:
-    for aryl_id in caption_aryl_ids:
-        for bond_id, bond in enumerate(model.bonds):
-            if bond is None:
-                continue
-            if bond_id in documentary_bond_ids:
-                continue
-            if aryl_id not in (bond.a, bond.b):
-                continue
-            raise CdxmlUnsupportedObjectError(
-                "atom",
-                str(aryl_id),
-                "aryl_label export refuses any non-documentary bond on Ar; "
-                "page captions cannot retain native <b> encoding or omit "
-                "bonds that still exist in the document",
-            )
-
-
 @dataclass(frozen=True)
 class _CdxmlCaptionExportLayout:
     caption_aryl_ids: frozenset[int]
     chemical_atom_ids: set[int]
-    documentary_bond_ids: frozenset[int]
-    authorized_contacts: tuple[CdxmlDocumentaryContact, ...]
+    contact_by_bond: Mapping[int, CdxmlDocumentaryContact]
     components: tuple[tuple[int, ...], ...]
+    atom_to_comp: Mapping[int, int]
 
 
 def _cdxml_caption_export_layout(
-    model: MoleculeModel,
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
 ) -> _CdxmlCaptionExportLayout:
-    documentary_bond_ids, authorized_contacts = _validated_documentary_plan(
-        model,
+    aryl_ids = _aryl_label_atom_ids(label_bindings)
+    contact_by_bond = _validated_documentary_plan(
+        aryl_ids,
+        graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
     )
-    caption_aryl_ids = _documentary_caption_atom_ids(
-        label_bindings,
-        atom_ids_in_export,
+    caption_aryl_ids = frozenset(
+        atom_id for atom_id in aryl_ids if atom_id in atom_ids_in_export
     )
-    _check_documentary_aryl_caption_chemical_degree(
-        model,
-        caption_aryl_ids,
-        documentary_bond_ids,
-    )
-    chemical_atom_ids = atom_ids_in_export - set(caption_aryl_ids)
+    chemical_atom_ids = atom_ids_in_export - caption_aryl_ids
     bond_pairs = _bond_pairs_for_export(
-        model,
+        graph.model,
         chemical_atom_ids,
-        documentary_bond_ids,
+        contact_by_bond.keys(),
+        caption_aryl_ids,
     )
     components = connected_atom_components(chemical_atom_ids, bond_pairs)
     return _CdxmlCaptionExportLayout(
         caption_aryl_ids=caption_aryl_ids,
         chemical_atom_ids=chemical_atom_ids,
-        documentary_bond_ids=documentary_bond_ids,
-        authorized_contacts=authorized_contacts,
+        contact_by_bond=contact_by_bond,
         components=components,
+        atom_to_comp={
+            aid: index
+            for index, component in enumerate(components)
+            for aid in component
+        },
     )
 
 
 def _collect_aryl_label_caption_z_elements(
-    context: SceneRenderContext,
+    export: _FragmentExport,
     caption_aryl_ids: frozenset[int],
     label_plans: Mapping[int, _LabelPlan],
     scene_rank: dict[int, int],
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
 ) -> list[tuple[int, ET.Element]]:
     z_elements: list[tuple[int, ET.Element]] = []
     for atom_id in sorted(caption_aryl_ids):
         note = label_plans[atom_id].documentary_aryl_note
         if note is None:
             continue
-        caption_el = _emit_documentary_aryl_caption(
-            context,
-            atom_id,
-            note,
-            ids,
-            fonts,
-            colors,
-            scale,
-            ox,
-            oy,
-        )
-        atom_item = context.state.atom_graphics_state.atom_items.get(atom_id)
+        caption_el = _emit_documentary_aryl_caption(export, atom_id, note)
+        atom_item = export.context.state.atom_graphics_state.atom_items.get(atom_id)
         caption_rank = scene_rank.get(id(atom_item), 0) if atom_item is not None else 0
         z_elements.append((caption_rank, caption_el))
     return z_elements
@@ -1967,9 +1956,8 @@ def _collect_aryl_label_caption_z_elements(
 def _collect_documentary_contact_z_elements(
     context: SceneRenderContext,
     model: MoleculeModel,
-    documentary_bond_ids: frozenset[int],
     contact_by_bond: Mapping[int, CdxmlDocumentaryContact],
-    scene_rank: dict[int, int],
+    order: _FragmentPaintOrder,
     ids: _IdAllocator,
     colors: _ColorTable,
     scale: float,
@@ -1979,7 +1967,7 @@ def _collect_documentary_contact_z_elements(
     bond_color_hex: str,
 ) -> list[tuple[int, ET.Element]]:
     z_elements: list[tuple[int, ET.Element]] = []
-    for bond_id in sorted(documentary_bond_ids):
+    for bond_id in sorted(contact_by_bond):
         bond = model.bonds[bond_id]
         assert bond is not None
         contact = contact_by_bond[bond_id]
@@ -1995,7 +1983,7 @@ def _collect_documentary_contact_z_elements(
             line_width_scaled,
             bond_color_hex,
         )
-        z_elements.append((_bond_scene_rank(context, bond_id, scene_rank), graphic))
+        z_elements.append((_bond_scene_rank(context, bond_id, order), graphic))
     return z_elements
 
 
@@ -2013,28 +2001,28 @@ def _documentary_aryl_caption_metadata(atom_id: int) -> str:
 
 
 def _validated_documentary_plan(
-    model: MoleculeModel,
+    aryl_ids: set[int],
+    graph: _LabelGraph,
     atom_ids_in_export: set[int],
     label_bindings: LabelBindings | None,
     documentary_contacts: DocumentaryContacts | None,
-) -> tuple[frozenset[int], tuple[CdxmlDocumentaryContact, ...]]:
+) -> Mapping[int, CdxmlDocumentaryContact]:
     if not documentary_contacts:
-        return frozenset(), ()
+        return MappingProxyType({})
     if type(documentary_contacts) not in (tuple, list):
         raise CdxmlUnsupportedObjectError(
             "documentary_contacts",
             "sidecar",
             "documentary_contacts must be a sequence of contact records",
         )
-    aryl_ids = _aryl_label_atom_ids(label_bindings)
     if not aryl_ids:
         raise CdxmlUnsupportedObjectError(
             "documentary_contacts",
             "sidecar",
             "documentary_contacts require at least one aryl_label binding on Ar",
         )
-    permitted: set[int] = set()
-    authorized: list[CdxmlDocumentaryContact] = []
+    authorized: dict[int, CdxmlDocumentaryContact] = {}
+    model = graph.model
     for index, contact in enumerate(documentary_contacts):
         where = f"documentary_contacts[{index}]"
         try:
@@ -2084,23 +2072,15 @@ def _validated_documentary_plan(
                 "export scope",
             )
         _bond_axis(model, bond, contact.bond_id)
-        if contact.a in aryl_ids and contact.b in aryl_ids:
+        a_is_aryl = contact.a in aryl_ids
+        if a_is_aryl == (contact.b in aryl_ids):
             raise CdxmlUnsupportedObjectError(
                 "documentary_contacts",
                 str(contact.bond_id),
                 "documentary contact must name exactly one aryl_label Ar endpoint",
             )
-        if contact.a in aryl_ids:
-            partner_id = contact.b
-        elif contact.b in aryl_ids:
-            partner_id = contact.a
-        else:
-            raise CdxmlUnsupportedObjectError(
-                "documentary_contacts",
-                str(contact.bond_id),
-                "documentary contact must name exactly one aryl_label Ar endpoint",
-            )
-        partner_plan = _resolve_label_plan(model, partner_id, label_bindings)
+        partner_id = contact.b if a_is_aryl else contact.a
+        partner_plan = _resolve_label_plan(graph, partner_id, label_bindings)
         if partner_plan.atomic_number is None:
             raise CdxmlUnsupportedObjectError(
                 "documentary_contacts",
@@ -2108,54 +2088,64 @@ def _validated_documentary_plan(
                 "the non-aryl documentary contact endpoint must export as a "
                 "supported elemental identity",
             )
-        permitted.add(contact.bond_id)
-        authorized.append(contact)
+        authorized[contact.bond_id] = contact
 
-    if len({contact.bond_id for contact in authorized}) != len(authorized):
+    if len(authorized) != len(documentary_contacts):
         raise CdxmlUnsupportedObjectError(
             "documentary_contacts",
             "sidecar",
             "documentary_contacts repeats a bond_id",
         )
 
-    return frozenset(permitted), tuple(authorized)
+    return MappingProxyType(authorized)
 
 
 def _bond_pairs_for_export(
     model: MoleculeModel,
     atom_ids_in_export: set[int],
-    documentary_bond_ids: frozenset[int],
-) -> list[tuple[int, int]]:
-    bond_pairs: list[tuple[int, int]] = []
+    documentary_bond_ids: AbstractSet[int],
+    caption_aryl_ids: frozenset[int],
+) -> Iterator[tuple[int, int]]:
+    bonded_captions: set[int] = set()
     for bond_id, bond in enumerate(model.bonds):
-        if bond is None:
-            continue
-        if bond_id in documentary_bond_ids:
+        if bond is None or bond_id in documentary_bond_ids:
             continue
         if bond.a in atom_ids_in_export and bond.b in atom_ids_in_export:
-            bond_pairs.append((bond.a, bond.b))
-    return bond_pairs
+            yield bond.a, bond.b
+        elif caption_aryl_ids:
+            # Even bonds crossing the export boundary invalidate a caption.
+            if bond.a in caption_aryl_ids:
+                bonded_captions.add(bond.a)
+            if bond.b in caption_aryl_ids:
+                bonded_captions.add(bond.b)
+
+    # Keep the original caption order when several attachments are invalid.
+    for aryl_id in caption_aryl_ids:
+        if aryl_id in bonded_captions:
+            raise CdxmlUnsupportedObjectError(
+                "atom",
+                str(aryl_id),
+                "aryl_label export refuses any non-documentary bond on Ar; "
+                "page captions cannot retain native <b> encoding or omit "
+                "bonds that still exist in the document",
+            )
 
 
 def _bond_scene_rank(
     context: SceneRenderContext,
     bond_id: int,
-    scene_rank: dict[int, int],
+    order: _FragmentPaintOrder,
 ) -> int:
-    ranks = [
-        scene_rank.get(id(item), 0)
-        for item in context.state.bond_graphics_state.bond_items.get(bond_id) or []
-    ]
-    if ranks:
-        return max(ranks)
+    items = context.state.bond_graphics_state.bond_items.get(bond_id)
+    if items:
+        return max(order.scene_rank.get(id(item), 0) for item in items)
     bond = context.model.bonds[bond_id]
     assert bond is not None
-    atom_ranks = []
-    for atom_id in (bond.a, bond.b):
-        for item in context.scene.items():
-            if item.data(0) == "atom" and item.data(1) == atom_id:
-                atom_ranks.append(scene_rank.get(id(item), 0))
-    return max(atom_ranks) if atom_ranks else 0
+    # Without bond graphics, use the topmost item of either endpoint.
+    return max(
+        order.item_ranges.get(("atom", atom_id), (0, 0))[1]
+        for atom_id in (bond.a, bond.b)
+    )
 
 
 def _emit_documentary_contact_line(
@@ -2233,17 +2223,16 @@ def preflight_cdxml(
 
     bond_color = context.renderer.bond_pen().color().name()
 
-    _check_atoms(context, model, atom_ids_in_export, label_bindings)
+    graph = _LabelGraph(model)
+    _check_atoms(context, graph, atom_ids_in_export, label_bindings)
     export_layout = _cdxml_caption_export_layout(
-        model,
+        graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
     )
-    documentary_bond_ids = export_layout.documentary_bond_ids
+    documentary_bond_ids = export_layout.contact_by_bond.keys()
     _validated_attached_marks(context, export_items, export_layout.chemical_atom_ids)
-    chemical_atom_ids = export_layout.chemical_atom_ids
-    caption_aryl_ids = export_layout.caption_aryl_ids
 
     for bond_id, bond in enumerate(model.bonds):
         if bond is None:
@@ -2297,13 +2286,7 @@ def preflight_cdxml(
 
     _preflight_roles(export_items, arrow_labels)
 
-    _check_fragment_interleaving(
-        context,
-        export_items,
-        chemical_atom_ids,
-        documentary_bond_ids=documentary_bond_ids,
-        documentary_caption_aryl_ids=caption_aryl_ids,
-    )
+    _check_fragment_interleaving(context, export_items, export_set, export_layout)
 
     if groups:
         for group_id, group in groups.items():
@@ -2337,29 +2320,17 @@ _Z_TAGS = frozenset({"n", "b", "t", "graphic", "arrow"})
 _Z_MAX = 32767  # INT16
 
 
-def _fragment_item_ranks(
-    context: SceneRenderContext, scene_rank: dict[int, int]
-) -> dict[tuple[str, int], list[int]]:
-    ranks: dict[tuple[str, int], list[int]] = {}
-    for item in context.scene.items():
-        role = item.data(0)
-        key = item.data(1)
-        if role in ("atom", "bond") and isinstance(key, int):
-            ranks.setdefault((role, key), []).append(scene_rank.get(id(item), 0))
-    return ranks
-
-
 def _paint_range(
-    item_ranks: dict[tuple[str, int], list[int]], role: str, object_id: int
+    item_ranges: dict[tuple[str, int], tuple[int, int]], role: str, object_id: int
 ) -> tuple[int, int]:
-    ranks = item_ranks.get((role, object_id))
-    if not ranks:
+    bounds = item_ranges.get((role, object_id))
+    if bounds is None:
         raise CdxmlUnsupportedObjectError(
             role,
             str(object_id),
             "no scene item paints this object, so its z-order cannot be fixed",
         )
-    return min(ranks), max(ranks)
+    return bounds
 
 
 def _fragment_z_leaves(
@@ -2410,53 +2381,78 @@ def _assign_z(
 # ── Fragment serialization ───────────────────────────────────────────
 
 
+@dataclass(frozen=True)
+class _FragmentExport:
+    context: SceneRenderContext
+    ids: _IdAllocator
+    colors: _ColorTable
+    fonts: _FontTable
+    scale: float
+    ox: float
+    oy: float
+
+    @cached_property
+    def label_font(self) -> tuple[str, float, int]:
+        """Register the atom font at its first use to preserve font table order."""
+        from PyQt6.QtGui import QFontInfo
+
+        font = self.context.renderer.atom_font()
+        pixel_size = _font_pixel_size(font)
+        font_id = self.fonts.id_for(QFontInfo(font).family())
+        return str(font_id), pixel_size, _FACE_BOLD if font.bold() else 0
+
+    def point(self, x: float, y: float) -> tuple[float, float]:
+        return _scale_coord(x, self.ox, self.scale), _scale_coord(
+            y, self.oy, self.scale
+        )
+
+
 def _serialize_fragments(
-    components: Sequence[Sequence[int]],
-    model: MoleculeModel,
-    ids: _IdAllocator,
-    colors: _ColorTable,
-    fonts: _FontTable,
-    s: float,
-    ox: float,
-    oy: float,
-    context: SceneRenderContext,
-    scene_rank: dict[int, int],
+    layout: _CdxmlCaptionExportLayout,
+    export: _FragmentExport,
+    order: _FragmentPaintOrder,
     label_plans: Mapping[int, _LabelPlan],
     paint_ranges: dict[int, tuple[int, int]] | None = None,
-    documentary_bond_ids: frozenset[int] = frozenset(),
-    documentary_caption_aryl_ids: frozenset[int] = frozenset(),
     attached_marks: Mapping[int, list[QGraphicsTextItem]] | None = None,
 ) -> list[tuple[int, ET.Element]]:
+    context = export.context
+    model = context.model
+    ids, colors, fonts = export.ids, export.colors, export.fonts
+    s, ox, oy = export.scale, export.ox, export.oy
     atom_cdxml_ids: dict[int, int] = {}
-    item_ranks = _fragment_item_ranks(context, scene_rank)
+    item_ranges = order.item_ranges
     if paint_ranges is None:
         paint_ranges = {}
 
-    atom_rank_map = _atom_scene_rank_map(context, scene_rank)
-
     result: list[tuple[int, ET.Element]] = []
 
-    for component in components:
+    # Preserve model order within each fragment, including parallel bonds.
+    component_bonds: dict[int, list[tuple[int, Bond]]] = {}
+    for bond_id, bond in enumerate(model.bonds):
+        if bond is None or bond_id in layout.contact_by_bond:
+            continue
+        index = layout.atom_to_comp.get(bond.a)
+        if index is not None and layout.atom_to_comp.get(bond.b) == index:
+            component_bonds.setdefault(index, []).append((bond_id, bond))
+
+    for index, component in enumerate(layout.components):
         frag_cdxml_id = ids.next()
         frag = ET.Element("fragment")
         frag.set("id", str(frag_cdxml_id))
 
-        frag_rank = max(atom_rank_map.get(aid, 0) for aid in component)
+        frag_rank = order.anchor_ranks[index]
 
-        for atom_id in sorted(component):
-            if atom_id in documentary_caption_aryl_ids:
-                continue
+        for atom_id in component:
             atom = model.atoms[atom_id]
             node_id = ids.next()
             atom_cdxml_ids[atom_id] = node_id
 
-            ax = _scale_coord(atom.x, ox, s)
-            ay = _scale_coord(atom.y, oy, s)
+            ax, ay = export.point(atom.x, atom.y)
 
             n = ET.SubElement(frag, "n")
             n.set("id", str(node_id))
             n.set("p", _pt_attr(ax, ay))
-            paint_ranges[id(n)] = _paint_range(item_ranks, "atom", atom_id)
+            paint_ranges[id(n)] = _paint_range(item_ranges, "atom", atom_id)
 
             label_plan = label_plans[atom_id]
             z = label_plan.atomic_number
@@ -2486,22 +2482,16 @@ def _serialize_fragments(
                     n,
                     _nickname_fragment_definition(label_plan.fragment),
                     (ax, ay),
-                    (_scale_coord(neighbor.x, ox, s), _scale_coord(neighbor.y, oy, s)),
+                    export.point(neighbor.x, neighbor.y),
                     ids,
                 )
 
             show_label = z is None or atom.element != "C" or atom.explicit_label
             if show_label:
-                _add_atom_label(
-                    n,
-                    ids,
-                    fonts,
-                    colors,
-                    s,
-                    ox,
-                    oy,
-                    context,
+                label_element = _build_atom_label_element(
+                    export,
                     atom_id,
+                    node_label=True,
                     isotope=label_plan.isotope,
                     # Native save/reopen proves these exact labels retain their
                     # typed graph. Identifier H labels and bound Ar fragments
@@ -2518,14 +2508,12 @@ def _serialize_fragments(
                         )
                     ),
                 )
+                n.append(label_element)
                 if label_plan.generic_nickname is not None:
                     neighbor_point = None
                     if label_plan.neighbor_id is not None:
                         neighbor = model.atoms[label_plan.neighbor_id]
-                        neighbor_point = (
-                            _scale_coord(neighbor.x, ox, s),
-                            _scale_coord(neighbor.y, oy, s),
-                        )
+                        neighbor_point = export.point(neighbor.x, neighbor.y)
                     _add_generic_aryl_fragment(n, neighbor_point, ids)
 
             for mark_item in (attached_marks or {}).get(atom_id, []):
@@ -2545,18 +2533,11 @@ def _serialize_fragments(
                     )
                     tag.append(text)
 
-        component_ids = set(component)
-        for bond_id, bond in enumerate(model.bonds):
-            if bond is None:
-                continue
-            if bond_id in documentary_bond_ids:
-                continue
-            if bond.a not in component_ids or bond.b not in component_ids:
-                continue
-            display, position = _resolved_bond_encoding(context, bond, bond_id)
+        for bond_id, bond in component_bonds.get(index, []):
+            display, position, spacing = _resolved_bond_encoding(context, bond, bond_id)
             b_el = ET.SubElement(frag, "b")
             b_el.set("id", str(ids.next()))
-            paint_ranges[id(b_el)] = _paint_range(item_ranks, "bond", bond_id)
+            paint_ranges[id(b_el)] = _paint_range(item_ranges, "bond", bond_id)
             b_el.set("B", str(atom_cdxml_ids[bond.a]))
             b_el.set("E", str(atom_cdxml_ids[bond.b]))
 
@@ -2583,17 +2564,15 @@ def _serialize_fragments(
                 # Native saved-SVG controls use the actual B-E length for this
                 # bond-local percentage, even with a different root BondLength.
                 # Bind it to the same two scene centerlines used on screen.
-                items = context.state.bond_graphics_state.bond_items[bond_id]
-                axis = _bond_axis(model, bond, bond_id)
-                offsets = []
-                for item in items:
-                    x1, y1, x2, y2 = _scene_line(item)
-                    offsets.append(_axis_coords(axis, (x1 + x2) / 2, (y1 + y2) / 2)[1])
+                if spacing is None:
+                    items = context.state.bond_graphics_state.bond_items[bond_id]
+                    offsets = _double_offsets(items, _bond_axis(model, bond, bond_id))
+                    spacing = abs(offsets[1] - offsets[0])
                 a, b = model.atoms[bond.a], model.atoms[bond.b]
                 distance = math.hypot(b.x - a.x, b.y - a.y)
                 b_el.set(
                     "BondSpacing",
-                    f"{abs(offsets[1] - offsets[0]) / distance * 100:.12g}",
+                    f"{spacing / distance * 100:.12g}",
                 )
 
             if bond.color != "#000000":
@@ -2625,8 +2604,6 @@ def serialize_cdxml(
     """
     _check_background(background)
 
-    from PyQt6.QtCore import Qt as QtCore_Qt
-
     s = _uniform_scale(plan)
     ox, oy = plan.source_x, plan.source_y
 
@@ -2638,35 +2615,24 @@ def serialize_cdxml(
     export_items = export_item_closure(list(items))
     export_set = set(export_items)
 
-    scene_rank: dict[int, int] = {}
-    for rank, scene_item in enumerate(
-        context.scene.items(QtCore_Qt.SortOrder.AscendingOrder)
-    ):
-        scene_rank[id(scene_item)] = rank
-
     atom_ids_in_export = visible_atom_ids(export_items)
-    label_plans = dict(_export_label_plans(context, atom_ids_in_export, label_bindings))
+    graph = _LabelGraph(model)
+    label_plans = dict(
+        _export_label_plans(context, graph, atom_ids_in_export, label_bindings)
+    )
     export_layout = _cdxml_caption_export_layout(
-        model,
+        graph,
         atom_ids_in_export,
         label_bindings,
         documentary_contacts,
     )
-    documentary_bond_ids = export_layout.documentary_bond_ids
     attached_marks = _validated_attached_marks(
         context, export_items, export_layout.chemical_atom_ids
     )
-    components = export_layout.components
-    _check_fragment_interleaving(
-        context,
-        export_items,
-        export_layout.chemical_atom_ids,
-        documentary_bond_ids=documentary_bond_ids,
-        documentary_caption_aryl_ids=export_layout.caption_aryl_ids,
+    order = _check_fragment_interleaving(
+        context, export_items, export_set, export_layout
     )
-    contact_by_bond = {
-        contact.bond_id: contact for contact in export_layout.authorized_contacts
-    }
+    scene_rank = order.scene_rank
 
     renderer = context.renderer
     style = renderer.style
@@ -2707,21 +2673,13 @@ def serialize_cdxml(
     )
     paint_ranges: dict[int, tuple[int, int]] = {}
 
+    fragment_export = _FragmentExport(context, ids, colors, fonts, s, ox, oy)
     for frag_rank, frag_el in _serialize_fragments(
-        components,
-        model,
-        ids,
-        colors,
-        fonts,
-        s,
-        ox,
-        oy,
-        context,
-        scene_rank,
+        export_layout,
+        fragment_export,
+        order,
         label_plans,
         paint_ranges,
-        documentary_bond_ids,
-        documentary_caption_aryl_ids=export_layout.caption_aryl_ids,
         attached_marks=attached_marks,
     ):
         z_elements.append((frag_rank, frag_el))
@@ -2729,16 +2687,10 @@ def serialize_cdxml(
     if label_bindings:
         z_elements.extend(
             _collect_aryl_label_caption_z_elements(
-                context,
+                fragment_export,
                 export_layout.caption_aryl_ids,
                 label_plans,
                 scene_rank,
-                ids,
-                fonts,
-                colors,
-                s,
-                ox,
-                oy,
             )
         )
 
@@ -2747,9 +2699,8 @@ def serialize_cdxml(
         _collect_documentary_contact_z_elements(
             context,
             model,
-            documentary_bond_ids,
-            contact_by_bond,
-            scene_rank,
+            export_layout.contact_by_bond,
+            order,
             ids,
             colors,
             s,
@@ -2811,7 +2762,8 @@ def serialize_cdxml(
     z_elements.extend(note_elements)
 
     z_elements.sort(key=lambda x: x[0])
-    _assign_z([el for _, el in z_elements], paint_ranges)
+    page_objects = [el for _, el in z_elements]
+    _assign_z(page_objects, paint_ranges)
 
     color_el = colors.to_element()
     font_el = fonts.to_element()
@@ -2830,15 +2782,14 @@ def serialize_cdxml(
     if background == "white":
         page.set("bgcolor", "2")
 
-    if not z_elements:
+    if not page_objects:
         raise CdxmlUnsupportedObjectError(
             "page",
             "1",
             "export would produce an empty page with no content",
         )
 
-    for _, el in z_elements:
-        page.append(el)
+    page.extend(page_objects)
 
     _indent_preserving_text(root)
     if layout_reference is not None:
@@ -2849,9 +2800,7 @@ def serialize_cdxml(
             page_height=plan.out_h_pt,
             producer_xml=ET.tostring(root, encoding="utf-8", xml_declaration=True),
         )
-    _indent_preserving_text(root)
-    xml_bytes = ET.tostring(root, encoding="utf-8", xml_declaration=True)
-    return xml_bytes
+    return ET.tostring(root, encoding="utf-8", xml_declaration=True)
 
 
 def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> None:
@@ -2861,14 +2810,31 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
     A defined fragment keeps that label while explicitly mapping every outer
     bond to its own internal connection point on the charged atom.
     """
-    nodes = {node.attrib["id"]: node for node in fragment.findall("n")}
-    for identity, node in nodes.items():
-        label = node.find("t")
+    charged = []
+    incident: dict[str, list[ET.Element]] = {}
+    for node in fragment.iterfind("n"):
         charge = int(node.get("Charge", "0"))
-        if not charge or label is None:
+        if not charge:
             continue
+        label = node.find("t")
+        if label is not None:
+            charged.append((node, label, charge))
+            incident[node.attrib["id"]] = []
+    if not charged:
+        return
+
+    nodes = {node.attrib["id"]: node for node in fragment.iterfind("n")}
+    # Preserve outer bond order for both ends of a charged pair.
+    for bond in fragment.iterfind("b"):
+        begin, end = bond.attrib["B"], bond.attrib["E"]
+        if begin in incident:
+            incident[begin].append(bond)
+        if end != begin and end in incident:
+            incident[end].append(bond)
+
+    for node, label, charge in charged:
+        identity = node.attrib["id"]
         atomic_number = node.get("Element", "6")
-        symbol = next(k for k, v in ATOMIC_NUMBERS.items() if str(v) == atomic_number)
         del node.attrib["Charge"]
         node.attrib.pop("Element", None)
         node.set("NodeType", "Fragment")
@@ -2892,19 +2858,18 @@ def _add_charged_atom_definitions(fragment: ET.Element, ids: _IdAllocator) -> No
             _, symbol_run = text.findall("s")
         else:
             (symbol_run,) = text.findall("s")
+            symbol = element_symbol(int(atomic_number))
+            assert symbol is not None  # Generated from the validated label plan.
             symbol_run.text = symbol
-        sign = deepcopy(symbol_run)
-        sign.set("face", str(int(sign.get("face", "0")) | _FACE_SUPERSCRIPT))
+        face = int(symbol_run.get("face", "0")) | _FACE_SUPERSCRIPT
+        sign = ET.SubElement(text, "s", symbol_run.attrib, face=str(face))
         sign.text = (str(abs(charge)) if abs(charge) != 1 else "") + (
             "+" if charge > 0 else "-"
         )
-        text.append(sign)
         atom.append(text)
         bonds, points = [], []
-        for bond in fragment.findall("b"):
+        for bond in incident[identity]:
             begin, end = bond.attrib["B"], bond.attrib["E"]
-            if identity not in {begin, end}:
-                continue
             neighbor = nodes[end if begin == identity else begin]
             bonds.append(bond.attrib["id"])
             connection = ET.SubElement(
@@ -3031,42 +2996,30 @@ def _add_nickname_fragment(
 
 
 def _build_atom_label_element(
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
-    context: SceneRenderContext,
+    export: _FragmentExport,
     atom_id: int,
     *,
     interpret_chemically: bool = False,
     node_label: bool = False,
-    isotope_label: bool = False,
+    isotope: tuple[str, int] | None = None,
 ) -> ET.Element:
-    from PyQt6.QtGui import QFontInfo
-
-    renderer = context.renderer
-    atom_font = renderer.atom_font()
+    context = export.context
+    item = context.state.atom_graphics_state.atom_items.get(atom_id)
     alignment = "Left"
     if node_label:
         from chemvas.ui.canvas.graphics_items import AtomLabelItem
 
-        item = context.state.atom_graphics_state.atom_items.get(atom_id)
         if isinstance(item, AtomLabelItem) and item.anchor_at_end:
             alignment = "Right"
 
-    item_scale, scene_baseline_y, scene_label_x = _find_atom_item_info(
-        context,
+    item_scale, scene_baseline_y, scene_label_x = _atom_item_info(
+        item,
         atom_id,
         trailing=alignment == "Right",
-        isotope_label=isotope_label,
+        isotope_label=isotope is not None,
     )
-    pixel_size = _font_pixel_size(atom_font)
-    label_size = pixel_size * item_scale * scale
-
-    family = QFontInfo(atom_font).family()
-    font_id = fonts.id_for(family)
+    font_id, pixel_size, face = export.label_font
+    label_size = pixel_size * item_scale * export.scale
 
     color_ref = "3"
     atom_obj = context.model.atoms.get(atom_id)
@@ -3075,9 +3028,7 @@ def _build_atom_label_element(
             "atom", str(atom_id), "atom not found in model"
         )
     if atom_obj.color != "#000000":
-        color_ref = str(colors.reference(atom_obj.color))
-
-    face = _FACE_BOLD if atom_font.bold() else 0
+        color_ref = str(export.colors.reference(atom_obj.color))
 
     if scene_label_x is None or scene_baseline_y is None:
         raise CdxmlUnsupportedObjectError(
@@ -3086,11 +3037,10 @@ def _build_atom_label_element(
             "atom label baseline could not be determined from scene item; "
             "the label owner or layout record is missing",
         )
-    ax = _scale_coord(scene_label_x, ox, scale)
-    ay = _scale_coord(scene_baseline_y, oy, scale)
+    ax, ay = export.point(scene_label_x, scene_baseline_y)
 
     t = ET.Element("t")
-    t.set("id", str(ids.next()))
+    t.set("id", str(export.ids.next()))
     t.set("p", _pt_attr(ax, ay))
     if node_label:
         set_label_alignment(t, alignment, native=False)
@@ -3099,39 +3049,25 @@ def _build_atom_label_element(
     t.set("InterpretChemically", "yes" if interpret_chemically else "no")
     t.set("CaptionLineHeight", "1")
 
-    s_el = ET.SubElement(t, "s")
-    s_el.set("font", str(font_id))
-    s_el.set("size", _font_size_attr(label_size))
-    s_el.set("color", color_ref)
+    style = {"font": font_id, "size": _font_size_attr(label_size), "color": color_ref}
     if face:
-        s_el.set("face", str(face))
-    s_el.text = _validate_xml_text(
-        atom_obj.element,
-        "atom",
-        str(atom_id),
-    )
+        style["face"] = str(face)
+    text = _validate_xml_text(atom_obj.element, "atom", str(atom_id))
+    if isotope is not None:
+        text, mass = isotope
+        mass_run = ET.SubElement(t, "s", style, face=str(face | _FACE_SUPERSCRIPT))
+        mass_run.text = str(mass)
+    ET.SubElement(t, "s", style).text = text
     return t
 
 
 def _emit_documentary_aryl_caption(
-    context: SceneRenderContext,
+    export: _FragmentExport,
     atom_id: int,
     author_note: str,
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
 ) -> ET.Element:
     t = _build_atom_label_element(
-        ids,
-        fonts,
-        colors,
-        scale,
-        ox,
-        oy,
-        context,
+        export,
         atom_id,
         interpret_chemically=False,
         node_label=False,
@@ -3145,46 +3081,8 @@ def _emit_documentary_aryl_caption(
     return t
 
 
-def _add_atom_label(
-    n: ET.Element,
-    ids: _IdAllocator,
-    fonts: _FontTable,
-    colors: _ColorTable,
-    scale: float,
-    ox: float,
-    oy: float,
-    context: SceneRenderContext,
-    atom_id: int,
-    *,
-    isotope: tuple[str, int] | None = None,
-    interpret_chemically: bool = False,
-) -> None:
-    t = _build_atom_label_element(
-        ids,
-        fonts,
-        colors,
-        scale,
-        ox,
-        oy,
-        context,
-        atom_id,
-        interpret_chemically=interpret_chemically,
-        node_label=True,
-        isotope_label=isotope is not None,
-    )
-    if isotope is not None:
-        symbol, mass = isotope
-        (symbol_run,) = t.findall("s")
-        symbol_run.text = symbol
-        mass_run = deepcopy(symbol_run)
-        mass_run.set("face", str(int(mass_run.get("face", "0")) | _FACE_SUPERSCRIPT))
-        mass_run.text = str(mass)
-        t.insert(0, mass_run)
-    n.append(t)
-
-
-def _find_atom_item_info(
-    context: SceneRenderContext,
+def _atom_item_info(
+    item: QGraphicsItem | None,
     atom_id: int,
     *,
     trailing: bool = False,
@@ -3196,7 +3094,6 @@ def _find_atom_item_info(
 
     from chemvas.ui.canvas.graphics_items import AtomLabelItem
 
-    item = context.state.atom_graphics_state.atom_items.get(atom_id)
     if item is None:
         return 1.0, None, None
     if not item.isVisible():
@@ -3234,11 +3131,10 @@ def _find_atom_item_info(
     if layout is None or layout.lineCount() == 0:
         return x_s, None, None
     line = layout.lineAt(0)
-    local_x = layout.position().x() + line.x()
-    local_baseline_y = layout.position().y() + line.y() + line.ascent()
-    scene_label_x = (
-        transform.m11() * local_x + transform.m21() * local_baseline_y + transform.dx()
-    )
+    position = layout.position()
+    local_x = position.x() + line.x()
+    local_baseline_y = position.y() + line.y() + line.ascent()
+    scene_label_x = x_s * local_x + transform.m21() * local_baseline_y + transform.dx()
     scene_baseline_y = (
         transform.m12() * local_x + transform.m22() * local_baseline_y + transform.dy()
     )

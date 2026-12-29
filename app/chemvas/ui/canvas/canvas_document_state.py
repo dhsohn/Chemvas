@@ -5,7 +5,6 @@ from typing import TYPE_CHECKING
 from PyQt6.QtCore import Qt
 
 from chemvas.domain.document import (
-    VALID_MARK_KINDS,
     arrow_to_state,
     calculation_plan_save_warning,
     is_hex_color,
@@ -17,9 +16,9 @@ from chemvas.domain.document import (
     ts_bracket_to_state,
 )
 from chemvas.domain.document.images import image_to_state
-from chemvas.domain.document.marks import mark_to_state
+from chemvas.domain.document.marks import mark_to_document_state
 from chemvas.domain.document.notes import note_to_document_state
-from chemvas.domain.document.orbitals import orbital_to_state
+from chemvas.domain.document.orbitals import orbital_to_document_state
 from chemvas.domain.document.perspective import saved_perspective
 from chemvas.domain.document.ring_fills import ring_fill_to_state
 from chemvas.features.groups import restored_groups, snapshot_groups
@@ -29,14 +28,12 @@ from chemvas.ui.annotations.state import (
 from chemvas.ui.canvas.canvas_calculation_plan_state import calculation_plan_for
 from chemvas.ui.canvas.canvas_group_state import (
     clear_groups_for,
-    register_group_for,
+    restore_group_for,
 )
-from chemvas.ui.canvas.sheet_setup_access import (
-    sheet_orientation_for,
-    sheet_size_for,
-)
+from chemvas.ui.canvas.sheet_setup_access import sheet_setup_for
 
 if TYPE_CHECKING:
+    from chemvas.domain.document.groups import SceneGroup
     from chemvas.ui.canvas.canvas_view import CanvasView
 
 
@@ -45,9 +42,37 @@ def snapshot_canvas_document_state(canvas) -> dict:
     return state
 
 
-def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str]]:
+def snapshot_canvas_settings(canvas: CanvasView) -> dict:
+    """Copy the current document settings independently of the scene contents."""
     tool_settings = canvas.runtime_state.tool_settings_state
     text_style = canvas.runtime_state.text_style_state
+    size, orientation, custom_size = sheet_setup_for(canvas)
+    return serialize_settings(
+        bond_length_px=canvas.renderer.style.bond_length_px,
+        arrow_line_width=tool_settings.arrow_line_width,
+        arrow_head_scale=tool_settings.arrow_head_scale,
+        orbital_phase_enabled=tool_settings.orbital_phase_enabled,
+        text_font_family=text_style.text_font_family,
+        text_font_size=text_style.text_font_size,
+        text_font_weight=int(text_style.text_font_weight),
+        text_italic=text_style.text_italic,
+        text_color=text_style.text_color.name(),
+        text_alignment=_alignment_name(text_style.text_alignment),
+        text_line_spacing=text_style.text_line_spacing,
+        note_box_enabled=text_style.note_box_enabled,
+        note_box_color=text_style.note_box_color.name(),
+        note_box_alpha=text_style.note_box_alpha,
+        note_border_enabled=text_style.note_border_enabled,
+        note_border_color=text_style.note_border_color.name(),
+        note_border_width=text_style.note_border_width,
+        note_padding=text_style.note_padding,
+        sheet_size=size,
+        sheet_orientation=orientation,
+        sheet_custom_size_mm=custom_size,
+    )
+
+
+def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str]]:
     model_state, warnings = serialize_model_state_with_warnings(
         canvas.model,
         explicit_label_atom_ids=canvas.runtime_state.atom_graphics_state.atom_items.keys(),
@@ -65,30 +90,10 @@ def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str
             ts_bracket_to_state
         ),
         "shapes": canvas.runtime_state.shape_state.snapshot(shape_to_state),
-        "orbitals": _snapshot_orbitals(canvas),
-        "settings": serialize_settings(
-            bond_length_px=canvas.renderer.style.bond_length_px,
-            arrow_line_width=tool_settings.arrow_line_width,
-            arrow_head_scale=tool_settings.arrow_head_scale,
-            orbital_phase_enabled=tool_settings.orbital_phase_enabled,
-            text_font_family=text_style.text_font_family,
-            text_font_size=text_style.text_font_size,
-            text_font_weight=int(text_style.text_font_weight),
-            text_italic=text_style.text_italic,
-            text_color=text_style.text_color.name(),
-            text_alignment=_alignment_name(text_style.text_alignment),
-            text_line_spacing=text_style.text_line_spacing,
-            note_box_enabled=text_style.note_box_enabled,
-            note_box_color=text_style.note_box_color.name(),
-            note_box_alpha=text_style.note_box_alpha,
-            note_border_enabled=text_style.note_border_enabled,
-            note_border_color=text_style.note_border_color.name(),
-            note_border_width=text_style.note_border_width,
-            note_padding=text_style.note_padding,
-            sheet_size=sheet_size_for(canvas),
-            sheet_orientation=sheet_orientation_for(canvas),
-            sheet_custom_size_mm=canvas.runtime_state.sheet_setup_state.custom_size_mm,
+        "orbitals": canvas.runtime_state.orbital_state.snapshot(
+            orbital_to_document_state
         ),
+        "settings": snapshot_canvas_settings(canvas),
         "last_smiles_input": None,
     }
     _add_projection_state(canvas, state)
@@ -134,10 +139,18 @@ def require_preserved_calculation_plan_for(canvas: CanvasView) -> None:
 
 
 def _add_projection_state(canvas, state: dict) -> None:
+    coords = canvas.runtime_state.atom_coords_3d_state.atom_coords_3d
+    if not coords:
+        return
     rotation = canvas.runtime_state.rotation_state
+    atoms = canvas.model.atoms
     perspective = saved_perspective(
-        canvas.runtime_state.atom_coords_3d_state.atom_coords_3d,
-        {atom_id: (atom.x, atom.y) for atom_id, atom in canvas.model.atoms.items()},
+        coords,
+        {
+            atom_id: (atom.x, atom.y)
+            for atom_id in coords
+            if (atom := atoms.get(atom_id)) is not None
+        },
         rotation.projection_center_3d,
         rotation.projection_anchor_2d,
         bond_length_px=canvas.renderer.style.bond_length_px,
@@ -172,42 +185,46 @@ def document_item_lists_for(canvas) -> dict[str, list]:
     # document order even when a projection is detached or missing; filtering
     # those views would silently shift references onto another annotation.
     return {
-        "images": canvas.runtime_state.scene_items("image_items"),
-        "notes": canvas.runtime_state.scene_items("note_items", saved=True),
-        "marks": canvas.runtime_state.scene_items("mark_items"),
-        "arrows": canvas.runtime_state.scene_items("arrow_items"),
-        "ts_brackets": canvas.runtime_state.scene_items("ts_bracket_items"),
-        "shapes": canvas.runtime_state.scene_items("shape_items"),
-        "orbitals": canvas.runtime_state.scene_items("orbital_items"),
+        kind: canvas.runtime_state.scene_items(name, saved=True)
+        for kind, name in GROUP_COLLECTION_STATES.items()
     }
 
 
 def _snapshot_groups(canvas) -> list[dict]:
-    return snapshot_groups(
-        canvas.runtime_state.group_state.groups,
-        canvas.model.atoms,
-        {
+    runtime = canvas.runtime_state
+    groups = runtime.group_state.groups
+    if not groups:
+        return []
+    item_refs = {}
+    if any(group.item_ids for group in groups.values()):
+        item_refs = {
             record_id: (kind_key, index)
             for kind_key, name in GROUP_COLLECTION_STATES.items()
-            for index, record_id in enumerate(canvas.runtime_state.saved_order(name))
-        },
-    )
+            for index, record_id in enumerate(runtime.saved_order(name))
+        }
+    return snapshot_groups(groups, canvas.model.atoms, item_refs)
+
+
+def document_groups_for(state: dict, *, model, runtime) -> dict[int, SceneGroup]:
+    """Resolve saved member indices in document order for editing and export."""
+    records = state.get("groups")
+    if not records:
+        return {}
+    item_lists = {
+        key: runtime.document_collection(name).order
+        for key, name in GROUP_COLLECTION_STATES.items()
+    }
+    groups = restored_groups(records, model.atoms, item_lists)
+    return dict(enumerate(groups, start=1))
 
 
 def restore_document_groups(canvas, state: dict) -> None:
     clear_groups_for(canvas)
-    records = state.get("groups") or []
-    if not records:
-        return
-    for group in restored_groups(
-        records,
-        canvas.model.atoms,
-        {
-            key: canvas.runtime_state.document_collection(name).order
-            for key, name in GROUP_COLLECTION_STATES.items()
-        },
-    ):
-        register_group_for(canvas, group.atom_ids, group.item_ids)
+    groups = document_groups_for(
+        state, model=canvas.model, runtime=canvas.runtime_state
+    )
+    for group_id, group in groups.items():
+        restore_group_for(canvas, group_id, group)
 
 
 def snapshot_ring_fills(canvas) -> list[dict]:
@@ -215,38 +232,28 @@ def snapshot_ring_fills(canvas) -> list[dict]:
     # atom coordinates (the validator requires an exact match), and rings whose
     # atoms no longer form a bonded cycle are dropped instead of making the
     # whole save fail validation.
+    document = canvas.runtime_state.ring_state
+    if not document.order:
+        return []
     model = canvas.model
-    atom_ids = set(model.atoms)
+    atom_ids = model.atoms.keys()
     bond_pairs = model_bond_pairs(model)
     ring_fills: list[dict] = []
-    document = canvas.runtime_state.ring_state
     for record_id in document.order:
-        ring_state = ring_fill_to_state(document.records[record_id], model.atoms)
-        ring_atom_ids = ring_state["atom_ids"]
-        if not isinstance(ring_atom_ids, (list, tuple)):
+        ring = document.records[record_id]
+        if not all(isinstance(atom_id, int) for atom_id in ring.atom_ids):
             continue
-        ring_atom_ids = [
-            atom_id for atom_id in ring_atom_ids if isinstance(atom_id, int)
-        ]
-        if len(ring_atom_ids) != len(document.records[record_id].atom_ids):
+        if not ring_atom_ids_form_cycle(ring.atom_ids, atom_ids, bond_pairs):
             continue
-        if not ring_atom_ids_form_cycle(ring_atom_ids, atom_ids, bond_pairs):
-            continue
-        alpha = ring_state["alpha"]
-        color = ring_state["color"]
-        ring_fills.append(
-            {
-                "points": [
-                    (model.atoms[atom_id].x, model.atoms[atom_id].y)
-                    for atom_id in ring_atom_ids
-                ],
-                "atom_ids": list(ring_atom_ids),
-                "color": color if color is None or is_hex_color(color) else None,
-                "alpha": min(max(float(alpha), 0.0), 1.0)
-                if isinstance(alpha, (int, float))
-                else 1.0,
-            }
+        state = ring_fill_to_state(ring, model.atoms)
+        del state["kind"]
+        color = ring.color
+        alpha = ring.alpha
+        state["color"] = color if color is None or is_hex_color(color) else None
+        state["alpha"] = (
+            min(max(float(alpha), 0.0), 1.0) if isinstance(alpha, (int, float)) else 1.0
         )
+        ring_fills.append(state)
     return ring_fills
 
 
@@ -272,42 +279,7 @@ def _snapshot_marks(canvas) -> list[dict]:
     # with the group [kind, index] references built from the same item list. A
     # mark whose atom no longer exists degrades to a free-floating mark instead
     # of making the whole save fail validation.
-    live_atom_ids = set(canvas.model.atoms)
-    marks: list[dict] = []
-    for mark_state in canvas.runtime_state.mark_state.snapshot(mark_to_state):
-        atom_id = mark_state["atom_id"]
-        bound = isinstance(atom_id, int) and atom_id in live_atom_ids
-        dx = mark_state["dx"] if bound else None
-        dy = mark_state["dy"] if bound else None
-        if (dx is None) != (dy is None):
-            dx = dy = None
-        mark_kind = mark_state["mark_kind"]
-        marks.append(
-            {
-                "kind": mark_kind
-                if isinstance(mark_kind, str) and mark_kind in VALID_MARK_KINDS
-                else "plus",
-                "text": mark_state["text"],
-                "atom_id": atom_id if bound else None,
-                "dx": dx,
-                "dy": dy,
-                "x": mark_state["x"],
-                "y": mark_state["y"],
-                **({"color": mark_state["color"]} if "color" in mark_state else {}),
-            }
-        )
-    return marks
-
-
-def _snapshot_orbitals(canvas) -> list[dict]:
-    orbitals: list[dict] = []
-    for orbital_state in canvas.runtime_state.orbital_state.snapshot(orbital_to_state):
-        orbitals.append(
-            {
-                "kind": orbital_state["orbital_kind"],
-                "center": orbital_state["center"],
-                "scale": orbital_state["scale"],
-                "rotation": orbital_state["rotation"],
-            }
-        )
-    return orbitals
+    atoms = canvas.model.atoms
+    return canvas.runtime_state.mark_state.snapshot(
+        lambda mark: mark_to_document_state(mark, atoms)
+    )

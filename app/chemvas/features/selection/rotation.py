@@ -3,7 +3,7 @@ from __future__ import annotations
 import math
 from typing import TYPE_CHECKING
 
-from chemvas.domain.points import PointLike
+from chemvas.domain.points import PointLike, point_bounds
 
 if TYPE_CHECKING:
     from collections.abc import Iterable, Mapping
@@ -23,11 +23,12 @@ Point2D = PointLike
 def selection_transform_center(
     points: Iterable[tuple[float, float]],
 ) -> tuple[float, float] | None:
-    points = list(points)
-    if not points:
+    """Return the bounding-box midpoint, consuming the selection once."""
+    bounds = point_bounds(points)
+    if bounds is None:
         return None
-    xs, ys = zip(*points, strict=True)
-    return (min(xs) + max(xs)) / 2.0, (min(ys) + max(ys)) / 2.0
+    left, top, right, bottom = bounds
+    return (left + right) / 2.0, (top + bottom) / 2.0
 
 
 def reflected_point(

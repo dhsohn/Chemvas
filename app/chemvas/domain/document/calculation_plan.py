@@ -9,7 +9,7 @@ plan state itself; the parsed values below are never written back.
 from __future__ import annotations
 
 import re
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import dataclass
 
 from .graph import connected_atom_components
@@ -98,9 +98,18 @@ class CalculationPlan:
 def calculation_plan_from_state(
     value: object,
     *,
-    atom_ids: set[int],
+    atom_ids: Collection[int],
     bond_pairs: set[tuple[int, int]],
 ) -> CalculationPlan:
+    return calculation_plan_for_components(
+        value, connected_atom_components(atom_ids, bond_pairs)
+    )
+
+
+def calculation_plan_for_components(
+    value: object, components: tuple[tuple[int, ...], ...]
+) -> CalculationPlan:
+    """Read a retained plan against the drawing's complete connected components."""
     if not isinstance(value, Mapping) or set(value) != {
         "format",
         "version",
@@ -116,19 +125,9 @@ def calculation_plan_from_state(
     ):
         raise ValueError("Invalid Chemvas calculation plan.")
 
-    components = {
-        frozenset(component)
-        for component in connected_atom_components(atom_ids, bond_pairs)
-    }
-    states = _parse_states(value.get("states"), components)
-    steps = _parse_steps(value.get("steps"), states, atom_ids)
-    referenced_state_ids = {
-        endpoint.state_id
-        for step in steps
-        for endpoint in (step.reactant, step.product)
-    }
-    if referenced_state_ids != set(states):
-        raise ValueError("Every calculation state must be referenced by a step.")
+    # Both graph components and validated member IDs are sorted unique tuples.
+    states = _parse_states(value.get("states"), set(components))
+    steps = _parse_steps(value.get("steps"), states)
     return CalculationPlan(
         states=tuple(states.values()),
         steps=tuple(steps),
@@ -138,7 +137,7 @@ def calculation_plan_from_state(
 
 def _parse_states(
     value: object,
-    components: set[frozenset[int]],
+    components: set[tuple[int, ...]],
 ) -> dict[str, CalculationState]:
     if not isinstance(value, list) or not value:
         raise ValueError("A calculation plan must contain at least one state.")
@@ -174,7 +173,7 @@ def _parse_states(
 
 def _parse_members(
     value: object,
-    components: set[frozenset[int]],
+    components: set[tuple[int, ...]],
     state_id: str,
 ) -> list[CalculationStateMember]:
     if not isinstance(value, list) or not value:
@@ -208,12 +207,12 @@ def _parse_members(
 def _parse_steps(
     value: object,
     states: Mapping[str, CalculationState],
-    atom_ids: set[int],
 ) -> list[CalculationStep]:
     if not isinstance(value, list) or not value:
         raise ValueError("A calculation plan must contain at least one step.")
     steps: list[CalculationStep] = []
     seen_step_ids: set[str] = set()
+    unreferenced = set(states)
     for raw_step in value:
         if not isinstance(raw_step, Mapping) or set(raw_step) != {
             "id",
@@ -244,9 +243,10 @@ def _parse_steps(
             raw_step.get("atom_correspondence"),
             reactant_state=states[reactant.state_id],
             product_state=states[product.state_id],
-            atom_ids=atom_ids,
             step_id=step_id,
         )
+        unreferenced.discard(reactant.state_id)
+        unreferenced.discard(product.state_id)
         steps.append(
             CalculationStep(
                 id=step_id,
@@ -255,6 +255,8 @@ def _parse_steps(
                 atom_correspondence=tuple(correspondence),
             )
         )
+    if unreferenced:
+        raise ValueError("Every calculation state must be referenced by a step.")
     return steps
 
 
@@ -275,9 +277,9 @@ def _parse_endpoint(
     raw_roles = value.get("roles")
     if not isinstance(raw_roles, list) or not raw_roles:
         raise ValueError(f"Step {step_id} {side} endpoint has no roles.")
-    member_by_ids = {member.component_atom_ids: member for member in state.members}
+    remaining = {member.component_atom_ids: member for member in state.members}
     roles: list[CalculationEndpointRole] = []
-    seen: set[tuple[int, ...]] = set()
+    has_reactive_structure = False
     permitted_roles = {side, "catalyst", "spectator"}
     for raw_role in raw_roles:
         if not isinstance(raw_role, Mapping) or set(raw_role) != {
@@ -286,9 +288,9 @@ def _parse_endpoint(
         }:
             raise ValueError(f"Step {step_id} {side} endpoint has an invalid role.")
         component_ids = _sorted_atom_ids(raw_role.get("component_atom_ids"))
-        member = member_by_ids.get(component_ids)
+        member = remaining.pop(component_ids, None)
         role = raw_role.get("role")
-        if member is None or component_ids in seen:
+        if member is None:
             raise ValueError(
                 f"Step {step_id} {side} roles do not match state {state_id}."
             )
@@ -298,17 +300,14 @@ def _parse_endpoint(
             raise ValueError(
                 f"Step {step_id} cannot mark a context-only component as {side}."
             )
-        seen.add(component_ids)
+        if member.inclusion == "included" and role in (side, "catalyst"):
+            has_reactive_structure = True
         roles.append(
             CalculationEndpointRole(component_atom_ids=component_ids, role=role)
         )
-    if seen != set(member_by_ids):
+    if remaining:
         raise ValueError(f"Step {step_id} {side} roles must cover state {state_id}.")
-    if not any(
-        role.role in {side, "catalyst"}
-        and member_by_ids[role.component_atom_ids].inclusion == "included"
-        for role in roles
-    ):
+    if not has_reactive_structure:
         raise ValueError(f"Step {step_id} {side} endpoint has no reactive structure.")
     try:
         kind, payload_json = canonicalize_precomplex_state(
@@ -334,15 +333,16 @@ def _parse_correspondence(
     *,
     reactant_state: CalculationState,
     product_state: CalculationState,
-    atom_ids: set[int],
     step_id: str,
 ) -> list[CalculationAtomCorrespondence]:
     if not isinstance(value, list):
         raise ValueError(f"Step {step_id} atom correspondence must be a list.")
-    reactant_included = _included_atom_ids(reactant_state)
-    product_included = _included_atom_ids(product_state)
-    seen_reactant: set[int] = set()
-    seen_product: set[int] = set()
+    if not value:
+        return []
+    # Members already reference complete components of the document. Each
+    # included atom can participate at most once on its side of this step.
+    remaining_reactants = _included_atom_ids(reactant_state)
+    remaining_products = _included_atom_ids(product_state)
     entries: list[CalculationAtomCorrespondence] = []
     for raw_entry in value:
         if not isinstance(raw_entry, Mapping) or set(raw_entry) != {
@@ -355,16 +355,12 @@ def _parse_correspondence(
         if (
             type(reactant_atom_id) is not int
             or type(product_atom_id) is not int
-            or reactant_atom_id not in atom_ids
-            or product_atom_id not in atom_ids
-            or reactant_atom_id not in reactant_included
-            or product_atom_id not in product_included
-            or reactant_atom_id in seen_reactant
-            or product_atom_id in seen_product
+            or reactant_atom_id not in remaining_reactants
+            or product_atom_id not in remaining_products
         ):
             raise ValueError(f"Step {step_id} has an invalid atom correspondence.")
-        seen_reactant.add(reactant_atom_id)
-        seen_product.add(product_atom_id)
+        remaining_reactants.remove(reactant_atom_id)
+        remaining_products.remove(product_atom_id)
         entries.append(
             CalculationAtomCorrespondence(
                 reactant_atom_id=reactant_atom_id,
@@ -394,10 +390,10 @@ def _identifier(value: object, kind: str) -> str:
 
 def _component_atom_ids(
     value: object,
-    components: set[frozenset[int]],
+    components: set[tuple[int, ...]],
 ) -> tuple[int, ...]:
     parsed = _sorted_atom_ids(value)
-    if frozenset(parsed) not in components:
+    if parsed not in components:
         raise CalculationPlanGraphMismatchError(
             "Calculation members must reference one complete connected component."
         )
@@ -405,16 +401,14 @@ def _component_atom_ids(
 
 
 def _sorted_atom_ids(value: object) -> tuple[int, ...]:
-    if (
-        not isinstance(value, list)
-        or not value
-        or any(type(atom_id) is not int or atom_id < 0 for atom_id in value)
-        or len(set(value)) != len(value)
-        or value != sorted(value)
-    ):
-        raise ValueError(
-            "Calculation component atom ids must be sorted unique integers."
-        )
+    error = "Calculation component atom ids must be sorted unique integers."
+    if not isinstance(value, list) or not value:
+        raise ValueError(error)
+    previous = -1
+    for atom_id in value:
+        if type(atom_id) is not int or atom_id <= previous:
+            raise ValueError(error)
+        previous = atom_id
     return tuple(value)
 
 

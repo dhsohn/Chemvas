@@ -128,3 +128,69 @@ def test_plan_rejects_mapped_atoms_with_different_elements() -> None:
 
     with pytest.raises(ValueError, match="mapped atom labels must match"):
         validate_calculation_plan(state, bad)
+
+
+@pytest.mark.parametrize("ids", [[], [-1, 0], [0, 0], [1, 0], [0, True], [0, 1.0]])
+def test_plan_rejects_invalid_component_ids_before_graph_matching(ids):
+    plan = _plan()
+    plan["states"][0]["members"][0]["component_atom_ids"] = ids  # type: ignore[index]
+    with pytest.raises(ValueError, match="sorted unique integers"):
+        validate_calculation_plan(_document_state(), plan)
+
+
+@pytest.mark.parametrize(
+    ("fault", "message"),
+    [
+        ("duplicate", "roles do not match"),
+        ("missing", "roles must cover"),
+        ("spectators", "no reactive structure"),
+    ],
+)
+def test_plan_checks_role_coverage_and_reactivity(fault, message):
+    plan = _plan()
+    roles = plan["steps"][0]["reactant"]["roles"]  # type: ignore[index]
+    if fault == "duplicate":
+        roles.append(roles[0])
+    elif fault == "missing":
+        roles.pop()
+    else:
+        for role in roles:
+            role["role"] = "spectator"
+    with pytest.raises(ValueError, match=message):
+        validate_calculation_plan(_document_state(), plan)
+
+
+@pytest.mark.parametrize("atom_id", [0, 2, 5, 99, True])
+def test_plan_rejects_duplicate_or_unavailable_reactant_atom(atom_id):
+    plan = _plan()
+    plan["steps"][0]["atom_correspondence"][1]["reactant_atom_id"] = atom_id  # type: ignore[index]
+    with pytest.raises(ValueError, match="invalid atom correspondence"):
+        validate_calculation_plan(_document_state(), plan)
+
+
+def test_plan_permits_an_empty_atom_mapping():
+    plan = _plan()
+    plan["steps"][0]["atom_correspondence"] = []  # type: ignore[index]
+    parsed = validate_calculation_plan(_document_state(), plan)
+    assert parsed.steps[0].atom_correspondence == ()
+
+
+def test_unreferenced_state_is_reported_only_after_step_validation():
+    plan = _plan()
+    states = plan["states"]
+    assert isinstance(states, list)
+    states.append({**states[0], "id": "unused"})
+    with pytest.raises(ValueError, match="referenced by a step"):
+        validate_calculation_plan(_document_state(), plan)
+    plan["steps"][0]["product"]["state_id"] = "missing"  # type: ignore[index]
+    with pytest.raises(ValueError, match="references missing state"):
+        validate_calculation_plan(_document_state(), plan)
+
+
+def test_invalid_plan_reference_precedes_invalid_document_marks():
+    state = _document_state()
+    state["marks"] = "invalid"
+    plan = _plan()
+    plan["states"][0]["members"][0]["component_atom_ids"] = [0]  # type: ignore[index]
+    with pytest.raises(CalculationPlanGraphMismatchError):
+        validate_calculation_plan(state, plan)

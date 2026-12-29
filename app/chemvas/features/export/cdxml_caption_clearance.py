@@ -8,6 +8,7 @@ from itertools import pairwise
 from typing import TYPE_CHECKING
 
 from chemvas.domain.document import Bond
+from chemvas.domain.points import point_bounds
 from chemvas.features.cdxml_artwork_geometry import (
     arrow_head,
     arrow_paths,
@@ -19,14 +20,16 @@ from chemvas.features.cdxml_bond_metrics import resolve_bond_dimensions
 from chemvas.features.graph import build_ring_edge_index
 
 from .cdxml_bond_geometry import (
+    EMPTY_BOND_LAYOUT,
     BondFill,
     BondLayout,
+    BondStroke,
     Points,
     bold_joins,
     iter_painted_bond,
 )
-from .cdxml_consumer_scene import _Scene, numbers
-from .cdxml_paint_order import polygon_overlaps_box, stroke_overlaps_box
+from .cdxml_consumer_scene import _Scene, number_fields, numbers
+from .cdxml_paint_order import polygon_overlaps_box, stroke_polygon
 from .cdxml_text_geometry import TextGeometry
 
 if TYPE_CHECKING:
@@ -51,9 +54,7 @@ class Obstacle:
         if self.dots is not None:
             return self.dots.touches(box, self.stroke / 2)
         if self.polygon is not None:
-            return polygon_overlaps_box(self.polygon, box)
-        if self.stroke:
-            return stroke_overlaps_box(*self.bounds, self.stroke, box)
+            return polygon_overlaps_box(self.polygon, box, bounds=self.bounds)
         left, top, right, bottom = self.bounds
         return left < box[2] and right > box[0] and top < box[3] and bottom > box[1]
 
@@ -102,45 +103,55 @@ def _ellipse_obstacle(scene: _Scene, obj: ET.Element) -> Obstacle:
     )
 
 
-def _fill_bounds(points: tuple[tuple[float, float], ...]) -> Rect:
-    xs = [point[0] for point in points]
-    ys = [point[1] for point in points]
-    return (min(xs), min(ys), max(xs), max(ys))
+def _filled_obstacle(kind: str, points: Points) -> Obstacle:
+    bounds = point_bounds(points)
+    if bounds is None:
+        raise ValueError("CDXML fill requires at least one point")
+    return Obstacle(kind, bounds, polygon=points)
 
 
-def _bond_obstacles(
-    scene: _Scene,
-    bond: ET.Element,
-    start: tuple[float, float],
-    end: tuple[float, float],
-    layout: BondLayout,
-) -> Iterator[Obstacle]:
-    for piece in iter_painted_bond(scene, bond, start, end, layout):
+def _stroke_obstacles(kind: str, segment: Rect, width: float) -> Iterator[Obstacle]:
+    """Build the flat-capped polygon and its bounds once for all caption lines."""
+    polygon = stroke_polygon(*segment, width)
+    if polygon is not None:
+        yield _filled_obstacle(kind, tuple(polygon))
+
+
+def _bond_obstacles(pieces: Iterator[BondStroke | BondFill]) -> Iterator[Obstacle]:
+    for piece in pieces:
         if isinstance(piece, BondFill):
-            yield Obstacle("bond", _fill_bounds(piece.points), polygon=piece.points)
+            yield _filled_obstacle("bond", piece.points)
+        elif piece.dots is None:
+            yield from _stroke_obstacles(
+                "bond", (*piece.start, *piece.end), piece.width
+            )
         elif piece.width > 0:
             yield Obstacle(
                 "bond", (*piece.start, *piece.end), piece.width, dots=piece.dots
             )
 
 
-def _stroke_width(scene: _Scene, item: ET.Element) -> float:
+def _stroke_width(
+    scene: _Scene, item: ET.Element, line_width: float | None = None
+) -> float:
     flags = int(item.get("CurveType", "0")) if item.tag == "curve" else 0
     if bold_graphic(item, curve_flags=flags):
-        return numbers(scene.inherited(item, "BoldWidth", "2"), 1)[0]
-    return numbers(scene.inherited(item, "LineWidth", "0.6"), 1)[0]
+        return scene.scalar(scene.inherited(item, "BoldWidth", "2"))
+    if line_width is not None:
+        return line_width
+    return scene.scalar(scene.inherited(item, "LineWidth", "0.6"))
 
 
 def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
     def metric(name: str, default: str) -> float:
-        return numbers(obj.get(name, default), 1)[0]
+        return scene.scalar(obj.get(name, default))
 
     def point3(name: str) -> tuple[float, float]:
         x, y, _ = numbers(obj.get(name, ""), 3)
         return x, y
 
-    width = numbers(scene.inherited(obj, "LineWidth", "0.6"), 1)[0]
-    stroke = _stroke_width(scene, obj)
+    width = scene.scalar(scene.inherited(obj, "LineWidth", "0.6"))
+    stroke = _stroke_width(scene, obj, width)
     if obj.tag == "arrow":
         paths = arrow_paths(obj, width, metric, point3)
     else:
@@ -159,34 +170,41 @@ def _artwork(scene: _Scene, obj: ET.Element) -> Iterator[Obstacle]:
                 )
             elif stroke > 0:
                 for a, b in pairwise([(x, y), (x, v), (u, v), (u, y), (x, y)]):
-                    yield Obstacle("graphic", (*a, *b), stroke)
+                    yield from _stroke_obstacles("graphic", (*a, *b), stroke)
                 if "RoundEdge" not in obj.get("RectangleType", ""):
                     yield from _rectangle_corners(x, y, u, v, stroke)
             return
-        yield Obstacle("line", (x, y, u, v), stroke)
+        if stroke:
+            yield from _stroke_obstacles("line", (x, y, u, v), stroke)
+        else:
+            yield Obstacle("line", (x, y, u, v))
         if obj.get("ArrowType") != "FullHead":
             return
         paths = arrow_head(obj, width, metric, (x, y), (u, v))
 
     for points, filled in paths:
         if filled:
-            yield Obstacle("arrow", _fill_bounds(tuple(points)), polygon=tuple(points))
+            yield _filled_obstacle("arrow", tuple(points))
             points = [*points, points[0]]
         pen = width if filled else stroke
         if pen > 0:
             for a, b in pairwise(points):
-                yield Obstacle("arrow", (*a, *b), pen)
+                yield from _stroke_obstacles("arrow", (*a, *b), pen)
 
 
 def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
     positions = {}
+    labeled = set()
     for node in scene.root.iter("n"):
         if "p" in node.attrib:
             x, y = numbers(node.attrib["p"], 2)
             positions[node.get("id")] = (x, y)
             if scene.inherited(node, "Visible", "yes") != "no":
                 yield Obstacle("atom", (x, y, x, y))
-        for label in node.findall("t"):
+        labels = node.findall("t")
+        if labels or node.get("Element", "6") != "6":
+            labeled.add(node.get("id"))
+        for label in labels:
             if scene.inherited(label, "Visible", "yes") == "no":
                 continue
             if label.get("BoundingBox"):
@@ -195,7 +213,7 @@ def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
                 x, y = numbers(label.attrib["p"], 2)
                 yield Obstacle("atom label", (x, y, x, y))
 
-    yield from _molecular_bonds(scene, positions)
+    yield from _molecular_bonds(scene, positions, labeled)
     for obj in scene.root.iter():
         if (
             obj.tag not in {"arrow", "graphic", "curve", "embeddedobject"}
@@ -205,8 +223,7 @@ def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
         if obj.tag == "arrow":
             yield from _artwork(scene, obj)
         elif obj.tag == "curve" and obj.get("CurvePoints"):
-            raw = obj.attrib["CurvePoints"]
-            points = numbers(raw, len(raw.split()))
+            points = number_fields(obj.attrib["CurvePoints"].split())
             xs, ys = points[::2], points[1::2]
             pad = _stroke_width(scene, obj) / 2
             yield Obstacle(
@@ -223,20 +240,21 @@ def _obstacles(scene: _Scene) -> Iterator[Obstacle]:
 
 
 def _molecular_bonds(
-    scene: _Scene, positions: dict[str | None, tuple[float, float]]
+    scene: _Scene,
+    positions: dict[str | None, tuple[float, float]],
+    labeled: set[str | None],
 ) -> Iterator[Obstacle]:
+    # Adjacency, optional ring discovery and painting use the same XML order.
+    bonds = tuple(scene.root.iter("b"))
+    if not bonds:
+        return
     adjacent: dict[str, list[str]] = defaultdict(list)
-    for bond in scene.root.iter("b"):
+    for bond in bonds:
         begin, end_id = bond.attrib["B"], bond.attrib["E"]
         adjacent[begin].append(end_id)
         adjacent[end_id].append(begin)
-    ids = {key: i for i, key in enumerate(positions)}
-    keys = list(positions)
-    labeled = {
-        node.get("id")
-        for node in scene.root.iter("n")
-        if node.find("t") is not None or node.get("Element", "6") != "6"
-    }
+    ids: dict[str | None, int] = {}
+    coordinates: list[tuple[float, float]] = []
     rings: dict[tuple[int, int], list[int]] | None = None
 
     def vectors(key: str, other: str) -> Points:
@@ -249,32 +267,43 @@ def _molecular_bonds(
             if k != other and k in positions
         )
 
-    def double_layout(item: ET.Element, a: str, b: str) -> BondLayout:
-        nonlocal rings
-        targets: Points = ()
-        if item.get("Display") == "Wavy":
-            return BondLayout()
-        ring = None
-        if (
-            item.get("DoublePosition") not in {"Left", "Right", "Center"}
-            or item.get("Display") == "Bold"
-        ):
-            if rings is None:
-                edges = (
-                    Bond(
-                        ids[e.attrib["B"]],
-                        ids[e.attrib["E"]],
-                        style="dotted"
-                        if e.get("Display") == "Dash" and e.get("Order", "1") == "1"
-                        else "single",
-                    )
-                    for e in scene.root.iter("b")
-                    if e.attrib["B"] in ids and e.attrib["E"] in ids
+    def ring_for(a: str, b: str) -> list[int] | None:
+        nonlocal rings, ids, coordinates
+        if len(adjacent[a]) < 2 or len(adjacent[b]) < 2:
+            return None
+        if rings is None:
+            ids = {key: i for i, key in enumerate(positions)}
+            coordinates = list(positions.values())
+            edges = (
+                Bond(
+                    ids[e.attrib["B"]],
+                    ids[e.attrib["E"]],
+                    style="dotted"
+                    if e.get("Display") == "Dash" and e.get("Order", "1") == "1"
+                    else "single",
                 )
-                rings = build_ring_edge_index(ids.values(), edges)
-            ring = rings.get((min(ids[a], ids[b]), max(ids[a], ids[b])))
+                for e in bonds
+                if e.attrib["B"] in ids and e.attrib["E"] in ids
+            )
+            rings = build_ring_edge_index(range(len(ids)), edges)
+        return rings.get((min(ids[a], ids[b]), max(ids[a], ids[b])))
+
+    def double_layout(item: ET.Element, a: str, b: str) -> BondLayout:
+        display = item.get("Display")
+        if display == "Wavy":
+            return EMPTY_BOND_LAYOUT
+        # Bold doubles need ring membership for stroke selection, but their
+        # centered or explicit position never uses a target to pick a side.
+        automatic = display != "Bold" and item.get("DoublePosition") not in {
+            "Left",
+            "Right",
+            "Center",
+        }
+        ring = ring_for(a, b) if automatic or display == "Bold" else None
+        targets: Points = ()
+        if automatic:
             targets = (
-                tuple(positions[keys[i]] for i in ring)
+                tuple(coordinates[i] for i in ring)
                 if ring
                 else tuple(
                     positions[k]
@@ -285,45 +314,48 @@ def _molecular_bonds(
         return BondLayout(targets, vectors(a, b), vectors(b, a), bool(ring))
 
     bold: dict[str, list[tuple[tuple[float, float], float]]] = defaultdict(list)
-    for obj in scene.root.iter("b"):
+    for obj in bonds:
         if scene.inherited(obj, "Visible", "yes") == "no":
             continue
-        start = positions.get(obj.attrib["B"])
-        end = positions.get(obj.attrib["E"])
+        a, b = obj.attrib["B"], obj.attrib["E"]
+        start, end = positions.get(a), positions.get(b)
         if start and end:
-            a, b = obj.attrib["B"], obj.attrib["E"]
-            layout = (
-                double_layout(obj, a, b)
-                if obj.get("Order") in ("1.5", "2")
-                else BondLayout()
-            )
-            if obj.get("Display") == "Dash" and obj.get("Order", "1") == "1":
+            order, display = obj.get("Order", "1"), obj.get("Display")
+            if order in ("1.5", "2"):
+                layout = double_layout(obj, a, b)
+            elif display == "Dash" and order == "1":
                 layout = BondLayout((), vectors(a, b), vectors(b, a))
-            if obj.get("Display") == "Bold" and (
-                obj.get("Order", "1") == "1"
-                or (layout.is_ring and obj.get("DoublePosition") == "Left")
+            else:
+                layout = EMPTY_BOND_LAYOUT
+            dims = None
+            if display == "Bold" and (
+                order == "1" or (layout.is_ring and obj.get("DoublePosition") == "Left")
             ):
                 dims = resolve_bond_dimensions(obj, scene.parents)
                 if dims.bold_width > dims.line_width:
                     bold[a].append((end, dims.bold_width))
                     bold[b].append((start, dims.bold_width))
-            yield from _bond_obstacles(scene, obj, start, end, layout)
+            pieces = iter_painted_bond(scene, obj, start, end, layout, dimensions=dims)
+            yield from _bond_obstacles(pieces)
     for key, attached in bold.items():
         if len(attached) > 1 and key not in labeled:
             peers = tuple(point for point, _ in attached)
             for piece in bold_joins(
                 positions[key], peers, max(width for _, width in attached)
             ):
-                yield Obstacle("bond", _fill_bounds(piece.points), polygon=piece.points)
+                yield _filled_obstacle("bond", piece.points)
 
 
 def require_clear_translation(
-    root: ET.Element, inks: dict[int, list[Rect]], offsets: dict[int, list[float]]
+    root: ET.Element | _Scene,
+    inks: dict[int, list[Rect]],
+    offsets: dict[int, list[float]],
 ) -> None:
     """Compare each measured line independently, including pre-existing contacts."""
     if not any(dx or dy for dx, dy in offsets.values()):
         return
-    obstacles = list(_obstacles(_Scene(root)))
+    scene = root if isinstance(root, _Scene) else _Scene(root)
+    obstacles = list(_obstacles(scene))
     for index, (dx, dy) in offsets.items():
         if not (dx or dy):
             continue

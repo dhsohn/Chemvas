@@ -25,6 +25,8 @@ from chemvas.features.annotations import CHARGE_MARK_TEXT, charge_mark_glyph
 from chemvas.features.graph import build_ring_edge_index, ring_atom_ids_for_bond
 from chemvas.features.rendering import line_normal
 from chemvas.ui.canvas.canvas_geometry_logic import (
+    Rect,
+    farthest_corner_distance,
     glyph_clearance_radius,
     glyph_contour_clip_t,
     mark_clearance,
@@ -119,6 +121,16 @@ def _glyph_line_clip_t(
         start_inside=any(outline.contains(p1) for outline, _ in prepared.outlines),
         end_inside=any(outline.contains(p2) for outline, _ in prepared.outlines),
     )
+
+
+@dataclass(frozen=True)
+class _MarkSearch:
+    """Geometry shared by all fallback directions of a single placement."""
+
+    local_ink: QPainterPath
+    label_path: QPainterPath
+    layout_bounds: Rect | None
+    clearance: float
 
 
 class SceneGeometry:
@@ -309,17 +321,7 @@ class SceneGeometry:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return None
-        corners = [
-            rect.topLeft(),
-            rect.topRight(),
-            rect.bottomLeft(),
-            rect.bottomRight(),
-        ]
-        max_dist = 0.0
-        for corner in corners:
-            max_dist = max(
-                max_dist, math.hypot(corner.x() - atom.x, corner.y() - atom.y)
-            )
+        max_dist = farthest_corner_distance((atom.x, atom.y), _bounds(rect))
         pad = max(0.02, self.context.renderer.style.bond_line_width * 0.03)
         return (max_dist + pad) * 0.6
 
@@ -367,31 +369,58 @@ class SceneGeometry:
     def mark_offset_from_click(
         self, atom_id: int, click_pos: QPointF, *, kind: str
     ) -> QPointF:
+        return self._mark_offset(atom_id, _xy(click_pos), kind)
+
+    def _mark_label_path(self, atom_id: int) -> QPainterPath:
+        label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
+        return (
+            label.export_scene_glyph_path()
+            if isinstance(label, AtomLabelItem)
+            else QPainterPath()
+        )
+
+    def _mark_offset(
+        self,
+        atom_id: int,
+        click: tuple[float, float],
+        kind: str,
+        search: _MarkSearch | None = None,
+    ) -> QPointF:
         atom = self.context.model.atoms.get(atom_id)
         if atom is None:
             return QPointF(0.0, 0.0)
+        origin = (atom.x, atom.y)
+
+        def target_distance(dx: float, dy: float) -> float:
+            if search is None:
+                return self.mark_target_distance_for_atom(atom_id, dx, dy, kind)
+            return mark_target_distance(
+                origin, search.layout_bounds, search.clearance, dx, dy
+            )
+
         offset = QPointF(
             *mark_click_offset(
-                (atom.x, atom.y),
-                _xy(click_pos),
+                origin,
+                click,
                 bond_length=self.context.renderer.style.bond_length_px,
-                target_distance=lambda dx, dy: self.mark_target_distance_for_atom(
-                    atom_id, dx, dy, kind
-                ),
+                target_distance=target_distance,
             )
         )
-        label = self.context.state.atom_graphics_state.atom_items.get(atom_id)
-        if not isinstance(label, AtomLabelItem):
-            return offset
-        ink = label.export_scene_bounding_rect()
+        label_path = search.label_path if search else self._mark_label_path(atom_id)
+        ink = label_path.boundingRect()
         if ink.isEmpty():
             return offset
         if kind in {"plus", "minus", "radical"}:
             # Preserve compact spacing when the actual glyphs fit, even if
             # their rectangles overlap. The pick halo is not painted.
             center = QPointF(atom.x, atom.y) + offset
-            symbol = self.context.decorations.plain_mark_ink(kind).translated(center)
-            if not symbol.intersects(label.mapToScene(label.glyph_path())):
+            local_ink = (
+                search.local_ink
+                if search
+                else self.context.decorations.plain_mark_ink(kind)
+            )
+            symbol = local_ink.translated(center)
+            if not symbol.intersects(label_path):
                 return offset
             shift = mark_clearance_shift(
                 ink.adjusted(-1, -1, 1, 1),
@@ -405,9 +434,9 @@ class SceneGeometry:
         # The usual fractional clearance can put the circle through the label.
         # Using the offset as the ray vector gives the scale needed to clear it.
         scale = mark_target_distance(
-            (atom.x, atom.y),
+            origin,
             _bounds(ink),
-            self.mark_clearance_for_kind(kind),
+            search.clearance if search else self.mark_clearance_for_kind(kind),
             offset.x(),
             offset.y(),
         )
@@ -424,34 +453,50 @@ class SceneGeometry:
         existing = context.state.mark_registry.get_for_atom(atom_id) or []
         local_ink = context.decorations.mark_footprint(kind)
 
+        label_paths: dict[AtomLabelItem, QPainterPath] = {}
+
         def blocked(dx: float, dy: float) -> bool:
             ink = local_ink.translated(atom.x + dx, atom.y + dy)
             for other in context.scene.items(ink):
-                if other.data(0) == "bond":
+                item_kind = other.data(0)
+                if item_kind == "bond":
                     return True
                 if (
-                    other.data(0) == "mark"
+                    item_kind == "mark"
                     and other.data(1).get("atom_id") not in (None, atom_id)
                     and ink.intersects(item_export_bounds(other))
                 ):
                     return True
                 if (
-                    other.data(0) == "atom"
+                    item_kind == "atom"
                     and other.data(1) != atom_id
                     and isinstance(other, AtomLabelItem)
-                    and ink.intersects(other.mapToScene(other.glyph_path()))
                 ):
-                    return True
+                    if other not in label_paths:
+                        label_paths[other] = other.mapToScene(other.glyph_path())
+                    if ink.intersects(label_paths[other]):
+                        return True
             return False
 
+        search = None
+
         def tuple_offset(x: float, y: float) -> tuple[float, float]:
-            return _xy(self.mark_offset_from_click(atom_id, QPointF(x, y), kind=kind))
+            nonlocal search
+            if search is None:
+                layout = self.visible_label_rect_for_atom(atom_id)
+                search = _MarkSearch(
+                    local_ink,
+                    self._mark_label_path(atom_id),
+                    _bounds(layout) if layout is not None else None,
+                    self.mark_clearance_for_kind(kind) if layout is not None else 0.0,
+                )
+            return _xy(self._mark_offset(atom_id, (x, y), kind, search))
 
         return QPointF(
             *shortcut_mark_offset(
                 (atom.x, atom.y),
                 _bounds(local_ink.boundingRect()),
-                [_bounds(item_export_bounds(other)) for other in existing],
+                (_bounds(item_export_bounds(other)) for other in existing),
                 bond_length=context.renderer.style.bond_length_px,
                 click_offset=tuple_offset,
                 preferred=_xy(preferred),

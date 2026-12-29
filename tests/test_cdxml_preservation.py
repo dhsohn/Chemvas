@@ -11,6 +11,7 @@ import pytest
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.bootstrap.main_window import build_main_window
+from chemvas.domain.document.cdxml_source import parse_native_xml, validate_cdxml_source
 from chemvas.features.cdxml_document import (
     embed_document,
     parse_cdxml_document,
@@ -299,6 +300,26 @@ def test_delete_undo_recreates_native_arrow_and_caption_presentation(grouped):
         app.processEvents()
 
 
+def test_native_object_limit_includes_the_root_and_page():
+    def xml(count):
+        return "<CDXML><page>" + "<n/>" * count + "</page></CDXML>"
+
+    assert parse_native_xml(xml(99_998)).tag == "CDXML"
+    with pytest.raises(ValueError, match="Too many native CDXML objects"):
+        parse_native_xml(xml(99_999))
+
+
+def test_native_object_ids_ignore_fonts_and_objecttags_but_reject_duplicates():
+    state = imported()
+    source = state["cdxml_source"]
+    # The fixture already has a font and a fragment with the same ID.
+    source["xml"] = source["xml"].replace("</page>", '<objecttag id="4"/></page>')
+    validate_cdxml_source(source, state)
+    source["xml"] = source["xml"].replace("</page>", '<n id="4"/></page>')
+    with pytest.raises(ValueError, match="Duplicate native CDXML object IDs"):
+        validate_cdxml_source(source, state)
+
+
 def test_malformed_baseline_bindings_rejected_before_save():
     state = imported()
     state["cdxml_source"]["baseline_items"]["notes"] = []
@@ -444,6 +465,32 @@ def test_native_negative_quarter_arc_does_not_draw_three_quarters():
     assert native(state).find(".//arrow").get("AngularSize") == "-90"
 
 
+@pytest.mark.parametrize("reverse", [False, True])
+def test_native_fill_counts_stroke_boundary_contact_in_either_direction(reverse):
+    a, b = ("2", "1") if reverse else ("1", "2")
+    raw = (
+        '<CDXML><page><fragment><n id="1" p="10 20"/><n id="2" p="80 20"/>'
+        f'<b id="3" B="{a}" E="{b}" LineWidth="2" Z="10"/></fragment>'
+        '<graphic id="4" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="30 21 40 30"/>'
+        '<graphic id="5" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="30 21.01 40 30"/>'
+        "</page></CDXML>"
+    )
+    state = parse_cdxml_document(raw.encode()).state
+    assert [shape["z"] for shape in state["shapes"]] == [-3.0, 1.0]
+
+
+def test_native_fills_use_their_own_contact_with_a_diagonal_bond():
+    raw = (
+        b'<CDXML><page><fragment><n id="1" p="0 0"/><n id="2" p="80 80"/>'
+        b'<b id="3" B="1" E="2" Z="10"/></fragment>'
+        b'<graphic id="4" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="10 40 20 50"/>'
+        b'<graphic id="5" GraphicType="Rectangle" RectangleType="Filled" BoundingBox="10 10 20 20"/>'
+        b"</page></CDXML>"
+    )
+    state = parse_cdxml_document(raw).state
+    assert [shape["z"] for shape in state["shapes"]] == [1.0, -3.0]
+
+
 def test_native_background_fill_stays_below_bonds():
     raw = (
         NATIVE.replace(b'<n id="4"', b'<n Z="100" id="4"')
@@ -484,6 +531,21 @@ def test_molecular_area_uses_cdxml_color_mapping(index, expected):
         )
 
 
+def test_molecular_area_bond_references_match_their_distinct_endpoints():
+    def projected_image(basis):
+        raw = (
+            '<CDXML><page id="1"><fragment id="2">'
+            '<n id="3" p="10 10"/><n id="4" p="80 10"/><n id="5" p="40 80"/>'
+            '<n id="6" p="150 150"/><b id="7" B="3" E="4"/><b id="8" B="4" E="5"/>'
+            "</fragment>"
+            f'<ColoredMolecularArea id="9" BasisObjects="{basis}" bgcolor="3"/>'
+            "</page></CDXML>"
+        )
+        return parse_cdxml_document(raw.encode()).state["images"][0]
+
+    assert projected_image("7 8 4") == projected_image("3 4 5")
+
+
 @pytest.mark.parametrize("index", ["4", "99", "-1"])
 def test_missing_molecular_area_color_is_refused(index):
     raw = f'''<CDXML><page id="1" Width="100" Height="100"><fragment id="2">
@@ -492,6 +554,22 @@ def test_missing_molecular_area_color_is_refused(index):
     </page></CDXML>'''.encode()
     with pytest.raises(ValueError, match="missing color"):
         parse_cdxml_document(raw)
+
+
+def test_flat_graph_collisions_move_only_atoms_and_keep_bond_ordering():
+    raw = (
+        b'<CDXML><fonttable><font id="99" name="Arial"/></fonttable><page>'
+        b'<fragment id="12"><n id="1" p="0 0" BondOrdering="1"/>'
+        b'<n id="2" p="20 0"/><b id="1" B="1" E="2"/></fragment></page></CDXML>'
+    )
+    state = parse_cdxml_document(raw).state
+    root = native(state)
+    assert root.find('.//n[@id="13"]').get("BondOrdering") == "1"
+    bond = root.find('.//b[@id="1"]')
+    assert (bond.get("B"), bond.get("E")) == ("13", "2")
+
+    with pytest.raises(ValueError, match="Duplicate native CDXML object IDs"):
+        parse_cdxml_document(raw.replace(b'id="2"', b'id="1"'))
 
 
 def test_anonymous_bonds_keep_distinct_bindings_through_edits_and_reopen():

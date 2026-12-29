@@ -5,7 +5,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, Literal
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Callable, Iterable, Mapping, Sequence
 
     from chemvas.domain.document import Atom, Bond
 
@@ -165,7 +165,7 @@ def nearest_atom_id(
 
 
 def nearest_ring_atom_id(
-    atom_distances: Sequence[tuple[int, float]],
+    atom_distances: Iterable[tuple[int, float]],
     *,
     max_distance: float,
 ) -> int | None:
@@ -237,70 +237,148 @@ def selection_hit_matches(request: SelectionHitRequest) -> bool:
 
 
 def distance_point_to_segment(p: Any, a: Any, b: Any) -> float:
-    abx = b.x() - a.x()
-    aby = b.y() - a.y()
-    apx = p.x() - a.x()
-    apy = p.y() - a.y()
+    return _segment_distance(p.x(), p.y(), a.x(), a.y(), b.x(), b.y())
+
+
+def _segment_distance(
+    px: float, py: float, ax: float, ay: float, bx: float, by: float
+) -> float:
+    abx, aby = bx - ax, by - ay
+    apx, apy = px - ax, py - ay
     ab_len_sq = abx * abx + aby * aby
     if ab_len_sq == 0:
         return math.hypot(apx, apy)
     t = max(0.0, min(1.0, (apx * abx + apy * aby) / ab_len_sq))
-    cx = a.x() + abx * t
-    cy = a.y() + aby * t
-    return math.hypot(p.x() - cx, p.y() - cy)
+    cx, cy = ax + abx * t, ay + aby * t
+    return math.hypot(px - cx, py - cy)
+
+
+def _pick_bounds(
+    x: float, y: float, max_dist: float, cell_size: float
+) -> tuple[int, int, int, int]:
+    radius = math.ceil(max_dist / cell_size)
+    ix, iy = math.floor(x / cell_size), math.floor(y / cell_size)
+    return ix - radius, iy - radius, ix + radius, iy + radius
+
+
+def _grid_candidates(grid: Any, bounds: tuple[int, int, int, int]) -> Iterable[int]:
+    left, top, right, bottom = bounds
+    return (
+        item_id
+        for cx in range(left, right + 1)
+        for cy in range(top, bottom + 1)
+        for item_id in grid.get((cx, cy), ())
+    )
+
+
+class BondPickCache:
+    """Retain one local candidate list for a single spatial index generation."""
+
+    def __init__(self, atom_cells: Mapping[int, tuple[int, int]]) -> None:
+        self._atom_cells = atom_cells
+        self._bounds: tuple[int, int, int, int] | None = None
+        self._ids: tuple[int, ...] = ()
+
+    def candidates(
+        self,
+        bonds: Sequence[Bond | None],
+        x: float,
+        y: float,
+        max_dist: float,
+        cell_size: float,
+    ) -> Iterable[int]:
+        bounds = _pick_bounds(x, y, max_dist, cell_size)
+        if bounds != self._bounds:
+            grid: dict[tuple[int, int], set[int]] = {}
+            _fill_bond_grid(grid, bonds, self._atom_cells.get, bounds=bounds)
+            # Match nearest_bond_id's first visit order, including ties.
+            self._ids = tuple(dict.fromkeys(_grid_candidates(grid, bounds)))
+            self._bounds = bounds
+        return self._ids
 
 
 def bond_pick_candidates(
     model: Any, x: float, y: float, max_dist: float, cell_size: float
 ) -> Iterable[int]:
     """Keep native grid traversal order, including equal-distance bond ties."""
-    radius = math.ceil(max_dist / cell_size)
-    ix, iy = math.floor(x / cell_size), math.floor(y / cell_size)
-    grid = build_bond_grid(
-        model, cell_size, bounds=(ix - radius, iy - radius, ix + radius, iy + radius)
-    )
-    return bond_grid_candidates(grid, x, y, max_dist, cell_size)
+    bounds = _pick_bounds(x, y, max_dist, cell_size)
+    grid = build_bond_grid(model, cell_size, bounds=bounds)
+    return _grid_candidates(grid, bounds)
 
 
 def build_bond_grid(
-    model: Any, cell_size: float, *, bounds: tuple[int, int, int, int] | None = None
+    model: Any,
+    cell_size: float,
+    *,
+    bounds: tuple[int, int, int, int] | None = None,
 ) -> dict[tuple[int, int], set[int]]:
-    """Build native bond cells; a single pick needs only its query window."""
+    """Build bond cells for a single pick window or the whole model."""
+
+    def atom_cell(atom_id: int) -> tuple[int, int] | None:
+        atom = model.atom_for_id(atom_id)
+        if atom is None:
+            return None
+        return math.floor(atom.x / cell_size), math.floor(atom.y / cell_size)
+
     grid: dict[tuple[int, int], set[int]] = {}
-    for bond_id, bond in enumerate(model.bonds):
-        if bond is None:
-            continue
-        a, b = model.atom_for_id(bond.a), model.atom_for_id(bond.b)
-        if a is None or b is None:
-            continue
-        min_ix, min_iy = (
-            math.floor(min(a.x, b.x) / cell_size),
-            math.floor(min(a.y, b.y) / cell_size),
-        )
-        max_ix, max_iy = (
-            math.floor(max(a.x, b.x) / cell_size),
-            math.floor(max(a.y, b.y) / cell_size),
-        )
-        if bounds is not None:
-            min_ix, min_iy = max(min_ix, bounds[0]), max(min_iy, bounds[1])
-            max_ix, max_iy = min(max_ix, bounds[2]), min(max_iy, bounds[3])
-        for ix in range(min_ix, max_ix + 1):
-            for iy in range(min_iy, max_iy + 1):
-                grid.setdefault((ix, iy), set()).add(bond_id)
+    _fill_bond_grid(grid, model.bonds, atom_cell, bounds=bounds)
     return grid
 
 
-def bond_grid_candidates(
+def build_cached_bond_grid(
+    bonds: Sequence[Bond | None], atom_cells: Mapping[int, tuple[int, int]]
+) -> dict[tuple[int, int], set[int]] | BondPickCache:
+    """Reuse indexed atom cells, falling back to local picks for long diagonals."""
+    # A standard bond spans at most four cells. Allow overhead for longer
+    # bonds while keeping storage linear in the number of bond slots.
+    grid: dict[tuple[int, int], set[int]] = {}
+    if _fill_bond_grid(
+        grid, bonds, atom_cells.get, entry_limit=max(4096, 8 * len(bonds))
+    ):
+        return grid
+    return BondPickCache(atom_cells)
+
+
+def _fill_bond_grid(
+    grid: dict[tuple[int, int], set[int]],
+    bonds: Sequence[Bond | None],
+    atom_cell: Callable[[int], tuple[int, int] | None],
+    *,
+    bounds: tuple[int, int, int, int] | None = None,
+    entry_limit: int | None = None,
+) -> bool:
+    """Return False before the next bond would exceed the cell entry budget."""
+    for bond_id, bond in enumerate(bonds):
+        if bond is None:
+            continue
+        a, b = atom_cell(bond.a), atom_cell(bond.b)
+        if a is None or b is None:
+            continue
+        min_ix, max_ix = (a[0], b[0]) if a[0] <= b[0] else (b[0], a[0])
+        min_iy, max_iy = (a[1], b[1]) if a[1] <= b[1] else (b[1], a[1])
+        if bounds is not None:
+            min_ix, min_iy = max(min_ix, bounds[0]), max(min_iy, bounds[1])
+            max_ix, max_iy = min(max_ix, bounds[2]), min(max_iy, bounds[3])
+            if min_ix > max_ix or min_iy > max_iy:
+                continue
+        if entry_limit is not None:
+            entry_limit -= (max_ix - min_ix + 1) * (max_iy - min_iy + 1)
+            if entry_limit < 0:
+                return False
+        for ix in range(min_ix, max_ix + 1):
+            for iy in range(min_iy, max_iy + 1):
+                grid.setdefault((ix, iy), set()).add(bond_id)
+    return True
+
+
+def grid_candidates(
     grid: Any, x: float, y: float, max_dist: float, cell_size: float
 ) -> Iterable[int]:
-    radius = math.ceil(max_dist / cell_size)
-    ix, iy = math.floor(x / cell_size), math.floor(y / cell_size)
-    return (
-        bond_id
-        for cx in range(ix - radius, ix + radius + 1)
-        for cy in range(iy - radius, iy + radius + 1)
-        for bond_id in grid.get((cx, cy), ())
-    )
+    """Visit nearby atom or bond IDs in native cell and bucket order."""
+    return _grid_candidates(grid, _pick_bounds(x, y, max_dist, cell_size))
+
+
+bond_grid_candidates = grid_candidates
 
 
 def nearest_bond_id(
@@ -309,8 +387,10 @@ def nearest_bond_id(
     pos: Any,
     max_dist: float,
     *,
-    point_factory: Any,
+    point_factory: Any = None,
 ) -> int | None:
+    """Pick against model coordinates unless a point conversion is requested."""
+    px, py = pos.x(), pos.y()
     nearest = None
     nearest_dist = max_dist
     seen: set[int] = set()
@@ -325,9 +405,13 @@ def nearest_bond_id(
         b = model.atom_for_id(bond.b)
         if a is None or b is None:
             continue
-        dist = distance_point_to_segment(
-            pos, point_factory(a.x, a.y), point_factory(b.x, b.y)
-        )
+        if point_factory is None:
+            dist = _segment_distance(
+                px, py, float(a.x), float(a.y), float(b.x), float(b.y)
+            )
+        else:
+            start, end = point_factory(a.x, a.y), point_factory(b.x, b.y)
+            dist = _segment_distance(px, py, start.x(), start.y(), end.x(), end.y())
         if dist <= nearest_dist:
             nearest = bond_id
             nearest_dist = dist
@@ -384,6 +468,7 @@ def mark_precedes_atom(
 __all__ = [
     "AtomHitCandidate",
     "BondHitCandidate",
+    "BondPickCache",
     "SelectionHitRequest",
     "SelectionRect",
     "SelectionSnapshot",
@@ -391,10 +476,12 @@ __all__ = [
     "bond_grid_candidates",
     "bond_pick_candidates",
     "build_bond_grid",
+    "build_cached_bond_grid",
     "build_selection_snapshot",
     "choose_mark_atom",
     "choose_preferred_structure_hit",
     "distance_point_to_segment",
+    "grid_candidates",
     "independent_selection_items",
     "mark_precedes_atom",
     "nearest_bond_id",

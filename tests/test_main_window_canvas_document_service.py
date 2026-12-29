@@ -2,6 +2,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
@@ -80,6 +81,20 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
         self.assertEqual(self.window.windowTitle(), "Canvas 1 — Chemvas[*]")
         self.assertTrue(self.window.isWindowModified())
 
+    def test_reuse_rejects_clean_structure_without_serializing_it(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_bond_between_points_for(canvas, QPointF(-20, 0), QPointF(20, 0))
+        self.service.mark_clean(canvas)
+        session = canvas.services.canvas_document_session_service
+        with mock.patch.object(session, "snapshot_state", side_effect=AssertionError):
+            self.assertIsNone(self.service.reusable_open_target(self.window))
+
+    def test_reuse_preserves_unsaved_settings_on_empty_canvas(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        self.assertIs(self.service.reusable_open_target(self.window), canvas)
+        canvas.renderer.set_bond_length(42.0)
+        self.assertIsNone(self.service.reusable_open_target(self.window))
+
     def test_open_state_reuses_only_clean_untitled_single_canvas(self) -> None:
         first = active_canvas_for_window(self.window)
         add_bond_between_points_for(first, QPointF(-20.0, 0.0), QPointF(20.0, 0.0))
@@ -130,6 +145,20 @@ class MainWindowCanvasDocumentServiceTest(unittest.TestCase):
                 file_path="/tmp/retired.json",
             )
         self.assertEqual(self.window.tab_references.canvas_count(), 1)
+
+    def test_recovered_dirty_status_skips_snapshot_until_saved(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        session = canvas.services.canvas_document_session_service
+        self.service.mark_dirty(canvas)
+        with mock.patch.object(
+            session, "snapshot_state", wraps=session.snapshot_state
+        ) as snapshot:
+            self.assertTrue(self.service.is_dirty(canvas))
+            snapshot.assert_not_called()
+            self.service.mark_clean(canvas)
+            snapshot.reset_mock()
+            self.assertFalse(self.service.is_dirty(canvas))
+            snapshot.assert_called_once_with()
 
     def test_dirty_state_uses_snapshot_digest(self) -> None:
         canvas = active_canvas_for_window(self.window)

@@ -6,8 +6,10 @@ from typing import TYPE_CHECKING
 from chemvas.domain.document import Bond
 from chemvas.domain.document.bond_line_offsets import CANVAS_DOUBLE_SPACING_FACTOR
 from chemvas.features.rendering import (
+    DOUBLE_STYLE_CENTER,
     DOUBLE_STYLE_DEFAULT,
     DOUBLE_STYLE_OUTER,
+    endpoint_cotangent,
     normalize_3d,
     normalized_plain_double_style,
 )
@@ -121,25 +123,15 @@ class BondRingDoubleGeometryService:
 
         outer_a = project(base_a3)
         outer_b = project(base_b3)
-        base_outer = (outer_a[0], outer_a[1], outer_b[0], outer_b[1])
         spacing = self.context.renderer.bond_spacing() * CANVAS_DOUBLE_SPACING_FACTOR
         variant = normalized_plain_double_style(style, 2)
-        fractions: tuple[float, ...] = (
-            (-0.5, 0.5)
-            if variant == "double_center"
-            else (0.0, -1.0)
-            if variant == DOUBLE_STYLE_OUTER
-            else (0.0, 1.0)
-        )
-        screen_dx, screen_dy = (
-            base_outer[2] - base_outer[0],
-            base_outer[3] - base_outer[1],
-        )
-        screen_length = math.hypot(screen_dx, screen_dy) or 1.0
+        lines = self.renderer.line_geometry
         spans = []
-        if variant == "double_center":
+        if variant == DOUBLE_STYLE_CENTER:
             # Projection skews the offset, so these ends are found on the page.
-            for fraction in fractions:
+            neighbors_a = lines._neighbor_vectors(a_id, b_id)
+            neighbors_b = lines._neighbor_vectors(b_id, a_id)
+            for fraction in (-0.5, 0.5):
                 begin, end = (
                     project(
                         tuple(
@@ -150,35 +142,44 @@ class BondRingDoubleGeometryService:
                     for point in (base_a3, base_b3)
                 )
                 spans.append(
-                    self._meeting_span(begin, end, outer_a, outer_b, a_id, b_id)
+                    self._meeting_span(
+                        begin, end, outer_a, outer_b, neighbors_a, neighbors_b
+                    )
                 )
-            fractions = ()
-        for fraction in fractions:
+        else:
+            # The first stroke is the already projected, label-trimmed axis.
+            spans.append((*outer_a, *outer_b))
+            fraction = -1.0 if variant == DOUBLE_STYLE_OUTER else 1.0
+            screen_dx = outer_b[0] - outer_a[0]
+            screen_dy = outer_b[1] - outer_a[1]
+            screen_length = math.hypot(screen_dx, screen_dy) or 1.0
             points = []
-            for point, other, atom_id, other_id, direction in (
-                (base_a3, base_b3, a_id, b_id, 1),
-                (base_b3, base_a3, b_id, a_id, -1),
+            for point, other, (px, py), atom_id, other_id, direction in (
+                (base_a3, base_b3, outer_a, a_id, b_id, 1),
+                (base_b3, base_a3, outer_b, b_id, a_id, -1),
             ):
                 shifted = tuple(
                     point[i] + inward_unit3[i] * spacing * fraction for i in range(3)
                 )
                 x, y = project(shifted)
-                px, py = project(point)
                 projected_spacing = math.hypot(x - px, y - py)
                 inset = 0.0
                 if projected_spacing > 1e-9:
                     cot = (
-                        self.renderer.line_geometry._double_endpoint_cotangent(
-                            atom_id,
-                            other_id,
-                            screen_dx * direction,
-                            screen_dy * direction,
-                            (x - px) / projected_spacing,
-                            (y - py) / projected_spacing,
+                        endpoint_cotangent(
+                            (screen_dx * direction, screen_dy * direction),
+                            (
+                                (x - px) / projected_spacing,
+                                (y - py) / projected_spacing,
+                            ),
+                            lines._neighbor_vectors(atom_id, other_id),
                         )
                         or 0.0
                     )
                     inset = min(0.45, projected_spacing * cot / screen_length)
+                if inset == 0.0:
+                    points.append((x, y))
+                    continue
                 trimmed = tuple(
                     shifted[i] + (other[i] - point[i]) * inset for i in range(3)
                 )
@@ -197,7 +198,8 @@ class BondRingDoubleGeometryService:
             (sign * offset_x / offset_length, sign * offset_y / offset_length),
         )
 
-    def _meeting_span(self, begin, end, atom_a, atom_b, a_id, b_id):
+    @staticmethod
+    def _meeting_span(begin, end, atom_a, atom_b, neighbors_a, neighbors_b):
         """Carry a projected stroke on, or back, to the bonds beside it.
 
         ``atom_a`` and ``atom_b`` are the ends of the bond's own axis. A stroke
@@ -208,9 +210,9 @@ class BondRingDoubleGeometryService:
         if length <= 1e-9:
             return (*begin, *end)
         points = []
-        for point, atom, atom_id, other_id, sign in (
-            (begin, atom_a, a_id, b_id, 1),
-            (end, atom_b, b_id, a_id, -1),
+        for point, atom, neighbors, sign in (
+            (begin, atom_a, neighbors_a, 1),
+            (end, atom_b, neighbors_b, -1),
         ):
             ux, uy = sign * dx / length, sign * dy / length
             ox, oy = point[0] - atom[0], point[1] - atom[1]
@@ -219,14 +221,8 @@ class BondRingDoubleGeometryService:
             beside = math.hypot(nx, ny)
             move = 0.0
             if beside > 1e-9:
-                cot = self.renderer.line_geometry._double_endpoint_cotangent(
-                    atom_id,
-                    other_id,
-                    ux,
-                    uy,
-                    nx / beside,
-                    ny / beside,
-                    meeting=True,
+                cot = endpoint_cotangent(
+                    (ux, uy), (nx / beside, ny / beside), neighbors, meeting=True
                 )
                 if cot is not None:
                     move = min(0.45 * length, beside * cot - along)
@@ -247,16 +243,27 @@ class BondRingDoubleGeometryService:
         tuple[float, float, float, float],
         tuple[float, float],
     ]:
+        # Explicit CDXML sides follow the directed page axis, independent of
+        # the inward ring normal and any 3D projection.
+        lines = self.renderer.line_geometry
+        if lines._has_directed_side(a_id, b_id):
+            return lines.native_double_segments(
+                a.x,
+                a.y,
+                b.x,
+                b.y,
+                style=style,
+                normal=self.context.geometry.line_normal(a.x, a.y, b.x, b.y, None),
+                a_id=a_id,
+                b_id=b_id,
+            )
         positions = getattr(self.context.state, "display_atom_positions", None)
         rotated = bool(positions and a_id in positions and b_id in positions)
-        # An explicit CDXML side is relative to the projected page axis.
-        # The 3D inward vector can point in the opposite direction.
         if (
             not rotated
             and center_3d is not None
             and a_id is not None
             and b_id is not None
-            and not self.renderer.line_geometry._has_directed_side(a_id, b_id)
         ):
             projected = self._projected_3d_segments(
                 a,
@@ -292,15 +299,9 @@ class BondRingDoubleGeometryService:
             )
         if offset_unit is not None:
             nx, ny = offset_unit[0], offset_unit[1]
-            if center_3d is None:
-                mid_x = (a.x + b.x) / 2.0
-                mid_y = (a.y + b.y) / 2.0
-                to_cx = center.x() - mid_x
-                to_cy = center.y() - mid_y
-                if nx * to_cx + ny * to_cy < 0:
-                    nx = -nx
-                    ny = -ny
-        elif not rotated:
+        # A 3D target already orients its offset. All other unrotated
+        # normals need the same check against the projected ring center.
+        if not rotated and (offset_unit is None or center_3d is None):
             mid_x = (a.x + b.x) / 2.0
             mid_y = (a.y + b.y) / 2.0
             to_cx = center.x() - mid_x
@@ -309,7 +310,7 @@ class BondRingDoubleGeometryService:
                 nx = -nx
                 ny = -ny
 
-        return self.renderer.line_geometry.native_double_segments(
+        return lines.native_double_segments(
             a.x,
             a.y,
             b.x,

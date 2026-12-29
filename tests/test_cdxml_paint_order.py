@@ -6,6 +6,7 @@ from copy import deepcopy
 import pytest
 
 from chemvas.features.export.cdxml_consumer_validation import validate_consumer_objects
+from chemvas.features.export.cdxml_paint_order import line_overlaps_filled_rectangle
 
 
 def _scene(tail="0 5 0", head="20 5 0"):
@@ -31,6 +32,29 @@ def test_overlapping_line_cannot_move_below_fill_or_tie(z):
         validate_consumer_objects(a, b, {})
 
 
+def test_reordered_fills_match_by_id_for_each_line():
+    source = _scene()
+    page = source.find("page")
+    fill = deepcopy(page.find("graphic"))
+    fill.attrib.update(id="4", BoundingBox="15 30 5 20")
+    page.append(fill)
+    line = deepcopy(page.find("arrow"))
+    line.attrib.update(id="5", Tail3D="0 25 0", Head3D="20 25 0")
+    page.append(line)
+
+    native = deepcopy(source)
+    page = native.find("page")
+    second = page.find("graphic[@id='4']")
+    page.remove(second)
+    page.insert(0, second)
+    second.set("Z", "103")
+    page.find("arrow[@id='3']").set("Z", "2")
+    validate_consumer_objects(source, native, {})
+    second.set("Z", "105")
+    with pytest.raises(ValueError, match="paint order"):
+        validate_consumer_objects(source, native, {})
+
+
 def test_native_z_renumbering_preserves_relative_order():
     a = _scene()
     b = deepcopy(a)
@@ -45,6 +69,20 @@ def test_disjoint_ink_order_is_not_constrained_by_bounding_boxes(tail, head):
     b = deepcopy(a)
     b.find(".//arrow").set("Z", "0")
     validate_consumer_objects(a, b, {})
+
+
+@pytest.mark.parametrize("overlap,blocked", [(0.0, False), (5e-9, False), (2e-8, True)])
+@pytest.mark.parametrize("reverse", [False, True])
+def test_flat_cap_contact_requires_overlap_beyond_tolerance(overlap, blocked, reverse):
+    tail, head = "0 5 0", f"{5 + overlap} 5 0"
+    source = _scene(head, tail) if reverse else _scene(tail, head)
+    native = deepcopy(source)
+    native.find(".//arrow").set("Z", "0")
+    if blocked:
+        with pytest.raises(ValueError, match="paint order"):
+            validate_consumer_objects(source, native, {})
+    else:
+        validate_consumer_objects(source, native, {})
 
 
 def test_line_below_fill_cannot_be_brought_to_front():
@@ -81,3 +119,22 @@ def test_one_sided_overlap_after_allowed_geometry_rounding_preserves_order(
             validate_consumer_objects(a, b, {})
     else:
         validate_consumer_objects(a, b, {})
+
+
+def test_rechecking_edited_fills_uses_the_current_geometry_for_each_line():
+    source = _scene()
+    page = source.find("page")
+    second = deepcopy(page.find("arrow"))
+    second.attrib.update(id="4", Tail3D="0 25 0", Head3D="20 25 0")
+    page.append(second)
+    native = deepcopy(source)
+    native.find(".//arrow[@id='4']").set("Z", "0")
+    fill = page.find("graphic")
+    assert not line_overlaps_filled_rectangle(second, fill, "1")
+    validate_consumer_objects(source, native, {})
+
+    for root in (source, native):
+        root.find(".//graphic").set("BoundingBox", "15 30 5 0")
+    assert line_overlaps_filled_rectangle(second, fill, "1")
+    with pytest.raises(ValueError, match="paint order"):
+        validate_consumer_objects(source, native, {})

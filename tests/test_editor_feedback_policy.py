@@ -71,3 +71,17 @@ def test_multiple_bond_orders_are_counted():
 def test_hex_snap_lands_on_honeycomb_vertices(point, expected):
     assert snapped_to_hex_grid(point, step=10) == pytest.approx(expected)
     assert snapped_to_hex_grid(expected, step=10) == pytest.approx(expected)
+
+
+@pytest.mark.parametrize("neighbor", ["S", "P", "Cl", "Si"])
+def test_unassessed_covalent_neighbor_still_counts_toward_nitrogen_limit(neighbor):
+    model = _star("N", 4)
+    model.atoms[1].element = neighbor
+    assert overvalent_atom_ids(model) == {0}
+
+
+def test_partial_bond_exemption_stops_at_its_endpoints():
+    model = _star("N", 4)
+    model.bonds[0].style = "dotted"
+    model.bonds[1].order = 2
+    assert overvalent_atom_ids(model) == {2}

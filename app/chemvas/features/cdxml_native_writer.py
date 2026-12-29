@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 import xml.etree.ElementTree as ET
 from typing import TYPE_CHECKING, Any, cast
 
@@ -11,8 +10,12 @@ from chemvas.domain.atom_aliases import (
     AMBIGUOUS_ELEMENT_LABELS,
     ATOM_ALIAS_DEFINITIONS,
 )
-from chemvas.domain.document.cdxml_charge_edits import charge_edit_plan
-from chemvas.domain.document.cdxml_source import validate_cdxml_source
+from chemvas.domain.document.cdxml_labels import (
+    NEUTRAL_HYDROGEN_LABELS,
+    native_generic_nickname,
+    native_hydrogen_count,
+)
+from chemvas.domain.document.cdxml_source import native_bond_key, validated_native_tree
 from chemvas.domain.document.cdxml_stereo_descriptors import (
     ATTACHMENT_ENDPOINTS,
     BOND_QUERIES,
@@ -27,11 +30,12 @@ from chemvas.domain.document.cdxml_stereo_descriptors import (
     requires_annotation_handling,
     stereo_edit_seeds,
 )
-from chemvas.domain.document.inspection import document_annotations, document_model
+from chemvas.domain.document.graph import AtomComponents
+from chemvas.domain.document.inspection import validated_native_charge_plan
 from chemvas.domain.elements import ATOMIC_NUMBERS
 from chemvas.domain.isotopes import parse_isotope_label
 from chemvas.features.cdxml_label_presentation import native_label_font
-from chemvas.features.cdxml_native_palette import allocate_native_color_index
+from chemvas.features.cdxml_native_palette import NativeColorPalette
 from chemvas.features.cdxml_pages import (
     PAGE_SOURCE_ATTRIBUTE,
     apply_extracted_page_size,
@@ -47,12 +51,9 @@ from chemvas.features.rendering import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping
+    from collections.abc import Iterable, Iterator, Mapping
 
-_GENERIC_NICKNAME = re.compile(r"R[0-9]*|X|A|Q")
-NEUTRAL_HYDROGEN_LABELS = {"OH": ("O", 1), "NH2": ("N", 2)}
-
-
+_REFERENCE_ATTRIBUTES = frozenset(REFERENCE_KEYS)
 NATIVE_BOND_DISPLAYS = {
     "single": "Solid",
     "double": "Solid",
@@ -98,6 +99,24 @@ def _graphics_by_superseding_id(
     return fallbacks
 
 
+def _arrow_fallbacks(
+    identity: str,
+    fallbacks: Mapping[str | None, list[tuple[int, ET.Element]]],
+) -> Iterator[ET.Element]:
+    """Visit each fallback once, in document order within each level."""
+    pending: set[str | None] = {identity}
+    visited: set[str | None] = set()
+    while pending:
+        wave = [entry for target in pending for entry in fallbacks.get(target, ())]
+        visited.update(pending)
+        pending.clear()
+        for _, graphic in sorted(wave, key=lambda entry: entry[0]):
+            target = graphic.get("id")
+            if target not in visited:
+                pending.add(target)
+            yield graphic
+
+
 def is_native_pure_element_label(symbol: str) -> bool:
     """True when ``symbol`` may be written as a native ``Element`` atomic number."""
     return (
@@ -137,8 +156,7 @@ def native_label_conflicts(state: Mapping[str, object]) -> dict[int, str]:
     source = state.get("cdxml_source")
     if not isinstance(source, dict):
         return {}
-    root = validate_cdxml_source(source, state)
-    nodes = {node.get("id"): node for node in root.iter("n")}
+    nodes = validated_native_tree(source, state).by_id
     bindings = source["atoms"]
     conflicts: dict[int, str] = {}
     for key, atom in source["baseline"]["model"]["atoms"].items():
@@ -177,20 +195,6 @@ def explicit_ambiguous_number(node: ET.Element, symbol: str) -> int | None:
     return number
 
 
-def native_generic_nickname(symbol: str) -> str | None:
-    """Return the native generic identity shared by writing and copy validation."""
-    if not _GENERIC_NICKNAME.fullmatch(symbol):
-        return None
-    return "R" if symbol.startswith("R") else symbol
-
-
-def native_hydrogen_count(value: str) -> int:
-    """Decode a native NumHydrogens token without accepting signs or fractions."""
-    if not value.isascii() or not value.isdecimal() or len(value) > 3:
-        raise ValueError("Invalid native NumHydrogens.")
-    return int(value)
-
-
 def validate_native_label(
     node: ET.Element,
     identity: tuple[int, int | None],
@@ -221,15 +225,21 @@ def validate_native_label(
         raise ValueError("Native atom conflicts with its hydrogen label.")
 
 
-def incompatible_hydrogen_sites[K: (int, str)](
-    bonds: Iterable[tuple[K, K, float]],
-) -> set[K]:
+class HydrogenLabelBonds[K: (int, str)]:
     """Neutral OH and NH2 each allow at most one external single bond."""
-    total: dict[K, float] = {}
-    for a, b, order in bonds:
+
+    def __init__(self, sites: Iterable[K]) -> None:
+        self._total: dict[K, float | None] = dict.fromkeys(sites, 0.0)
+
+    def add(self, a: K, b: K, order: float | None) -> None:
         for endpoint in (a, b):
-            total[endpoint] = total.get(endpoint, 0.0) + order
-    return {key for key, order in total.items() if order > 1}
+            total = self._total.get(endpoint)
+            if total is not None:
+                # An unsupported order makes the site's valence indeterminate.
+                self._total[endpoint] = None if order is None else total + order
+
+    def incompatible_sites(self) -> set[K]:
+        return {key for key, order in self._total.items() if order is None or order > 1}
 
 
 def _require_exportable_bond(bond: dict[str, Any]) -> None:
@@ -318,19 +328,13 @@ class _NativeWriter:
 
             self.note_writer = write_note
         self.source = self.state["cdxml_source"]
-        self.root = validate_cdxml_source(self.source, self.state)
-        self.charge_plan = charge_edit_plan(self.state, self.root, for_write=True)
-        # Model-only charge/radical edits have no native form; the shared
-        # resolver rejects any that marks and native Charge do not match.
-        document_annotations(self.state, document_model(self.state))
+        tree = validated_native_tree(self.source, self.state)
+        self.root, self.byid = tree
+        self.palette = NativeColorPalette(self.root)
+        self.charge_plan = validated_native_charge_plan(self.state, tree)
         page = self.root.find("page")
         assert page is not None
         self.page = page
-        self.byid = {
-            e.get("id"): e
-            for e in self.root.iter()
-            if e.tag not in {"font", "objecttag"}
-        }
         self.parents = {
             child: parent for parent in self.root.iter() for child in parent
         }
@@ -358,9 +362,17 @@ class _NativeWriter:
 
     def delete(self, e: ET.Element) -> None:
         parent = self.parents.get(e)
-        if parent is not None and e in list(parent):
-            self.removed_ids.update(n.attrib["id"] for n in e.iter() if n.get("id"))
+        if parent is None:
+            return
+        try:
             parent.remove(e)
+        except ValueError:
+            # A prior edit may already have detached this child.
+            return
+        self._record_removed_ids(e)
+
+    def _record_removed_ids(self, subtree: ET.Element) -> None:
+        self.removed_ids.update(n.attrib["id"] for n in subtree.iter() if n.get("id"))
 
     def invalidate_stereo(self, e: ET.Element) -> None:
         """Drop CIP descriptors across the outermost fragment holding ``e``."""
@@ -373,12 +385,6 @@ class _NativeWriter:
         if fragment is not None:
             self.stale_stereo.add(fragment)
 
-    def color_index(self, color: str) -> str:
-        return allocate_native_color_index(self.root, color)
-
-    def pair(self, bond: dict[str, Any]) -> str:
-        return f"{min(bond['a'], bond['b'])}:{max(bond['a'], bond['b'])}"
-
     def update_atoms(self) -> None:
         changed = stereo_edit_seeds(self.original["model"], self.atoms)
         for key, native in self.source["atoms"].items():
@@ -387,7 +393,6 @@ class _NativeWriter:
             after = self.atoms.get(key)
             if after is None:
                 self.invalidate_stereo(e)
-                self.removed_ids.update(n.attrib["id"] for n in e.iter() if n.get("id"))
                 self.delete(e)
                 continue
             if after == before:
@@ -412,9 +417,7 @@ class _NativeWriter:
                 )
                 for child in list(e):
                     if child.tag in {"fragment", "t"}:
-                        self.removed_ids.update(
-                            n.attrib["id"] for n in child.iter() if n.get("id")
-                        )
+                        self._record_removed_ids(child)
                         e.remove(child)
                 for prop in (
                     "Element",
@@ -454,7 +457,7 @@ class _NativeWriter:
                         e.set("Element", "6")
                     self.set_carbon_label_visibility(e, after["explicit_label"])
             if after["color"] != before["color"]:
-                color = self.color_index(after["color"])
+                color = self.palette.index(after["color"])
                 e.set("color", color)
                 for run in e.findall("./t/s"):
                     run.set("color", color)
@@ -529,19 +532,18 @@ class _NativeWriter:
         # After edits and clipboard restoration, XML holds the chemical order.
         # A fractional wedge or hash projects to a single bond in the model.
         bound_bonds = set(self.bond_native.values())
-        # Special orders have no supported valence for inferring OH or NH2.
-        ambiguous: set[str] = set()
-        ordinary = []
+        hydrogen_bonds = HydrogenLabelBonds[str](
+            node.attrib["id"] for node in self.label_hydrogens
+        )
         for bond in self.root.iter("b"):
             if bond.get("id") not in bound_bonds:
                 continue
             a, b = bond.attrib["B"], bond.attrib["E"]
             order = bond.get("Order", "1")
-            if order in SPECIAL_BOND_STYLES:
-                ambiguous.update((a, b))
-            else:
-                ordinary.append((a, b, float(order)))
-        incompatible = ambiguous | incompatible_hydrogen_sites(ordinary)
+            hydrogen_bonds.add(
+                a, b, None if order in SPECIAL_BOND_STYLES else float(order)
+            )
+        incompatible = hydrogen_bonds.incompatible_sites()
         for node, identity in self.label_hydrogens.items():
             native = node.attrib["id"]
             validate_native_label(
@@ -576,64 +578,62 @@ class _NativeWriter:
                         run.set("color", e.attrib["color"])
             return
         for label in labels:
-            self.removed_ids.update(n.attrib["id"] for n in label.iter() if n.get("id"))
+            self._record_removed_ids(label)
             e.remove(label)
 
-    def new_atom_fragments(self) -> dict[str, tuple[str, ET.Element | None]]:
-        """Decide each new atom's native fragment from the whole graph.
+    def _new_atom_fragments(self) -> Iterator[tuple[str, ET.Element]]:
+        """Yield new atoms and their destination fragments in model order.
 
         New atoms bonded to each other form one component, whatever order the
         model stores them in (Undo re-inserts a deleted atom at the end). A
         component bonded to an existing native fragment joins it; any other
-        component maps to ``None`` and gets one fresh fragment. A component
+        component gets one fresh fragment. A component
         bridging two existing fragments is left to the bond check, which
         refuses that merge.
         """
-        new = [key for key in self.atoms if key not in self.atom_native]
-        roots = {key: key for key in new}
-
-        def root(key: str) -> str:
-            while roots[key] != key:
-                roots[key] = roots[roots[key]]
-                key = roots[key]
-            return key
+        components = AtomComponents(
+            key for key in self.atoms if key not in self.atom_native
+        )
+        new = components.atom_ids
+        if not new:
+            return
 
         anchors: dict[str, set[str]] = {}
         for bond in self.state["model"]["bonds"]:
             a, b = str(bond["a"]), str(bond["b"])
-            if a in roots and b in roots:
-                roots[root(a)] = root(b)
-            elif a in roots and b in self.atom_native:
+            if a in new and b in new:
+                components.join(a, b)
+            elif a in new and b in self.atom_native:
                 anchors.setdefault(a, set()).add(self.atom_native[b])
-            elif b in roots and a in self.atom_native:
+            elif b in new and a in self.atom_native:
                 anchors.setdefault(b, set()).add(self.atom_native[a])
+
         component_natives: dict[str, set[str]] = {}
         for key, natives in anchors.items():
-            component_natives.setdefault(root(key), set()).update(natives)
+            component_natives.setdefault(components.root(key), set()).update(natives)
         component_fragment = {
             component: self.parents[self.byid[min(natives, key=int)]]
             for component, natives in component_natives.items()
         }
-        return {key: (root(key), component_fragment.get(root(key))) for key in new}
+        # Allocate a fresh fragment just before its first atom so that fragment
+        # and atom IDs remain interleaved in the original model order.
+        for key in new:
+            component = components.root(key)
+            fragment = component_fragment.get(component)
+            if fragment is None:
+                fragment = ET.SubElement(self.page, "fragment", id=self.fresh())
+                component_fragment[component] = fragment
+            yield key, fragment
 
     def add_atoms(self, *, atomic_numbers: dict[str, int] | None = None) -> None:
-        planned = self.new_atom_fragments()
-        fresh_fragments: dict[str, ET.Element] = {}
-        for key, after in self.atoms.items():
-            if key in self.atom_native:
-                continue
-            component, fragment = planned[key]
-            if fragment is None:
-                fragment = fresh_fragments.get(component)
-                if fragment is None:
-                    fragment = ET.SubElement(self.page, "fragment", id=self.fresh())
-                    fresh_fragments[component] = fragment
+        for key, fragment in self._new_atom_fragments():
+            after = self.atoms[key]
             node = ET.SubElement(
                 fragment,
                 "n",
                 id=self.fresh(),
                 p=f"{after['x'] + self.offset[0]:.12g} {after['y'] + self.offset[1]:.12g}",
-                color=self.color_index(after["color"]),
+                color=self.palette.index(after["color"]),
             )
             if atomic_numbers and key in atomic_numbers:
                 node.set("Element", str(atomic_numbers[key]))
@@ -680,9 +680,19 @@ class _NativeWriter:
                     "or undo the bond change before saving. The file was not replaced."
                 )
 
+    def _add_bond(self, fragment: ET.Element) -> ET.Element:
+        bond = ET.SubElement(fragment, "b", id=self.fresh())
+        self.byid[bond.attrib["id"]] = bond
+        self.parents[bond] = fragment
+        return bond
+
     def update_bonds(self) -> None:
-        old_bonds = {self.pair(b): b for b in self.original["model"]["bonds"]}
-        bonds = {self.pair(b): b for b in self.state["model"]["bonds"]}
+        old_bonds = {
+            native_bond_key(b["a"], b["b"]): b for b in self.original["model"]["bonds"]
+        }
+        bonds = {
+            native_bond_key(b["a"], b["b"]): b for b in self.state["model"]["bonds"]
+        }
         added = added_bond_sites(old_bonds, bonds)
         retyped = {
             native
@@ -692,21 +702,7 @@ class _NativeWriter:
         }
         for key, native in self.source["bonds"].items():
             if key not in bonds:
-                e = self.byid[native]
-                self.invalidate_stereo(e)
-                self.removed_ids.add(native)
-                self.delete(e)
-                # Only ordinary elemental coordination can be discarded here.
-                # Fragment/NamedAlternativeGroup ordering maps attachment points
-                # and must still pass reference validation before any cleanup.
-                for identity in (e.attrib["B"], e.attrib["E"]):
-                    node = self.byid[identity]
-                    self.invalidate_hydrogens(identity)
-                    if identity not in self.removed_ids and has_elemental_coordination(
-                        node
-                    ):
-                        node.attrib.pop("BondOrdering", None)
-                        node.attrib.pop("Geometry", None)
+                self._remove_bond(native)
         for key, bond in bonds.items():
             native = self.source["bonds"].get(key)
             if native:
@@ -725,80 +721,108 @@ class _NativeWriter:
             if native and before and bond_edit_keeps_stereo(before, bond):
                 e = self.byid[native]
                 if bond["color"] != before["color"]:
-                    e.set("color", self.color_index(bond["color"]))
+                    e.set("color", self.palette.index(bond["color"]))
                 if bond["style"] != before["style"]:
                     e.set(
                         "DoublePosition",
                         native_double_position(bond["style"], bond["order"]),
                     )
                 continue
-            _require_exportable_bond(bond)
-            begin, end = (
-                self.atom_native[str(bond["a"])],
-                self.atom_native[str(bond["b"])],
+            self._write_structural_bond(
+                key, bond, before, native, attachments if native else {}
             )
-            if not native:
-                for identity in (begin, end):
-                    if self.byid[identity].find("fragment") is not None:
-                        # Accepted legacy XML may omit or misstate NodeType;
-                        # the retained direct fragment is the definition.
-                        # The editor has no port selection or unused-port state.
-                        # SDK BondOrdering/ConnectionOrder map chemical ports;
-                        # BeginAttach/EndAttach only locate label characters.
-                        # Missing ordering (including one-port definitions) is
-                        # not permission to assign a new bond. update_atoms has
-                        # already removed definitions for genuine label retypes.
-                        raise UnknownAttachmentError
-            if self.parents[self.byid[begin]] is not self.parents[self.byid[end]]:
-                raise ValueError(
-                    "Connecting two native fragments is not yet supported; saving was cancelled without replacing the file."
-                )
-            self.invalidate_stereo(self.byid[begin])
-            e = (
-                self.byid[native]
-                if native
-                else ET.SubElement(self.parents[self.byid[begin]], "b", id=self.fresh())
-            )
-            self.check_query_caption(e)
-            if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
-                for identity in (begin, end):
-                    self.invalidate_hydrogens(identity)
-            self.bond_native[key] = e.attrib["id"]
-            # SDK BeginAttach/EndAttach are label-character offsets, not port
-            # numbers. Bind them to the original XML endpoints: importing an
-            # End-style wedge/hash may already have reversed the model's a/b.
-            for prop in (
-                "BondCircularOrdering",
-                "Display2",
-                *BOND_QUERIES,
-                "BeginAttach",
-                "EndAttach",
-            ):
-                e.attrib.pop(prop, None)
-            e.set("B", begin)
-            e.set("E", end)
-            e.set("Order", str(bond["order"]))
-            e.set("Display", NATIVE_BOND_DISPLAYS[bond["style"]])
-            e.set("color", self.color_index(bond["color"]))
-            if native:
-                for endpoint, name in ATTACHMENT_ENDPOINTS:
-                    if e.attrib[endpoint] in attachments:
-                        e.set(name, attachments[e.attrib[endpoint]])
-            if bond["order"] == 2:
-                e.set(
-                    "DoublePosition",
-                    native_double_position(bond["style"], bond["order"]),
-                )
-            else:
-                e.attrib.pop("DoublePosition", None)
+
+    def _remove_bond(self, native: str) -> None:
+        e = self.byid[native]
+        self.invalidate_stereo(e)
+        self.removed_ids.add(native)
+        self.delete(e)
+        # Only ordinary elemental coordination can be discarded here.
+        # Fragment/NamedAlternativeGroup ordering maps attachment points
+        # and must still pass reference validation before any cleanup.
+        for identity in (e.attrib["B"], e.attrib["E"]):
+            node = self.byid[identity]
+            self.invalidate_hydrogens(identity)
+            if identity not in self.removed_ids and has_elemental_coordination(node):
+                node.attrib.pop("BondOrdering", None)
+                node.attrib.pop("Geometry", None)
+
+    def _write_structural_bond(
+        self,
+        key: str,
+        bond: dict[str, Any],
+        before: dict[str, Any] | None,
+        native: str | None,
+        attachments: dict[str, str],
+    ) -> None:
+        """Write a new or chemically changed bond after checking its attachment sites."""
+        _require_exportable_bond(bond)
+        begin, end = (
+            self.atom_native[str(bond["a"])],
+            self.atom_native[str(bond["b"])],
+        )
+        if not native:
             for identity in (begin, end):
-                node = self.byid[identity]
-                if native and not has_elemental_coordination(node):
-                    # Existing bond IDs still identify the same attachment
-                    # points, even when the drawing direction is reversed.
-                    node.attrib.pop("Geometry", None)
-                else:
-                    self.changed_nodes.add(identity)
+                if self.byid[identity].find("fragment") is not None:
+                    # Accepted legacy XML may omit or misstate NodeType;
+                    # the retained direct fragment is the definition.
+                    # The editor has no port selection or unused-port state.
+                    # SDK BondOrdering/ConnectionOrder map chemical ports;
+                    # BeginAttach/EndAttach only locate label characters.
+                    # Missing ordering (including one-port definitions) is
+                    # not permission to assign a new bond. update_atoms has
+                    # already removed definitions for genuine label retypes.
+                    raise UnknownAttachmentError
+        if self.parents[self.byid[begin]] is not self.parents[self.byid[end]]:
+            raise ValueError(
+                "Connecting two native fragments is not yet supported; saving was cancelled without replacing the file."
+            )
+        self.invalidate_stereo(self.byid[begin])
+        e = (
+            self.byid[native]
+            if native
+            else self._add_bond(self.parents[self.byid[begin]])
+        )
+        self.check_query_caption(e)
+        if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
+            for identity in (begin, end):
+                self.invalidate_hydrogens(identity)
+        self.bond_native[key] = e.attrib["id"]
+        # SDK BeginAttach/EndAttach are label-character offsets, not port
+        # numbers. Bind them to the original XML endpoints: importing an
+        # End-style wedge/hash may already have reversed the model's a/b.
+        for prop in (
+            "BondCircularOrdering",
+            "Display2",
+            *BOND_QUERIES,
+            "BeginAttach",
+            "EndAttach",
+        ):
+            e.attrib.pop(prop, None)
+        e.set("B", begin)
+        e.set("E", end)
+        e.set("Order", str(bond["order"]))
+        e.set("Display", NATIVE_BOND_DISPLAYS[bond["style"]])
+        e.set("color", self.palette.index(bond["color"]))
+        if native:
+            for endpoint, name in ATTACHMENT_ENDPOINTS:
+                if e.attrib[endpoint] in attachments:
+                    e.set(name, attachments[e.attrib[endpoint]])
+        if bond["order"] == 2:
+            e.set(
+                "DoublePosition",
+                native_double_position(bond["style"], bond["order"]),
+            )
+        else:
+            e.attrib.pop("DoublePosition", None)
+        for identity in (begin, end):
+            node = self.byid[identity]
+            if native and not has_elemental_coordination(node):
+                # Existing bond IDs still identify the same attachment
+                # points, even when the drawing direction is reversed.
+                node.attrib.pop("Geometry", None)
+            else:
+                self.changed_nodes.add(identity)
 
     def update_items(self) -> None:
         # A bracket's repeat count can be nested in the graphic XML and
@@ -809,6 +833,9 @@ class _NativeWriter:
             if identity is not None
         )
         for collection, original_bindings in self.source["baseline_items"].items():
+            # Coordinate and style edits preserve fallback membership. Rebuild
+            # after a deletion or conversion from a legacy graphic to an arrow.
+            fallbacks = None
             active_bindings = self.source["items"].get(
                 collection, [None] * len(self.state.get(collection, []))
             )
@@ -836,6 +863,7 @@ class _NativeWriter:
                         )
                     self.removed_ids.add(identity)
                     self.delete(e)
+                    fallbacks = None
                     continue
                 if after == before:
                     continue
@@ -863,7 +891,8 @@ class _NativeWriter:
                     transform_native(
                         e, sx=sx, sy=sy, tx=tx, ty=ty, independent_captions=captions
                     )
-                    fallbacks = _graphics_by_superseding_id(self.root)
+                    if fallbacks is None:
+                        fallbacks = _graphics_by_superseding_id(self.root)
                     for _, graphic in fallbacks.get(identity, []):
                         transform_native(
                             graphic,
@@ -880,47 +909,39 @@ class _NativeWriter:
                     )
 
                     if before["stroke_style"] == "none":
-                        update_shape(e, before, after, self.offset, self.color_index)
+                        update_shape(e, before, after, self.offset, self.palette.index)
                     else:
                         update_outlined_rectangle(e, before, after, self.offset)
                 elif collection == "arrows":
                     from chemvas.features.cdxml_editable_arrows import update_arrow
 
-                    update_arrow(e, before, after, self.offset, self.color_index)
+                    original_tag = e.tag
+                    update_arrow(e, before, after, self.offset, self.palette.index)
                     # Update transitive legacy line copies as well. Their IDs may
                     # themselves be used by reaction metadata.
-                    pending: set[str | None] = {identity}
-                    fallbacks = _graphics_by_superseding_id(self.root)
-                    while pending:
-                        targets, pending = pending, set()
-                        # Branches in the same wave are handled in document order.
-                        wave = [
-                            entry
-                            for target in targets
-                            for entry in fallbacks.pop(target, [])
-                        ]
-                        for _, graphic in sorted(wave, key=lambda entry: entry[0]):
-                            if graphic.find(".//represent") is not None:
-                                raise ValueError(
-                                    "Editing a native chemical annotation requires updating its atom property."
-                                )
-                            pending.add(graphic.get("id"))
-                            if graphic.get("GraphicType", "Line") != "Line":
-                                raise ValueError("Native arrow fallback is not a line.")
-                            coordinates = [
-                                after[key][axis] + self.offset[axis]
-                                for key in ("end", "start")
-                                for axis in (0, 1)
-                            ]
-                            graphic.set(
-                                "BoundingBox",
-                                " ".join(f"{v:.12g}" for v in coordinates),
+                    if fallbacks is None or original_tag != e.tag:
+                        fallbacks = _graphics_by_superseding_id(self.root)
+                    for graphic in _arrow_fallbacks(identity, fallbacks):
+                        if graphic.find(".//represent") is not None:
+                            raise ValueError(
+                                "Editing a native chemical annotation requires updating its atom property."
                             )
-                            if after.get("color") != before.get("color"):
-                                graphic.set(
-                                    "color",
-                                    self.color_index(after.get("color") or "#000000"),
-                                )
+                        if graphic.get("GraphicType", "Line") != "Line":
+                            raise ValueError("Native arrow fallback is not a line.")
+                        coordinates = [
+                            after[key][axis] + self.offset[axis]
+                            for key in ("end", "start")
+                            for axis in (0, 1)
+                        ]
+                        graphic.set(
+                            "BoundingBox",
+                            " ".join(f"{v:.12g}" for v in coordinates),
+                        )
+                        if after.get("color") != before.get("color"):
+                            graphic.set(
+                                "color",
+                                self.palette.index(after.get("color") or "#000000"),
+                            )
                 elif collection == "notes":
                     transform_native(
                         e, tx=after["x"] - before["x"], ty=after["y"] - before["y"]
@@ -965,6 +986,8 @@ class _NativeWriter:
         # plain text. Once the caption is edited or deleted, or the structure
         # loses an object, the link no longer describes that text: drop the
         # link and keep whatever caption remains as ordinary text.
+        if not self.edited_notes and not self.removed_ids:
+            return
         for e in list(self.root.iter("chemicalproperty")):
             display = e.get("ChemicalPropertyDisplayID", "")
             references = {display, *e.get("BasisObjects", "").split()}
@@ -972,21 +995,30 @@ class _NativeWriter:
                 self.delete(e)
 
     def validate_references(self) -> None:
+        if not self.removed_ids:
+            return
         # An unwrapped group's members still exist, so a step naming the group
         # is not pruned like one naming a deleted object; it refuses the save.
         deleted = self.removed_ids - self.unwrapped_groups
         for e in self.root.iter():
+            # Most nodes have no reference attributes. Keep the policy order
+            # below for nodes with multiple broken references.
+            if _REFERENCE_ATTRIBUTES.isdisjoint(e.attrib):
+                continue
             if e.tag == "step":
                 for key in PRUNABLE_STEP_KEYS:
                     references = e.get(key, "").split()
-                    if deleted.intersection(references):
+                    if not deleted.isdisjoint(references):
                         remaining = [r for r in references if r not in deleted]
                         if remaining:
                             e.set(key, " ".join(remaining))
                         else:
                             e.attrib.pop(key)
             for key in REFERENCE_KEYS:
-                broken = self.removed_ids.intersection(e.get(key, "").split())
+                value = e.get(key)
+                if not value:
+                    continue
+                broken = self.removed_ids.intersection(value.split())
                 if broken and broken <= self.unwrapped_groups:
                     raise ValueError(
                         f"Ungrouping this native group would break native {e.tag}.{key} references; group its members again before saving."
@@ -1040,7 +1072,7 @@ class _NativeWriter:
             self.root,
             self.state,
             fresh=self.fresh,
-            color_index=self.color_index,
+            color_index=self.palette.index,
             note_writer=self.note_writer,
             atom_native=self.atom_native,
         )

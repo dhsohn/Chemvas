@@ -37,8 +37,7 @@ class CanvasBondMutationService:
         if existing_id is not None:
             return existing_id
         bond_id = self.context.model.add_bond(a, b, order)
-        graph_service.add_bond_neighbors(a, b)
-        graph_service.add_bond_index(bond_id, a, b)
+        self._index_bond(bond_id, a, b)
         self._relayout_atom_labels(
             {a, b}, refresh_ring_bonds=graph_service.bond_in_cycle(bond_id)
         )
@@ -50,8 +49,7 @@ class CanvasBondMutationService:
         bond_ids = self.context.model.add_bonds(bonds)
         atom_ids: set[int] = set()
         for bond_id, bond in zip(bond_ids, bonds, strict=True):
-            self.graph_service.add_bond_neighbors(bond.a, bond.b)
-            self.graph_service.add_bond_index(bond_id, bond.a, bond.b)
+            self._index_bond(bond_id, bond.a, bond.b)
             atom_ids.update((bond.a, bond.b))
         self._atom_label_relayout(atom_ids, set(bond_ids))
         self.hit_testing_service.mark_spatial_index_dirty()
@@ -65,32 +63,29 @@ class CanvasBondMutationService:
         old_atom_ids = (
             {existing_bond.a, existing_bond.b} if existing_bond is not None else set()
         )
-        topology_changed = existing_bond is None or old_atom_ids != {bond.a, bond.b}
+        new_atom_ids = {bond.a, bond.b}
+        # Reversing a directional bond updates the indexes without changing cycles.
+        endpoints_changed = existing_bond is None or (
+            existing_bond.a != bond.a or existing_bond.b != bond.b
+        )
+        topology_changed = old_atom_ids != new_atom_ids
         refresh_rings = (
             existing_bond is not None
             and topology_changed
             and graph_service.bond_in_cycle(bond_id)
         )
-        if existing_bond is not None and (
-            existing_bond.a != bond.a or existing_bond.b != bond.b
-        ):
-            graph_service.remove_bond_index(bond_id, existing_bond.a, existing_bond.b)
-            graph_service.remove_bond_neighbors(
-                existing_bond.a, existing_bond.b, skip_bond_id=bond_id
-            )
+        if existing_bond is not None and endpoints_changed:
+            self._unindex_bond(bond_id, existing_bond)
         self.context.model.set_bond(bond_id, bond)
-        if existing_bond is None or (
-            existing_bond.a != bond.a or existing_bond.b != bond.b
-        ):
-            graph_service.add_bond_neighbors(bond.a, bond.b)
-            graph_service.add_bond_index(bond_id, bond.a, bond.b)
+        if endpoints_changed:
+            self._index_bond(bond_id, bond.a, bond.b)
         # Reuse the forward-edit refresh: it transfers the live selected flag
         # before discarding old graphics. Chemistry exports consume that flag.
         self.context.bonds.redraw_bond(bond_id)
         if topology_changed:
             refresh_rings = graph_service.bond_in_cycle(bond_id) or refresh_rings
         self._relayout_atom_labels(
-            old_atom_ids | {bond.a, bond.b}, refresh_ring_bonds=refresh_rings
+            old_atom_ids | new_atom_ids, refresh_ring_bonds=refresh_rings
         )
         self.hit_testing_service.mark_spatial_index_dirty()
 
@@ -142,9 +137,7 @@ class CanvasBondMutationService:
         refresh_rings = bond is not None and self.graph_service.bond_in_cycle(bond_id)
         self._clear_bond_graphics(bond_id)
         if bond is not None:
-            graph_service = self.graph_service
-            graph_service.remove_bond_index(bond_id, bond.a, bond.b)
-            graph_service.remove_bond_neighbors(bond.a, bond.b, skip_bond_id=bond_id)
+            self._unindex_bond(bond_id, bond)
         self.context.model.clear_bond(bond_id)
         if bond is not None:
             self._relayout_atom_labels(
@@ -153,29 +146,32 @@ class CanvasBondMutationService:
         self.hit_testing_service.mark_spatial_index_dirty()
 
     def trim_bonds_to_length(self, length: int) -> None:
-        if length < 0 or length >= len(self.context.model.bonds):
+        model = self.context.model
+        if length < 0 or length >= len(model.bonds):
             return
-        graph_service = self.graph_service
-        trimmed_bonds = [
-            (bond_id, self.context.model.bond_for_id(bond_id))
-            for bond_id in self.context.model.bond_ids_from(length)
-        ]
+        trimmed_bonds = [model.bond_for_id(i) for i in model.bond_ids_from(length)]
         affected_atom_ids = {
             atom_id
-            for _bond_id, bond in trimmed_bonds
+            for bond in trimmed_bonds
             if bond is not None
             for atom_id in (bond.a, bond.b)
         }
-        self.context.model.trim_bonds(length)
-        for bond_id, bond in trimmed_bonds:
+        # Lookup during removal must see only surviving parallel bonds.
+        model.trim_bonds(length)
+        for bond_id, bond in enumerate(trimmed_bonds, start=length):
             if bond is not None:
-                graph_service.remove_bond_index(bond_id, bond.a, bond.b)
-                graph_service.remove_bond_neighbors(
-                    bond.a, bond.b, skip_bond_id=bond_id
-                )
+                self._unindex_bond(bond_id, bond)
             self._clear_bond_graphics(bond_id)
         self._relayout_atom_labels(affected_atom_ids, refresh_ring_bonds=True)
         self.hit_testing_service.mark_spatial_index_dirty()
+
+    def _index_bond(self, bond_id: int, a: int, b: int) -> None:
+        self.graph_service.add_bond_neighbors(a, b)
+        self.graph_service.add_bond_index(bond_id, a, b)
+
+    def _unindex_bond(self, bond_id: int, bond: Bond) -> None:
+        self.graph_service.remove_bond_index(bond_id, bond.a, bond.b)
+        self.graph_service.remove_bond_neighbors(bond.a, bond.b, skip_bond_id=bond_id)
 
     def _relayout_atom_labels(
         self, atom_ids: set[int], *, refresh_ring_bonds: bool = False

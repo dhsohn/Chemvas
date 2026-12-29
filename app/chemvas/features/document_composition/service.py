@@ -1,7 +1,8 @@
 from __future__ import annotations
 
 from collections.abc import Callable, Mapping
-from dataclasses import dataclass, replace
+from copy import deepcopy
+from dataclasses import dataclass
 from decimal import Decimal
 from functools import partial
 from html import escape
@@ -22,6 +23,7 @@ from chemvas.domain.document import (
     Atom,
     Bond,
     MoleculeModel,
+    bond_pair_key,
     build_document_payload,
     image_state_from_bytes,
     is_document_number,
@@ -29,11 +31,12 @@ from chemvas.domain.document import (
     serialize_model_state,
     serialize_settings,
 )
+from chemvas.domain.document.bond_compatibility import DEFAULT_BOND_STYLE_BY_ORDER
 from chemvas.domain.document.graph import reject_new_zero_length_bonds
 from chemvas.domain.document.inspection import (
     document_annotations,
     document_model,
-    inspect_components,
+    inspect_component_inventory,
 )
 from chemvas.domain.document.schema import (
     VALID_SHAPE_KINDS,
@@ -43,10 +46,7 @@ from chemvas.domain.document.schema import (
 from chemvas.domain.document.state_validation import validate_settings_state
 from chemvas.domain.isotopes import isotope_input, parse_isotope_label
 from chemvas.features.annotations import sanitize_note_html
-from chemvas.features.insertion import (
-    annotation_mark_direction,
-    annotation_mark_kinds,
-)
+from chemvas.features.insertion import AnnotationMarkPlacement
 from chemvas.features.rendering import incompatible_bond_style_reason
 from chemvas.features.smiles_depiction import (
     DrawnAtom,
@@ -54,6 +54,7 @@ from chemvas.features.smiles_depiction import (
     MoleculeDepiction,
     ParsedSmiles,
     depiction_candidates,
+    drawn_atom_bounds,
     drawn_span,
     parse_smiles,
     verify_depiction,
@@ -110,7 +111,6 @@ _SHAPE_REQUIRED = frozenset(
 _SHAPE_ALLOWED = _SHAPE_REQUIRED | {"fill", "fill_alpha", "z"}
 _RING_REQUIRED = frozenset(("atom_ids", "color", "alpha"))
 _TS_BRACKET_REQUIRED = frozenset(("bracket_kind", "left", "top", "right", "bottom"))
-_DEFAULT_BOND_STYLE = {1: "single", 2: "double", 3: "triple"}
 _IMAGE_REQUIRED = frozenset(("source", "x", "y"))
 _IMAGE_ALLOWED = _IMAGE_REQUIRED | {"width", "height", "opacity", "lock_aspect", "z"}
 
@@ -227,38 +227,39 @@ def compose_document(
 
     raw_atoms = _list(root.get("atoms", []), "atoms", maximum=MAX_ATOMS)
     raw_bonds = _list(root.get("bonds", []), "bonds", maximum=MAX_BONDS)
-    atoms, annotations, unspecified_labels = _atoms(raw_atoms)
-    bonds = _bonds(raw_bonds, atoms)
+    model = MoleculeModel()
+    _append_structure(
+        model, raw_atoms, raw_bonds, show_isolated_carbons=show_isolated_carbons
+    )
     molecules: tuple[ComposedMolecule, ...] = ()
-    if "molecules" in root:
-        raw_atoms, raw_bonds, molecules = _append_molecules(
-            root,
-            raw_atoms,
-            raw_bonds,
+    parsed, positions = _parse_molecules(
+        root.get("molecules", []),
+        atom_count=len(model.atoms),
+        bond_count=len(model.bonds),
+    )
+    settings = _settings(root.get("settings"))
+    bond_length = float(cast("Any", settings["bond_length_px"]))
+    if parsed:
+        molecules = _append_molecules(
+            model,
+            parsed,
+            positions,
+            bond_length=bond_length,
+            settings_value=root.get("settings"),
             scorer=depiction_scorer,
             show_isolated_carbons=show_isolated_carbons,
         )
-        atoms, annotations, unspecified_labels = _atoms(raw_atoms)
-        bonds = _bonds(raw_bonds, atoms)
-    if show_isolated_carbons:
-        _show_isolated_carbons(atoms, bonds, unspecified_labels)
-    settings = _settings(root.get("settings"))
     notes = _notes(root.get("notes", []))
     arrows = _arrows(root.get("arrows", []))
     shapes = _shapes(root.get("shapes", []))
-    ring_fills = _ring_fills(root.get("ring_fills", []), atoms)
+    ring_fills = _ring_fills(root.get("ring_fills", []), model.atoms)
     ts_brackets = _ts_brackets(root.get("ts_brackets", []))
     images = _images(root.get("images", []), image_source_reader)
 
-    model = MoleculeModel(atoms=atoms, bonds=bonds, atom_annotations=annotations)
     reject_new_zero_length_bonds(model)
     marks = _annotation_marks(
         model,
-        annotations,
-        mark_distance=(
-            float(cast("Any", settings["bond_length_px"]))
-            * ELECTRONIC_MARK_DISTANCE_BOND_FRACTION
-        ),
+        mark_distance=bond_length * ELECTRONIC_MARK_DISTANCE_BOND_FRACTION,
     )
     state: dict[str, Any] = {
         "model": serialize_model_state(model),
@@ -275,8 +276,9 @@ def compose_document(
     if images:
         state["images"] = images
     build_document_payload(state, CANVAS_FILE_VERSION)
-    inspect_components(state)
-    verify_composed_molecules(state, molecules)
+    inventory = inspect_component_inventory(state)
+    if molecules:
+        _verify_model_molecules(inventory.model, molecules)
     return CompositionResult(state, molecules)
 
 
@@ -297,9 +299,53 @@ def verify_composed_molecules(
     if not molecules:
         return
     model = document_model(state)
-    annotations = document_annotations(state, model)
-    bonds = [bond for bond in model.bonds if bond is not None]
-    for molecule in molecules:
+    model.atom_annotations = document_annotations(state, model)
+    _verify_model_molecules(model, molecules, shown_positions=shown_positions)
+
+
+def _bonds_by_molecule(
+    model: MoleculeModel, molecules: tuple[ComposedMolecule, ...]
+) -> list[list[Bond]]:
+    """Keep document order and expose cross-molecule bonds to both checks."""
+    # For one or two drawings, scanning directly costs less than indexing atoms.
+    if len(molecules) <= 2:
+        result = []
+        for molecule in molecules:
+            first = molecule.first_atom_id
+            members = range(first, first + molecule.atom_count)
+            result.append(
+                [
+                    bond
+                    for bond in model.bonds
+                    if bond is not None and (bond.a in members or bond.b in members)
+                ]
+            )
+        return result
+
+    owners: dict[int, set[int]] = {}
+    grouped: list[list[Bond]] = [[] for _ in molecules]
+    for index, molecule in enumerate(molecules):
+        first = molecule.first_atom_id
+        for atom_id in range(first, first + molecule.atom_count):
+            owners.setdefault(atom_id, set()).add(index)
+    empty: set[int] = set()
+    for bond in model.bonds:
+        if bond is not None:
+            for index in owners.get(bond.a, empty) | owners.get(bond.b, empty):
+                grouped[index].append(bond)
+    return grouped
+
+
+def _verify_model_molecules(
+    model: MoleculeModel,
+    molecules: tuple[ComposedMolecule, ...],
+    *,
+    shown_positions: Mapping[int, tuple[float, float]] | None = None,
+) -> None:
+    annotations = model.atom_annotations
+    grouped = _bonds_by_molecule(model, molecules)
+    positions = shown_positions or {}
+    for molecule, bonds in zip(molecules, grouped, strict=True):
         first = molecule.first_atom_id
         members = range(first, first + molecule.atom_count)
         drawn_atoms: list[DrawnAtom] = []
@@ -311,7 +357,7 @@ def verify_composed_molecules(
                     "drawing"
                 )
             annotation = annotations.get(atom_id, {})
-            x, y = (shown_positions or {}).get(atom_id, (atom.x, atom.y))
+            x, y = positions.get(atom_id, (atom.x, atom.y))
             drawn_atoms.append(
                 DrawnAtom(
                     atom.element,
@@ -325,7 +371,6 @@ def verify_composed_molecules(
         drawn_bonds = [
             DrawnBond(bond.a - first, bond.b - first, bond.order, bond.style)
             for bond in bonds
-            if bond.a in members or bond.b in members
         ]
         try:
             verify_depiction(molecule.parsed, drawn_atoms, drawn_bonds)
@@ -335,46 +380,58 @@ def verify_composed_molecules(
             ) from exc
 
 
-def _append_molecules(
-    root: Mapping[str, object],
-    raw_atoms: list[object],
-    raw_bonds: list[object],
-    *,
-    scorer: DepictionScorer | None,
-    show_isolated_carbons: bool,
-) -> tuple[list[object], list[object], tuple[ComposedMolecule, ...]]:
-    """Depict and place each SMILES, appending its atoms and bonds.
-
-    Molecule atoms follow the explicit atoms in input order with contiguous
-    ids; molecule bonds follow the explicit bonds.
-    """
-    entries = _list(root["molecules"], "molecules", maximum=MAX_MOLECULES)
-    positions: list[tuple[float, float] | None] = []
+def _parse_molecules(
+    value: object, *, atom_count: int, bond_count: int
+) -> tuple[list[ParsedSmiles], list[tuple[float, float]]]:
+    """Validate all entries before layout. Empty positions select row layout."""
+    entries = _list(value, "molecules", maximum=MAX_MOLECULES)
+    positions: list[tuple[float, float]] = []
     parsed: list[ParsedSmiles] = []
+    by_smiles: dict[str, ParsedSmiles] = {}
     for index, raw in enumerate(entries):
         name = f"molecule {index}"
         entry = _mapping(raw, name)
         _keys(entry, required=_MOLECULE_REQUIRED, allowed=_MOLECULE_ALLOWED, name=name)
         if ("x" in entry) != ("y" in entry):
             raise ValueError(f"{name} must give both x and y or neither")
-        positions.append(
-            (_number(entry["x"], f"{name} x"), _number(entry["y"], f"{name} y"))
-            if "x" in entry
-            else None
-        )
-        parsed.append(parse_smiles(entry["smiles"], name=name))
-    placed = [position is not None for position in positions]
-    if any(placed) and not all(placed):
+        if "x" in entry:
+            positions.append(
+                (_number(entry["x"], f"{name} x"), _number(entry["y"], f"{name} y"))
+            )
+        smiles = entry["smiles"]
+        if isinstance(smiles, str) and smiles in by_smiles:
+            # Each result exposes its own mutable RDKit molecule.
+            parsed.append(deepcopy(by_smiles[smiles]))
+        else:
+            item = parse_smiles(smiles, name=name)
+            by_smiles[item.smiles] = item
+            parsed.append(item)
+    if positions and len(positions) != len(parsed):
         raise ValueError(
             "molecules must either all give x and y or all omit them for a row layout"
         )
-    if len(raw_atoms) + sum(item.atom_count for item in parsed) > MAX_ATOMS:
+    if atom_count + sum(item.atom_count for item in parsed) > MAX_ATOMS:
         raise ValueError(f"atoms and molecules may contain at most {MAX_ATOMS} atoms")
-    if len(raw_bonds) + sum(item.molecule.GetNumBonds() for item in parsed) > MAX_BONDS:
+    if bond_count + sum(item.molecule.GetNumBonds() for item in parsed) > MAX_BONDS:
         raise ValueError(f"bonds and molecules may contain at most {MAX_BONDS} bonds")
+    return parsed, positions
 
-    settings_value = root.get("settings")
-    bond_length = float(cast("Any", _settings(settings_value)["bond_length_px"]))
+
+def _append_molecules(
+    model: MoleculeModel,
+    parsed: list[ParsedSmiles],
+    positions: list[tuple[float, float]],
+    *,
+    bond_length: float,
+    settings_value: object,
+    scorer: DepictionScorer | None,
+    show_isolated_carbons: bool,
+) -> tuple[ComposedMolecule, ...]:
+    """Depict and place each SMILES, appending its atoms and bonds.
+
+    Molecule atoms follow the explicit atoms in input order with contiguous
+    ids; molecule bonds follow the explicit bonds.
+    """
     chosen: dict[str, MoleculeDepiction] = {}
     for index, item in enumerate(parsed):
         if item.smiles not in chosen:
@@ -389,23 +446,24 @@ def _append_molecules(
                 scorer=scorer,
                 show_isolated_carbons=show_isolated_carbons,
             )
-    depictions = [chosen[item.smiles] for item in parsed]
-    offsets = _molecule_offsets(depictions, positions, bond_length=bond_length)
+    bounds = {key: drawn_atom_bounds(drawing.atoms) for key, drawing in chosen.items()}
+    offsets = _molecule_offsets(
+        parsed, chosen, bounds, positions, bond_length=bond_length
+    )
 
-    atoms = list(raw_atoms)
-    bonds = list(raw_bonds)
+    atoms: list[object] = []
+    bonds: list[object] = []
     molecules: list[ComposedMolecule] = []
-    for index, (item, depiction, (dx, dy)) in enumerate(
-        zip(parsed, depictions, offsets, strict=True)
-    ):
-        first_atom = len(atoms)
-        first_bond = len(bonds)
+    for index, (item, (dx, dy)) in enumerate(zip(parsed, offsets, strict=True)):
+        depiction = chosen[item.smiles]
+        first_atom = model.next_atom_id + len(atoms)
+        first_bond = len(model.bonds) + len(bonds)
         atoms.extend(
             _drawn_atom_record(first_atom + offset, atom, dx=dx, dy=dy)
             for offset, atom in enumerate(depiction.atoms)
         )
         bonds.extend(_drawn_bond_record(bond, first_atom) for bond in depiction.bonds)
-        left, top, right, bottom = _depiction_bounds(depiction)
+        left, top, right, bottom = bounds[item.smiles]
         molecules.append(
             ComposedMolecule(
                 index=index,
@@ -419,7 +477,8 @@ def _append_molecules(
                 parsed=item,
             )
         )
-    return atoms, bonds, tuple(molecules)
+    _append_structure(model, atoms, bonds, show_isolated_carbons=show_isolated_carbons)
+    return tuple(molecules)
 
 
 def _chosen_depiction(
@@ -446,9 +505,7 @@ def _chosen_depiction(
             "format": COMPOSITION_FORMAT,
             "version": 2,
             "atoms": [
-                _drawn_atom_record(
-                    index, replace(atom, x=atom.x * scale, y=atom.y * scale)
-                )
+                _drawn_atom_record(index, atom, scale=scale)
                 for index, atom in enumerate(candidate.atoms)
             ],
             "bonds": [_drawn_bond_record(bond, 0) for bond in candidate.bonds],
@@ -485,17 +542,11 @@ def _chosen_depiction(
     return depiction
 
 
-def _depiction_bounds(
-    depiction: MoleculeDepiction,
-) -> tuple[float, float, float, float]:
-    xs = [atom.x for atom in depiction.atoms]
-    ys = [atom.y for atom in depiction.atoms]
-    return min(xs), min(ys), max(xs), max(ys)
-
-
 def _molecule_offsets(
-    depictions: list[MoleculeDepiction],
-    positions: list[tuple[float, float] | None],
+    parsed: list[ParsedSmiles],
+    chosen: Mapping[str, MoleculeDepiction],
+    bounds_by_smiles: Mapping[str, tuple[float, float, float, float]],
+    positions: list[tuple[float, float]],
     *,
     bond_length: float,
 ) -> list[tuple[float, float]]:
@@ -505,21 +556,25 @@ def _molecule_offsets(
     on x = 0, with a clear gap of two bond lengths between the molecules'
     estimated edges, labels included.
     """
-    bounds = [_depiction_bounds(depiction) for depiction in depictions]
+    bounds = [bounds_by_smiles[item.smiles] for item in parsed]
     centres = [
         ((left + right) / 2.0, (top + bottom) / 2.0)
         for left, top, right, bottom in bounds
     ]
-    given = [position for position in positions if position is not None]
-    if len(given) == len(positions):
+    if positions:
         return [
-            (x - cx, y - cy) for (x, y), (cx, cy) in zip(given, centres, strict=True)
+            (x - cx, y - cy)
+            for (x, y), (cx, cy) in zip(positions, centres, strict=True)
         ]
     gap = MOLECULE_ROW_GAP_BOND_LENGTHS * bond_length
     offsets: list[tuple[float, float]] = []
     cursor = 0.0
-    for depiction, (_, cy) in zip(depictions, centres, strict=True):
-        left, right = drawn_span(depiction, bond_length=bond_length)
+    spans = {
+        key: drawn_span(drawing, bond_length=bond_length)
+        for key, drawing in chosen.items()
+    }
+    for item, (_, cy) in zip(parsed, centres, strict=True):
+        left, right = spans[item.smiles]
         offsets.append((cursor - left, -cy))
         cursor += right - left + gap
     # Centre the row by atom coordinates, as for a given position.
@@ -530,13 +585,18 @@ def _molecule_offsets(
 
 
 def _drawn_atom_record(
-    atom_id: int, atom: DrawnAtom, *, dx: float = 0.0, dy: float = 0.0
+    atom_id: int,
+    atom: DrawnAtom,
+    *,
+    dx: float = 0.0,
+    dy: float = 0.0,
+    scale: float = 1.0,
 ) -> dict[str, object]:
     record: dict[str, object] = {
         "id": atom_id,
         "element": atom.element,
-        "x": atom.x + dx,
-        "y": atom.y + dy,
+        "x": atom.x * scale + dx,
+        "y": atom.y * scale + dy,
     }
     if atom.isotope:
         record["isotope"] = atom.isotope
@@ -622,15 +682,32 @@ def _images(
     return images
 
 
+def _append_structure(
+    model: MoleculeModel,
+    raw_atoms: list[object],
+    raw_bonds: list[object],
+    *,
+    show_isolated_carbons: bool,
+) -> None:
+    """Validate a disjoint batch using document IDs before extending the model."""
+    atoms, annotations, unspecified_labels = _atoms(raw_atoms, start=model.next_atom_id)
+    bonds, degrees = _bonds(raw_bonds, atoms, start=len(model.bonds))
+    if show_isolated_carbons:
+        _show_isolated_carbons(atoms, degrees, unspecified_labels)
+    model.atoms.update(atoms)
+    model.next_atom_id += len(atoms)
+    model.atom_annotations.update(annotations)
+    model.bonds.extend(bonds)
+
+
 def _show_isolated_carbons(
     atoms: Mapping[int, Atom],
-    bonds: list[Bond | None],
+    degrees: Mapping[int, int],
     unspecified_labels: set[int],
 ) -> None:
-    bonded = {
-        endpoint for bond in bonds if bond is not None for endpoint in (bond.a, bond.b)
-    }
-    for atom_id in unspecified_labels - bonded:
+    for atom_id in unspecified_labels:
+        if degrees[atom_id]:
+            continue
         atom = atoms[atom_id]
         if atom.element.upper() == "C":
             atom.explicit_label = True
@@ -638,11 +715,13 @@ def _show_isolated_carbons(
 
 def _atoms(
     raw_atoms: list[object],
+    *,
+    start: int,
 ) -> tuple[dict[int, Atom], dict[int, dict[str, int]], set[int]]:
     atoms: dict[int, Atom] = {}
     annotations: dict[int, dict[str, int]] = {}
     unspecified_labels: set[int] = set()
-    for index, raw_atom in enumerate(raw_atoms):
+    for index, raw_atom in enumerate(raw_atoms, start=start):
         atom = _mapping(raw_atom, f"atom {index}")
         _keys(
             atom, required=_ATOM_REQUIRED, allowed=_ATOM_ALLOWED, name=f"atom {index}"
@@ -673,12 +752,14 @@ def _atoms(
     return atoms, annotations, unspecified_labels
 
 
-def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | None]:
+def _bonds(
+    raw_bonds: list[object], atoms: Mapping[int, Atom], *, start: int
+) -> tuple[list[Bond | None], dict[int, int]]:
     bonds: list[Bond | None] = []
-    degrees = [0] * len(atoms)
+    degrees = dict.fromkeys(atoms, 0)
     default_doubles: list[Bond] = []
     seen_pairs: set[tuple[int, int]] = set()
-    for index, raw_bond in enumerate(raw_bonds):
+    for index, raw_bond in enumerate(raw_bonds, start=start):
         bond = _mapping(raw_bond, f"bond {index}")
         _keys(
             bond, required=_BOND_REQUIRED, allowed=_BOND_ALLOWED, name=f"bond {index}"
@@ -687,7 +768,7 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
         b = _id(bond.get("b"), f"bond {index} b")
         if a == b or a not in atoms or b not in atoms:
             raise ValueError(f"bond {index} endpoints must reference distinct atoms")
-        pair = (a, b) if a < b else (b, a)
+        pair = bond_pair_key(a, b)
         if pair in seen_pairs:
             raise ValueError(f"bond {index} duplicates an existing atom pair")
         seen_pairs.add(pair)
@@ -695,7 +776,7 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
         if type(order) is not int or order not in VALID_BOND_ORDERS:
             raise ValueError(f"bond {index} order must be 1, 2, or 3")
         normalized_order = cast("int", order)
-        style = bond.get("style", _DEFAULT_BOND_STYLE[normalized_order])
+        style = bond.get("style", DEFAULT_BOND_STYLE_BY_ORDER[normalized_order])
         if not isinstance(style, str) or style not in VALID_BOND_STYLES:
             raise ValueError(f"bond {index} style is not supported")
         reason = incompatible_bond_style_reason(style, normalized_order)
@@ -722,7 +803,7 @@ def _bonds(raw_bonds: list[object], atoms: Mapping[int, Atom]) -> list[Bond | No
             parse_isotope_label(atom.element) is not None for atom in ends
         ):
             double.style = "double_center"
-    return bonds
+    return bonds, degrees
 
 
 def _settings(value: object) -> dict[str, object]:
@@ -768,29 +849,30 @@ def _settings(value: object) -> dict[str, object]:
 
 
 def _notes(value: object) -> list[dict[str, object]]:
-    notes: list[dict[str, object]] = []
-    for index, raw_note in enumerate(_list(value, "notes", maximum=MAX_SCENE_ITEMS)):
-        note = _mapping(raw_note, f"note {index}")
-        _keys(
-            note, required=_NOTE_REQUIRED, allowed=_NOTE_ALLOWED, name=f"note {index}"
-        )
-        if ("text" in note) == ("runs" in note):
-            raise ValueError(f"note {index} requires exactly one of text or runs")
-        state: dict[str, object] = {
-            "x": _number(note.get("x"), f"note {index} x"),
-            "y": _number(note.get("y"), f"note {index} y"),
-        }
-        if "rotation" in note:
-            state["rotation"] = _number(note["rotation"], f"note {index} rotation")
-        if "runs" in note:
-            state["text"], state["html"] = _note_runs(note, index)
-        else:
-            text = _text(note.get("text"), f"note {index} text")
-            state["text"] = text
-            if "style" in note:
-                state["html"] = _styled_note_html(text, note.get("style"), index)
-        notes.append(state)
-    return notes
+    entries = _list(value, "notes", maximum=MAX_SCENE_ITEMS)
+    return [compose_note_state(note, index=index) for index, note in enumerate(entries)]
+
+
+def compose_note_state(raw_note: object, *, index: int = 0) -> dict[str, object]:
+    """Validate and serialize one composition note, including styled text runs."""
+    note = _mapping(raw_note, f"note {index}")
+    _keys(note, required=_NOTE_REQUIRED, allowed=_NOTE_ALLOWED, name=f"note {index}")
+    if ("text" in note) == ("runs" in note):
+        raise ValueError(f"note {index} requires exactly one of text or runs")
+    state: dict[str, object] = {
+        "x": _number(note.get("x"), f"note {index} x"),
+        "y": _number(note.get("y"), f"note {index} y"),
+    }
+    if "rotation" in note:
+        state["rotation"] = _number(note["rotation"], f"note {index} rotation")
+    if "runs" in note:
+        state["text"], state["html"] = _note_runs(note, index)
+    else:
+        text = _text(note.get("text"), f"note {index} text")
+        state["text"] = text
+        if "style" in note:
+            state["html"] = _styled_note_html(text, note.get("style"), index)
+    return state
 
 
 def _styled_note_html(text: str, value: object, index: int) -> str:
@@ -1049,17 +1131,17 @@ def _ring_fills(value: object, atoms: Mapping[int, Atom]) -> list[dict[str, obje
 
 def _annotation_marks(
     model: MoleculeModel,
-    annotations: Mapping[int, Mapping[str, int]],
     *,
     mark_distance: float,
 ) -> list[dict[str, object]]:
     marks: list[dict[str, object]] = []
-    for atom_id, annotation in sorted(annotations.items()):
+    placement = AnnotationMarkPlacement(model)
+    # _append_structure inserts annotations in increasing atom ID order.
+    for atom_id, annotation in model.atom_annotations.items():
         atom = model.atoms[atom_id]
-        for mark_index, kind in enumerate(annotation_mark_kinds(annotation)):
-            direction_x, direction_y = annotation_mark_direction(
-                mark_index, model=model, atom_id=atom_id
-            )
+        for kind, (direction_x, direction_y) in placement.marks_for_atom(
+            atom_id, annotation
+        ):
             dx = direction_x * mark_distance
             dy = direction_y * mark_distance
             marks.append(
@@ -1165,5 +1247,6 @@ __all__ = [
     "DepictionScorer",
     "compose_document",
     "compose_document_state",
+    "compose_note_state",
     "verify_composed_molecules",
 ]

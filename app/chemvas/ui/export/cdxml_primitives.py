@@ -163,20 +163,17 @@ def _text_ink_bounds(item: QGraphicsItem) -> QRectF:
 
 
 def _indent_preserving_text(root: ET.Element, level: int = 0) -> None:
-    indent = "\n" + "  " * level
-    child_indent = "\n" + "  " * (level + 1)
-    if root.tag in ("t", "s"):
+    if root.tag in ("t", "s") or not len(root):
         return
-    children = list(root)
-    if children:
-        if root.text is None or not root.text.strip():
-            root.text = child_indent
-        for i, child in enumerate(children):
-            _indent_preserving_text(child, level + 1)
-            if child.tail is None or not child.tail.strip():
-                child.tail = child_indent if i < len(children) - 1 else indent
-    if not children and root.text is None:
-        root.text = None
+    indent = "\n" + "  " * level
+    child_indent = indent + "  "
+    if root.text is None or not root.text.strip():
+        root.text = child_indent
+    last = len(root) - 1
+    for i, child in enumerate(root):
+        _indent_preserving_text(child, level + 1)
+        if child.tail is None or not child.tail.strip():
+            child.tail = indent if i == last else child_indent
 
 
 def _font_size_attr(points: float) -> str:

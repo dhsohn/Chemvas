@@ -54,10 +54,13 @@ def ellipse_bounds(
 
 
 def bold_graphic(e: ET.Element, *, curve_flags: int = 0) -> bool:
-    return bool(curve_flags & 4) or any(
-        "Bold" in e.get(key, "").split()
-        for key in ("LineType", "RectangleType", "OvalType")
-    )
+    if curve_flags & 4:
+        return True
+    for key in ("LineType", "RectangleType", "OvalType"):
+        value = e.get(key)
+        if value and "Bold" in value.split():
+            return True
+    return False
 
 
 def arrow_head(

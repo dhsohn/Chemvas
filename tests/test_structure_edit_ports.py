@@ -63,3 +63,48 @@ def test_recording_without_a_canvas_is_refused_by_name():
     committer, _model, _calls = _committer()
     with pytest.raises(RuntimeError, match="records no desktop history"):
         committer.begin_recorded_change()
+
+
+def test_alternating_ring_reuses_existing_bonds_for_both_orientations():
+    committer, model, _calls = _committer()
+    ring = [model.add_atom("C", i, 0) for i in range(6)]
+    model.add_bond(1, 0, 2)
+    model.add_bond(0, model.add_atom("C", 0, 1))
+    # The first orientation would add a second double bond at atom 0.
+    orders = [1, 2, 1, 2, 1, 2]
+    assert committer.resolved_ring_bond_orders(ring, orders) == [2, 1, 2, 1, 2, 1]
+    assert orders == [1, 2, 1, 2, 1, 2]
+
+
+def test_ring_preview_preserves_the_order_of_an_existing_closing_edge():
+    committer, model, _calls = _committer()
+    ring = [model.add_atom("C", i, 0) for i in range(6)]
+    model.add_bond(0, 5, 2)
+    assert committer.resolved_ring_bond_orders(ring, None) == [1] * 6
+    assert committer.resolved_ring_bond_orders(ring, None, retain_existing=True) == [
+        1,
+        1,
+        1,
+        1,
+        1,
+        2,
+    ]
+
+
+def test_ring_build_checks_only_existing_endpoints_and_skips_repeated_edges():
+    committer, model, _calls = _committer()
+    for i in range(3):
+        model.add_atom("C", i, 0)
+    model.add_bond(1, 0, 2)
+    checked = []
+
+    def exists(a, b):
+        checked.append((a, b))
+        return committer.bond_id_between(a, b) is not None
+
+    start = committer.add_missing_ring_bonds(
+        [0, 1, 2, 1], [1, 2, 1, 1], first_new_id=2, bond_exists=exists
+    )
+    assert start == 1
+    assert checked == [(0, 1)]
+    assert [(b.a, b.b, b.order) for b in model.bonds] == [(1, 0, 2), (1, 2, 2)]

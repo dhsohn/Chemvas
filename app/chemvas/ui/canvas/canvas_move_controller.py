@@ -26,7 +26,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable, Iterable, Mapping, MutableMapping, Sequence
     from contextlib import AbstractContextManager
 
-    from chemvas.domain.document import MoleculeModel, Shape, TSBracket
+    from chemvas.domain.document import Atom, MoleculeModel, Shape, TSBracket
     from chemvas.domain.points import PointLike
     from chemvas.ui.canvas.canvas_mark_registry import CanvasMarkRegistry
     from chemvas.ui.canvas.canvas_view import CanvasView
@@ -396,15 +396,13 @@ class CanvasMoveController:
     def _set_atom_coordinates(
         self,
         atom_id: int,
+        atom: Atom,
         x: float,
         y: float,
         *,
         coords_3d: Coords3D | None = None,
-    ) -> bool:
+    ) -> None:
         """Apply screen coordinates and their depth-preserving or exact 3D value."""
-        atom = self.ports.model().atom_for_id(atom_id)
-        if atom is None:
-            return False
         dx, dy = x - atom.x, y - atom.y
         atom.x, atom.y = x, y
         stored = self.ports.coords_3d()
@@ -418,7 +416,6 @@ class CanvasMoveController:
                 bond_length_px=self.ports.bond_length(),
                 center_3d=self.ports.projection_center_3d(),
             )
-        return True
 
     def _point_factory(self):
         point_factory = self.point_factory
@@ -481,9 +478,9 @@ class CanvasMoveController:
                     atom.x, atom.y = x, y
                     self.ports.coords_3d().pop(atom_id, None)
                 else:
-                    self._set_atom_coordinates(atom_id, x, y, coords_3d=value)
+                    self._set_atom_coordinates(atom_id, atom, x, y, coords_3d=value)
             else:
-                self._set_atom_coordinates(atom_id, x, y)
+                self._set_atom_coordinates(atom_id, atom, x, y)
             affected.add(atom_id)
             self._sync_atom_accessories(atom_id, x, y)
         for atom_id, value in (coords_3d or {}).items():
@@ -536,7 +533,7 @@ class CanvasMoveController:
         atom = self.ports.model().atom_for_id(atom_id)
         if atom is None:
             return
-        self._set_atom_coordinates(atom_id, atom.x + dx, atom.y + dy)
+        self._set_atom_coordinates(atom_id, atom, atom.x + dx, atom.y + dy)
         self.hit_testing_service.mark_spatial_index_dirty()
         label = self.ports.atom_label(atom_id)
         if label is not None:

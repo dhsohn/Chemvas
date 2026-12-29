@@ -13,6 +13,7 @@ from PyQt6.QtGui import QFontInfo, QFontMetricsF, QTextBlockFormat, QTextCharFor
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.features.cdxml_document import parse_cdxml_document
+from chemvas.features.cdxml_label_presentation import native_atom_labels
 from chemvas.features.cdxml_native_writer import update_native_document
 from chemvas.ui.canvas.document_scene import detached_document_scene
 from chemvas.ui.molecule.native_atom_labels import NativeAtomLabel, NativeAtomLabelItem
@@ -449,3 +450,24 @@ def test_chemvas_formula_subscript_follows_reversed_group(direction, display):
                 subscripts.append(fragment.text())
             it += 1
         assert subscripts == ["3"]
+
+
+def test_adjacent_label_runs_merge_without_changing_original_formula_eligibility():
+    xml = (
+        '<CDXML CreationProgram="Chemvas"><page><n id="1" p="0 0" NodeType="Nickname">'
+        '<t p="0 0" Justification="Left" LabelJustification="Left">'
+        + "<s>C</s>" * 1024
+        + '<s>H</s><s face="32">2</s><s>O</s></t></n></page></CDXML>'
+    )
+    source = {"xml": xml, "atoms": {"0": "1"}}
+    label = native_atom_labels({"cdxml_source": source})[0]
+    assert label.text == "C" * 1024 + "H2O"
+    assert label.runs == (
+        ("C" * 1024 + "H", "Arial", 10, 0),
+        ("2", "Arial", 10, 32),
+        ("O", "Arial", 10, 0),
+    )
+    source["xml"] = xml.replace('<s face="32">2</s>', "<s>2</s>")
+    label = native_atom_labels({"cdxml_source": source})[0]
+    assert len(label.runs) == 1
+    assert not label.chemvas_formula

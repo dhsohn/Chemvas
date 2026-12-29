@@ -5,12 +5,13 @@ from unittest import mock
 
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 
-from PyQt6.QtCore import QPointF
+from PyQt6.QtCore import QPointF, QRectF
 from PyQt6.QtGui import QTransform
 from PyQt6.QtWidgets import QApplication
 
 from chemvas.domain.document import Atom, Bond, MoleculeModel
 from chemvas.features.hover import HoverState
+from chemvas.features.selection import BondPickCache, nearest_bond_id
 from chemvas.ui.canvas.canvas_bond_graphics_state import (
     CanvasBondGraphicsState,
     set_bond_items_for,
@@ -282,6 +283,29 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
         self.assertEqual(sparse_lookup_service.find_atom_near(0.0, 0.0, 5.0), 1)
         self.assertIsNone(sparse_lookup_service.find_bond_near(QPointF(0.0, 0.0), 5.0))
 
+    def test_bond_pick_ties_use_last_distinct_candidate_with_or_without_conversion(
+        self,
+    ):
+        model = MoleculeModel(
+            atoms={
+                i: Atom("C", x, y)
+                for i, (x, y) in enumerate(((0, 0), (4, 0), (0, 2), (4, 2)))
+            },
+            bonds=[Bond(0, 1), Bond(2, 3)],
+        )
+        for factory in (None, QPointF):
+            for first, last in ((0, 1), (1, 0)):
+                self.assertEqual(
+                    nearest_bond_id(
+                        model,
+                        [first, last, first],
+                        QPointF(2, 1),
+                        1.0,
+                        point_factory=factory,
+                    ),
+                    last,
+                )
+
     def test_nearest_hit_helpers_and_bond_id_from_event_use_service_methods(
         self,
     ) -> None:
@@ -311,3 +335,83 @@ class CanvasHitTestingServiceTest(unittest.TestCase):
         service.find_bond_near.return_value = 2
         self.assertEqual(service.bond_id_from_event(object()), 2)
         service.find_bond_near.assert_called_with(QPointF(3.0, 4.0), 10.56)
+
+
+def test_long_diagonal_uses_local_grid_and_recovers_after_move():
+    state = CanvasSpatialIndexState()
+    model = MoleculeModel(
+        atoms={
+            0: Atom("C", -2000, -2000),
+            1: Atom("O", 2000, 2000),
+            2: Atom("C", -10, 10),
+            3: Atom("C", 10, -10),
+        },
+        bonds=[Bond(0, 1), None, Bond(2, 3)],
+    )
+    canvas = SimpleNamespace(
+        renderer=SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0)),
+        model=model,
+        runtime_state=canvas_runtime_state(spatial_index_state=state),
+    )
+    service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
+    assert service.find_bond_near(QPointF(400, 400), 5) == 0
+    assert isinstance(state.bond_grid, BondPickCache) and not state.dirty
+    assert service.find_atom_near(-2000, -2000, 1) == 0
+    assert service.find_bond_near(QPointF(0, 0), 5) == 2
+    assert service.find_bond_near(QPointF(500, 400), 5) is None
+    model.atoms[0].x = model.atoms[0].y = -20
+    model.atoms[1].x = model.atoms[1].y = 20
+    service.mark_spatial_index_dirty()
+    assert service.find_bond_near(QPointF(0, 0), 5) == 2
+    assert isinstance(state.bond_grid, dict)
+
+
+def test_local_bond_cache_rechecks_distances_and_invalidates_on_grid_rebuild():
+    state = CanvasSpatialIndexState()
+    model = MoleculeModel(
+        atoms={
+            0: Atom("C", -2000, -2000),
+            1: Atom("O", 2000, 2000),
+            2: Atom("C", 0, 15),
+            3: Atom("C", 20, 15),
+        },
+        bonds=[Bond(0, 1), Bond(2, 3)],
+    )
+    canvas = SimpleNamespace(
+        renderer=SimpleNamespace(style=SimpleNamespace(bond_length_px=20.0)),
+        model=model,
+        runtime_state=canvas_runtime_state(spatial_index_state=state),
+    )
+    service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
+    with mock.patch.object(model, "atom_for_id", wraps=model.atom_for_id) as lookup:
+        assert service.find_bond_near(QPointF(5, 5), 3) == 0
+        lookup.reset_mock()
+        assert service.find_bond_near(QPointF(5, 15), 3) == 1
+        assert lookup.call_count == 4
+    model.atoms[2].y = model.atoms[3].y = 100
+    service.mark_spatial_index_dirty()
+    assert service.find_bond_near(QPointF(5, 15), 3) is None
+    model.atoms[2].y = model.atoms[3].y = 15
+    service.mark_spatial_index_dirty()
+    assert service.find_bond_near(QPointF(5, 15), 3) == 1
+    assert service.find_bond_near(QPointF(5, 100), 3) is None
+
+
+def test_mark_pick_measures_each_contender_once_and_keeps_first_direct_hit():
+    marks = [_FakeItem("mark") for _ in range(5)]
+    for item, x in zip(marks, (3, 4, 2, 0, 0), strict=True):
+        item.export_scene_bounding_rect = mock.Mock(return_value=QRectF(x, 0, 1, 1))
+    canvas = SimpleNamespace(
+        viewportTransform=QTransform,
+        scene=lambda: _FakeScene(marks),
+        runtime_state=canvas_runtime_state(hover_preview_state=HoverState()),
+    )
+    service = CanvasHitTestingService(canvas, viewport_transform=QTransform)
+    assert service.item_at_scene_pos(QPointF(0, 0)) is marks[3]
+    assert [item.export_scene_bounding_rect.call_count for item in marks] == [
+        1,
+        1,
+        1,
+        1,
+        0,
+    ]

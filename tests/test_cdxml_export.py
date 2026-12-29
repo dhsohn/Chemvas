@@ -4320,3 +4320,41 @@ def test_charge_plus_empty_corner_may_overlap_but_stroke_must_clear_atom():
         assert note_paint_scene_path(mark).intersects(box)
         with pytest.raises(CdxmlUnsupportedObjectError, match="interleaves"):
             preflight_cdxml(context, items, plan)
+
+
+@pytest.mark.parametrize("extent", [(5, 5, -4, -4), (1, 1, 4, 4)])
+def test_fragment_bounds_preserve_overlap_with_reversed_or_widely_spaced_edges(extent):
+    from PyQt6.QtCore import QRectF
+
+    from chemvas.ui.export.export_cdxml import _check_fragment_pair_interleave
+
+    first = [QRectF(*extent), QRectF(-1e18, -1e18, 1, 1)]
+    second = [QRectF(2, 2, 1, 1)]
+    assert first[0].intersects(second[0])
+    with pytest.raises(CdxmlUnsupportedObjectError, match="interleave"):
+        _check_fragment_pair_interleave(
+            [(0, 2, 0), (1, 3, 1)], {0: first, 1: second}, lambda rect: rect
+        )
+
+
+def test_atom_font_measurement_is_shared_only_within_one_export(monkeypatch):
+    from chemvas.ui.export import export_cdxml
+
+    state = _simple_state(
+        atoms={i: Atom("O", i * 60.0, 0.0) for i in range(3)},
+        bonds=[Bond(0, 1), Bond(1, 2)],
+    )
+    measured = []
+    original = export_cdxml._font_pixel_size
+
+    def measure(font):
+        measured.append(font)
+        return original(font)
+
+    with offscreen_document_scene(state, command="test-cdxml") as context:
+        items, plan = _resolved_export(context)
+        monkeypatch.setattr(export_cdxml, "_font_pixel_size", measure)
+        for attempt in (1, 2):
+            root = ET.fromstring(serialize_cdxml(context, items, plan))
+            assert len(root.findall(".//n/t")) == 3
+            assert len(measured) == attempt

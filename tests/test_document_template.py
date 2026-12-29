@@ -101,6 +101,16 @@ def test_native_insertion_adds_exact_ring_and_preserves_source(style, anchor):
     build_document_payload(candidate, CANVAS_FILE_VERSION)
 
 
+def test_insertion_respects_reserved_atom_ids():
+    state = _state()
+    state["model"]["next_atom_id"] = 53
+    request = validate_template_request(state, _request(), source_sha256=SOURCE_HASH)
+    candidate, added = insert_template(state, request)
+    assert added == list(range(53, 59))
+    assert candidate["model"]["next_atom_id"] == 59
+    assert state["model"]["next_atom_id"] == 53
+
+
 @pytest.mark.parametrize("style", ["regular", "benzene"])
 def test_atom_anchor_and_repeat_are_deterministic(style):
     state = _state()
@@ -189,6 +199,10 @@ def test_free_insertion_preserves_existing_group_and_ring_metadata():
     )
     assert second["groups"] == state["groups"]
     assert second["ring_fills"][:1] == first["ring_fills"]
+    second["ring_fills"][0]["atom_ids"].clear()
+    second["groups"][0]["atoms"].clear()
+    assert len(first["ring_fills"][0]["atom_ids"]) == 6
+    assert first["groups"][0]["atoms"] == [0, 1]
 
 
 def test_insertion_preserves_existing_charge_stereo_and_heteroatom_records():
@@ -382,3 +396,16 @@ def test_benzene_bond_anchor_preserves_existing_direction_style_color(
     assert candidate["model"]["bonds"][0] == bond
     assert len(candidate["model"]["bonds"]) == 6
     assert sum(b["order"] == 2 for b in candidate["model"]["bonds"]) == 3
+
+
+def test_reversed_anchor_finds_second_bond_without_changing_source():
+    state = _state()
+    model = state["model"]
+    model["atoms"][2] = {**model["atoms"][1], "x": 80.0}
+    model["next_atom_id"] = 3
+    model["bonds"].append({**model["bonds"][0], "a": 1, "b": 2})
+    before = deepcopy(state)
+    raw = _request(anchor={"kind": "bond", "a": 2, "b": 1})
+    request = validate_template_request(state, raw, source_sha256=SOURCE_HASH)
+    assert request.bond_id == 1
+    assert state == before

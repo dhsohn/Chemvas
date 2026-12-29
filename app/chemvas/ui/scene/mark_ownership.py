@@ -44,7 +44,8 @@ def mark_is_distant(
         return False
     dx, dy = center.x() - atom.x, center.y() - atom.y
     distance = math.hypot(dx, dy)
-    if distance == 0:
+    # A label can only increase the warning threshold beyond one bond.
+    if distance == 0 or distance <= bond_length:
         return False
     kind = data.get("kind", "plus")
     # A long alias has a legitimate label-aware offset. This is a visual
@@ -66,19 +67,29 @@ def mark_owner_text(
     return f"Owner: {atom.element} #{atom_id}{warning}"
 
 
-def mark_is_distant_for(canvas: CanvasView, item: QGraphicsItem) -> bool:
+def mark_is_distant_at(
+    canvas: CanvasView, data: Mapping[str, object], center: PointLike
+) -> bool:
     return mark_is_distant(
         canvas.model,
-        item.data(1) or {},
-        canvas.services.scene_decoration_build_service.mark_center(item),
+        data,
+        center,
         bond_length=canvas.renderer.style.bond_length_px,
         label_distance=canvas.render_context.geometry.mark_target_distance_for_atom,
     )
 
 
-def mark_owner_text_for(canvas: CanvasView, item: QGraphicsItem) -> str:
-    return mark_owner_text(
-        canvas.model,
+def mark_is_distant_for(canvas: CanvasView, item: QGraphicsItem) -> bool:
+    return mark_is_distant_at(
+        canvas,
         item.data(1) or {},
-        distant=mark_is_distant_for(canvas, item),
+        canvas.services.scene_decoration_build_service.mark_center(item),
+    )
+
+
+def mark_owner_text_for(canvas: CanvasView, item: QGraphicsItem) -> str:
+    data = item.data(1) or {}
+    center = canvas.services.scene_decoration_build_service.mark_center(item)
+    return mark_owner_text(
+        canvas.model, data, distant=mark_is_distant_at(canvas, data, center)
     )

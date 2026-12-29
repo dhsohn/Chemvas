@@ -182,5 +182,14 @@ def test_native_payload_is_closed_and_reference_checked(views):
     data["orders"]["5:8"] = "1.5"
     assert not validate_clipboard_selection_payload(payload)
     data["orders"].clear()
-    data["definitions"]["1"]["edges"][0][0] = 99
+    definition = data["definitions"]["1"]
+    definition["nodes"].append([0, 0, 6, None])
+    assert not validate_clipboard_selection_payload(payload)
+    definition["nodes"].pop()
+    a, b, order = definition["edges"][0]
+    definition["edges"].append([b, a, order])
+    assert not validate_clipboard_selection_payload(payload)
+    definition["edges"].pop()
+    assert validate_clipboard_selection_payload(payload)
+    definition["edges"][0][0] = 99
     assert not validate_clipboard_selection_payload(payload)

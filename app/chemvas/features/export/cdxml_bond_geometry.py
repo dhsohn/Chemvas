@@ -37,6 +37,8 @@ if TYPE_CHECKING:
     import xml.etree.ElementTree as ET
     from collections.abc import Iterator
 
+    from chemvas.features.cdxml_bond_metrics import BondDimensions
+
     from .cdxml_consumer_scene import _Scene
 
 _NARROW_AT_BEGIN = frozenset({"WedgeBegin", "WedgedHashBegin"})
@@ -67,6 +69,9 @@ class BondLayout:
     is_ring: bool = False
 
 
+EMPTY_BOND_LAYOUT = BondLayout()
+
+
 def _line_count(bond: ET.Element) -> int:
     """Painted lines; fractional 1.5 and 2.5 draw as double and triple."""
     try:
@@ -86,6 +91,8 @@ def iter_painted_bond(
     start: tuple[float, float],
     end: tuple[float, float],
     layout: BondLayout | None = None,
+    *,
+    dimensions: BondDimensions | None = None,
 ) -> Iterator[BondStroke | BondFill]:
     """Centerlines and wedge triangles a consumer paints for ``bond``."""
     bx, by = start
@@ -94,9 +101,8 @@ def iter_painted_bond(
     length = math.hypot(dx, dy)
     if length <= 1e-12:
         return
-    normal = directed_normal(dx, dy)
     display = bond.get("Display", "Solid")
-    dims = resolve_bond_dimensions(bond, scene.parents)
+    dims = dimensions or resolve_bond_dimensions(bond, scene.parents)
     line = dims.line_width
     if display in _NARROW_AT_BEGIN or display in _NARROW_AT_END:
         bold = dims.bold_width
@@ -111,31 +117,29 @@ def iter_painted_bond(
     count = _line_count(bond)
     separation = dims.separation(length) if count > 1 else 0.0
     position = bond.get("DoublePosition")
-    if display == "Bold" and position not in {"Left", "Right"}:
-        position = "Center"
-    layout = layout or BondLayout()
-    neighbors = layout.targets
-    if count == 2 and neighbors and position not in {"Left", "Right", "Center"}:
-        normal = directed_normal(
-            dx,
-            dy,
-            (
-                math.fsum(x - bx for x, _ in neighbors) / len(neighbors),
-                math.fsum(y - by for _, y in neighbors) / len(neighbors),
-            ),
-        )
     crossed = count == 2 and display == "Wavy"
-    if crossed:
+    if crossed or (display == "Bold" and position not in {"Left", "Right"}):
         position = "Center"
-        normal = directed_normal(dx, dy)
+    layout = layout or EMPTY_BOND_LAYOUT
+    neighbors = layout.targets
+    target = None
+    if count == 2 and neighbors and position not in {"Left", "Right", "Center"}:
+        target = (
+            math.fsum(x - bx for x, _ in neighbors) / len(neighbors),
+            math.fsum(y - by for _, y in neighbors) / len(neighbors),
+        )
+    normal = directed_normal(dx, dy, target)
     bold_index = bold_stroke_index(is_ring=layout.is_ring, outward=position == "Right")
+    dotted = display == "Dash" or (display == "Solid" and bond.get("Order") == "1.5")
+    dotted_index = 1 if count == 2 and position != "Right" else 0
+    segment = (*start, *end)
     for index, offset in enumerate(bond_line_offsets(count, separation, position)):
         if crossed:
-            x1, y1, _, _ = offset_segment((*start, *end), *normal, offset)
-            _, _, x2, y2 = offset_segment((*start, *end), *normal, -offset)
+            x1, y1, _, _ = offset_segment(segment, *normal, offset)
+            _, _, x2, y2 = offset_segment(segment, *normal, -offset)
         elif count == 2:
             x1, y1, x2, y2 = inset_segment(
-                (*start, *end),
+                segment,
                 normal,
                 offset,
                 layout.begin_vectors,
@@ -143,11 +147,8 @@ def iter_painted_bond(
                 meeting=position == "Center",
             )
         else:
-            x1, y1, x2, y2 = offset_segment((*start, *end), *normal, offset)
-        dotted = display == "Dash" or (
-            display == "Solid" and bond.get("Order") == "1.5"
-        )
-        if dotted and index == (1 if count == 2 and position != "Right" else 0):
+            x1, y1, x2, y2 = offset_segment(segment, *normal, offset)
+        if dotted and index == dotted_index:
             radius = dotted_radius(line)
             trim = dotted_trim(dims.hash_spacing, radius)
             row = dotted_row(
