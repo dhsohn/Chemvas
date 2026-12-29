@@ -64,6 +64,19 @@ def _compare_coordinates(
         raise ValueError(f"CDXML consumer reference changed {field}")
 
 
+def _validate_object_ids(root: ET.Element) -> None:
+    seen: set[str] = set()
+    for item in root.iter():
+        if item.tag not in _OBJECT_TAGS:
+            continue
+        identity = item.get("id")
+        if identity is None:
+            continue
+        if identity in seen:
+            raise ValueError("CDXML consumer reference has duplicate object IDs")
+        seen.add(identity)
+
+
 @dataclass
 class _Scene:
     root: ET.Element
@@ -74,13 +87,7 @@ class _Scene:
         }
         self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
-        identities = [
-            x.attrib["id"]
-            for x in self.root.iter()
-            if x.tag in _OBJECT_TAGS and "id" in x.attrib
-        ]
-        if len(identities) != len(set(identities)):
-            raise ValueError("CDXML consumer reference has duplicate object IDs")
+        _validate_object_ids(self.root)
         self.fonts: dict[str, str] = {}
         for font in self.root.findall("./fonttable/font"):
             identity, name = font.get("id", ""), font.get("name", "")
