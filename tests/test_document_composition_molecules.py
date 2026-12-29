@@ -265,6 +265,22 @@ def test_molecule_atoms_and_bonds_follow_explicit_ones_in_smiles_order() -> None
     assert atoms[3]["explicit_label"] is False
 
 
+def test_marks_follow_atom_order_across_explicit_and_depicted_structures() -> None:
+    composition = _composition(
+        {"smiles": "[NH4+]"},
+        {"smiles": "[Cl-]"},
+        atoms=[
+            {"id": 0, "element": "O", "x": -300, "y": 0, "formal_charge": -1},
+            {"id": 1, "element": "C", "x": -280, "y": 0},
+        ],
+        bonds=[{"a": 0, "b": 1, "order": 1}],
+    )
+
+    state = compose_document_state(composition)
+
+    assert [mark["atom_id"] for mark in state["marks"]] == [0, 2, 3]
+
+
 def test_explicit_bonds_cannot_reach_molecule_atoms() -> None:
     composition = _composition(
         {"smiles": "CC"},

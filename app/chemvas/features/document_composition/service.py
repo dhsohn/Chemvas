@@ -259,7 +259,6 @@ def compose_document(
     reject_new_zero_length_bonds(model)
     marks = _annotation_marks(
         model,
-        model.atom_annotations,
         mark_distance=bond_length * ELECTRONIC_MARK_DISTANCE_BOND_FRACTION,
     )
     state: dict[str, Any] = {
@@ -1140,13 +1139,13 @@ def _ring_fills(value: object, atoms: Mapping[int, Atom]) -> list[dict[str, obje
 
 def _annotation_marks(
     model: MoleculeModel,
-    annotations: Mapping[int, Mapping[str, int]],
     *,
     mark_distance: float,
 ) -> list[dict[str, object]]:
     marks: list[dict[str, object]] = []
     placement = AnnotationMarkPlacement(model)
-    for atom_id, annotation in sorted(annotations.items()):
+    # _append_structure inserts annotations in increasing atom ID order.
+    for atom_id, annotation in model.atom_annotations.items():
         atom = model.atoms[atom_id]
         for kind, (direction_x, direction_y) in placement.marks_for_atom(
             atom_id, annotation
