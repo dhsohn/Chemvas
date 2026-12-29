@@ -12,7 +12,7 @@ from chemvas.domain.elements import ELEMENT_SYMBOLS
 from chemvas.domain.points import point_bounds
 
 if TYPE_CHECKING:
-    from collections.abc import Mapping, Sequence
+    from collections.abc import Iterator, Mapping, Sequence
 
 _ELEMENTS = frozenset(ELEMENT_SYMBOLS)
 
@@ -436,7 +436,6 @@ def parse_molfile(text: str) -> MoleculeModel:
         lines,
         bond_block_end,
         model,
-        atom_count,
         property_line_count=property_line_count,
     )
     return model
@@ -666,7 +665,6 @@ def _parse_property_block(
     lines: Sequence[str],
     start_index: int,
     model: MoleculeModel,
-    atom_count: int,
     *,
     property_line_count: int,
 ) -> None:
@@ -678,9 +676,9 @@ def _parse_property_block(
             end_index = index
             break
         if line.startswith("M  CHG"):
-            _apply_charge_entries(line, line_number, model, atom_count)
+            _apply_charge_entries(line, line_number, model)
         elif line.startswith("M  RAD"):
-            _apply_radical_entries(line, line_number, model, atom_count)
+            _apply_radical_entries(line, line_number, model)
         else:
             raise MolfileParseError(
                 f"Cannot import MOL: unsupported line {line_number} "
@@ -706,11 +704,10 @@ def _parse_property_block(
             )
 
 
-def _apply_charge_entries(
-    line: str, line_number: int, model: MoleculeModel, atom_count: int
-) -> None:
-    for index, charge in _parse_property_entries(line, line_number, "CHG"):
-        _validate_property_atom_index(index, line_number, "CHG", atom_count)
+def _apply_charge_entries(line: str, line_number: int, model: MoleculeModel) -> None:
+    for index, charge in _parse_property_entries(
+        line, line_number, "CHG", len(model.atoms)
+    ):
         if not _MDL_MIN_CHARGE <= charge <= _MDL_MAX_CHARGE:
             raise MolfileParseError(
                 f"Cannot import MOL: line {line_number} has formal charge "
@@ -726,11 +723,10 @@ def _apply_charge_entries(
         annotation["formal_charge"] = charge
 
 
-def _apply_radical_entries(
-    line: str, line_number: int, model: MoleculeModel, atom_count: int
-) -> None:
-    for index, code in _parse_property_entries(line, line_number, "RAD"):
-        _validate_property_atom_index(index, line_number, "RAD", atom_count)
+def _apply_radical_entries(line: str, line_number: int, model: MoleculeModel) -> None:
+    for index, code in _parse_property_entries(
+        line, line_number, "RAD", len(model.atoms)
+    ):
         if code == 1:
             raise MolfileParseError(
                 f"Cannot import MOL: line {line_number} assigns singlet radical "
@@ -753,20 +749,9 @@ def _apply_radical_entries(
         annotation["radical_electrons"] = electrons
 
 
-def _validate_property_atom_index(
-    index: int, line_number: int, tag: str, atom_count: int
-) -> None:
-    if not 1 <= index <= atom_count:
-        raise MolfileParseError(
-            f"Cannot import MOL: line {line_number} has an 'M  {tag}' entry "
-            f"for atom {index}, outside this file's 1..{atom_count} atom "
-            "block."
-        )
-
-
 def _parse_property_entries(
-    line: str, line_number: int, tag: str
-) -> list[tuple[int, int]]:
+    line: str, line_number: int, tag: str, atom_count: int
+) -> Iterator[tuple[int, int]]:
     try:
         numbers = [int(token) for token in line.split()[2:]]
     except ValueError:
@@ -778,7 +763,15 @@ def _parse_property_entries(
             f"Cannot import MOL: line {line_number} does not carry the "
             f"index/value pairs its 'M  {tag}' count declares."
         )
-    return [(numbers[i], numbers[i + 1]) for i in range(1, len(numbers), 2)]
+    for offset in range(1, len(numbers), 2):
+        index = numbers[offset]
+        if not 1 <= index <= atom_count:
+            raise MolfileParseError(
+                f"Cannot import MOL: line {line_number} has an 'M  {tag}' entry "
+                f"for atom {index}, outside this file's 1..{atom_count} atom "
+                "block."
+            )
+        yield index, numbers[offset + 1]
 
 
 def export_molfile_block(
