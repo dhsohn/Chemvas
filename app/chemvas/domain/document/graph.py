@@ -225,6 +225,10 @@ def _acyclic_or_small_ring_bonds(
             return set(pairs)
         return {pairs[index] for index in bridges}
 
+    if not bridges:
+        # All edges belong to one multi-cycle system.
+        return set()
+
     # Removing bridges leaves independent ring systems. Only a single cycle
     # has as many edges as atoms within one such system.
     judged = {pairs[index] for index in bridges}

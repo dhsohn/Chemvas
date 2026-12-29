@@ -332,3 +332,12 @@ def test_length_check_counts_only_cycle_atoms_for_the_isolated_ring_limit():
         if size == 8:
             expected.insert(0, (0, 7, 7.0, 1.0))
         assert uneven_bond_lengths(model) == expected
+
+
+def test_spiro_rings_are_one_exempt_system_despite_the_shared_cut_vertex():
+    # Each triangle has a short side, but no edge separates the two cycles.
+    model = MoleculeModel(
+        atoms={i: Atom("C", x, 0) for i, x in enumerate((0, 1, 5, -1, -5))},
+        bonds=[Bond(0, 1), Bond(1, 2), Bond(2, 0), Bond(0, 3), Bond(3, 4), Bond(4, 0)],
+    )
+    assert uneven_bond_lengths(model) == []
