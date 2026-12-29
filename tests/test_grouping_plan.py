@@ -4,7 +4,12 @@ import pytest
 
 from chemvas.domain.document import Bond
 from chemvas.domain.document.groups import SceneGroup
-from chemvas.features.groups import group_extensions, grouping_plan
+from chemvas.features.groups import (
+    group_extensions,
+    grouping_plan,
+    restored_groups,
+    snapshot_groups,
+)
 
 
 def test_grouping_preserves_first_occurrence_across_absorption_rounds():
@@ -71,3 +76,23 @@ def test_deleted_bonds_do_not_trigger_a_graph_scan():
             raise AssertionError("deleted bond triggered a graph scan")
 
     assert group_extensions({1: SceneGroup({1})}, IndexedBonds([None]), [0]) == {}
+
+
+def test_group_round_trip_uses_indexed_atoms_and_accepts_one_shot_iterables():
+    class IndexedAtoms(dict):
+        def __iter__(self):
+            raise AssertionError("group persistence scanned all atoms")
+
+    groups = {1: SceneGroup({1, 3}, [10, 20]), 2: SceneGroup({1, 2}, [20, 30])}
+    refs = {10: ("notes", 0), 20: ("notes", 1)}
+    for atoms in (IndexedAtoms.fromkeys([1, 2]), iter([1, 2])):
+        saved = snapshot_groups(groups, atoms, refs)
+        assert saved == [
+            {"atoms": [1], "items": [["notes", 0], ["notes", 1]]},
+            {"atoms": [2], "items": []},
+        ]
+    for atoms in (IndexedAtoms.fromkeys([1, 2]), iter([1, 2])):
+        assert restored_groups(saved, atoms, {"notes": [11, 22]}) == [
+            SceneGroup({1}, [11, 22]),
+            SceneGroup({2}, []),
+        ]

@@ -6,6 +6,7 @@ ids). Callers own the id spaces; these rules only compare and combine them.
 
 from __future__ import annotations
 
+from collections.abc import Mapping, Set
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any
 
@@ -17,7 +18,7 @@ from chemvas.features.graph import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Iterable, Mapping, Sequence
+    from collections.abc import Container, Iterable, Sequence
 
     from chemvas.domain.document import Bond
 
@@ -218,6 +219,13 @@ def grouping_plan(
     return GroupingPlan(merged_atom_ids, merged_items, sorted(overlapping))
 
 
+def _atom_membership(atom_ids: Iterable[int]) -> Container[int]:
+    """Reuse indexed collections and materialize one-shot inputs only once."""
+    if isinstance(atom_ids, (Mapping, Set)):
+        return atom_ids
+    return set(atom_ids)
+
+
 def snapshot_groups(
     groups: Mapping[int, SceneGroup],
     live_atom_ids: Iterable[int],
@@ -228,7 +236,7 @@ def snapshot_groups(
     Groups are disjoint at runtime; the first group keeps a member that drifted
     into two, since overlapping members fail validation. Emptied groups go.
     """
-    live = set(live_atom_ids)
+    live = _atom_membership(live_atom_ids)
     saved: list[dict[str, Any]] = []
     seen_atoms: set[int] = set()
     seen_refs: set[tuple[str, int]] = set()
@@ -240,9 +248,9 @@ def snapshot_groups(
             if atom_id in live and atom_id not in seen_atoms
         )
         refs = [
-            item_refs[item]
+            ref
             for item in group.item_ids
-            if item in item_refs and item_refs[item] not in seen_refs
+            if (ref := item_refs.get(item)) is not None and ref not in seen_refs
         ]
         if not atoms and not refs:
             continue
@@ -258,13 +266,13 @@ def restored_groups(
     item_lists: Mapping[str, Sequence[int]],
 ) -> list[SceneGroup]:
     """Runtime groups for saved records, in saved order, skipping empty ones."""
-    live = set(live_atom_ids)
+    live = _atom_membership(live_atom_ids)
     restored = []
     for record in records:
         atom_ids = {
-            int(atom_id)
-            for atom_id in record.get("atoms", [])  # type: ignore[attr-defined]
-            if int(atom_id) in live
+            atom_id
+            for raw_id in record.get("atoms", [])  # type: ignore[attr-defined]
+            if (atom_id := int(raw_id)) in live
         }
         items = []
         for kind, index in record.get("items", []):  # type: ignore[attr-defined]
