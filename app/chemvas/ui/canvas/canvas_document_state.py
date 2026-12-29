@@ -45,9 +45,36 @@ def snapshot_canvas_document_state(canvas) -> dict:
     return state
 
 
-def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str]]:
+def snapshot_canvas_settings(canvas: CanvasView) -> dict:
+    """Copy the current document settings independently of the scene contents."""
     tool_settings = canvas.runtime_state.tool_settings_state
     text_style = canvas.runtime_state.text_style_state
+    return serialize_settings(
+        bond_length_px=canvas.renderer.style.bond_length_px,
+        arrow_line_width=tool_settings.arrow_line_width,
+        arrow_head_scale=tool_settings.arrow_head_scale,
+        orbital_phase_enabled=tool_settings.orbital_phase_enabled,
+        text_font_family=text_style.text_font_family,
+        text_font_size=text_style.text_font_size,
+        text_font_weight=int(text_style.text_font_weight),
+        text_italic=text_style.text_italic,
+        text_color=text_style.text_color.name(),
+        text_alignment=_alignment_name(text_style.text_alignment),
+        text_line_spacing=text_style.text_line_spacing,
+        note_box_enabled=text_style.note_box_enabled,
+        note_box_color=text_style.note_box_color.name(),
+        note_box_alpha=text_style.note_box_alpha,
+        note_border_enabled=text_style.note_border_enabled,
+        note_border_color=text_style.note_border_color.name(),
+        note_border_width=text_style.note_border_width,
+        note_padding=text_style.note_padding,
+        sheet_size=sheet_size_for(canvas),
+        sheet_orientation=sheet_orientation_for(canvas),
+        sheet_custom_size_mm=canvas.runtime_state.sheet_setup_state.custom_size_mm,
+    )
+
+
+def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str]]:
     model_state, warnings = serialize_model_state_with_warnings(
         canvas.model,
         explicit_label_atom_ids=canvas.runtime_state.atom_graphics_state.atom_items.keys(),
@@ -68,29 +95,7 @@ def snapshot_canvas_document_state_with_warnings(canvas) -> tuple[dict, list[str
         "orbitals": canvas.runtime_state.orbital_state.snapshot(
             orbital_to_document_state
         ),
-        "settings": serialize_settings(
-            bond_length_px=canvas.renderer.style.bond_length_px,
-            arrow_line_width=tool_settings.arrow_line_width,
-            arrow_head_scale=tool_settings.arrow_head_scale,
-            orbital_phase_enabled=tool_settings.orbital_phase_enabled,
-            text_font_family=text_style.text_font_family,
-            text_font_size=text_style.text_font_size,
-            text_font_weight=int(text_style.text_font_weight),
-            text_italic=text_style.text_italic,
-            text_color=text_style.text_color.name(),
-            text_alignment=_alignment_name(text_style.text_alignment),
-            text_line_spacing=text_style.text_line_spacing,
-            note_box_enabled=text_style.note_box_enabled,
-            note_box_color=text_style.note_box_color.name(),
-            note_box_alpha=text_style.note_box_alpha,
-            note_border_enabled=text_style.note_border_enabled,
-            note_border_color=text_style.note_border_color.name(),
-            note_border_width=text_style.note_border_width,
-            note_padding=text_style.note_padding,
-            sheet_size=sheet_size_for(canvas),
-            sheet_orientation=sheet_orientation_for(canvas),
-            sheet_custom_size_mm=canvas.runtime_state.sheet_setup_state.custom_size_mm,
-        ),
+        "settings": snapshot_canvas_settings(canvas),
         "last_smiles_input": None,
     }
     _add_projection_state(canvas, state)
