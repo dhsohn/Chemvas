@@ -3,6 +3,8 @@ from __future__ import annotations
 from collections.abc import Mapping
 from dataclasses import dataclass, field
 
+from chemvas.domain.points import point_bounds
+
 ATOM_ANNOTATION_KEYS = frozenset({"formal_charge", "radical_electrons"})
 
 
@@ -168,8 +170,5 @@ class MoleculeModel:
             atom.y = center_y + (atom.y - center_y) * scale
 
     def bounds(self) -> tuple[float, float, float, float]:
-        if not self.atoms:
-            return 0.0, 0.0, 0.0, 0.0
-        xs = [atom.x for atom in self.atoms.values()]
-        ys = [atom.y for atom in self.atoms.values()]
-        return min(xs), min(ys), max(xs), max(ys)
+        bounds = point_bounds((atom.x, atom.y) for atom in self.atoms.values())
+        return bounds if bounds is not None else (0.0, 0.0, 0.0, 0.0)

@@ -8,7 +8,7 @@ from __future__ import annotations
 
 import io
 import math
-from itertools import pairwise
+from itertools import chain, pairwise
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
@@ -18,6 +18,7 @@ if TYPE_CHECKING:
 from PIL import Image, ImageDraw
 
 from chemvas.domain.document.images import MAX_IMAGE_BYTES, image_state_from_bytes
+from chemvas.domain.points import point_bounds
 from chemvas.features.cdxml_artwork_geometry import (
     DegenerateArrowError,
     arrow_head,
@@ -264,7 +265,7 @@ def native_stroke_width(reader: Any, e: ET.Element, line_width: float) -> float:
 
 
 class _GraphicProjection:
-    def __init__(self, reader: Any, e: ET.Element) -> None:
+    def __init__(self, reader: PreservingImporter, e: ET.Element) -> None:
         self.reader = reader
         self.e = e
         self.color = self.reader.color(self.e)
@@ -391,7 +392,7 @@ class _GraphicProjection:
 
     def area(self) -> None:
         ids = set(self.e.get("BasisObjects", "").split())
-        atom_ids = set(ids)
+        atom_ids: set[str | None] = set(ids)
         for bond in self.reader.native_bonds:
             if bond.get("id") in ids:
                 atom_ids.update((bond.get("B"), bond.get("E")))
@@ -545,14 +546,15 @@ class _GraphicProjection:
             self.graphic()
         else:
             self.reader.unsupported(self.e, "native display object")
-        allpoints = [p for ps, _, _ in self.paths for p in ps]
-        if not allpoints:
+        bounds = point_bounds(chain.from_iterable(ps for ps, _, _ in self.paths))
+        if bounds is None:
             self.reader.unsupported(self.e, "empty native graphic")
+        left, top, right, bottom = bounds
         padding = max(self.stroke, 1.5)
-        left = min(p[0] for p in allpoints) - padding
-        top = min(p[1] for p in allpoints) - padding
-        right = max(p[0] for p in allpoints) + padding
-        bottom = max(p[1] for p in allpoints) + padding
+        left -= padding
+        top -= padding
+        right += padding
+        bottom += padding
         w, h = (right - left, bottom - top)
         # Raster strokes are whole pixels. Pick the scale so the main stroke is
         # an exact pixel count near eight per point; a fixed 4 px/pt rounded a
