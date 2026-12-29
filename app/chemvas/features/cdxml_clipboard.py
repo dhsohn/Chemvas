@@ -861,7 +861,6 @@ def extend_native_source(
         node = writer.byid[writer.atom_native[str(key)]]
         attrs = data.get("atom_attributes", {}).get(str(old_id), {})
         _apply_label_layout(writer.root, node, attrs)
-    by_id = {e.get("id"): e for e in writer.root.iter("b")}
     used: set[int] = set()
     available = (i for i in range(1, MAX_STEREO_GROUP + 1) if i not in used)
     assigned: dict[tuple[str, int], int] = {}
@@ -902,7 +901,7 @@ def extend_native_source(
             node.set("BondOrdering", " ".join(refs))
     payload_bonds = {native_bond_key(b["a"], b["b"]): b for b in payload["bonds"]}
     for pair, attrs in data.get("bond_attributes", {}).items():
-        bond = by_id[native_bond(pair)]
+        bond = writer.byid[native_bond(pair)]
         for name, value in attrs.items():
             if name in ("BeginAttach", "EndAttach"):
                 side = "a" if name == "BeginAttach" else "b"
@@ -914,7 +913,7 @@ def extend_native_source(
             # and BondSpacing is a percentage of the actual bond length.
             bond.set(name, str(value) if name in BOND_METRICS else value)
     for pair, (order, solid) in data["orders"].items():
-        bond = by_id[native_bond(pair)]
+        bond = writer.byid[native_bond(pair)]
         bond.set("Order", order)
         if solid and bond.get("Display") == "Dash":
             bond.set("Display", "Solid")

@@ -674,6 +674,12 @@ class _NativeWriter:
                     "or undo the bond change before saving. The file was not replaced."
                 )
 
+    def _add_bond(self, fragment: ET.Element) -> ET.Element:
+        bond = ET.SubElement(fragment, "b", id=self.fresh())
+        self.byid[bond.attrib["id"]] = bond
+        self.parents[bond] = fragment
+        return bond
+
     def update_bonds(self) -> None:
         old_bonds = {
             native_bond_key(b["a"], b["b"]): b for b in self.original["model"]["bonds"]
@@ -755,7 +761,7 @@ class _NativeWriter:
             e = (
                 self.byid[native]
                 if native
-                else ET.SubElement(self.parents[self.byid[begin]], "b", id=self.fresh())
+                else self._add_bond(self.parents[self.byid[begin]])
             )
             self.check_query_caption(e)
             if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
