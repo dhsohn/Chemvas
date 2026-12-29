@@ -152,6 +152,7 @@ class StructureBenzeneBuildService:
         # An unrelated atom at the same position is not a fusion connection.
         anchor_ids = {atom_id for atom_id, _, _ in merge}
         merge = list(merge)
+        checked_neighbors: dict[int, set[int]] = {}
         for _ in points:
             previous_count = len(merge)
             for index, point in enumerate(points):
@@ -167,11 +168,17 @@ class StructureBenzeneBuildService:
                     if (atom_id := self.committer.match_ring_atom(adjacent, merge))
                     is not None
                 }
+                # Geometry and bonds are fixed during planning. Recheck ambiguity
+                # only when the opposite path has connected another neighbor.
+                if not neighbors or checked_neighbors.get(index) == neighbors:
+                    continue
+                checked_neighbors[index] = neighbors
+                x, y = point.x(), point.y()
                 matches = [
                     (atom_id, atom.x, atom.y)
                     for atom_id, atom in self.canvas.model.atoms.items()
-                    if abs(point.x() - atom.x) < 1e-6
-                    and abs(point.y() - atom.y) < 1e-6
+                    if abs(x - atom.x) < 1e-6
+                    and abs(y - atom.y) < 1e-6
                     and any(
                         self.committer.bond_id_between(atom_id, neighbor) is not None
                         for neighbor in neighbors
@@ -179,8 +186,6 @@ class StructureBenzeneBuildService:
                 ]
                 if len(matches) > 1:
                     return None
-                # The opposite path can expose ambiguity after this vertex was
-                # first reused, so recheck it until no more vertices connect.
                 if merged_id is None:
                     merge.extend(matches)
             if len(merge) == previous_count:
