@@ -173,7 +173,11 @@ def _plan_align_y(canvas: CanvasView, request: LayoutRequest) -> CanvasLayoutPla
         )
         for column, block in enumerate(row.blocks):
             for part_index, part in enumerate(block.parts or (block.atoms,)):
-                before = _molecular_bounds(canvas, set(part))
+                before = (
+                    _molecular_bounds(canvas, set(part))
+                    if block.parts
+                    else bounds[column]
+                )
                 dy = target - before.center().y()
                 after = before.translated(0, dy)
                 extent = extent.united(after)

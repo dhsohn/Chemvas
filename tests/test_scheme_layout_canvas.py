@@ -895,6 +895,28 @@ def test_align_y_deterministic_and_reference_rows_independent() -> None:
     assert results[0][1]["rows"][0]["target_y"] != results[0][1]["rows"][1]["target_y"]
 
 
+def test_align_y_measures_whole_blocks_once_and_split_parts_separately(monkeypatch):
+    state = _state()
+    request = _align_y_request(state)
+    original = scheme_layout_service._molecular_bounds
+    measured = []
+
+    def measure(canvas, ids, extra=None):
+        measured.append(ids)
+        return original(canvas, ids, extra)
+
+    monkeypatch.setattr(scheme_layout_service, "_molecular_bounds", measure)
+    with offscreen_canvas(state, command="test-align-y-measure") as (canvas, _):
+        scheme_layout_service.plan_canvas_layout(canvas, state, request)
+    assert sorted(measured, key=min) == [
+        set(range(6)),
+        {6, 7},
+        {8, 9, 10, 11},
+        {8, 9},
+        {10, 11},
+    ]
+
+
 def test_align_y_measurement_failure_occurs_before_any_mutation(monkeypatch) -> None:
     state = _state()
     request = _align_y_request(state)
