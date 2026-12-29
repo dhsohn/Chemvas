@@ -15,6 +15,7 @@ if TYPE_CHECKING:
 
 from .cdxml_caption_clearance import require_clear_translation
 from .cdxml_consumer_scene import numbers
+from .cdxml_consumer_text import _text_content, paired_spans
 from .cdxml_consumer_validation import parse_consumer_xml, validate_consumer_objects
 from .cdxml_text_geometry import Rect, Sizes, TextGeometry, unrotated_sizes
 
@@ -272,28 +273,30 @@ def _commit_caption_positions(
         element.set("p", position)
 
 
-def _styles(text: ET.Element) -> list[tuple[float, str]]:
-    styles: list[tuple[float, str]] = []
+type _CaptionStyle = tuple[float, str]
+
+
+def _style_spans(text: ET.Element) -> list[tuple[int, _CaptionStyle]]:
+    styles: list[tuple[int, _CaptionStyle]] = []
+    end = 0
     for run in text.findall("s"):
         size = numbers(run.get("size", ""), 1)[0]
         if size <= 0:
             raise ValueError("CDXML consumer font size must be positive")
-        styles.extend([(size, run.get("face", "0"))] * len(run.text or ""))
+        if run.text:
+            end += len(run.text)
+            styles.append((end, (size, run.get("face", "0"))))
     return styles
 
 
 def _validate_text(source: ET.Element, measured: ET.Element) -> Rect:
-    def shown(t: ET.Element) -> str:
-        return "".join(s.text or "" for s in t.findall("s"))
-
-    if shown(source) != shown(measured):
+    if _text_content(source) != _text_content(measured):
         raise ValueError("CDXML consumer reference changed caption text")
     if "LineStarts" in measured.attrib:
         raise ValueError("CDXML consumer reference rewrapped a caption line")
-    a, b = _styles(source), _styles(measured)
-    if len(a) != len(b) or any(
-        abs(sa - sb) > 0.051 or fa != fb
-        for (sa, fa), (sb, fb) in zip(a, b, strict=True)
+    a, b = _style_spans(source), _style_spans(measured)
+    if any(
+        abs(sa - sb) > 0.051 or fa != fb for _, (sa, fa), (sb, fb) in paired_spans(a, b)
     ):
         raise ValueError("CDXML consumer reference changed caption size or face")
     original = numbers(source.get("p", ""), 2)
