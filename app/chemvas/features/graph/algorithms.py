@@ -72,13 +72,15 @@ def _walk_reachable(
 
     visited = set(seed_atom_ids)
     stack = list(visited)
-    blocked = None if blocked_edge is None else set(blocked_edge)
+    blocked: dict[int, int] = {}
+    if blocked_edge is not None:
+        a, b = blocked_edge
+        blocked = {a: b, b: a}
     while stack:
         current = stack.pop()
+        excluded = blocked.get(current)
         for neighbor in adjacency.get(current, ()):
-            if blocked is not None and {current, neighbor} == blocked:
-                continue
-            if neighbor in visited:
+            if neighbor == excluded or neighbor in visited:
                 continue
             if neighbor == stop_at_atom_id:
                 return visited, True
@@ -141,7 +143,7 @@ def _shortest_cycle_through_edge(
     u: int,
     v: int,
 ) -> list[int] | None:
-    """Shortest path from ``v`` back to ``u`` that does not use the ``u``-``v``
+    """Shortest path from ``u`` to ``v`` that does not use the ``u``-``v``
     edge, returned as an ordered atom list ``[u, ..., v]``. ``None`` when the
     edge is a bridge (no cycle contains it)."""
     prev: dict[int, int | None] = {u: None}
@@ -149,9 +151,8 @@ def _shortest_cycle_through_edge(
     while queue:
         current = queue.popleft()
         for neighbor in adjacency.get(current, ()):
-            if {current, neighbor} == {u, v}:
-                continue
-            if neighbor in prev:
+            # The search stops when it reaches v, so only u -> v can occur.
+            if (current == u and neighbor == v) or neighbor in prev:
                 continue
             prev[neighbor] = current
             if neighbor == v:

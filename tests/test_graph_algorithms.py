@@ -186,6 +186,19 @@ def test_reachability_helpers_can_skip_one_direct_edge() -> None:
     )
 
 
+def test_blocked_edge_is_undirected_even_when_neither_endpoint_is_the_seed():
+    adjacency = {1: {2}, 2: {1, 3}, 3: {2, 4}, 4: {3}}
+    for edge in ((2, 3), (3, 2)):
+        assert reachable_component_without_edge(1, adjacency, blocked_edge=edge) == {
+            1,
+            2,
+        }
+        assert reachable_component_without_edge(4, adjacency, blocked_edge=edge) == {
+            3,
+            4,
+        }
+
+
 def test_adjacency_for_bonds_and_reachable_from_ignore_empty_bond_slots() -> None:
     bonds = [
         SimpleNamespace(a=1, b=2),
