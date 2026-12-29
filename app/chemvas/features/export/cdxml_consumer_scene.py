@@ -73,17 +73,21 @@ def _compare_coordinates(
         raise ValueError(f"CDXML consumer reference changed {field}")
 
 
-def _validate_object_ids(root: ET.Element) -> None:
+def _validate_object_ids(root: ET.Element) -> set[str]:
+    """Record present object types, including anonymous objects, in the ID pass."""
+    present: set[str] = set()
     seen: set[str] = set()
     for item in root.iter():
         if item.tag not in _OBJECT_TAGS:
             continue
+        present.add(item.tag)
         identity = item.get("id")
         if identity is None:
             continue
         if identity in seen:
             raise ValueError("CDXML consumer reference has duplicate object IDs")
         seen.add(identity)
+    return present
 
 
 @dataclass
@@ -101,7 +105,7 @@ class _Scene:
         self._incident: dict[ET.Element, dict[str | None, list[ET.Element]]] = {}
         self._scalars: dict[str, float] = {}
         self._inherited: dict[ET.Element, dict[str, str | None]] = {}
-        _validate_object_ids(self.root)
+        self._object_tags = _validate_object_ids(self.root)
         self.fonts: dict[str, str] = {}
         for font in self.root.findall("./fonttable/font"):
             identity, name = font.get("id", ""), font.get("name", "")
@@ -202,6 +206,8 @@ class _Scene:
         return self._incident[parent].get(node.get("id"), ())
 
     def objects(self, tag: str) -> Mapping[tuple[str, ...], ET.Element]:
+        if tag in _OBJECT_TAGS and tag not in self._object_tags:
+            return {}
         if tag in self._artwork:
             return self._artwork[tag]
         result: dict[tuple[str, ...], ET.Element] = {}
@@ -261,6 +267,8 @@ class _Scene:
 
     def texts(self) -> Mapping[tuple[str, ...], ET.Element]:
         """Share the validated text inventory across font and color checks."""
+        if "t" not in self._object_tags:
+            return {}
         if self._texts is not None:
             return self._texts
         result: dict[tuple[str, ...], ET.Element] = {}
