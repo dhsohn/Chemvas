@@ -39,6 +39,7 @@ from chemvas.ui.session.session_recovery_service import (
 from chemvas.ui.session.session_snapshot_store import (
     RestoreResult,
     SessionSnapshotStore,
+    SnapshotRejectedError,
 )
 from chemvas.ui.window.main_window_ports import active_canvas_for_window
 from tests.calculation_plan_support import _document_state, _plan
@@ -515,6 +516,33 @@ def test_snapshot_error_publication_does_not_hide_wiring_errors():
 
     with pytest.raises(RuntimeError, match="status bar must be initialized"):
         service._set_snapshot_error("Autosave paused: disk full")
+
+
+def test_snapshot_retries_each_rejection_without_mutating_caller_documents():
+    first, good, last = [
+        DocDescriptor({}, None, name, True, key=name) for name in ("A", "B", "C")
+    ]
+    documents = [first, good, last]
+    attempts = []
+
+    def save_documents(batch):
+        attempts.append(list(batch))
+        for doc in (last, first):
+            if doc in batch:
+                raise SnapshotRejectedError(doc, ValueError("invalid"))
+        return {"A"}
+
+    service, _ = _service(SimpleNamespace(save_documents=save_documents))
+    assert service.snapshot_now(documents=documents)
+    assert documents == [first, good, last]
+    skipped_last = WithheldDoc("C", "C", "invalid")
+    assert attempts == [
+        documents,
+        [first, good, skipped_last],
+        [WithheldDoc("A", "A", "invalid"), good, skipped_last],
+    ]
+    assert "skipped A: invalid Recovery keeps" in service._snapshot_error
+    assert "skipped C: invalid Recovery holds no copy" in service._snapshot_error
 
 
 def test_cleanup_retry_warns_without_pausing_autosave():

@@ -40,7 +40,7 @@ from chemvas.ui.session.session_snapshot_store import (
 )
 
 if TYPE_CHECKING:
-    from collections.abc import Callable, Sequence
+    from collections.abc import Callable, Hashable, Sequence
 
     from chemvas.features.session import RestoredDoc
     from chemvas.ui.canvas.canvas_view import CanvasView
@@ -443,25 +443,9 @@ class SessionRecoveryService:
             return False
         if is_quitting():
             return True
-        cleanup_pending = False
         try:
             batch = list(self._current_documents() if documents is None else documents)
-            while True:
-                try:
-                    recoverable = self._store.save_documents(batch)
-                    break
-                except SnapshotRejectedError as exc:
-                    # The store rolled back this attempt. Each retry withholds
-                    # one more drawing, using the same policy as collection.
-                    doc = exc.document
-                    if doc.key is None:
-                        raise
-                    index = next(i for i, item in enumerate(batch) if item is doc)
-                    batch[index] = WithheldDoc(doc.key, doc.display_name, str(exc))
-                except SnapshotCleanupError as exc:
-                    recoverable = exc.recoverable
-                    cleanup_pending = True
-                    break
+            recoverable, cleanup_pending = self._save_snapshot_batch(batch)
         except Exception as exc:
             detail = str(exc).strip() or type(exc).__name__
             self._set_snapshot_error(f"Autosave paused: {detail}")
@@ -478,6 +462,24 @@ class SessionRecoveryService:
         if self._pending_release and not withheld and not cleanup_pending:
             self._release_recovered_sources()
         return True
+
+    def _save_snapshot_batch(
+        self, batch: list[DocDescriptor | WithheldDoc]
+    ) -> tuple[set[Hashable], bool]:
+        """Replace rejected entries in place and return recoverable keys and cleanup status."""
+        while True:
+            try:
+                return self._store.save_documents(batch), False
+            except SnapshotRejectedError as exc:
+                # The store rolled back this attempt. Each retry withholds
+                # one more drawing, using the same policy as collection.
+                doc = exc.document
+                if doc.key is None:
+                    raise
+                index = next(i for i, item in enumerate(batch) if item is doc)
+                batch[index] = WithheldDoc(doc.key, doc.display_name, str(exc))
+            except SnapshotCleanupError as exc:
+                return exc.recoverable, True
 
     def _release_recovered_sources(self) -> None:
         """Release the recovery originals whose copies this session now persists.
