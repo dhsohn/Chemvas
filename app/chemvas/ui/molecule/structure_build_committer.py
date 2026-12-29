@@ -304,18 +304,21 @@ class StructureBuildCommitter:
                 )
 
     def add_atom_with_merge(self, point: PointLike, element: str, merge: list) -> int:
-        existing = self.match_ring_atom(point, merge)
+        x, y = point.x(), point.y()
+        existing = self._match_ring_coordinates(x, y, merge)
         if existing is not None:
             return existing
-        atom_id = self.add_atom(element, point.x(), point.y())
-        merge.append((atom_id, point.x(), point.y()))
+        atom_id = self.add_atom(element, x, y)
+        merge.append((atom_id, x, y))
         return atom_id
 
     def match_ring_atom(self, point: PointLike, merge: list) -> int | None:
+        return self._match_ring_coordinates(point.x(), point.y(), merge)
+
+    def _match_ring_coordinates(self, x: float, y: float, merge: list) -> int | None:
         tol = self.ports.bond_length() * 0.2
-        for entry in merge:
-            atom_id, x, y = entry
-            if abs(point.x() - x) < tol and abs(point.y() - y) < tol:
+        for atom_id, atom_x, atom_y in merge:
+            if abs(x - atom_x) < tol and abs(y - atom_y) < tol:
                 return atom_id
         return None
 
@@ -326,11 +329,12 @@ class StructureBuildCommitter:
         next_id = self.ports.model().next_atom_id
         atom_ids = []
         for point in points:
-            atom_id = self.match_ring_atom(point, candidates)
+            x, y = point.x(), point.y()
+            atom_id = self._match_ring_coordinates(x, y, candidates)
             if atom_id is None:
                 atom_id = next_id
                 next_id += 1
-                candidates.append((atom_id, point.x(), point.y()))
+                candidates.append((atom_id, x, y))
             atom_ids.append(atom_id)
         return atom_ids
 
