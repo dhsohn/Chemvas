@@ -143,30 +143,30 @@ class _Scene:
             self._inherited.setdefault(parent, {})[key] = value
         return default if value is None else value
 
+    def _color_reference(self, item: ET.Element, attribute: str) -> str:
+        explicit = item.get(attribute)
+        if explicit is not None:
+            return explicit
+        if attribute == "color" and item.tag == "s":
+            parent = self.parents.get(item)
+            if parent is not None and parent.tag == "t":
+                owner = self.parents.get(parent)
+                if owner is not None and owner.tag == "objecttag":
+                    # Object tag text defaults to black even on a colored atom.
+                    return parent.get("color", "3")
+        default = "2" if attribute == "bgcolor" else "3"
+        return self.inherited(item, attribute, default)
+
     def color(self, item: ET.Element, attribute: str = "color") -> tuple[float, ...]:
         try:
-            parent = self.parents.get(item)
-            if (
-                attribute == "color"
-                and item.tag == "s"
-                and parent is not None
-                and parent.tag == "t"
-                and self.parents.get(parent) is not None
-                and self.parents[parent].tag == "objecttag"
-            ):
-                # An object tag's text has its own default foreground. Native
-                # SVG confirms that omitted run color stays black beneath a
-                # colored atom; it does not inherit the atom-label color.
-                index = int(item.get("color", parent.get("color", "3")))
-            else:
-                default = "2" if attribute == "bgcolor" else "3"
-                index = int(self.inherited(item, attribute, default))
+            index = int(self._color_reference(item, attribute))
         except ValueError as exc:
             raise ValueError("CDXML reference has an invalid color") from exc
         if index < 0:
             raise ValueError("CDXML reference has an invalid color")
-        if index in self._palette:
-            return self._palette[index]
+        cached = self._palette.get(index)
+        if cached is not None:
+            return cached
         # Resolve only referenced rows so unused colors cannot fail validation.
         try:
             row = self.colors[index - 2]
