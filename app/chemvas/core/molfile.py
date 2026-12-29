@@ -38,6 +38,9 @@ _STYLE_BY_STEREO = {stereo: style for style, stereo in _STEREO_BY_STYLE.items()}
 # MDL radical codes -> unpaired electron counts. Code 1 is a singlet and cannot
 # be represented by the current annotation model without losing multiplicity.
 _RADICAL_ELECTRONS_BY_CODE = {2: 1, 3: 2}
+_RADICAL_CODE_BY_ELECTRONS = {
+    electrons: code for code, electrons in _RADICAL_ELECTRONS_BY_CODE.items()
+}
 
 # Target average bond length (in MDL coordinate units) used to normalise the
 # canvas's scene coordinates so emitted depictions look conventional.
@@ -311,15 +314,17 @@ def _charges(
     entries = []
     for atom_id, values in annotations.items():
         charge = int(values.get("formal_charge", 0))
-        if charge == 0 or atom_id not in index_by_id:
+        index = index_by_id.get(atom_id)
+        if charge == 0 or index is None:
             continue
         if not _MDL_MIN_CHARGE <= charge <= _MDL_MAX_CHARGE:
             raise MolfileLimitError(
                 f"Cannot export to MOL: formal charge {charge:+d} is outside "
                 f"the MDL range {_MDL_MIN_CHARGE}..{_MDL_MAX_CHARGE:+d}."
             )
-        entries.append((index_by_id[atom_id], charge))
-    return sorted(entries)
+        entries.append((index, charge))
+    entries.sort()
+    return entries
 
 
 def _radicals(
@@ -328,20 +333,22 @@ def _radicals(
 ) -> list[tuple[int, int]]:
     entries = []
     for atom_id, values in annotations.items():
-        if atom_id not in index_by_id:
+        index = index_by_id.get(atom_id)
+        if index is None:
             continue
         electrons = int(values.get("radical_electrons", 0))
         if electrons == 0:
             continue
-        if electrons not in (1, 2):
+        code = _RADICAL_CODE_BY_ELECTRONS.get(electrons)
+        if code is None:
             raise MolfileLimitError(
                 "Cannot export to MOL: radical electron count "
                 f"{electrons} cannot be represented without data loss; "
                 "Chemvas supports one- and two-electron radicals."
             )
-        # MDL radical codes: 2 doublet, 3 triplet.
-        entries.append((index_by_id[atom_id], 2 if electrons == 1 else 3))
-    return sorted(entries)
+        entries.append((index, code))
+    entries.sort()
+    return entries
 
 
 def _property_lines(tag: str, entries: Sequence[tuple[int, int]]) -> list[str]:
