@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from collections.abc import Mapping
+from collections.abc import Iterable, Mapping
 from typing import Any, NoReturn
 
 from chemvas.domain.document.cdxml_source import (
@@ -87,7 +87,7 @@ def preserve_native_clipboard_selection(
     if replacements:
         bindings = metadata.cdxml_item_bindings.get("images", {})
         _remap_charge_items(
-            payload, replacements, [bindings.get(record) for record in image_records]
+            payload, replacements, (bindings.get(record) for record in image_records)
         )
     # Signed element labels become neutral symbols and separate charge marks first.
     if "native_structure" in payload:
@@ -152,12 +152,12 @@ def _images_by_native(
 
 
 def _remap_charge_items(
-    payload: dict, key_to_mark: dict[str, int], image_ids: list[str | None]
+    payload: dict, key_to_mark: dict[str, int], image_ids: Iterable[str | None]
 ) -> None:
-    scene_items = list(payload.get("scene_items") or [])
-    image_indices = [
+    scene_items = payload.get("scene_items") or ()
+    image_indices = (
         i for i, item in enumerate(scene_items) if item.get("kind") == "image"
-    ]
+    )
     drop_to_mark = {
         index: ("marks", key_to_mark[native])
         for index, native in zip(image_indices, image_ids, strict=True)
@@ -165,17 +165,19 @@ def _remap_charge_items(
     }
     if not drop_to_mark:
         return
+    groups = payload.get("groups")
     kept: dict[int, int] = {}
     rewritten_items: list[dict] = []
     for index, item in enumerate(scene_items):
         if index in drop_to_mark:
             continue
-        kept[index] = len(rewritten_items)
+        if groups:
+            kept[index] = len(rewritten_items)
         rewritten_items.append(item)
     payload["scene_items"] = rewritten_items
-    if not payload.get("groups"):
+    if not groups:
         return
-    payload["groups"] = _rewrite_groups(payload["groups"], drop_to_mark, kept)
+    payload["groups"] = _rewrite_groups(groups, drop_to_mark, kept)
     if not payload["groups"]:
         del payload["groups"]
 
