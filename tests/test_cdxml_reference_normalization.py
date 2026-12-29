@@ -251,6 +251,15 @@ def test_effective_bond_spacing_changes_fail_closed(owner, value):
         _validate(a, b)
 
 
+@pytest.mark.parametrize("key", ["BondSpacing", "BondSpacingAbs"])
+@pytest.mark.parametrize("value", ["nan", "1 2", "-1", "bad"])
+def test_identical_invalid_inherited_spacing_is_rejected(key, value):
+    source, _ = _scene(label=None)
+    source.find("page").set(key, value)
+    with pytest.raises(ValueError, match="bond spacing"):
+        _validate(source, deepcopy(source))
+
+
 def test_explicit_bond_spacing_can_use_identical_inherited_value():
     a, _ = _scene(label=None)
     a.set("BondSpacing", "31.625")

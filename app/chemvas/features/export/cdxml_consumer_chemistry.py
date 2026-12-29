@@ -197,7 +197,8 @@ def _validate_bond_spacing(
         if not old and not new:
             continue
         try:
-            a, b = numbers(old, 1)[0], numbers(new, 1)[0]
+            a = numbers(old, 1)[0]
+            b = a if old == new else numbers(new, 1)[0]
         except ValueError as exc:
             raise ValueError(
                 "CDXML consumer reference has invalid bond spacing"
