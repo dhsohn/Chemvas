@@ -696,21 +696,7 @@ class _NativeWriter:
         }
         for key, native in self.source["bonds"].items():
             if key not in bonds:
-                e = self.byid[native]
-                self.invalidate_stereo(e)
-                self.removed_ids.add(native)
-                self.delete(e)
-                # Only ordinary elemental coordination can be discarded here.
-                # Fragment/NamedAlternativeGroup ordering maps attachment points
-                # and must still pass reference validation before any cleanup.
-                for identity in (e.attrib["B"], e.attrib["E"]):
-                    node = self.byid[identity]
-                    self.invalidate_hydrogens(identity)
-                    if identity not in self.removed_ids and has_elemental_coordination(
-                        node
-                    ):
-                        node.attrib.pop("BondOrdering", None)
-                        node.attrib.pop("Geometry", None)
+                self._remove_bond(native)
         for key, bond in bonds.items():
             native = self.source["bonds"].get(key)
             if native:
@@ -736,73 +722,101 @@ class _NativeWriter:
                         native_double_position(bond["style"], bond["order"]),
                     )
                 continue
-            _require_exportable_bond(bond)
-            begin, end = (
-                self.atom_native[str(bond["a"])],
-                self.atom_native[str(bond["b"])],
+            self._write_structural_bond(
+                key, bond, before, native, attachments if native else {}
             )
-            if not native:
-                for identity in (begin, end):
-                    if self.byid[identity].find("fragment") is not None:
-                        # Accepted legacy XML may omit or misstate NodeType;
-                        # the retained direct fragment is the definition.
-                        # The editor has no port selection or unused-port state.
-                        # SDK BondOrdering/ConnectionOrder map chemical ports;
-                        # BeginAttach/EndAttach only locate label characters.
-                        # Missing ordering (including one-port definitions) is
-                        # not permission to assign a new bond. update_atoms has
-                        # already removed definitions for genuine label retypes.
-                        raise UnknownAttachmentError
-            if self.parents[self.byid[begin]] is not self.parents[self.byid[end]]:
-                raise ValueError(
-                    "Connecting two native fragments is not yet supported; saving was cancelled without replacing the file."
-                )
-            self.invalidate_stereo(self.byid[begin])
-            e = (
-                self.byid[native]
-                if native
-                else self._add_bond(self.parents[self.byid[begin]])
-            )
-            self.check_query_caption(e)
-            if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
-                for identity in (begin, end):
-                    self.invalidate_hydrogens(identity)
-            self.bond_native[key] = e.attrib["id"]
-            # SDK BeginAttach/EndAttach are label-character offsets, not port
-            # numbers. Bind them to the original XML endpoints: importing an
-            # End-style wedge/hash may already have reversed the model's a/b.
-            for prop in (
-                "BondCircularOrdering",
-                "Display2",
-                *BOND_QUERIES,
-                "BeginAttach",
-                "EndAttach",
-            ):
-                e.attrib.pop(prop, None)
-            e.set("B", begin)
-            e.set("E", end)
-            e.set("Order", str(bond["order"]))
-            e.set("Display", NATIVE_BOND_DISPLAYS[bond["style"]])
-            e.set("color", self.palette.index(bond["color"]))
-            if native:
-                for endpoint, name in ATTACHMENT_ENDPOINTS:
-                    if e.attrib[endpoint] in attachments:
-                        e.set(name, attachments[e.attrib[endpoint]])
-            if bond["order"] == 2:
-                e.set(
-                    "DoublePosition",
-                    native_double_position(bond["style"], bond["order"]),
-                )
-            else:
-                e.attrib.pop("DoublePosition", None)
+
+    def _remove_bond(self, native: str) -> None:
+        e = self.byid[native]
+        self.invalidate_stereo(e)
+        self.removed_ids.add(native)
+        self.delete(e)
+        # Only ordinary elemental coordination can be discarded here.
+        # Fragment/NamedAlternativeGroup ordering maps attachment points
+        # and must still pass reference validation before any cleanup.
+        for identity in (e.attrib["B"], e.attrib["E"]):
+            node = self.byid[identity]
+            self.invalidate_hydrogens(identity)
+            if identity not in self.removed_ids and has_elemental_coordination(node):
+                node.attrib.pop("BondOrdering", None)
+                node.attrib.pop("Geometry", None)
+
+    def _write_structural_bond(
+        self,
+        key: str,
+        bond: dict[str, Any],
+        before: dict[str, Any] | None,
+        native: str | None,
+        attachments: dict[str, str],
+    ) -> None:
+        """Write a new or chemically changed bond after checking its attachment sites."""
+        _require_exportable_bond(bond)
+        begin, end = (
+            self.atom_native[str(bond["a"])],
+            self.atom_native[str(bond["b"])],
+        )
+        if not native:
             for identity in (begin, end):
-                node = self.byid[identity]
-                if native and not has_elemental_coordination(node):
-                    # Existing bond IDs still identify the same attachment
-                    # points, even when the drawing direction is reversed.
-                    node.attrib.pop("Geometry", None)
-                else:
-                    self.changed_nodes.add(identity)
+                if self.byid[identity].find("fragment") is not None:
+                    # Accepted legacy XML may omit or misstate NodeType;
+                    # the retained direct fragment is the definition.
+                    # The editor has no port selection or unused-port state.
+                    # SDK BondOrdering/ConnectionOrder map chemical ports;
+                    # BeginAttach/EndAttach only locate label characters.
+                    # Missing ordering (including one-port definitions) is
+                    # not permission to assign a new bond. update_atoms has
+                    # already removed definitions for genuine label retypes.
+                    raise UnknownAttachmentError
+        if self.parents[self.byid[begin]] is not self.parents[self.byid[end]]:
+            raise ValueError(
+                "Connecting two native fragments is not yet supported; saving was cancelled without replacing the file."
+            )
+        self.invalidate_stereo(self.byid[begin])
+        e = (
+            self.byid[native]
+            if native
+            else self._add_bond(self.parents[self.byid[begin]])
+        )
+        self.check_query_caption(e)
+        if bond_edit_invalidates_hydrogens(before, bond, e.get("Order")):
+            for identity in (begin, end):
+                self.invalidate_hydrogens(identity)
+        self.bond_native[key] = e.attrib["id"]
+        # SDK BeginAttach/EndAttach are label-character offsets, not port
+        # numbers. Bind them to the original XML endpoints: importing an
+        # End-style wedge/hash may already have reversed the model's a/b.
+        for prop in (
+            "BondCircularOrdering",
+            "Display2",
+            *BOND_QUERIES,
+            "BeginAttach",
+            "EndAttach",
+        ):
+            e.attrib.pop(prop, None)
+        e.set("B", begin)
+        e.set("E", end)
+        e.set("Order", str(bond["order"]))
+        e.set("Display", NATIVE_BOND_DISPLAYS[bond["style"]])
+        e.set("color", self.palette.index(bond["color"]))
+        if native:
+            for endpoint, name in ATTACHMENT_ENDPOINTS:
+                if e.attrib[endpoint] in attachments:
+                    e.set(name, attachments[e.attrib[endpoint]])
+        if bond["order"] == 2:
+            e.set(
+                "DoublePosition",
+                native_double_position(bond["style"], bond["order"]),
+            )
+        else:
+            e.attrib.pop("DoublePosition", None)
+        for identity in (begin, end):
+            node = self.byid[identity]
+            if native and not has_elemental_coordination(node):
+                # Existing bond IDs still identify the same attachment
+                # points, even when the drawing direction is reversed.
+                node.attrib.pop("Geometry", None)
+            else:
+                self.changed_nodes.add(identity)
 
     def update_items(self) -> None:
         # A bracket's repeat count can be nested in the graphic XML and
