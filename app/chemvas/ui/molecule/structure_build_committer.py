@@ -348,18 +348,31 @@ class StructureBuildCommitter:
             element = elements[idx] if elements else "C"
             atom_ids.append(self.add_atom_with_merge(point, element, merge))
         resolved_bond_orders = self.resolved_ring_bond_orders(atom_ids, bond_orders)
-        bonds_start = len(self.ports.model().bonds)
-        for index in range(len(atom_ids)):
-            order = resolved_bond_orders[index]
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            if self.bond_id_between(a_id, b_id) is not None:
-                continue
-            self.add_bond(a_id, b_id, order)
+        bonds_start = self.add_missing_ring_bonds(
+            atom_ids,
+            resolved_bond_orders,
+            bond_exists=lambda a, b: self.bond_id_between(a, b) is not None,
+        )
         self.add_ring_fill(points, atom_ids)
         self.add_bond_graphics_range(bonds_start)
         self.label_non_carbon_atoms(atom_ids, elements or ["C"] * len(atom_ids))
         return atom_ids
+
+    def add_missing_ring_bonds(
+        self,
+        atom_ids: list[int],
+        orders: list[int],
+        *,
+        bond_exists: Callable[[int, int], bool],
+    ) -> int:
+        """Append missing edges in ring order and return the graphics range start."""
+        start = len(self.ports.model().bonds)
+        for index, order in enumerate(orders):
+            a = atom_ids[index]
+            b = atom_ids[(index + 1) % len(atom_ids)]
+            if not bond_exists(a, b):
+                self.add_bond(a, b, order)
+        return start
 
     def add_ring_fill(self, points, atom_ids: list[int]):
         if len(points) < 3:

@@ -218,13 +218,9 @@ class StructureBenzeneBuildService:
         for point in points:
             atom_ids.append(add_atom_with_merge(point, "C", merge))
 
-        bonds_start = len(self.canvas.model.bonds)
-        for index, order in enumerate(placement.bond_orders):
-            a_id = atom_ids[index]
-            b_id = atom_ids[(index + 1) % len(atom_ids)]
-            if bond_exists(a_id, b_id):
-                continue
-            self.committer.add_bond(a_id, b_id, order)
+        bonds_start = self.committer.add_missing_ring_bonds(
+            atom_ids, placement.bond_orders, bond_exists=bond_exists
+        )
 
         factory = (
             create_ring_fill_item
