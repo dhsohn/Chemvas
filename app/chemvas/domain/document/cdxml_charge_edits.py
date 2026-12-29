@@ -154,6 +154,16 @@ def charge_edit_plan(
     return ChargeEditPlan(charges, edits, frozenset(deleted))
 
 
+def sole_charge_reference(graphic: ET.Element) -> ET.Element | None:
+    """Return a single direct Charge reference only if no other XML would be lost."""
+    if len(graphic) != 1:
+        return None
+    ref = graphic[0]
+    if ref.tag != "represent" or ref.get("attribute") != "Charge" or len(ref):
+        return None
+    return ref
+
+
 def _deleted_charge_graphics(
     state: Mapping[str, Any],
     byid: Mapping[str, ET.Element],
@@ -174,9 +184,9 @@ def _deleted_charge_graphics(
         if identity is None or identity in current:
             continue
         graphic = byid[identity]
-        if graphic.find(".//represent") is None:
+        represent = sole_charge_reference(graphic)
+        if represent is None and graphic.find(".//represent") is None:
             continue
-        represent = graphic.find("represent")
         target = represent.get("object", "") if represent is not None else ""
         if atom_keys is None:
             atom_keys = {native: str(key) for key, native in source["atoms"].items()}
@@ -187,8 +197,6 @@ def _deleted_charge_graphics(
             or graphic.tag != "graphic"
             or graphic.get("GraphicType") != "Symbol"
             or graphic.get("SymbolType") not in SYMBOL_CHARGES
-            or list(graphic.iter()) != [graphic, represent]
-            or represent.get("attribute") != "Charge"
             or key is None
             or node is None
             or represents[target] != 1

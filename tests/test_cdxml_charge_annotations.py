@@ -1164,3 +1164,15 @@ def test_move_atom_translates_each_dual_charge_image_once():
         graphic = written.find(f'.//graphic[@id="{graphic_id}"]')
         assert graphic is not None
         assert len(graphic.findall('represent[@attribute="Charge"][@object="27"]')) == 1
+
+
+def test_charge_deletion_refuses_metadata_nested_inside_reference():
+    raw = charge_document().replace(
+        b'<represent attribute="Charge" object="27"/>',
+        b'<represent attribute="Charge" object="27"><annotation Keyword="Name" Content="keep"/></represent>',
+        1,
+    )
+    state = imported(raw)
+    remove_native_charge_graphic(state, "36")
+    clear_model_charge(state, 0)
+    assert_update_native_rejects_unchanged(state)

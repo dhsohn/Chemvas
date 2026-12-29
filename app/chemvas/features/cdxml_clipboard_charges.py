@@ -5,7 +5,11 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, NoReturn
 
-from chemvas.domain.document.cdxml_charge_edits import MARK_SYMBOLS, SYMBOL_CHARGES
+from chemvas.domain.document.cdxml_charge_edits import (
+    MARK_SYMBOLS,
+    SYMBOL_CHARGES,
+    sole_charge_reference,
+)
 from chemvas.domain.document.cdxml_labels import native_generic_nickname
 from chemvas.domain.document.cdxml_stereo_descriptors import has_native_radical
 from chemvas.domain.document.marks import CHARGE_MARK_POLARITY
@@ -221,10 +225,12 @@ def _placed_graphic(
         return None, kind, None
     graphic = graphics[0]
     symbol = graphic.get("SymbolType", "")
+    ref = sole_charge_reference(graphic)
     if (
         graphic.get("GraphicType") != "Symbol"
         or SYMBOL_CHARGES.get(symbol) != charge
-        or not _sole_charge_represent(graphic, native)
+        or ref is None
+        or ref.get("object") != native
     ):
         _refuse(
             element,
@@ -233,18 +239,6 @@ def _placed_graphic(
         )
     image = images[graphic.attrib["id"]]
     return graphic.attrib["id"], _KIND_BY_SYMBOL[symbol], _center(image)
-
-
-def _sole_charge_represent(graphic: ET.Element, native: str) -> bool:
-    children = list(graphic)
-    if len(children) != 1 or children[0].tag != "represent":
-        return False
-    ref = children[0]
-    return (
-        ref.get("attribute") == "Charge"
-        and ref.get("object") == native
-        and list(graphic.iter()) == [graphic, ref]
-    )
 
 
 def _center(image: Mapping[str, Any]) -> tuple[float, float]:
