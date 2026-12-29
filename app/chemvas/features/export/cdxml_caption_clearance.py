@@ -232,8 +232,12 @@ def _molecular_bonds(
     positions: dict[str | None, tuple[float, float]],
     labeled: set[str | None],
 ) -> Iterator[Obstacle]:
+    # Adjacency, optional ring discovery and painting use the same XML order.
+    bonds = tuple(scene.root.iter("b"))
+    if not bonds:
+        return
     adjacent: dict[str, list[str]] = defaultdict(list)
-    for bond in scene.root.iter("b"):
+    for bond in bonds:
         begin, end_id = bond.attrib["B"], bond.attrib["E"]
         adjacent[begin].append(end_id)
         adjacent[end_id].append(begin)
@@ -266,7 +270,7 @@ def _molecular_bonds(
                     if e.get("Display") == "Dash" and e.get("Order", "1") == "1"
                     else "single",
                 )
-                for e in scene.root.iter("b")
+                for e in bonds
                 if e.attrib["B"] in ids and e.attrib["E"] in ids
             )
             rings = build_ring_edge_index(range(len(ids)), edges)
@@ -298,7 +302,7 @@ def _molecular_bonds(
         return BondLayout(targets, vectors(a, b), vectors(b, a), bool(ring))
 
     bold: dict[str, list[tuple[tuple[float, float], float]]] = defaultdict(list)
-    for obj in scene.root.iter("b"):
+    for obj in bonds:
         if scene.inherited(obj, "Visible", "yes") == "no":
             continue
         a, b = obj.attrib["B"], obj.attrib["E"]
