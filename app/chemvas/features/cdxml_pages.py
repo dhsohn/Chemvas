@@ -85,6 +85,11 @@ _PAGE_SOURCE = re.compile(r"([0-9a-f]{64}):([1-9][0-9]{0,3})")
 
 def split_pages(raw: bytes) -> list[bytes]:
     """Return one standalone single-page native CDXML document per page."""
+    return list(_iter_split_pages(raw))
+
+
+def _iter_split_pages(raw: bytes) -> Iterator[bytes]:
+    """Validate and serialize each standalone page in document order."""
     root = _parse_document(raw, "CDXML document")
     _reject_page_source(root, "CDXML document")
     pages = root.findall("page")
@@ -106,7 +111,6 @@ def split_pages(raw: bytes) -> list[bytes]:
             shared.append(child)
     if len(_serialize(shared)) * len(pages) + len(raw) > budget:
         raise ValueError("Splitting this CDXML document exceeds the size limit.")
-    documents: list[bytes] = []
     total = 0
     for number, page in enumerate(pages, start=1):
         document = ET.Element(root.tag, _page_attributes(root, digest, number))
@@ -124,8 +128,7 @@ def split_pages(raw: bytes) -> list[bytes]:
             raise ValueError(
                 f"CDXML page {number} cannot become a standalone document: {exc}"
             ) from exc
-        documents.append(data)
-    return documents
+        yield data
 
 
 def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
@@ -190,7 +193,9 @@ def replace_page(raw: bytes, index: int, edited: bytes) -> bytes:
     # Resources the edit added are copied into every page on the next split,
     # so a merged document within the byte limit can still be unsplittable.
     try:
-        split_pages(result)
+        # Fully validate the split without retaining every standalone file.
+        for _ in _iter_split_pages(result):
+            pass
     except ValueError as exc:
         raise ValueError(
             f"The merged CDXML document could not be split into pages again: {exc} "
