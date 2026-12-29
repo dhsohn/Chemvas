@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import re
 from collections import Counter
-from collections.abc import Collection, Mapping
+from collections.abc import Collection, Mapping, Set
 from typing import Any, cast
 
 from chemvas.domain.document.clipboard_validation import (
@@ -84,14 +84,18 @@ def serialize_model_state_with_warnings(
     model: MoleculeModel,
     explicit_label_atom_ids: Collection[int] = (),
 ) -> tuple[StateDict, list[str]]:
-    explicit_ids = set(explicit_label_atom_ids)
+    explicit_ids = (
+        explicit_label_atom_ids
+        if isinstance(explicit_label_atom_ids, Set)
+        else set(explicit_label_atom_ids)
+    )
     warning_counts: Counter[str] = Counter()
     atoms: dict[int, StateDict] = {}
     for atom_id, atom in model.atoms.items():
         element = atom.element if isinstance(atom.element, str) else ""
         atom_state = atom_to_state(
             atom,
-            explicit_label=(element.upper() == "C" and atom_id in explicit_ids),
+            explicit_label=(atom_id in explicit_ids and element.upper() == "C"),
         )
         _normalize_atom_state(atom_state, warning_counts)
         atoms[atom_id] = atom_state
