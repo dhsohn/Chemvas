@@ -539,12 +539,16 @@ class _TerminalLabelCollisionSolver:
         return False
 
     def _check_moved_terminal(
-        self, term: _Terminal, moved_pt: QPointF, positions: _Positions, skip_id: int
+        self,
+        term: _Terminal,
+        moved_pt: QPointF,
+        cand_delta: QPointF,
+        positions: _Positions,
+        skip_id: int,
     ) -> bool:
         """Return whether one rotated terminal introduces a new obstruction."""
         if not self._preserves_sibling_angles(term, moved_pt):
             return True
-        cand_delta = self._delta(term.atom_id, positions)
         if self._hits_other_labels(term, cand_delta, positions, skip_id):
             return True
         rot_seg = self._trimmed_bond_segment(term.pivot_id, term.atom_id, positions)
@@ -578,11 +582,14 @@ class _TerminalLabelCollisionSolver:
         gu, gv = self._glyph(u), self._glyph(v)
         du, dv = self._delta(u, trial), self._delta(v, trial)
         cleared = not _within_gap(gu.path_shifted(du), gu.rect_shifted(du), gv, dv)
-        for term, moved_pt, other_id in ((term_u, moved_u, v), (term_v, moved_v, u)):
+        for term, moved_pt, delta, other_id in (
+            (term_u, moved_u, du, v),
+            (term_v, moved_v, dv, u),
+        ):
             if (
                 term is not None
                 and moved_pt is not None
-                and self._check_moved_terminal(term, moved_pt, trial, other_id)
+                and self._check_moved_terminal(term, moved_pt, delta, trial, other_id)
             ):
                 return cleared, True
         return cleared, False
