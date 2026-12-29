@@ -260,6 +260,24 @@ def test_partial_packing_uses_the_available_ink_width():
     assert packed[-1] < default[-1]
 
 
+def test_contours_follow_outer_edges_across_overlaps_gaps_and_touching_bands():
+    from chemvas.features.reaction_assembly.contours import ContourBand, _union_bands
+
+    bands = [
+        ContourBand(2, 6, 1, 5),
+        ContourBand(0, 4, 0, 3),
+        ContourBand(0, 2, 0, 7),
+        ContourBand(4, 6, -1, 3),
+        ContourBand(8, 9, 0, 1),
+    ]
+    assert _union_bands(bands) == [
+        ContourBand(0, 2, 0, 7),
+        ContourBand(2, 4, 0, 5),
+        ContourBand(4, 6, -1, 5),
+        ContourBand(8, 9, 0, 1),
+    ]
+
+
 def test_packing_reserves_diagonal_clearance() -> None:
     from chemvas.features.reaction_assembly.contours import ContourBand
     from chemvas.features.reaction_assembly.packing import _minimum_origin

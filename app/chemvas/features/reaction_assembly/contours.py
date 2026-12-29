@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from heapq import heappop, heappush
 from itertools import pairwise
 from typing import TYPE_CHECKING
 
@@ -51,21 +52,27 @@ def _rect_to_bands(rect: Rect) -> list[ContourBand]:
 
 
 def _union_bands(bands: list[ContourBand]) -> list[ContourBand]:
-    if not bands:
-        return []
-    events = sorted({band.y_bottom for band in bands} | {band.y_top for band in bands})
+    """Sweep vertical boundaries, retaining the outermost active edges."""
+    starts: dict[float, list[int]] = {}
+    for index, band in enumerate(bands):
+        starts.setdefault(band.y_bottom, []).append(index)
+    events = sorted(starts.keys() | {band.y_top for band in bands})
+    left_edges: list[tuple[float, int]] = []
+    right_edges: list[tuple[float, int]] = []
     merged: list[ContourBand] = []
     for y0, y1 in pairwise(events):
-        if y1 <= y0:
-            continue
-        left = math.inf
-        right = -math.inf
-        for band in bands:
-            if band.y_bottom < y1 and band.y_top > y0:
-                left = min(left, band.left)
-                right = max(right, band.right)
-        if left < right:
-            merged.append(ContourBand(y0, y1, left, right))
+        for index in starts.get(y0, ()):
+            band = bands[index]
+            heappush(left_edges, (band.left, index))
+            heappush(right_edges, (-band.right, index))
+        # An expired edge only matters once it reaches the front of its heap.
+        for edges in (left_edges, right_edges):
+            while edges and bands[edges[0][1]].y_top <= y0:
+                heappop(edges)
+        if left_edges:
+            left, right = left_edges[0][0], -right_edges[0][0]
+            if left < right:
+                merged.append(ContourBand(y0, y1, left, right))
     return merged
 
 
