@@ -88,6 +88,7 @@ class _Scene:
         self._artwork: dict[str, dict[tuple[str, ...], ET.Element]] = {}
         self._sibling_indices: dict[ET.Element, int] = {}
         self._incident: dict[ET.Element, dict[str | None, list[ET.Element]]] = {}
+        self._inherited: dict[ET.Element, dict[str, str | None]] = {}
         _validate_object_ids(self.root)
         self.fonts: dict[str, str] = {}
         for font in self.root.findall("./fonttable/font"):
@@ -105,12 +106,24 @@ class _Scene:
             self._palette.update({2: self._palette[1], 3: self._palette[0]})
 
     def inherited(self, item: ET.Element, key: str, default: str) -> str:
-        current: ET.Element | None = item
-        while current is not None:
-            if key in current.attrib:
-                return current.attrib[key]
+        if key in item.attrib:
+            return item.attrib[key]
+        parent = self.parents.get(item)
+        if parent is None:
+            return default
+        # Siblings share the inherited value, but callers may use different
+        # defaults. Keep a missing attribute distinct from an explicit empty one.
+        values = self._inherited.get(parent)
+        if values is not None and key in values:
+            value = values[key]
+            return default if value is None else value
+        current: ET.Element | None = parent
+        while current is not None and key not in current.attrib:
             current = self.parents.get(current)
-        return default
+        value = current.attrib[key] if current is not None else None
+        if len(parent) > 1:
+            self._inherited.setdefault(parent, {})[key] = value
+        return default if value is None else value
 
     def color(self, item: ET.Element, attribute: str = "color") -> tuple[float, ...]:
         try:
