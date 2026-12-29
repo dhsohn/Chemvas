@@ -564,6 +564,21 @@ class GuiShortcutSmokeTest(unittest.TestCase):
         self.assertTrue(self.window.ui_references.tool_actions["select"].isChecked())
         self.assertFalse(eraser.isChecked())
 
+    def test_fast_eraser_stroke_crosses_atoms_between_events_as_one_edit(self) -> None:
+        canvas = active_canvas_for_window(self.window)
+        add_atom = canvas.services.canvas_atom_mutation_service.add_atom
+        crossed = {add_atom("O", x, 0.0) for x in (-40.0, 0.0, 40.0)}
+        untouched = add_atom("N", 0.0, 30.0)
+        eraser = self.window.findChild(QToolButton, "toolButton_delete")
+        assert eraser is not None
+        QTest.mouseClick(eraser, Qt.MouseButton.LeftButton)
+        self._drag_scene_point(QPointF(-70, 0), QPointF(70, 0))
+        self.assertEqual(set(canvas.model.atoms), {untouched})
+        canvas.runtime_state.history_service.undo()
+        self.assertEqual(set(canvas.model.atoms), crossed | {untouched})
+        canvas.runtime_state.history_service.redo()
+        self.assertEqual(set(canvas.model.atoms), {untouched})
+
     def test_new_canvas_menu_action_opens_a_separate_window(self) -> None:
         from chemvas.shell.window_registry import open_windows
 

@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+from math import ceil, hypot
 from typing import TYPE_CHECKING, override
 
 from PyQt6.QtCore import QPointF, Qt
@@ -179,12 +180,6 @@ class DeleteTool(Tool):
 
     def _erase_or_rollback(self, event) -> None:
         try:
-            position = self.context.scene_pos_from_event(event)
-            if position == self._last_erase_scene_pos:
-                return
-            # A consumed point must not hit a newly exposed item on a repeated
-            # stationary frame. Real movement or a new press may erase it.
-            self._last_erase_scene_pos = QPointF(position)
             self._erase_at_event(event)
         except Exception as original_error:
             self._rollback_active_session(original_error)
@@ -250,9 +245,33 @@ class DeleteTool(Tool):
         return True
 
     def _erase_at_event(self, event) -> None:
-        item = self.context.item_at_event(event)
-        if item is None:
+        position = self.context.scene_pos_from_event(event)
+        previous = self._last_erase_scene_pos
+        if position == previous:
             return
+        self._last_erase_scene_pos = QPointF(position)
+
+        # Pick the whole segment before changing the scene. Removing a caption
+        # early must not let the same event erase a bond hidden underneath it.
+        targets = {}
+        if previous is not None:
+            # Qt coalesces moves during fast strokes. Sample in scene units,
+            # bounding the work for unusually large jumps.
+            delta = position - previous
+            steps = min(4096, ceil(hypot(delta.x(), delta.y())))
+            for index in range(1, steps):
+                point = previous + delta * (index / steps)
+                # A stroke passing nearby must not use the extra click margin.
+                item = self.context.direct_item_at_scene_pos(point)
+                if item is not None:
+                    targets[id(item)] = item
+        endpoint = self.context.item_at_event(event)
+        if endpoint is not None:
+            targets[id(endpoint)] = endpoint
+        for item in targets.values():
+            self._erase_item(item)
+
+    def _erase_item(self, item) -> None:
         if not item_is_in_canvas_scene(self.canvas, item):
             return
         # Erasing starts only once begin_delete_tool_session has returned.

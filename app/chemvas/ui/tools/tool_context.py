@@ -76,6 +76,9 @@ class ToolContext:
     def item_at_scene_pos(self, pos: QPointF):
         return self.hit_testing_service.item_at_scene_pos(pos)
 
+    def direct_item_at_scene_pos(self, pos: QPointF):
+        return self.hit_testing_service.item_at_scene_pos(pos, direct_only=True)
+
     def item_at_event(self, event):
         return self.hit_testing_service.item_at_event(event)
 

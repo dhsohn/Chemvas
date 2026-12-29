@@ -122,7 +122,9 @@ class CanvasHitTestingService:
             "CanvasHitTestingService requires an injected scene_pos_mapper"
         )
 
-    def item_at_scene_pos(self, pos: QPointF, *, prefer_marks: bool = False):
+    def item_at_scene_pos(
+        self, pos: QPointF, *, prefer_marks: bool = False, direct_only: bool = False
+    ):
         handle_items = []
         atom_item = None
         mark_item = None
@@ -153,6 +155,12 @@ class CanvasHitTestingService:
                     item, kind = parent, "orbital"
             if kind == "handle":
                 handle_items.append(item)
+                continue
+            if (
+                direct_only
+                and isinstance(item, AtomDotItem)
+                and not item.export_scene_bounding_rect().contains(pos)
+            ):
                 continue
             if kind == "atom" and atom_item is None:
                 atom_item = item
@@ -223,11 +231,11 @@ class CanvasHitTestingService:
             and other_item.data(0) in VALID_ARROW_KINDS
         ):
             return other_item
-        if bond_item is None:
+        if bond_item is None and not direct_only:
             bond_item = self._nearby_bond_item(pos)
         if bond_item is not None or ring_item is not None:
             return bond_item or ring_item
-        if other_item is None or other_item.data(0) == "shape":
+        if not direct_only and (other_item is None or other_item.data(0) == "shape"):
             return self._arrow_near(pos, stop_at=other_item) or other_item
         return other_item
 
