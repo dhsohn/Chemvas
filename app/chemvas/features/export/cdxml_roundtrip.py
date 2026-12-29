@@ -25,7 +25,7 @@ _SOURCE_LIMIT = Decimal("1e-15")
 _STABLE_CHANNELS = tuple(
     n for n in range(256) if int((Decimal(n) / 255).quantize(_FOUR_PLACES) * 255) == n
 )
-_COLOR_TAG = re.compile(rb"""<color\b(?:[^>"']|"[^"]*"|'[^']*')*>""", re.DOTALL)
+_TAG_END = re.compile(rb"\s*/?>")
 _ATTRIBUTE = re.compile(rb"""\s+([^\s=/>]+)\s*=\s*(["'])(.*?)\2""", re.DOTALL)
 RGB = tuple[int, int, int]
 
@@ -72,13 +72,14 @@ def _palette_color_starts(raw: bytes) -> list[int]:
 
 
 def _component_spans(raw: bytes, start: int) -> list[tuple[str, int, int]]:
-    tag = _COLOR_TAG.match(raw, start)
-    if tag is None:
+    # Expat supplied the start of a real color element. Match consecutive
+    # attributes in place, so quoted delimiters remain inside their values.
+    if not raw.startswith(b"<color", start):
         raise ValueError("Native palette color tag cannot be located")
     cursor = start + len(b"<color")
     result = []
-    while raw[cursor : tag.end()].strip() not in (b">", b"/>"):
-        attribute = _ATTRIBUTE.match(raw, cursor, tag.end())
+    while _TAG_END.match(raw, cursor) is None:
+        attribute = _ATTRIBUTE.match(raw, cursor)
         if attribute is None:
             raise ValueError("Native color attributes cannot be located")
         if attribute[1] in (b"r", b"g", b"b"):
