@@ -77,22 +77,13 @@ class BondGraphicsDrawService:
             corners = strip_corners(x1, y1, x2, y2, nx, ny, base_width, bold_width)
             return self.polygon_factory([self.point_factory(x, y) for x, y in corners])
         outer_off = -max(base_width, bold_width) / 2.0
-        inner_off = -outer_off
         dx = x2 - x1
         dy = y2 - y1
-        start_nb = self._bold_neighbor(a_id, b_id, dx, dy)
-        end_nb = self._bold_neighbor(b_id, a_id, -dx, -dy)
-        outer_start = self._miter_corner(
-            x1, y1, nx, ny, outer_off, dx, dy, a_id, start_nb, bold_width
+        outer_start, inner_start = self._miter_corners(
+            x1, y1, nx, ny, outer_off, dx, dy, a_id, b_id, bold_width
         )
-        outer_end = self._miter_corner(
-            x2, y2, nx, ny, outer_off, -dx, -dy, b_id, end_nb, bold_width
-        )
-        inner_end = self._miter_corner(
-            x2, y2, nx, ny, inner_off, -dx, -dy, b_id, end_nb, bold_width
-        )
-        inner_start = self._miter_corner(
-            x1, y1, nx, ny, inner_off, dx, dy, a_id, start_nb, bold_width
+        outer_end, inner_end = self._miter_corners(
+            x2, y2, nx, ny, outer_off, -dx, -dy, b_id, a_id, bold_width
         )
         return self.polygon_factory([outer_start, outer_end, inner_end, inner_start])
 
@@ -141,40 +132,39 @@ class BondGraphicsDrawService:
                 best = neighbor
         return best
 
-    def _miter_corner(
-        self, vx, vy, nx, ny, off, dx, dy, vertex_id, neighbor, bold_width
-    ) -> QPointF:
-        base = self.point_factory(vx + nx * off, vy + ny * off)
-        if neighbor is None or vertex_id is None:
-            return base
-        nb_a = self.context.model.atoms.get(neighbor.a)
-        nb_b = self.context.model.atoms.get(neighbor.b)
+    def _miter_corners(
+        self, vx, vy, nx, ny, outer_off, dx, dy, vertex_id, other_id, bold_width
+    ) -> tuple[QPointF, QPointF]:
+        """Resolve the adjoining strip once for both corners at this vertex."""
+        neighbor = self._bold_neighbor(vertex_id, other_id, dx, dy)
+        nb_a = self.context.model.atoms.get(neighbor.a) if neighbor else None
+        nb_b = self.context.model.atoms.get(neighbor.b) if neighbor else None
         if nb_a is None or nb_b is None:
-            return base
+            return (
+                self.point_factory(vx + nx * outer_off, vy + ny * outer_off),
+                self.point_factory(vx - nx * outer_off, vy - ny * outer_off),
+            )
         nbnx, nbny = self._bold_strip_normal(neighbor, nb_a, nb_b)
-        far_id = neighbor.b if neighbor.a == vertex_id else neighbor.a
-        far = self.context.model.atoms.get(far_id)
-        if far is None:
-            return base
+        far = nb_b if neighbor.a == vertex_id else nb_a
+        fx, fy = far.x - vx, far.y - vy
         # Match the same boundary of two centered strips independently of B/E
         # direction or the legacy bold_in/out token.
-        if (dx * ny - dy * nx) * ((far.x - vx) * nbny - (far.y - vy) * nbnx) > 0:
+        if (dx * ny - dy * nx) * (fx * nbny - fy * nbnx) > 0:
             nbnx, nbny = -nbnx, -nbny
-        point = line_intersection(
-            vx + nx * off,
-            vy + ny * off,
-            dx,
-            dy,
-            vx + nbnx * off,
-            vy + nbny * off,
-            far.x - vx,
-            far.y - vy,
-        )
-        if point is None:
-            return base
-        if math.hypot(point[0] - vx, point[1] - vy) > _MITER_LIMIT * bold_width:
-            return base
-        return self.point_factory(point[0], point[1])
+
+        def corner(off):
+            x, y = vx + nx * off, vy + ny * off
+            point = line_intersection(
+                x, y, dx, dy, vx + nbnx * off, vy + nbny * off, fx, fy
+            )
+            if (
+                point is None
+                or math.hypot(point[0] - vx, point[1] - vy) > _MITER_LIMIT * bold_width
+            ):
+                return self.point_factory(x, y)
+            return self.point_factory(*point)
+
+        return corner(outer_off), corner(-outer_off)
 
     def draw_parallel_bonds(
         self,
