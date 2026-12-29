@@ -63,30 +63,32 @@ class ValenceWarningCache:
 
 
 def overvalent_atom_ids(model: MoleculeModel) -> set[int]:
-    totals = dict.fromkeys(model.atoms, 0)
-    unsupported = {
-        atom_id
-        for atom_id, atom in model.atoms.items()
-        if atom.element not in _COVALENT_NEIGHBORS
-    }
+    remaining: dict[int, int] = {}
+    unsupported: set[int] = set()
+    for atom_id, atom in model.atoms.items():
+        if atom.element not in _COVALENT_NEIGHBORS:
+            unsupported.add(atom_id)
+            continue
+        limits = _LIMITS.get(atom.element)
+        if limits is None:
+            continue
+        annotation = model.atom_annotations.get(atom_id)
+        if annotation and annotation.get("radical_electrons", 0):
+            continue
+        charge = annotation.get("formal_charge", 0) if annotation else 0
+        limit = limits.get(charge)
+        if limit is not None:
+            remaining[atom_id] = limit
+
     for bond in model.bonds:
         if bond is None:
             continue
         if "dotted" in bond.style or bond.a in unsupported or bond.b in unsupported:
             # Exclude just these endpoints, even if later bonds are ordinary.
-            totals.pop(bond.a, None)
-            totals.pop(bond.b, None)
+            remaining.pop(bond.a, None)
+            remaining.pop(bond.b, None)
             continue
         for atom_id in (bond.a, bond.b):
-            if atom_id in totals:
-                totals[atom_id] += bond.order
-    warnings = set()
-    for atom_id, total in totals.items():
-        atom = model.atoms[atom_id]
-        annotation = model.atom_annotations.get(atom_id, {})
-        if annotation.get("radical_electrons", 0):
-            continue
-        limit = _LIMITS.get(atom.element, {}).get(annotation.get("formal_charge", 0))
-        if limit is not None and total > limit:
-            warnings.add(atom_id)
-    return warnings
+            if atom_id in remaining:
+                remaining[atom_id] -= bond.order
+    return {atom_id for atom_id, available in remaining.items() if available < 0}
