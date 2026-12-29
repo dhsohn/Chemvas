@@ -13,9 +13,9 @@ from chemvas.features.selection import (
     AtomHitCandidate,
     BondHitCandidate,
     StructureHit,
-    bond_grid_candidates,
     build_bond_grid,
     distance_point_to_segment,
+    grid_candidates,
     mark_precedes_atom,
     nearest_atom_id,
     nearest_bond_id,
@@ -389,15 +389,12 @@ class CanvasHitTestingService:
         cell_size = spatial_cell_size_or_for(self.canvas, self.grid_cell_size())
         if cell_size <= 0:
             return None
-        cell_radius = math.ceil(max_dist / cell_size)
-        ix, iy = self.cell_coords(x, y, cell_size)
-        candidates = (
-            atom_id
-            for cx in range(ix - cell_radius, ix + cell_radius + 1)
-            for cy in range(iy - cell_radius, iy + cell_radius + 1)
-            for atom_id in self.canvas.runtime_state.spatial_index_state.atom_grid.get(
-                (cx, cy), ()
-            )
+        candidates = grid_candidates(
+            self.canvas.runtime_state.spatial_index_state.atom_grid,
+            x,
+            y,
+            max_dist,
+            cell_size,
         )
         return nearest_atom_id(
             self.canvas.model.atoms, candidates, x=x, y=y, max_dist=max_dist
@@ -410,7 +407,7 @@ class CanvasHitTestingService:
         cell_size = spatial_cell_size_or_for(self.canvas, self.grid_cell_size())
         if cell_size <= 0:
             return None
-        candidates = bond_grid_candidates(
+        candidates = grid_candidates(
             self.canvas.runtime_state.spatial_index_state.bond_grid,
             pos.x(),
             pos.y(),

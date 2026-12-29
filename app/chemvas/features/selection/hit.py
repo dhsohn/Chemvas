@@ -308,10 +308,14 @@ def build_bond_grid(
     return grid
 
 
-def bond_grid_candidates(
+def grid_candidates(
     grid: Any, x: float, y: float, max_dist: float, cell_size: float
 ) -> Iterable[int]:
+    """Visit nearby atom or bond IDs in native cell and bucket order."""
     return _grid_candidates(grid, _pick_bounds(x, y, max_dist, cell_size))
+
+
+bond_grid_candidates = grid_candidates
 
 
 def nearest_bond_id(
@@ -412,6 +416,7 @@ __all__ = [
     "choose_mark_atom",
     "choose_preferred_structure_hit",
     "distance_point_to_segment",
+    "grid_candidates",
     "independent_selection_items",
     "mark_precedes_atom",
     "nearest_bond_id",
