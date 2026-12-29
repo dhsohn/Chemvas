@@ -269,21 +269,30 @@ class SelectionOutlineService:
         )
         if not items:
             return QPainterPath()
+        in_ring = (
+            bond.order == 2
+            and self.canvas.render_context.geometry.ring_center_for_bond(bond)
+            is not None
+        )
         parts: list[dict[str, Any]] = []
         for item in items:
-            path = self.selection_path_for_bond_item(item)
             if isinstance(item, QGraphicsLineItem):
                 line = item.line()
-                start = item.mapToScene(QPointF(line.x1(), line.y1()))
-                end = item.mapToScene(QPointF(line.x2(), line.y2()))
-                parts.append(
-                    {
-                        "line": (start.x(), start.y(), end.x(), end.y()),
-                        "width": self._selection_bond_overlay_width(item.pen()),
-                        "empty": path.isEmpty(),
-                    }
-                )
+                start = item.mapToScene(line.p1())
+                end = item.mapToScene(line.p2())
+                line_part = {
+                    "line": (start.x(), start.y(), end.x(), end.y()),
+                    "width": self._selection_bond_overlay_width(item.pen()),
+                }
+                # Only the first ring stroke needs a visibility check. Other
+                # lines are stroked after the selection band has been chosen.
+                if in_ring and not parts:
+                    line_part["empty"] = self.selection_path_for_bond_item(
+                        item
+                    ).isEmpty()
+                parts.append(line_part)
             else:
+                path = self.selection_path_for_bond_item(item)
                 parts.append({"shape": path, "empty": path.isEmpty()})
         parts = selection_bond_parts(
             parts,
@@ -293,9 +302,7 @@ class SelectionOutlineService:
             trim_line=lambda *args: (
                 self.canvas.render_context.geometry.trim_line_for_labels(*args)
             ),
-            in_ring=bond.order == 2
-            and self.canvas.render_context.geometry.ring_center_for_bond(bond)
-            is not None,
+            in_ring=in_ring,
         )
         path = QPainterPath()
         path.setFillRule(Qt.FillRule.WindingFill)

@@ -250,6 +250,25 @@ class SelectionOutlineServiceTest(unittest.TestCase):
         # One pass to identify overlay bonds and at most one to distribute them.
         self.assertLessEqual(lookup.call_count, 2 * len(bonds))
 
+    def test_non_ring_hatches_are_stroked_once_each(self) -> None:
+        items = [QGraphicsLineItem(x, -1, x, 1) for x in range(0, 20, 4)]
+        canvas = _make_canvas(
+            model=MoleculeModel(
+                atoms={1: Atom("C", 0, 0), 2: Atom("C", 20, 0)},
+                bonds=[Bond(1, 2, 1, "hash")],
+            ),
+            bond_items={0: items},
+        )
+        canvas.renderer.style.bond_spacing_px = 4.0
+        service = _outline_service(canvas)
+        with mock.patch.object(
+            service,
+            "selection_line_stroke_path",
+            wraps=service.selection_line_stroke_path,
+        ) as stroke:
+            self.assertFalse(service.selection_path_for_bond(0).isEmpty())
+            self.assertEqual(stroke.call_count, len(items))
+
     def test_overlay_adders_append_scene_outlines(self) -> None:
         scene = QGraphicsScene()
         canvas = _FakeCanvas(
