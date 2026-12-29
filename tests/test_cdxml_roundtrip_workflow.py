@@ -323,3 +323,17 @@ def test_different_run_boundaries_count_overlapping_character_ranges():
     [change] = inspect_cdxml_roundtrip(source, target)["fonts"]["changed_text_objects"]
     assert change["size_pairs"] == [[12, 12], [16, 12], [16, 16]]
     assert change["changed_size_characters"] == 3
+
+
+def test_palette_recovery_preserves_byte_offsets_across_unusual_attribute_order():
+    source = document()
+    native = document(native=True)
+    original = b'<color r="0.1451" g="0.1608" b="0.1882"/>'
+    prefix = "<!-- 색상표 -->".encode()
+    row = b"""<color b='0.1882' note="a > b"  r = "0.1451" g='0.1608' />"""
+    native = native.replace(original, prefix + row + row)
+    expected = row
+    for value, channel in [(b"0.1882", 48), (b"0.1451", 37), (b"0.1608", 41)]:
+        expected = expected.replace(value, format(channel / 255, ".17g").encode())
+    output, _ = recover_native_cdxml_palette(source, native)
+    assert output == native.replace(row, expected)

@@ -7,6 +7,7 @@ import re
 import xml.etree.ElementTree as ET
 from decimal import Decimal, InvalidOperation
 from functools import lru_cache
+from io import BytesIO
 from typing import Any
 from xml.parsers import expat
 
@@ -223,7 +224,11 @@ def recover_native_cdxml_palette(
     starts = _palette_color_starts(native)
     if len(rows) < 2 or len(rows) != len(starts):
         raise ValueError("Native palette structure cannot be recovered unambiguously")
-    replacements = []
+    # Both the parser and attribute scanner yield increasing byte offsets.
+    # Copy each untouched span once, retaining the original XML spelling.
+    raw = memoryview(native)
+    output = BytesIO()
+    cursor = 0
     recovered = []
     expected_colors = []
     for index, (row, start) in enumerate(zip(rows, starts, strict=True), 2):
@@ -242,14 +247,15 @@ def recover_native_cdxml_palette(
             key: format(n / 255, ".17g") for key, n in zip("rgb", rgb, strict=True)
         }
         for key, begin, end in _component_spans(native, start):
-            replacements.append((begin, end, components[key].encode("ascii")))
+            output.write(raw[cursor:begin])
+            output.write(components[key].encode("ascii"))
+            cursor = end
         expected_colors.append(rgb)
         recovered.append(
             {"index": index, "rgb8": list(rgb), "authored_rgb_delta": [0, 0, 0]}
         )
-    content = native
-    for start, end, replacement in reversed(replacements):
-        content = content[:start] + replacement + content[end:]
+    output.write(raw[cursor:])
+    content = output.getvalue()
     output_root = _root(content)
     if _source_palette(output_root) != expected_colors:
         raise ValueError("Recovered XML palette does not match the reported RGB")
