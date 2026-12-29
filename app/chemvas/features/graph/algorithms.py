@@ -119,13 +119,21 @@ def edge_has_reachable_alternative_path(
     return found
 
 
+def _connect(adjacency: dict[int, set[int]], a: int, b: int) -> None:
+    if a not in adjacency:
+        adjacency[a] = set()
+    if b not in adjacency:
+        adjacency[b] = set()
+    adjacency[a].add(b)
+    adjacency[b].add(a)
+
+
 def adjacency_for_bonds(bonds: Iterable[BondLike | None]) -> dict[int, set[int]]:
     adjacency: dict[int, set[int]] = {}
     for bond in bonds:
         if bond is None:
             continue
-        adjacency.setdefault(bond.a, set()).add(bond.b)
-        adjacency.setdefault(bond.b, set()).add(bond.a)
+        _connect(adjacency, bond.a, bond.b)
     return adjacency
 
 
@@ -269,15 +277,18 @@ def find_rings(bonds: Iterable[BondLike | None]) -> list[list[int]]:
     textbook minimum SSSR. Common fused systems (6-6, 6-5, steroids) are
     unaffected.
     """
-    bond_list = list(bonds)
-    adjacency = adjacency_for_bonds(bond_list)
-    if not adjacency:
-        return []
-    # Keep the first orientation for the shortest-path tie break.
+    adjacency: dict[int, set[int]] = {}
     edges: dict[tuple[int, int], tuple[int, int]] = {}
-    for bond in bond_list:
-        if bond is not None and bond.a != bond.b:
-            edges.setdefault(bond_pair_key(bond.a, bond.b), (bond.a, bond.b))
+    for bond in bonds:
+        if bond is None:
+            continue
+        a, b = bond.a, bond.b
+        _connect(adjacency, a, b)
+        # Keep the first orientation for the shortest-path tie break.
+        if a != b:
+            edges.setdefault(bond_pair_key(a, b), (a, b))
+    if not edges:
+        return []
 
     components = connected_atom_components(adjacency, edges)
     if len(components) == 1:
