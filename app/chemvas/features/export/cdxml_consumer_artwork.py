@@ -59,6 +59,50 @@ def _line_fallbacks(scene: _Scene) -> dict[str, ET.Element]:
     return aliases
 
 
+_ARROW_ATTRIBUTES = frozenset(
+    {
+        "id",
+        "Z",
+        "BoundingBox",
+        "Head3D",
+        "Tail3D",
+        "Center3D",
+        "MajorAxisEnd3D",
+        "MinorAxisEnd3D",
+        "LineWidth",
+        "LineType",
+        "FillType",
+        "ArrowheadType",
+        "ArrowheadHead",
+        "ArrowheadTail",
+        "HeadSize",
+        "ArrowheadCenterSize",
+        "ArrowheadWidth",
+        "color",
+        "AngularSize",
+        "NoGo",
+    }
+)
+_ARROW_DEFAULTS = {
+    "FillType": "None",
+    "ArrowheadType": "Solid",
+    "ArrowheadHead": "None",
+    "ArrowheadTail": "None",
+    "AngularSize": "0",
+    "NoGo": "None",
+}
+
+
+def _validate_arrow_paint(item: ET.Element) -> None:
+    # Visible arrowheads are separate line primitives in a group.
+    if not item.attrib.keys() <= _ARROW_ATTRIBUTES:
+        raise ValueError("CDXML consumer reference has unsupported arrow paint")
+    if any(
+        item.get(key, default) != default for key, default in _ARROW_DEFAULTS.items()
+    ):
+        raise ValueError("CDXML consumer reference changed arrow semantics")
+
+
 def _validate_arrows(
     source: _Scene, measured: _Scene, aliases: dict[str, ET.Element]
 ) -> dict[ET.Element, ET.Element]:
@@ -75,45 +119,8 @@ def _validate_arrows(
         matched[x] = y
         if source.owner(x) != measured.owner(y):
             raise ValueError("CDXML consumer reference changed arrow ownership")
-        # Only straight, unheaded line primitives are emitted by Chemvas.
-        # A visible arrowhead remains separate line primitives in a group.
-        for item in (x, y):
-            allowed = {
-                "id",
-                "Z",
-                "BoundingBox",
-                "Head3D",
-                "Tail3D",
-                "Center3D",
-                "MajorAxisEnd3D",
-                "MinorAxisEnd3D",
-                "LineWidth",
-                "LineType",
-                "FillType",
-                "ArrowheadType",
-                "ArrowheadHead",
-                "ArrowheadTail",
-                "HeadSize",
-                "ArrowheadCenterSize",
-                "ArrowheadWidth",
-                "color",
-                "AngularSize",
-                "NoGo",
-            }
-            if set(item.attrib) - allowed:
-                raise ValueError("CDXML consumer reference has unsupported arrow paint")
-            if any(
-                item.get(key, default) != default
-                for key, default in {
-                    "FillType": "None",
-                    "ArrowheadType": "Solid",
-                    "ArrowheadHead": "None",
-                    "ArrowheadTail": "None",
-                    "AngularSize": "0",
-                    "NoGo": "None",
-                }.items()
-            ):
-                raise ValueError("CDXML consumer reference changed arrow semantics")
+        _validate_arrow_paint(x)
+        _validate_arrow_paint(y)
         if x.get("LineType", "Solid") != y.get("LineType", "Solid"):
             raise ValueError("CDXML consumer reference changed arrow line type")
         for key in ("Head3D", "Tail3D"):
