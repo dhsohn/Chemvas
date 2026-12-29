@@ -111,17 +111,17 @@ def _validate_arrow_paint(item: ET.Element) -> None:
 def _validate_arrows(
     source: _Scene, measured: _Scene, aliases: dict[str, ET.Element]
 ) -> dict[ET.Element, ET.Element]:
+    # Key by native arrow so a direct ID and a fallback cannot claim the
+    # same line. Insertion order still follows the source document.
     matched: dict[ET.Element, ET.Element] = {}
-    remaining = dict(measured.objects("arrow"))
+    native = measured.objects("arrow")
     for path, x in source.objects("arrow").items():
-        y = remaining.pop(path, None)
+        y = native.get(path)
         if y is None:
-            alias = aliases.get(x.attrib["id"])
-            if alias is not None:
-                y = remaining.pop(measured.path(alias), None)
-        if y is None:
+            y = aliases.get(x.attrib["id"])
+        if y is None or y in matched:
             raise ValueError("CDXML consumer reference changed arrow inventory")
-        matched[x] = y
+        matched[y] = x
         if source.owner(x) != measured.owner(y):
             raise ValueError("CDXML consumer reference changed arrow ownership")
         _validate_arrow_paint(x)
@@ -138,7 +138,7 @@ def _validate_arrows(
         )
         if not _same_color(source.color(x), measured.color(y)):
             raise ValueError("CDXML consumer reference changed arrow color")
-    if remaining:
+    if len(matched) != len(native):
         raise ValueError("CDXML consumer reference changed arrow inventory")
     return matched
 
@@ -160,7 +160,7 @@ def validate_order(
     # Cache only for this validation. A native shape is needed only if the
     # original pair did not already overlap.
     bounds = cache(fill_bounds)
-    for old_line, new_line in matched_arrows.items():
+    for new_line, old_line in matched_arrows.items():
         original = line_polygon(old_line, source.inherited(old_line, "LineWidth", ""))
         original_bounds = point_bounds(original)
         native = native_bounds = None
