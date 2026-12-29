@@ -16,31 +16,25 @@ def _bond(a: int, b: int) -> SimpleNamespace:
     return SimpleNamespace(a=a, b=b)
 
 
-def _union_find_components(
-    nodes: tuple[int, ...], edges: tuple[tuple[int, int], ...]
+def _components_by_traversal(
+    adjacency: dict[int, set[int]],
 ) -> tuple[tuple[int, ...], ...]:
-    parents = list(nodes)
-
-    def root(node: int) -> int:
-        while parents[node] != node:
-            parents[node] = parents[parents[node]]
-            node = parents[node]
-        return node
-
-    for first, second in edges:
-        first_root = root(first)
-        second_root = root(second)
-        if first_root != second_root:
-            parents[second_root] = first_root
-    groups: dict[int, list[int]] = {}
-    for node in nodes:
-        groups.setdefault(root(node), []).append(node)
-    return tuple(
-        sorted(
-            (tuple(group) for group in groups.values()),
-            key=lambda component: component[0],
-        )
-    )
+    remaining = set(adjacency)
+    components = []
+    while remaining:
+        start = min(remaining)
+        remaining.remove(start)
+        stack = [start]
+        members = []
+        while stack:
+            current = stack.pop()
+            members.append(current)
+            for neighbor in adjacency[current]:
+                if neighbor in remaining:
+                    remaining.remove(neighbor)
+                    stack.append(neighbor)
+        components.append(tuple(sorted(members)))
+    return tuple(components)
 
 
 def test_find_rings_returns_ordered_single_ring_for_simple_cycle() -> None:
@@ -151,12 +145,12 @@ def test_domain_and_ui_components_match_every_undirected_graph_through_five_node
             edges = tuple(
                 edge for index, edge in enumerate(possible_edges) if mask & (1 << index)
             )
-            expected = _union_find_components(nodes, edges)
             adjacency = {node: set() for node in nodes}
             for first, second in edges:
                 adjacency[first].add(second)
                 adjacency[second].add(first)
 
+            expected = _components_by_traversal(adjacency)
             canonical = connected_atom_components(reversed(nodes), reversed(edges))
             ui_components = connected_components_for_nodes(set(nodes), adjacency)
 

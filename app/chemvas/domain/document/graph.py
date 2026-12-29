@@ -46,38 +46,38 @@ def reject_new_zero_length_bonds(
         )
 
 
+def _find_root(parents: dict[int, int], atom_id: int) -> int:
+    while parents[atom_id] != atom_id:
+        parents[atom_id] = parents[parents[atom_id]]
+        atom_id = parents[atom_id]
+    return atom_id
+
+
+def _join_atoms(parents: dict[int, int], a: int, b: int) -> None:
+    first = _find_root(parents, a)
+    second = _find_root(parents, b)
+    if first < second:
+        parents[second] = first
+    elif first > second:
+        parents[first] = second
+
+
 def connected_atom_components(
     atom_ids: Iterable[int],
     bond_pairs: Iterable[tuple[int, int]],
 ) -> tuple[tuple[int, ...], ...]:
     """Return complete atom components in stable minimum-atom order."""
+    parents = {atom_id: atom_id for atom_id in atom_ids}
+    for a, b in bond_pairs:
+        if a in parents and b in parents:
+            _join_atoms(parents, a, b)
 
-    nodes = set(atom_ids)
-    adjacency: dict[int, set[int]] = {atom_id: set() for atom_id in nodes}
-    for first, second in bond_pairs:
-        if first not in adjacency or second not in adjacency:
-            continue
-        adjacency[first].add(second)
-        adjacency[second].add(first)
-
-    remaining = set(nodes)
-    components: list[tuple[int, ...]] = []
-    # Sorting seeds once avoids rescanning every remaining atom for each
-    # isolated component while retaining the same minimum-atom order.
-    for start in sorted(nodes):
-        if start not in remaining:
-            continue
-        stack = [start]
-        component: set[int] = set()
-        while stack:
-            atom_id = stack.pop()
-            if atom_id in component:
-                continue
-            component.add(atom_id)
-            stack.extend(adjacency[atom_id] - component)
-        remaining -= component
-        components.append(tuple(sorted(component)))
-    return tuple(components)
+    # Inserting atoms in order also orders the groups by their smallest member.
+    groups: dict[int, list[int]] = {}
+    for atom_id in sorted(parents):
+        root = _find_root(parents, atom_id)
+        groups.setdefault(root, []).append(atom_id)
+    return tuple(tuple(group) for group in groups.values())
 
 
 def uneven_bond_lengths(
@@ -170,20 +170,14 @@ def _acyclic_or_small_ring_bonds(
     # has as many edges as atoms.
     root_of = {atom_id: atom_id for atom_id in adjacency}
 
-    def find(atom_id: int) -> int:
-        while root_of[atom_id] != atom_id:
-            root_of[atom_id] = root_of[root_of[atom_id]]
-            atom_id = root_of[atom_id]
-        return atom_id
-
     for index, (a, b) in enumerate(pairs):
         if index not in bridges:
-            root_of[find(a)] = find(b)
+            _join_atoms(root_of, a, b)
     edge_count: dict[int, int] = {}
     atom_count: dict[int, set[int]] = {}
     for index, (a, b) in enumerate(pairs):
         if index not in bridges:
-            system = find(a)
+            system = _find_root(root_of, a)
             edge_count[system] = edge_count.get(system, 0) + 1
             atom_count.setdefault(system, set()).update((a, b))
     judged = set()
@@ -191,7 +185,7 @@ def _acyclic_or_small_ring_bonds(
         if index in bridges:
             judged.add(pair)
             continue
-        system = find(pair[0])
+        system = _find_root(root_of, pair[0])
         atoms = len(atom_count[system])
         if edge_count[system] == atoms <= _JUDGED_RING_ATOMS:
             judged.add(pair)
